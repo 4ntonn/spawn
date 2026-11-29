@@ -55,3 +55,15 @@ test("still rejects a non-ID string", () => {
     /canonical asdk_app ID/,
   );
 });
+
+test("packages into a new nested output directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-nested-"));
+  try {
+    const out = join(dir, "new-parent", "pkg");
+    await prepareRegistered(BARE, out);
+    const mapping = JSON.parse(await readFile(join(out, ".app.json"), "utf8"));
+    assert.deepEqual(mapping, { apps: { spawn: { id: BARE } } });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
