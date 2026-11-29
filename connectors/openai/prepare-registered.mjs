@@ -18,21 +18,40 @@ export function registeredAppMapping(appId) {
   return { apps: { spawn: { id: canonical } } };
 }
 
+/**
+ * Resolve symlinks for the deepest existing ancestor and re-attach any
+ * not-yet-created suffix. `realpath` on a path with a missing parent fails,
+ * which otherwise prevents packaging into a new nested output directory.
+ */
+async function canonicalPath(path) {
+  let remaining = [];
+  let current = resolve(path);
+  for (;;) {
+    try {
+      return resolve(await realpath(current), ...remaining.reverse());
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      const parent = dirname(current);
+      if (parent === current) throw error;
+      remaining.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
 /** Package only: does not install, register, authenticate or change host settings. */
 export async function prepareRegistered(appId, outputDirectory) {
   const mapping = registeredAppMapping(appId);
   const output = resolve(outputDirectory);
-  const canonicalTemplate = await realpath(template);
-  const canonicalOutput = resolve(
-    await realpath(dirname(output)),
-    basename(output),
-  );
+  const canonicalTemplate = await canonicalPath(template);
+  const canonicalOutput = await canonicalPath(output);
   const relation = relative(canonicalTemplate, canonicalOutput);
   if (
     !relation ||
     (relation !== ".." && !relation.startsWith("../") && !isAbsolute(relation))
   )
     throw new Error("Output must be outside the template");
+  await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // Fail if it already exists. Never overwrite user files.
   await cp(template, output, { recursive: true });
   const path = resolve(output, ".codex-plugin/plugin.json");
