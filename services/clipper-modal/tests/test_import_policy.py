@@ -145,6 +145,16 @@ class ImporterHelpersTest(unittest.TestCase):
             video_bitrate_kbps(8 * 1024 * 1024, MAX_DURATION_MS, True)
         self.assertEqual(caught.exception.code, "IMPORT_TOO_LARGE")
 
+    def test_submillisecond_probe_duration_is_rejected_before_bitrate_math(self):
+        from spawn_clipper.importer import _duration_ms
+
+        # A valid-but-tiny ffprobe duration rounds to 0 ms. That value flows
+        # into video_bitrate_kbps, which divides by duration_ms and would
+        # raise ZeroDivisionError instead of a clean policy refusal.
+        with self.assertRaises(PolicyError) as caught:
+            _duration_ms({"format": {"duration": "0.0004"}})
+        self.assertEqual(caught.exception.code, "IMPORT_FORMAT_UNSUPPORTED")
+
     def test_live_playlists_and_overlong_videos_are_refused(self):
         from spawn_clipper.importer import _platform_error, check_platform_info
 

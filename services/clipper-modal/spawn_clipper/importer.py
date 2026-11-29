@@ -259,7 +259,12 @@ def _duration_ms(probe: dict) -> int:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if not math.isfinite(seconds) or seconds <= 0:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    return int(round(seconds * 1000))
+    milliseconds = int(round(seconds * 1000))
+    # A nonzero sub-millisecond duration rounds to 0, which would reach
+    # video_bitrate_kbps and divide by zero before run_import's own check.
+    if milliseconds < 1:
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    return milliseconds
 
 
 def _streams(probe: dict) -> tuple[dict | None, dict | None]:
