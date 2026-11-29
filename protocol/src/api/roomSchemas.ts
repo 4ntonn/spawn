@@ -297,7 +297,7 @@ export const workflow = z.object({
       task_id: s.nullable(),
       run_id: s.nullable(),
       artifact_ids: z.array(id),
-      budget_cap_micro_usd: s,
+      budget_cap_micro_usd: s.regex(/^(0|[1-9]\d*)$/),
       error_code: s.nullable(),
     }),
   ),

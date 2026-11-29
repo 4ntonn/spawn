@@ -103,3 +103,20 @@ describe("workflow step roles resolve to role_snapshot", () => {
     ).toBe(true);
   });
 });
+
+describe("workflow step budget caps are numeric micro-USD", () => {
+  it("rejects a non-numeric step budget cap", () => {
+    const parsed = workflow.safeParse(
+      makeWorkflow({ steps: [{ ...step("step-1", "role-1"), budget_cap_micro_usd: "not-a-number" }] }),
+    );
+    expect(parsed.success).toBe(false);
+  });
+
+  it("accepts a bounded decimal step budget cap", () => {
+    expect(
+      workflow.safeParse(
+        makeWorkflow({ steps: [{ ...step("step-1", "role-1"), budget_cap_micro_usd: "2500" }] }),
+      ).success,
+    ).toBe(true);
+  });
+});
