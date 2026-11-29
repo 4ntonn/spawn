@@ -380,7 +380,9 @@ def windows_from_transcript(
         try:
             seg_start = int(segment.get("start_ms"))
             seg_end = int(segment.get("end_ms"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            # Non-finite numeric values (Infinity/NaN) raise OverflowError or
+            # ValueError here; one malformed segment must not abort planning.
             continue
         text = str(segment.get("text") or "").strip()
         if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not text:
