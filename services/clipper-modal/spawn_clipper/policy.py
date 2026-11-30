@@ -140,6 +140,8 @@ def _parse_url(url: str, code: str):
 
 
 def assert_direct_source_url(url: str) -> None:
+    if not isinstance(url, str) or not url or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
+        raise PolicyError("URL_INGEST_DISABLED")
     parsed = _parse_url(url, "URL_INGEST_DISABLED")
     host = (parsed.hostname or "").lower().rstrip(".")
     try:
@@ -150,6 +152,7 @@ def assert_direct_source_url(url: str) -> None:
         parsed.scheme != "https"
         or parsed.username
         or parsed.password
+        or "@" in parsed.netloc
         or not host
         or host in _PLATFORM_HOSTS
         or host in _IMPORT_PLATFORMS
