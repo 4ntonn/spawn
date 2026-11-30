@@ -50,8 +50,16 @@ function fixture(project = "project-a", predicate: ReviewPredicate = "distinct_a
     disclosure: {decision_ref: "fixture-decision", policy_sha256: digest(policy), purpose: "verification", recipient: target},
     payload, payload_sha256: digest(payload),
   };
+  const assignmentPayload = {
+    kind: "request" as const, purpose: "research" as const, question_sha256: digest(assignment),
+    input: null, capability: null, parent_thread: null,
+    budget: {mode: "external_self" as const, payer_ref: "fixture-payer", cap_micro_usd: null, authorization_ref: null},
+  };
+  const assignmentRequest: Envelope = {...request, message_id: "verify-1", original_key: "assignment-original",
+    sequence: 1, reply_to: null, payload: assignmentPayload, payload_sha256: digest(assignmentPayload),
+    disclosure: {...request.disclosure, purpose: "research"}};
   const review = {candidate_sha256, reviewer: predicate === "distinct_agent" ? critic : independent, predicate, verdict: "approve"};
-  return {assignment, manifest, candidate, request, review, proof, statement, imports, policy};
+  return {assignment, assignmentRequest, manifest, candidate, request, review, proof, statement, imports, policy};
 }
 type Fixture = ReturnType<typeof fixture>;
 type Receipt = { original: string; request_sha256: Digest; assignment_sha256: Digest; manifest_sha256: Digest;
@@ -64,6 +72,8 @@ function service(admitted: Fixture) {
   let active = true;
   let epoch = 1;
   async function run(input: Fixture, outcome: Outcome, now = 1) {
+    const issued = await verifyEnvelope(input.assignmentRequest, hash);
+    if (issued.envelope_sha256 !== digest(frozen.assignmentRequest)) throw Error("PNP_SCOPE_OR_ORIGINAL");
     const verified = await verifyEnvelope(input.request, hash);
     const key = originalScope(verified.envelope);
     if (digest(input.assignment) !== digest(frozen.assignment) || digest(input.manifest) !== digest(frozen.manifest) ||
@@ -75,7 +85,7 @@ function service(admitted: Fixture) {
     if (digest(input.policy) !== frozen.assignment.checker_policy_sha256) throw Error("PNP_CHECKER_POLICY");
     const reviewer = input.review.reviewer;
     if (input.review.candidate_sha256 !== digest(frozen.candidate) || input.review.predicate !== frozen.assignment.review_predicate ||
-        input.review.verdict !== "approve" || reviewer.agent_ref === frozen.assignment.author.agent_ref ||
+        input.review.verdict !== "approve" || digest(reviewer) !== digest(frozen.review.reviewer) || reviewer.agent_ref === frozen.assignment.author.agent_ref ||
         (input.review.predicate === "distinct_controlling_owner" && reviewer.principal_ref === frozen.assignment.author.principal_ref))
       throw Error("PNP_REVIEW");
     const old = originals.get(key);
@@ -106,6 +116,7 @@ function verification(receipt: Receipt) {
 describe("PNP portable contribution profile (synthetic)", () => {
   it("binds exact candidate, reviewer and original verification envelope; same-owner critic is role separation", async () => {
     const f = fixture(), s = service(f), r = await s.run(f, "accepted");
+    expect((await verifyEnvelope(f.assignmentRequest, hash)).envelope.payload).toMatchObject({kind: "request", question_sha256: digest(f.assignment)});
     const payload = verification(r);
     const result: Envelope = {...f.request, source: f.request.target, target: f.request.source,
       actor: actor("checker", "checker-owner", "checker-install"), sequence: 3, reply_to: f.request.message_id,
@@ -129,7 +140,7 @@ describe("PNP portable contribution profile (synthetic)", () => {
     const f = fixture(), s = service(f);
     const wrong = structuredClone(f); wrong.policy.resource_policy.cpus = 4;
     await expect(s.run(wrong, "accepted")).rejects.toThrow("PNP_CHECKER_POLICY");
-    const changed = structuredClone(f); changed.manifest.candidate_commit = "d".repeat(40);
+    const changed = structuredClone(f); changed.manifest.candidate_commit = "d".repeat(40); changed.candidate.source.commit = changed.manifest.candidate_commit;
     await expect(s.run(changed, "accepted")).rejects.toThrow("PNP_SCOPE_OR_ORIGINAL");
     await expect(s.run(fixture("project-b"), "accepted")).rejects.toThrow("PNP_SCOPE_OR_ORIGINAL");
     const other = fixture("project-b"), otherService = service(other);
@@ -148,6 +159,8 @@ describe("PNP portable contribution profile (synthetic)", () => {
     const f = fixture(), s = service(f);
     const self = structuredClone(f); self.review.reviewer = author;
     await expect(s.run(self, "accepted")).rejects.toThrow("PNP_REVIEW");
+    const stranger = structuredClone(f); stranger.review.reviewer = independent;
+    await expect(s.run(stranger, "accepted")).rejects.toThrow("PNP_REVIEW");
     const external = fixture("project-a", "distinct_controlling_owner"), x = service(external);
     const same = structuredClone(external); same.review.reviewer = critic;
     await expect(x.run(same, "accepted")).rejects.toThrow("PNP_REVIEW");
