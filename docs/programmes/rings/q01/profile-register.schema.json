@@ -434,7 +434,8 @@
                     "type": "string",
                     "enum": [
                       "unverified",
-                      "observed"
+                      "observed",
+                      "native_observed"
                     ]
                   },
                   "revision": {
@@ -633,7 +634,8 @@
               "native_qualification",
               "serving",
               "activation",
-              "owner_acceptance"
+              "owner_acceptance",
+              "native_source"
             ]
           },
           "revision": {
@@ -661,7 +663,7 @@
           },
           "scope": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^sha256:[a-f0-9]{64}$"
           },
           "limits": {
             "type": "string",
