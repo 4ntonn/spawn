@@ -8,8 +8,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import {
+  isOutsideTemplate,
   prepareRegistered,
   registeredAppMapping,
 } from "./prepare-registered.mjs";
@@ -66,4 +67,19 @@ test("packages into a new nested output directory", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\tmp\\pkg", win32), true);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo", win32), true);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "D:\\out\\pkg", win32), true);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn", win32), false);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn\\nested", win32), false);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn\\..nested", win32), false);
+
+  assert.equal(isOutsideTemplate("/repo/spawn", "/tmp/pkg", posix), true);
+  assert.equal(isOutsideTemplate("/repo/spawn", "/repo", posix), true);
+  assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn", posix), false);
+  assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/nested", posix), false);
+  assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/..nested", posix), false);
 });
