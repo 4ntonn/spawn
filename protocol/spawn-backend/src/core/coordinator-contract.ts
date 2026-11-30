@@ -441,13 +441,19 @@ function planReferencesValid(plan: z.infer<typeof planSchema>): boolean {
   const specialistKeys = plan.specialists.map((entry) => entry.key);
   if (new Set(stepIds).size !== stepIds.length) return false;
   if (new Set(specialistKeys).size !== specialistKeys.length) return false;
+  if (stepIds.some((id) => id === "planning" || id.startsWith("review_")))
+    return false;
   if (
     plan.steps.some((step) => !specialistKeys.includes(step.specialist_key))
   )
     return false;
+  const usedSpecialists = new Set(plan.steps.map((step) => step.specialist_key));
+  if (specialistKeys.some((key) => !usedSpecialists.has(key))) return false;
   if (
-    plan.steps.some((step) =>
-      step.depends_on.some((dep) => !stepIds.includes(dep)),
+    plan.steps.some(
+      (step) =>
+        new Set(step.depends_on).size !== step.depends_on.length ||
+        step.depends_on.some((dep) => !stepIds.includes(dep)),
     )
   )
     return false;
