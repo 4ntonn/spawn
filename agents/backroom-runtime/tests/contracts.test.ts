@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import test from 'node:test';
 import { isContextOverflow, normalizeContext } from '@earendil-works/pi-ai';
 import { NativeRuntimeBridge, type RuntimeConversation } from '../src/bridge.ts';
-import { bindingIdentity, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
+import { bindingIdentity, interruptible, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
 import { nativeExecutionInstrumentation, withNativeCallSite } from '../src/execution-context.ts';
 import { nativeFundedProvider } from '../src/provider.ts';
 import { assistantFromResponse, prepareModelRequest } from '../src/wire.ts';
@@ -231,4 +232,31 @@ test('a v1 tool replay keeps its original schema and evidence after authority re
   assert.deepEqual(second, first);
   assert.equal(second.version, 'spawn.native-read-result.v1');
   await assert.rejects(value.native.executeTool({ ...request, operation_id: 'new_tool' }), /NATIVE_AUTHORITY_REVOKED/);
+});
+
+test('funded provider cleans up abort listeners and timers immediately when interrupted while executeModel hangs', async () => {
+  const value = await setup('interrupt_cleanup', 'text', { deadline_ms: Date.now() + 40 });
+  value.native.executeModel = () => new Promise(() => {});
+  const controller = new AbortController();
+  const result = await value.instrumentation.interceptor(
+    { type: 'model', turnId: 'interrupt-deadline' },
+    value.flue,
+    () => value.provider.streamSimple(value.model, value.context, { signal: controller.signal }).result(),
+  );
+  assert.equal(result.stopReason, 'error');
+  assert.equal(result.errorMessage, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+
+  const timersBefore = process.getActiveResourcesInfo().filter(name => name === 'Timeout').length;
+  const abortController = new AbortController();
+  const pending = interruptible(new Promise(() => {}), Date.now() + 60_000, abortController.signal);
+  abortController.abort();
+  await assert.rejects(pending, /NATIVE_MODEL_ABORTED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() + 60_000, preAborted.signal),
+    /NATIVE_MODEL_ABORTED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
 });

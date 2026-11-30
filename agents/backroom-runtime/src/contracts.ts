@@ -126,6 +126,41 @@ export function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 
+export function interruptible<T>(
+  pending: Promise<T>,
+  deadline: number,
+  signal?: AbortSignal,
+  codes: { aborted: string; deadlineExceeded: string } = {
+    aborted: 'NATIVE_MODEL_ABORTED',
+    deadlineExceeded: 'NATIVE_MODEL_DEADLINE_EXCEEDED',
+  },
+): Promise<T> {
+  if (signal?.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error(codes.aborted));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      complete();
+    };
+    const abort = () => finish(() => reject(new Error(codes.aborted)));
+    const timer = setTimeout(
+      () => finish(() => reject(new Error(codes.deadlineExceeded))),
+      Math.min(60_000, Math.max(0, deadline - Date.now())),
+    );
+    signal?.addEventListener('abort', abort, { once: true });
+    pending.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
+  });
+}
+
 export function canonicalJson(input: unknown): string {
   const encode = (value: unknown, depth: number): unknown => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');

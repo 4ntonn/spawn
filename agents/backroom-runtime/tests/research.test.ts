@@ -167,6 +167,38 @@ test('a research deadline crossed during the native call rejects delivery of the
   assert.deepEqual(result.content, []);
 });
 
+test('an in-flight research call stops promptly on abort or deadline even when executeModel never settles', async () => {
+  const raceTimeout = async <T>(promise: Promise<T>, ms = 400): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('HUNG_PAST_TIMEOUT')), ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const fAbort = await setup(Date.now() + 60_000);
+  fAbort.native.executeModel = () => new Promise(() => {});
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 25);
+  const aborted = await raceTimeout(fAbort.invoke(fAbort.context(), { signal: controller.signal }));
+  assert.equal(aborted.stopReason, 'aborted');
+  assert.equal(aborted.errorMessage, 'NATIVE_RESEARCH_ABORTED');
+  assert.deepEqual(aborted.content, []);
+
+  const fDeadline = await setup(Date.now() + 40);
+  fDeadline.native.executeModel = () => new Promise(() => {});
+  const timedOut = await raceTimeout(fDeadline.invoke());
+  assert.equal(timedOut.stopReason, 'error');
+  assert.equal(timedOut.errorMessage, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
+  assert.deepEqual(timedOut.content, []);
+});
+
 test('research bridge read and abort refuse a resolved binding for a different selector', async () => {
   const f = await setup();
   const requested = { owner_id: 'other_owner', project_id: 'native_project', run_id: 'native_run' };
