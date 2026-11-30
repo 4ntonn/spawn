@@ -18,5 +18,11 @@ describe('public metadata',()=>{
  it('does not coerce showName',()=>expect(()=>api.validatePublicMetadata({...publicValue,showName:'true'})).toThrow(/METADATA/));
  it('requires bounded description',()=>expect(()=>api.validatePublicMetadata({...publicValue,description:'x'.repeat(2049)})).toThrow(/DESCRIPTION/));
  it('canonicalizes object ordering for intent hashes',()=>expect(api.canonicalJson({b:1,a:{d:3,c:2}})).toBe('{"a":{"c":2,"d":3},"b":1}'));
+ it('omits explicit undefined website so validated metadata stays canonicalizable',()=>{
+  const { website: _omitted, ...withoutWebsite } = publicValue;
+  const validated = api.validatePublicMetadata({ ...withoutWebsite, website: undefined });
+  expect('website' in validated).toBe(false);
+  expect(api.canonicalJson(validated)).toBe(api.canonicalJson(api.validatePublicMetadata(withoutWebsite)));
+ });
  it('hashes exact immutable bytes',async()=>expect(await api.sha256('abc')).toBe('sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
 });

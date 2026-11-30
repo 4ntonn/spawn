@@ -28,7 +28,12 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   validatePublicHttps(obj.image); validatePublicHttps(obj.createdOn);
   if (obj.website !== undefined) validatePublicHttps(obj.website);
   requireCondition(typeof obj.showName === 'boolean', 'INVALID_METADATA');
-  return Object.freeze({...obj}) as unknown as PublicMetadata;
+  const normalized: Record<string, unknown> = {
+    name: obj.name, symbol: obj.symbol, description: obj.description,
+    image: obj.image, showName: obj.showName, createdOn: obj.createdOn,
+    ...(obj.website !== undefined ? { website: obj.website } : {}),
+  };
+  return Object.freeze(normalized) as unknown as PublicMetadata;
 }
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);

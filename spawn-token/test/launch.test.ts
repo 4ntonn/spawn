@@ -3,6 +3,7 @@ import { Message, Transaction, PublicKey } from '@solana/web3.js';
 import { BorshInstructionCoder, type Idl } from '@coral-xyz/anchor';
 import { pumpIdl, PUMP_PROGRAM_ID } from '@pump-fun/pump-sdk';
 import * as candidate from '../src/launch.js';
+import { LaunchError } from '../src/metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch } from '../src/types.js';
 import { input, rpc, clock, MINT, WALLET } from './fixtures.js';
 const api = candidate as unknown as {
@@ -70,4 +71,20 @@ describe('launch snapshot integrity',()=>{
 describe('strict monetary and hash limits',()=>{
  it.each(['-1','01','NaN','18446744073709551616','1000000000000000000000'])('rejects invalid lamport cap %s',async max_user_spend_lamports=>await expect(api.prepareLaunch({...input,max_user_spend_lamports} as LaunchInput,rpc(),clock)).rejects.toThrow('LAMPORT'));
  it('rejects unsigned metadata content hashes',async()=>await expect(api.prepareLaunch({...input,metadata_hash:'unverified'},rpc(),clock)).rejects.toThrow('METADATA_HASH'));
+ it('rejects malformed pubkeys, blockhashes, and missing quote with LaunchError',async()=>{
+  const catchAsync=async(fn:()=>Promise<unknown>)=>{try{await fn();return null;}catch(e){return e;}};
+  const badWallet=await catchAsync(()=>api.prepareLaunch({...input,wallet_public_key:'bad'},rpc(),clock));
+  expect(badWallet).toBeInstanceOf(LaunchError);
+  expect((badWallet as LaunchError).code).toBe('INVALID_MINT_OR_WALLET');
+  const badBlockhash=await catchAsync(()=>api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>({blockhash:'bad',last_valid_block_height:100})}),clock));
+  expect(badBlockhash).toBeInstanceOf(LaunchError);
+  expect((badBlockhash as LaunchError).code).toBe('INVALID_BLOCKHASH');
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  const badPreparedBlockhash=await catchAsync(()=>api.validatePreparedLaunch({...launch,blockhash:'bad'}));
+  expect(badPreparedBlockhash).toBeInstanceOf(LaunchError);
+  expect((badPreparedBlockhash as LaunchError).code).toBe('INVALID_BLOCKHASH');
+  const missingQuote=await catchAsync(()=>api.validatePreparedLaunch({...launch,quote:null as unknown as PreparedLaunch['quote']}));
+  expect(missingQuote).toBeInstanceOf(LaunchError);
+  expect((missingQuote as LaunchError).code).toBe('QUOTE_MISMATCH');
+ });
 });
