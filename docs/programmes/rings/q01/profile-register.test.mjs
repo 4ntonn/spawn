@@ -11,7 +11,7 @@ function cases(register,schema,validate){
  test("missing room kind",x=>x.declared_room_kinds.pop(),false);
  test("unknown field/private payload",x=>x.profiles[0].private_notes="sentinel",false);
  test("source pin mismatch",x=>x.common.source_contract.commit="0".repeat(40),false);
- const ev=(x,k,cls,revision="r1",expiry="2026-12-01T00:00:00Z")=>{const p=x.profiles[0],id="e-"+k;x.evidence.push({id,profile:p.id,class:cls,revision,ref:cls==="public_source"?"https://github.com/Spawn-Backrooms/spawn/commit/"+x.baseline.commit:"receipt:sha256:"+"a".repeat(64),observed_at:"2026-11-30T19:00:00Z",expires_at:expiry,reviewer:"reviewer",scope:"fixture",limits:"synthetic structure only"});return {revision,evidence_id:id};};
+ const ev=(x,k,cls,revision=cls==="public_source"||cls==="synthetic"?x.baseline.commit:"sha256:"+"f".repeat(64),expiry="2026-12-01T00:00:00Z")=>{const p=x.profiles[0],id="e-"+k;x.evidence.push({id,profile:p.id,class:cls,revision,ref:cls==="public_source"?"https://github.com/Spawn-Backrooms/spawn/commit/"+x.baseline.commit:"receipt:sha256:"+({source:"1",test:"2",serve:"3",enabled:"4",accept:"5"}[k]||"6").repeat(64),observed_at:"2026-11-30T19:00:00Z",expires_at:expiry,reviewer:"reviewer",scope:"sha256:"+"a".repeat(64),limits:"synthetic structure only"});return {revision,evidence_id:id};};
  const observed=x=>{x.profiles[0].stages.source={state:"observed",...ev(x,"source","public_source")};};
  const synthetic=x=>{observed(x);x.profiles[0].stages.tested={state:"synthetic_pass",...ev(x,"test","synthetic")};};
  test("source alone remains non-authorizing",observed,true);
@@ -23,8 +23,14 @@ function cases(register,schema,validate){
  test("enabled without current serving",x=>{x.profiles[0].stages.enabled={state:"enabled",...ev(x,"enabled","activation")};},false);
  test("unverified cannot carry evidence",x=>{x.profiles[0].stages.source.revision="r1";},false);
  test("private reference",x=>x.profiles[0].next_blocker="https://github.com/private/repo",false);
- const ready=x=>{observed(x);const p=x.profiles[0];p.stages.tested={state:"native_pass",...ev(x,"test","native_qualification")};p.stages.serving={state:"serving",...ev(x,"serve","serving")};p.stages.enabled={state:"enabled",...ev(x,"enabled","activation")};p.stages.accepted={state:"accepted",...ev(x,"accept","owner_acceptance")};p.implementation_owner="implementer";p.reviewer="reviewer";p.versions.harness="fixture";p.roles.forEach(r=>r.binding="fixture");};
+ const ready=x=>{const p=x.profiles[0];p.stages.source={state:"native_observed",...ev(x,"source","native_source")};p.stages.tested={state:"native_pass",...ev(x,"test","native_qualification")};p.stages.serving={state:"serving",...ev(x,"serve","serving")};p.stages.enabled={state:"enabled",...ev(x,"enabled","activation")};p.stages.accepted={state:"accepted",...ev(x,"accept","owner_acceptance")};p.implementation_owner="implementer";p.reviewer="reviewer";p.versions.harness="fixture";p.roles.forEach(r=>r.binding="fixture");};
  test("complete synthetic receipt chain still never authorizes production",ready,true);
+ test("mismatched scope cannot enable",x=>{ready(x);x.evidence.find(e=>e.class==="activation").scope="sha256:"+"b".repeat(64);},false);
+ test("one receipt cannot impersonate two stages",x=>{ready(x);x.evidence.find(e=>e.class==="activation").ref=x.evidence.find(e=>e.class==="serving").ref;},false);
+ test("public source cannot substitute for native source verdict",x=>{ready(x);const s=x.profiles[0].stages.source;s.state="observed";const e=x.evidence.find(e=>e.class==="native_source");e.class="public_source";e.ref="https://github.com/Spawn-Backrooms/spawn/commit/"+x.baseline.commit;},false);
+ test("public source reference revision mismatch",x=>{observed(x);x.evidence[0].ref="https://github.com/Spawn-Backrooms/spawn/commit/"+"0".repeat(40);},false);
+ test("native qualification reviewer must match",x=>{ready(x);x.evidence.find(e=>e.class==="native_qualification").reviewer="other";},false);
+ test("native revision must be exact opaque release identity",x=>{ready(x);for(const e of x.evidence)e.revision="main";for(const s of Object.values(x.profiles[0].stages))s.revision="main";},false);
  test("self-review cannot enable",x=>{ready(x);x.profiles[0].reviewer=x.profiles[0].implementation_owner;},false);
  test("revoked/stale activation receipt cannot accept",x=>{ready(x);x.evidence.find(e=>e.class==="activation").expires_at="2026-11-30T19:30:00Z";},false);
  test("unknown controller role cannot enable",x=>{ready(x);x.profiles[0].roles[0].binding="unassigned";},false);
