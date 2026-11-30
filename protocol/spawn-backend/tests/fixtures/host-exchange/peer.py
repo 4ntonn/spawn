@@ -2,12 +2,12 @@
 
 No network, credentials, native storage, inference or authoritative effects.
 """
+import argparse
 import copy
 import hashlib
 import json
 import re
 import sqlite3
-import sys
 import tempfile
 from pathlib import Path
 
@@ -170,5 +170,23 @@ def run(vectors):
     print("PASS: four wire records; restart/original/conflict; scope and expiry; selected offline bytes and read denials (synthetic)")
 
 
+def verify_downloaded(vectors, path):
+    selected = verify(vectors["selected"])["payload"]["input"]
+    candidate = verify(vectors["candidate"])["payload"]["candidate"]["source"]
+    require(candidate == selected, "SELECTION")
+    with Path(path).open("rb") as stream:
+        raw = stream.read(5 * 1024 * 1024 + 1)
+    require(len(raw) == selected["size_bytes"] and sha(raw) == selected["sha256"], "DOWNLOADED_BYTES")
+    require(raw == vectors["bytes"].encode("utf-8"), "DOWNLOADED_BYTES")
+    print("PASS: independently read and hashed retained adapter bytes (synthetic)")
+
+
 if __name__ == "__main__":
-    run(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("vectors", type=Path)
+    parser.add_argument("--downloaded", type=Path, help="Explicit retained synthetic adapter output")
+    args = parser.parse_args()
+    vectors = json.loads(args.vectors.read_text(encoding="utf-8"))
+    run(vectors)
+    if args.downloaded is not None:
+        verify_downloaded(vectors, args.downloaded)
