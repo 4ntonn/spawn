@@ -166,3 +166,22 @@ test('a research deadline crossed during the native call rejects delivery of the
   assert.equal(f.calls(), 1);
   assert.deepEqual(result.content, []);
 });
+
+test('research bridge read and abort refuse a resolved binding for a different selector', async () => {
+  const f = await setup();
+  const requested = { owner_id: 'other_owner', project_id: 'native_project', run_id: 'native_run' };
+  const sideEffects: string[] = [];
+  f.native.admission = async () => {
+    sideEffects.push('admission');
+    return { submissionId: 'original_submission', acceptedAt: '2026-11-12T00:00:00.000Z', uid: 'original_uid' };
+  };
+  f.native.stop = async () => { sideEffects.push('stop'); };
+  const bridge = new NativeResearchBridge(f.native, id => ({
+    dispatch: async () => { throw new Error(`unexpected dispatch for ${id}`); },
+    read: async () => { sideEffects.push(`read:${id}`); return { text: 'leaked' }; },
+    abort: async () => { sideEffects.push(`abort:${id}`); },
+  }));
+  await assert.rejects(bridge.read(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
+  await assert.rejects(bridge.abort(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
+  assert.deepEqual(sideEffects, []);
+});
