@@ -86,5 +86,13 @@ describe('strict monetary and hash limits',()=>{
   const missingQuote=await catchAsync(()=>api.validatePreparedLaunch({...launch,quote:null as unknown as PreparedLaunch['quote']}));
   expect(missingQuote).toBeInstanceOf(LaunchError);
   expect((missingQuote as LaunchError).code).toBe('QUOTE_MISMATCH');
+  const arrayInput=await catchAsync(()=>api.prepareLaunch([] as unknown as LaunchInput,rpc(),clock));
+  expect(arrayInput).toBeInstanceOf(LaunchError);
+  expect((arrayInput as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
+  for(const badPrepared of [null,undefined,[],'bad']){
+   const err=await catchAsync(()=>api.validatePreparedLaunch(badPrepared as unknown as PreparedLaunch));
+   expect(err).toBeInstanceOf(LaunchError);
+   expect((err as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
+  }
  });
 });
