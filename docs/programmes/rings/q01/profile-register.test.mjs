@@ -1,0 +1,35 @@
+import {readFileSync} from 'node:fs';
+import {validate} from './profile-register.validate.mjs';
+const register=JSON.parse(readFileSync(new URL('./profile-register.v1.json',import.meta.url),'utf8'));
+const schema=JSON.parse(readFileSync(new URL('./profile-register.schema.json',import.meta.url),'utf8'));
+function cases(register,schema,validate){
+ const at="2026-11-30T20:00:00Z",clone=()=>JSON.parse(JSON.stringify(register));const result=[];
+ const test=(name,edit,valid)=>{const x=clone();edit(x);const r=validate(x,schema,at);if(r.valid!==valid||r.production_authorized!==false)throw Error(name+" expected "+valid+" got "+JSON.stringify(r));result.push(name);};
+ test("baseline structurally valid; never authorized",()=>{},true);
+ test("missing profile",x=>x.profiles.pop(),false);
+ test("duplicate profile",x=>x.profiles.push(x.profiles[0]),false);
+ test("missing room kind",x=>x.declared_room_kinds.pop(),false);
+ test("unknown field/private payload",x=>x.profiles[0].private_notes="sentinel",false);
+ test("source pin mismatch",x=>x.common.source_contract.commit="0".repeat(40),false);
+ const ev=(x,k,cls,revision="r1",expiry="2026-12-01T00:00:00Z")=>{const p=x.profiles[0],id="e-"+k;x.evidence.push({id,profile:p.id,class:cls,revision,ref:cls==="public_source"?"https://github.com/Spawn-Backrooms/spawn/commit/"+x.baseline.commit:"receipt:sha256:"+"a".repeat(64),observed_at:"2026-11-30T19:00:00Z",expires_at:expiry,reviewer:"reviewer",scope:"fixture",limits:"synthetic structure only"});return {revision,evidence_id:id};};
+ const observed=x=>{x.profiles[0].stages.source={state:"observed",...ev(x,"source","public_source")};};
+ const synthetic=x=>{observed(x);x.profiles[0].stages.tested={state:"synthetic_pass",...ev(x,"test","synthetic")};};
+ test("source alone remains non-authorizing",observed,true);
+ test("synthetic pass remains non-authorizing",synthetic,true);
+ test("synthetic cannot establish serving",x=>{synthetic(x);x.profiles[0].stages.serving={state:"serving",...ev(x,"serve","serving")};},false);
+ test("stale source",x=>{observed(x);x.evidence[0].expires_at="2026-11-30T19:30:00Z";},false);
+ test("evidence wrong profile",x=>{observed(x);x.evidence[0].profile="pnp";},false);
+ test("native test wrong revision",x=>{observed(x);x.profiles[0].stages.tested={state:"native_pass",...ev(x,"test","native_qualification","r2")};},false);
+ test("enabled without current serving",x=>{x.profiles[0].stages.enabled={state:"enabled",...ev(x,"enabled","activation")};},false);
+ test("unverified cannot carry evidence",x=>{x.profiles[0].stages.source.revision="r1";},false);
+ test("private reference",x=>x.profiles[0].next_blocker="https://github.com/private/repo",false);
+ const ready=x=>{observed(x);const p=x.profiles[0];p.stages.tested={state:"native_pass",...ev(x,"test","native_qualification")};p.stages.serving={state:"serving",...ev(x,"serve","serving")};p.stages.enabled={state:"enabled",...ev(x,"enabled","activation")};p.stages.accepted={state:"accepted",...ev(x,"accept","owner_acceptance")};p.implementation_owner="implementer";p.reviewer="reviewer";p.versions.harness="fixture";p.roles.forEach(r=>r.binding="fixture");};
+ test("complete synthetic receipt chain still never authorizes production",ready,true);
+ test("self-review cannot enable",x=>{ready(x);x.profiles[0].reviewer=x.profiles[0].implementation_owner;},false);
+ test("revoked/stale activation receipt cannot accept",x=>{ready(x);x.evidence.find(e=>e.class==="activation").expires_at="2026-11-30T19:30:00Z";},false);
+ test("unknown controller role cannot enable",x=>{ready(x);x.profiles[0].roles[0].binding="unassigned";},false);
+ return result;
+}
+const result=cases(register,schema,validate);
+for(const name of result) console.log('PASS '+name);
+console.log(result.length+' structural cases passed; no production authorization');
