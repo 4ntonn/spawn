@@ -145,6 +145,20 @@ describe("plan structural references", () => {
     const dupKeys = { ...validThreeStep, specialists: validThreeStep.specialists.map((entry) => entry.key === "s" ? { ...entry, key: "r" } : entry) };
     expect(() => coordinatorPlanOutput(JSON.stringify(dupKeys), threeStep())).toThrow();
   });
+  it("rejects reserved planning and review_ step IDs", () => {
+    const planningId = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "find" ? { ...step, step_id: "planning" } : { ...step, depends_on: step.depends_on.map((dep) => dep === "find" ? "planning" : dep) }) };
+    const reviewId = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "write" ? { ...step, step_id: "review_1" } : step) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(planningId), threeStep())).toThrow();
+    expect(() => coordinatorPlanOutput(JSON.stringify(reviewId), threeStep())).toThrow();
+  });
+  it("rejects unused specialists", () => {
+    const unused = { ...validThreeStep, steps: validThreeStep.steps.map((step) => ({ ...step, specialist_key: "r" })) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(unused), threeStep())).toThrow();
+  });
+  it("rejects duplicate depends_on entries", () => {
+    const dupDeps = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "write" ? { ...step, depends_on: ["find", "find"] } : step) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(dupDeps), threeStep())).toThrow();
+  });
   it("rejects the same malformed plan through the work-decision path", () => {
     const contract = coordinatorWorkDecisionContract("research", "700", "100");
     const assessment = { required_capabilities: ["research.cited_findings"], unmet_requirements: [], requires_additional_authority: false, rationale: "Supplied sources suffice." };
