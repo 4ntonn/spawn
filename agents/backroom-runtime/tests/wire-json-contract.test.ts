@@ -8,6 +8,17 @@ test('malformed provider JSON fails with the native response contract', () => {
   assert.throws(() => assistantFromResponse('{not json', model), /NATIVE_RESPONSE_INVALID/);
 });
 
+test('non-object provider choice entries fail with the native response contract', () => {
+  for (const choice of [null, 'bad', []]) {
+    const response = JSON.stringify({
+      id: 'provider_original', model: 'native_model',
+      choices: [choice],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    });
+    assert.throws(() => assistantFromResponse(response, model), /NATIVE_RESPONSE_INVALID/);
+  }
+});
+
 test('malformed tool-call arguments fail with the tool argument contract', () => {
   const response = JSON.stringify({
     id: 'provider_original', model: 'native_model',
