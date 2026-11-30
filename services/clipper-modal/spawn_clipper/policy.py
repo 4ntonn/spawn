@@ -487,11 +487,43 @@ def parse_render_request(raw: bytes) -> dict:
             raise PolicyError("REQUEST_INVALID")
         if clip.get("framing", "manual") not in ("auto", "contain", "manual"):
             raise PolicyError("REQUEST_INVALID")
+        if "crop" in clip and clip["crop"] is not None:
+            validate_crop(clip["crop"])
+        if "captions" in clip and clip["captions"] is not None:
+            validate_captions(clip["captions"])
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
         if "caption_style" in clip:
             clip["caption_style"] = validate_caption_style(clip["caption_style"])
     return payload
+
+
+def validate_crop(crop: object) -> None:
+    """Normalized vertical crop rectangle used by the render worker."""
+    if not isinstance(crop, dict) or set(crop) != {"x", "y", "width", "height"}:
+        raise PolicyError("REQUEST_INVALID")
+    for key in ("x", "y", "width", "height"):
+        value = crop[key]
+        if type(value) not in (int, float) or not math.isfinite(value):
+            raise PolicyError("REQUEST_INVALID")
+    if not (0 <= crop["x"] <= 1 and 0 <= crop["y"] <= 1 and 0 < crop["width"] <= 1 and 0 < crop["height"] <= 1):
+        raise PolicyError("REQUEST_INVALID")
+
+
+def validate_captions(captions: object) -> None:
+    """Sentence-level caption rows consumed by the ASS generator."""
+    if not isinstance(captions, list) or len(captions) > 64:
+        raise PolicyError("REQUEST_INVALID")
+    for caption in captions:
+        if not isinstance(caption, dict) or not set(caption).issubset({"from_ms", "to_ms", "text"}):
+            raise PolicyError("REQUEST_INVALID")
+        text = caption.get("text")
+        if text is not None and not isinstance(text, str):
+            raise PolicyError("REQUEST_INVALID")
+        for key in ("from_ms", "to_ms"):
+            value = caption.get(key)
+            if value is not None and (type(value) is not int or value < 0):
+                raise PolicyError("REQUEST_INVALID")
 
 
 def validate_caption_style(style: object) -> dict:
