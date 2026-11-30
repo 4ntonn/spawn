@@ -96,6 +96,7 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
     raw.model === model.id && Array.isArray(raw.choices) && raw.choices.length === 1,
     'NATIVE_RESPONSE_INVALID');
   const choice = raw.choices[0];
+  requireCondition(choice && typeof choice === 'object' && !Array.isArray(choice), 'NATIVE_RESPONSE_INVALID');
   const value = choice.message;
   requireCondition(value && value.role === 'assistant' &&
     (value.content === null || typeof value.content === 'string'), 'NATIVE_RESPONSE_INVALID');
