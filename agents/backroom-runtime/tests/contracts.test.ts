@@ -259,4 +259,10 @@ test('funded provider cleans up abort listeners and timers immediately when inte
   await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() + 60_000, preAborted.signal),
     /NATIVE_MODEL_ABORTED/);
   assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+
+  await assert.rejects(interruptible(Promise.resolve('late'), Date.now() - 1), /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  await assert.rejects(interruptible(Promise.resolve('late'), Number.NaN), /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() - 1),
+    /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
 });
