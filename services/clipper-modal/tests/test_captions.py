@@ -107,6 +107,35 @@ class RenderAdmissionTest(unittest.TestCase):
                 with self.assertRaises(PolicyError):
                     parse_render_request(json.dumps(render_request(caption_words=words)).encode())
 
+    def test_rejects_malformed_crop_and_captions_at_admission(self):
+        valid = render_request(crop={"x": 0.3, "y": 0, "width": 0.4, "height": 1})
+        self.assertEqual(parse_render_request(json.dumps(valid).encode())["clips"][0]["crop"]["width"], 0.4)
+        for bad_crop in (
+            "bad",
+            {"x": 0.3, "y": 0, "width": 0.4},
+            {"x": "0.3", "y": 0, "width": 0.4, "height": 1},
+            {"x": True, "y": 0, "width": 0.4, "height": 1},
+            {"x": -0.1, "y": 0, "width": 0.4, "height": 1},
+            {"x": 0.3, "y": 0, "width": 0, "height": 1},
+            {"x": math.nan, "y": 0, "width": 0.4, "height": 1},
+            {"x": 0.3, "y": 0, "width": math.inf, "height": 1},
+        ):
+            with self.subTest(crop=bad_crop):
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(crop=bad_crop)).encode())
+        for bad_captions in (
+            "not-a-list",
+            ["not-a-dict"],
+            [{"text": "hi", "from_ms": "bad", "to_ms": 1000}],
+            [{"text": "hi", "from_ms": True, "to_ms": 1000}],
+            [{"text": "hi", "from_ms": math.nan, "to_ms": 1000}],
+            [{"text": "hi", "from_ms": -1, "to_ms": 1000}],
+            [{"text": 123, "from_ms": 0, "to_ms": 1000}],
+        ):
+            with self.subTest(captions=bad_captions):
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(captions=bad_captions)).encode())
+
     def test_word_rich_render_has_a_separate_bounded_body_budget(self):
         payload = render_request()
         payload["clips"] *= 4
