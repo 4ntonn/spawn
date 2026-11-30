@@ -1,0 +1,45 @@
+export function validate(data,schema,at=new Date().toISOString()){
+ const errors=[]; const fail=(p,m)=>errors.push(p+": "+m);
+ function shape(v,s,p){
+  if("const" in s&&v!==s.const)fail(p,"wrong constant");
+  if(s.enum&&!s.enum.includes(v))fail(p,"invalid enum");
+  const types=[].concat(s.type||[]);const matches=t=>t==="null"?v===null:t==="object"?v!==null&&typeof v==="object"&&!Array.isArray(v):t==="array"?Array.isArray(v):t==="integer"?Number.isSafeInteger(v):typeof v===t;
+  if(types.length&&!types.some(matches)){fail(p,"wrong type");return;}
+  if(typeof v==="string"){if(s.minLength&&!v.trim())fail(p,"empty");if(s.pattern&&!new RegExp(s.pattern).test(v))fail(p,"invalid reference");}
+  if(Array.isArray(v)){if(v.length<(s.minItems||0))fail(p,"missing records");if(s.items)v.forEach((x,i)=>shape(x,s.items,p+"["+i+"]"));}
+  if(v&&typeof v==="object"&&!Array.isArray(v)&&s.properties){for(const k of s.required||[])if(!Object.hasOwn(v,k))fail(p+"."+k,"missing");for(const k of Object.keys(v)){if(Object.hasOwn(s.properties,k))shape(v[k],s.properties[k],p+"."+k);else fail(p+"."+k,"unknown field");}}
+ }
+ shape(data,schema,"$");if(errors.length)return{valid:false,errors,structural_review_candidates:[],production_authorized:false};
+ const unique=(xs,p)=>{if(new Set(xs).size!==xs.length)fail(p,"duplicate");};
+ const expected=schema.properties.profiles.items.properties.id.enum;
+ unique(data.profiles.map(p=>p.id),"profiles");
+ if(data.profiles.length!==expected.length||expected.some(id=>!data.profiles.some(p=>p.id===id)))fail("profiles","incomplete profile inventory");
+ const kinds=schema.properties.declared_room_kinds.items.enum;
+ unique(data.declared_room_kinds,"room kinds");if(data.declared_room_kinds.length!==kinds.length||kinds.some(k=>!data.declared_room_kinds.includes(k)))fail("room kinds","incomplete declared-kind inventory");
+ if(data.common.source_contract.commit!==data.baseline.commit)fail("source contract","pin mismatch");
+ unique(data.evidence.map(e=>e.id),"evidence");const em=new Map(data.evidence.map(e=>[e.id,e]));
+ const now=Date.parse(at);if(!Number.isFinite(now))fail("as_of","invalid validation clock");
+ const use={source:{observed:"public_source"},tested:{synthetic_pass:"synthetic",native_pass:"native_qualification"},serving:{serving:"serving"},enabled:{enabled:"activation",disabled:"activation"},accepted:{accepted:"owner_acceptance"}};
+ const candidates=[];
+ for(const p of data.profiles){
+  unique(p.room_kinds,p.id+" room kinds");unique(p.roles.map(r=>r.role),p.id+" roles");unique(p.functions.map(f=>f.name),p.id+" functions");
+  const active=p.stages;const used=[];
+  for(const [k,s] of Object.entries(active)){
+   if(s.state==="unverified"){if(s.revision!==null||s.evidence_id!==null)fail(p.id+"."+k,"unverified stage carries a claim");continue;}
+   const e=em.get(s.evidence_id);if(!e||!s.revision||e.profile!==p.id||e.class!==use[k][s.state]||e.revision!==s.revision){fail(p.id+"."+k,"missing or mismatched stage evidence");continue;}
+   const observed=Date.parse(e.observed_at),expiry=e.expires_at===null?null:Date.parse(e.expires_at);
+   if(!Number.isFinite(observed)||observed>now||(expiry!==null&&(!Number.isFinite(expiry)||expiry<=now||expiry<=observed)))fail(p.id+"."+k,"stale or invalid evidence");
+   if(["native_qualification","serving","activation","owner_acceptance"].includes(e.class)&&e.expires_at===null)fail(p.id+"."+k,"current native evidence needs expiry");
+   if(["native_qualification","serving","activation","owner_acceptance"].includes(e.class)&&!e.ref.startsWith("receipt:sha256:"))fail(p.id+"."+k,"requires release-cleared native verdict");
+   used.push(s.evidence_id);
+  }
+  unique(used,p.id+" stage evidence");
+  const same=(a,b)=>active[a].revision!==null&&active[a].revision===active[b].revision;
+  if(active.tested.state!=="unverified"&&(active.source.state!=="observed"||!same("tested","source")))fail(p.id,"tested revision is not observed source");
+  if(active.serving.state==="serving"&&(active.tested.state!=="native_pass"||!same("serving","tested")))fail(p.id,"serving requires exact native qualification");
+  if(active.enabled.state==="enabled"&&(active.serving.state!=="serving"||!same("enabled","serving")||p.implementation_owner==="unassigned"||p.reviewer==="unassigned"||p.implementation_owner===p.reviewer||!p.versions.harness||!p.room_kinds.length||p.roles.some(r=>r.binding==="unassigned")))fail(p.id,"activation requires serving, bound roles, owners, harness and kind");
+  if(active.accepted.state==="accepted"){if(active.enabled.state!=="enabled"||!same("accepted","enabled")||em.get(active.accepted.evidence_id)?.reviewer!==p.reviewer)fail(p.id,"acceptance requires current exact activation and independent reviewer");else candidates.push(p.id);}
+ }
+ if(/github\.com\/(?!Spawn-Backrooms\/(?:spawn|backroom-rings)(?:\/|["\s]))|chatgpt\.com\/|libfile_|\/workspace\/|\/Users\//i.test(JSON.stringify(data)))fail("public boundary","restricted reference");
+ return{valid:errors.length===0,errors,structural_review_candidates:errors.length?[]:candidates,production_authorized:false};
+}
