@@ -196,7 +196,7 @@ export function validateCommissionAcceptance(
     "GRANT_REQUIRED",
     403,
   );
-  assert(receipts.length === 2, "APPROVAL_REQUIRED", 403);
+  assert(Array.isArray(receipts) && receipts.length === 2, "APPROVAL_REQUIRED", 403);
   const approvals = receipts.map((v) => parse(acceptanceSchema, v));
   const digest = commissionOperationDigest(terms, quote);
   assert(

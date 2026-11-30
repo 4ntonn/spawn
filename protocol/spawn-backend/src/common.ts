@@ -35,13 +35,22 @@ export function remoteDomainError(
     error?.details && typeof error.details === "object" && !Array.isArray(error.details)
       ? (error.details as Record<string, unknown>)
       : undefined;
-  const code = error?.code ?? fallbackCode;
+  const code =
+    typeof error?.code === "string" && error.code.trim().length > 0
+      ? error.code
+      : fallbackCode;
+  const message =
+    typeof error?.message === "string" && error.message.length > 0
+      ? error.message
+      : undefined;
+  const retryable =
+    typeof error?.retryable === "boolean" ? error.retryable : undefined;
   return new DomainError(
     code,
     status,
-    details ? betaInternalRetryable(code, error?.retryable) : (error?.retryable ?? false),
-    error?.message,
-    details ? { retryable: error?.retryable, details } : undefined,
+    details ? betaInternalRetryable(code, retryable) : (retryable ?? false),
+    message,
+    details ? { retryable, details } : undefined,
   );
 }
 function betaInternalRetryable(code: string, retryable: boolean | undefined) {
