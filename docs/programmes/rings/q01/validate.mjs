@@ -24,9 +24,9 @@ function shape(value, rule, path, errors) {
     if (rule.items) value.forEach((item, i) => shape(item, rule.items, `${path}[${i}]`, errors));
   }
   if (record(value) && rule.properties) {
-    for (const key of rule.required ?? []) if (!(key in value)) errors.push(`${path}.${key}: missing field`);
+    for (const key of rule.required ?? []) if (!Object.hasOwn(value, key)) errors.push(`${path}.${key}: missing field`);
     for (const [key, item] of Object.entries(value)) {
-      if (rule.properties[key]) shape(item, rule.properties[key], `${path}.${key}`, errors);
+      if (Object.hasOwn(rule.properties, key)) shape(item, rule.properties[key], `${path}.${key}`, errors);
       else if (rule.additionalProperties === false) errors.push(`${path}.${key}: unsupported field`);
     }
   }
