@@ -104,18 +104,22 @@ def _fetch_direct(url: str, dest: Path) -> Path:
                 headers={"host": host, "user-agent": "spawn-source-import/1", "accept": "video/*,*/*;q=0.5"},
                 extensions={"sni_hostname": host},
             )
-            response = client.send(request, stream=True)
+            response = None
             try:
+                response = client.send(request, stream=True)
                 if response.status_code in (301, 302, 303, 307, 308):
                     location = response.headers.get("location")
                     if not location:
                         raise PolicyError("IMPORT_FETCH_FAILED")
-                    current = urljoin(current, location)
+                    try:
+                        current = urljoin(current, location)
+                    except ValueError as error:
+                        raise PolicyError("IMPORT_URL_INVALID") from error
                     continue
                 if response.status_code != 200:
                     raise PolicyError("IMPORT_FETCH_FAILED")
                 declared = response.headers.get("content-length")
-                if declared and declared.isdigit() and int(declared) > MAX_IMPORT_DOWNLOAD_BYTES:
+                if declared and declared.isascii() and declared.isdigit() and int(declared) > MAX_IMPORT_DOWNLOAD_BYTES:
                     raise PolicyError("IMPORT_TOO_LARGE")
                 count = 0
                 with dest.open("wb") as handle:
@@ -130,7 +134,8 @@ def _fetch_direct(url: str, dest: Path) -> Path:
             except httpx.HTTPError as error:
                 raise PolicyError("IMPORT_FETCH_FAILED") from error
             finally:
-                response.close()
+                if response is not None:
+                    response.close()
     raise PolicyError("IMPORT_FETCH_FAILED")
 
 

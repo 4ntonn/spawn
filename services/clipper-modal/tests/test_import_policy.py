@@ -172,6 +172,66 @@ class ImporterHelpersTest(unittest.TestCase):
         self.assertEqual(_platform_error("Unsupported URL: https://x").code, "IMPORT_URL_UNSUPPORTED")
         self.assertEqual(_platform_error("This page has an image").code, "IMPORT_FETCH_FAILED")
 
+    def test_fetch_direct_maps_send_http_error_to_policy_error(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(httpx.Client, "send", side_effect=httpx.ConnectError("connection reset")),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                importer._fetch_direct("https://cdn.example.com/talk.mp4", Path(tmpdir) / "out.mp4")
+            self.assertEqual(caught.exception.code, "IMPORT_FETCH_FAILED")
+
+    def test_fetch_direct_refuses_malformed_redirect_location(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        redirect_response = mock.MagicMock(status_code=302, headers={"location": "https://[::1"})
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(httpx.Client, "send", return_value=redirect_response),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                importer._fetch_direct("https://cdn.example.com/talk.mp4", Path(tmpdir) / "out.mp4")
+            self.assertEqual(caught.exception.code, "IMPORT_URL_INVALID")
+            redirect_response.close.assert_called_once()
+
+    def test_fetch_direct_ignores_non_ascii_content_length_digits(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        ok_response = mock.MagicMock(status_code=200, headers={"content-length": "\xb2"})
+        ok_response.iter_bytes.return_value = [b"video-bytes"]
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(httpx.Client, "send", return_value=ok_response),
+        ):
+            dest = Path(tmpdir) / "out.mp4"
+            result = importer._fetch_direct("https://cdn.example.com/talk.mp4", dest)
+            self.assertEqual(result, dest)
+            self.assertEqual(dest.read_bytes(), b"video-bytes")
+            ok_response.close.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
