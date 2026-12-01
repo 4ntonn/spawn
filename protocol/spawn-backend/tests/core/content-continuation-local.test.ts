@@ -8,7 +8,7 @@ import { CreatorPipelineRecords } from "../../src/core/creator-pipeline-records"
 import { creatorContinuations, creatorContinuationNextAt, recordCreatorContinuationFailure } from "../../src/core/creator-pipeline-continuation";
 import { ContentWorkflowRecords } from "../../src/core/content-workflow-records";
 import { creatorBytesDigest, boundedCreatorStream } from "../../src/core/creator-media-policy";
-import { PublisherClient } from "../../src/social/publisher-client";
+import { CentralLifecyclePublisher } from "../../src/social/lifecycle-publisher";
 import { creatorDefinition } from "../../../src/api/creatorPipelineSchemas";
 import { contentWorkflowEntry, contentWorkflowEvaluation } from "../../../src/api/contentWorkflowSchemas";
 
@@ -113,12 +113,12 @@ describe("local Creator record and held-effect boundaries", () => {
   });
   it("does not retry uncertain Publisher submission or send without the exact guard",async()=>{
     let calls=0,allowed=false;
-    const client=new PublisherClient({origin:"https://publisher.invalid",issuer:"fixture",audience:"fixture",
+    const client=new CentralLifecyclePublisher({origin:"https://publisher.invalid",
       hmacKey:btoa("fixture-key-only".padEnd(32,"0")),now:()=>now,binding:{async fetch(req){
         calls++;expect(req.headers.get("idempotency-key")).toBe("original-draft");
         throw new Error("synthetic lost reply");
       }}});
-    const submit=()=>client.request(scope,"/v1/lifecycle/engineering-drafts",{method:"POST",key:"original-draft",body:{kind:"fixture"},guard:async()=>{if(!allowed)throw Error("HELD");}});
+    const submit=()=>client.request("/v1/lifecycle/engineering-drafts",{method:"POST",key:"original-draft",body:{kind:"fixture"},guard:async()=>{if(!allowed)throw Error("HELD");}});
     await expect(submit()).rejects.toThrow("HELD");expect(calls).toBe(0);
     allowed=true;await expect(submit()).rejects.toMatchObject({code:"PUBLISHER_SUBMISSION_UNCERTAIN"});expect(calls).toBe(1);
   });
