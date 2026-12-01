@@ -341,6 +341,8 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
                 f"{start:.3f}",
                 "-to",
                 f"{end:.3f}",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(source),
                 "-c:v",
@@ -412,7 +414,7 @@ def _probe_size(source: Path) -> tuple[int, int]:
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source),
+            "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", "-protocol_whitelist", "file,pipe", str(source),
         ],
         capture_output=True, text=True, check=False,
     )
@@ -452,14 +454,14 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         try:
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}",
-                "-t", f"{end - start:.3f}", "-i", str(source),
+                "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
                 "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                 "-preset", "veryfast", "-crf", "18", "-c:a", "aac", str(cut),
             ], check=True, capture_output=True, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
             print(f"SPAWN clip framing: {actual}", flush=True)
             subprocess.run([
-                "ffmpeg", "-v", "error", "-y", "-i", str(reframed),
+                "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(reframed),
                 "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
@@ -471,7 +473,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         return
     subprocess.run(
         [
-            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(source),
+            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", str(output),
         ],

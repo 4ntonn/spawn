@@ -383,5 +383,116 @@ class ImporterHelpersTest(unittest.TestCase):
         self.assertEqual(audio, {"codec_type": "audio"})
 
 
+class FfmpegProtocolWhitelistTest(unittest.TestCase):
+    """Every ffmpeg/ffprobe argv that reads imported media must pin
+    -protocol_whitelist file,pipe so a playlist/manifest cannot make ffmpeg
+    fetch http/file segments (SSRF/LFI) from the worker."""
+
+    def assert_whitelisted_before_input(self, argv):
+        self.assertIn("-protocol_whitelist", argv)
+        at = argv.index("-protocol_whitelist")
+        self.assertEqual(argv[at + 1], "file,pipe")
+        if "-i" in argv:
+            self.assertLess(at, argv.index("-i"))
+        else:  # ffprobe takes the input as the last positional argument
+            self.assertLess(at, len(argv) - 1)
+
+    def test_importer_probe_and_ffmpeg_argv_are_whitelisted(self):
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        done = mock.Mock(stdout=json.dumps({"format": {}, "streams": []}).encode(), returncode=0)
+        with mock.patch.object(importer.subprocess, "run", return_value=done) as run:
+            importer._probe(Path("download.mp4"))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        with mock.patch.object(importer.subprocess, "run", return_value=done) as run:
+            importer._ffmpeg(["-i", "download.mp4", "-c", "copy", "out.mp4"])
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+    def test_runner_and_framing_argv_are_whitelisted(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import framing, runner
+
+        with mock.patch.object(framing.subprocess, "run") as run:
+            framing._whole_frame(Path("source.mp4"), Path("out.mp4"))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        probe = mock.Mock(stdout="128x72", returncode=0)
+        with mock.patch.object(runner.subprocess, "run", return_value=probe) as run:
+            self.assertEqual(runner._probe_size(Path("source.mp4")), (128, 72))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "vertical.mp4"
+            clip = {"in_ms": 0, "out_ms": 1000, "captions": [], "framing": "manual"}
+            with mock.patch.object(runner.subprocess, "run") as run:
+                runner._encode_vertical(Path("source.mp4"), output, clip, 128, 72)
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+    def test_probe_never_fetches_http_segments(self):
+        import http.server
+        import shutil
+        import tempfile
+        import threading
+        from pathlib import Path
+
+        if not shutil.which("ffprobe"):
+            self.skipTest("ffprobe not available")
+        from spawn_clipper.importer import _probe
+
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                playlist = Path(tmp) / "evil.m3u8"
+                playlist.write_text(
+                    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+                    f"#EXTINF:1.0,\nhttp://127.0.0.1:{server.server_address[1]}/seg.ts\n#EXT-X-ENDLIST\n"
+                )
+                with self.assertRaises(PolicyError):
+                    _probe(playlist)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(hits, [])
+
+    def test_probe_still_accepts_local_media(self):
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("ffmpeg/ffprobe not available")
+        from spawn_clipper.importer import _probe
+
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "clip.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=128x72:rate=10",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(media)],
+                check=True, capture_output=True, timeout=60,
+            )
+            probe = _probe(media)
+        self.assertTrue(probe.get("streams"))
+
+
 if __name__ == "__main__":
     unittest.main()

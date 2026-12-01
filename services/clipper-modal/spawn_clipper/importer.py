@@ -268,7 +268,7 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
 def _probe(path: Path) -> dict:
     try:
         completed = subprocess.run(
-            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-protocol_whitelist", "file,pipe", str(path)],
             check=True,
             capture_output=True,
             timeout=120,
@@ -330,8 +330,13 @@ def video_bitrate_kbps(max_bytes: int, duration_ms: int, has_audio: bool) -> int
 
 
 def _ffmpeg(args: list[str]) -> None:
+    # Inputs are downloaded files, never URLs. Restrict nested protocols so a
+    # playlist/manifest cannot make ffmpeg fetch http/file segments (SSRF/LFI).
+    guarded = list(args)
+    at = guarded.index("-i") if "-i" in guarded else 0
+    guarded[at:at] = ["-protocol_whitelist", "file,pipe"]
     try:
-        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *args], check=True, capture_output=True, timeout=35 * 60)
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *guarded], check=True, capture_output=True, timeout=35 * 60)
     except subprocess.SubprocessError as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
 
