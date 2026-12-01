@@ -12,6 +12,7 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
     const now=clock.now().getTime();
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
     requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
+    requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
     requireCondition(await rpc.getGenesisHash() === launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const blockHeight=await rpc.getBlockHeight();
     requireCondition(Number.isSafeInteger(blockHeight) && blockHeight>=0 && blockHeight <= launch.last_valid_block_height,'EXPIRED_TRANSACTION');
@@ -33,10 +34,11 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       const launch=structuredClone(options.launch);
       const approval=options.approval;
       requireCondition(approval?.user_approved === true && typeof launch.intent_id === 'string' && launch.intent_id.length > 0 && approval.intent_id === launch.intent_id && typeof launch.message_hash === 'string' && launch.message_hash.length > 0 && approval.message_hash === launch.message_hash,'EXPLICIT_USER_APPROVAL_REQUIRED');
-      requireCondition(wallet.signTransaction,'UNSUPPORTED_WALLET_FEATURE');
+      requireCondition(typeof wallet.signTransaction === 'function','UNSUPPORTED_WALLET_FEATURE');
       requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
-      requireCondition(wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
-      requireCondition(options.mint_signer !== null && typeof options.mint_signer === 'object' && !Array.isArray(options.mint_signer) && options.mint_signer.public_key === launch.mint_address,'CLIENT_MINT_SIGNER_MISMATCH');
+      requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
+      requireCondition(options.mint_signer !== null && typeof options.mint_signer === 'object' && !Array.isArray(options.mint_signer) && options.mint_signer.public_key === launch.mint_address && typeof options.mint_signer.partialSign === 'function','CLIENT_MINT_SIGNER_MISMATCH');
+      requireCondition(typeof options.recordSigned === 'function' && typeof options.submitSigned === 'function','INVALID_LAUNCH_CALLBACKS');
       abort(options.signal);
       requireCondition(!attempted.has(launch.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       // Synchronous fence blocks repeated clicks, concurrent calls, refusal retries and unknown-outcome spending.
@@ -44,10 +46,12 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       await validatePreparedLaunch(launch); await freshness(launch,options.signal);
       let tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
       tx=await options.mint_signer.partialSign(tx);
+      requireCondition(tx instanceof Transaction,'INVALID_CLIENT_MINT_SIGNATURE');
       await checkMessage(tx,launch);
       requireCondition(tx.signatures.find(s=>s.publicKey.toBase58()===launch.mint_address)?.signature && tx.verifySignatures(false),'INVALID_CLIENT_MINT_SIGNATURE');
       await freshness(launch,options.signal);
       tx=await wallet.signTransaction(tx);
+      requireCondition(tx instanceof Transaction,'INVALID_WALLET_SIGNATURE');
       await checkMessage(tx,launch); await freshness(launch,options.signal);
       requireCondition(tx.verifySignatures(true) && tx.signature !== null,'INVALID_WALLET_SIGNATURE');
       const submission:WalletSubmission={signature:bs58.encode(tx.signature),signed_transaction_base64:tx.serialize().toString('base64'),message_hash:launch.message_hash};

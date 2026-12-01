@@ -118,4 +118,43 @@ describe('fresh wallet message costs',()=>{
   expect((missingSignerErr as LaunchError).code).toBe('CLIENT_MINT_SIGNER_MISMATCH');
   expect(f.events).toEqual([]);
  });
+ it('validates signer, recordSigned, submitSigned callbacks and supported_networks before attempting launch',async()=>{
+  const f=await setup({signTransaction:true as unknown as WalletAdapter['signTransaction']});
+  await expect(f.bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_FEATURE'});
+  expect(f.events).toEqual([]);
+
+  const badNet=await setup({supported_networks:null as unknown as WalletAdapter['supported_networks']});
+  await expect(badNet.bridge.executeReviewedLaunch(badNet.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_NETWORK'});
+  expect(badNet.events).toEqual([]);
+
+  const f2=await setup();
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,mint_signer:{public_key:f2.launch.mint_address,partialSign:null as never}})).rejects.toMatchObject({name:'LaunchError',code:'CLIENT_MINT_SIGNER_MISMATCH'});
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,recordSigned:null as never})).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_CALLBACKS'});
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,submitSigned:null as never})).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_CALLBACKS'});
+  expect(f2.events).toEqual([]);
+  // None of the pre-flight callback rejections should poison attempted for the valid launch.
+  const ok=await f2.bridge.executeReviewedLaunch(f2.execution);
+  expect(ok.status).toBe('submitted');
+ });
+ it('rejects wallet network change mid-signing before recording or submitting',async()=>{
+  const networks:['devnet'|'mainnet-beta']=['devnet'];
+  const f=await setup({
+   supported_networks:networks,
+   signTransaction:async tx=>{f.events.push('wallet_signature');tx.partialSign(fixtureWallet);networks[0]='mainnet-beta';return tx;},
+  });
+  await expect(f.bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_NETWORK'});
+  expect(f.events).toEqual(['mint_signature','wallet_signature']);
+ });
+ it('rejects non-Transaction returns from partialSign and signTransaction with LaunchError',async()=>{
+  const f1=await setup();
+  await expect(f1.bridge.executeReviewedLaunch({
+   ...f1.execution,
+   mint_signer:{public_key:f1.launch.mint_address,partialSign:async()=>null as never},
+  })).rejects.toMatchObject({name:'LaunchError',code:'INVALID_CLIENT_MINT_SIGNATURE'});
+  expect(f1.events).toEqual([]);
+
+  const f2=await setup({signTransaction:async()=>({} as never)});
+  await expect(f2.bridge.executeReviewedLaunch(f2.execution)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_WALLET_SIGNATURE'});
+  expect(f2.events).toEqual(['mint_signature']);
+ });
 });
