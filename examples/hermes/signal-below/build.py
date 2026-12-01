@@ -52,22 +52,32 @@ def receipt(path, contract):
     require(value.get('schema_version') == 'spawn.external-job-children.v1' and isinstance(value.get('children'),list), 'expected native child draft export')
     matches = [c for c in value['children'] if isinstance(c,dict) and c.get('result_contract') == contract]
     require(len(matches) == 1, 'expected one child of the requested result contract')
-    child = matches[0]; result = child.get('result',{}); review = child.get('review',{}); pins = child.get('native',{}).get('pins',{})
+    child = matches[0]
+    result = child.get('result'); review = child.get('review'); native = child.get('native')
+    require(isinstance(result,dict) and isinstance(review,dict) and isinstance(native,dict), 'malformed native child sections')
+    pins = native.get('pins')
+    require(isinstance(pins,dict), 'malformed native pins')
     require(pins.get('version') == 'spawn.external-native-child-pins.v1' and pins.get('pins_hash') == 'sha256:'+sha(canonical({k:v for k,v in pins.items() if k != 'pins_hash'}).encode()), 'native pins content hash mismatch')
     require(child.get('state') == 'approved' and result.get('schema_version') == 'spawn.external-native-child-result.v1' and result.get('state') == 'delivered', 'child must have an approved delivered result')
-    require(child.get('lifecycle',{}).get('is_current',True) is True, 'superseded child cannot be packaged')
-    require(review.get('decision') == 'approve' and review.get('result_hash') == result.get('result_hash') and review.get('reviewer') == child.get('reviewer') and re.fullmatch(r'[a-f0-9]{64}',str(review.get('review_hash',''))), 'review does not match the delivered result')
+    lifecycle = child.get('lifecycle') if 'lifecycle' in child else {}
+    require(isinstance(lifecycle,dict) and lifecycle.get('is_current',True) is True, 'superseded child cannot be packaged')
+    reviewer = child.get('reviewer')
+    require(bool(reviewer) and (isinstance(reviewer,dict) or isinstance(reviewer,str)) and review.get('reviewer') == reviewer, 'review does not match the delivered result')
+    require(review.get('decision') == 'approve' and review.get('result_hash') == result.get('result_hash') and re.fullmatch(r'[a-f0-9]{64}',str(review.get('review_hash',''))), 'review does not match the delivered result')
     body = {k:v for k,v in result.items() if k != 'result_hash'}
     require(sha(canonical(body).encode()) == result.get('result_hash'), 'native result content hash mismatch')
     require(isinstance(result.get('output'),str) and result.get('output_hash') == 'sha256:'+sha(result['output'].encode()), 'native output hash mismatch')
-    origin = pins.get('origin',{})
+    origin = pins.get('origin')
+    require(isinstance(origin,dict), 'malformed native origin')
     for key in ('room_id','service_id'):
         require(isinstance(child.get(key),str) and child[key] and pins.get(key) == child[key], 'native target identity mismatch')
     for key,expected in [('job_id',value.get('job_id')),('draft_id',value.get('draft_id')),('step_id',child.get('step_id'))]:
-        require(isinstance(expected,str) and result.get(key) == expected and origin.get(key) == expected, 'native result identity mismatch')
+        require(isinstance(expected,str) and expected and result.get(key) == expected and origin.get(key) == expected, 'native result identity mismatch')
     for key in ('accepted_terms_hash','plan_hash'):
         require(re.fullmatch(r'[a-f0-9]{64}',str(value.get(key,''))) and origin.get(key) == value[key], 'native plan identity mismatch')
-    require(result.get('result_contract') == contract and origin.get('result_contract') == contract and result.get('allocation_id') == origin.get('allocation_id') and result.get('commission_id') == pins.get('commission_id') and result.get('native_quote_hash') == pins.get('quote_hash'), 'native result pins mismatch')
+    for rkey, pmap, pkey in [('allocation_id',origin,'allocation_id'),('commission_id',pins,'commission_id'),('native_quote_hash',pins,'quote_hash')]:
+        require(isinstance(result.get(rkey),str) and result[rkey] and result[rkey] == pmap.get(pkey), 'native result pins mismatch')
+    require(result.get('result_contract') == contract and origin.get('result_contract') == contract, 'native result pins mismatch')
     require(isinstance(child.get('brief'),str), 'child brief is missing')
     exported_hash = 'sha256:'+sha(canonical({'policy':'quoted_child_brief_only','brief':child['brief']}).encode())
     require(child.get('input_export_hash') == exported_hash and origin.get('input_export_hash') == exported_hash, 'native input export hash mismatch')
@@ -78,9 +88,10 @@ def receipt(path, contract):
 
 def validate_receipts(ar, qr, art_source, art, export):
     av, ac = receipt(ar, 'pixel_grid_v1'); qv, qc = receipt(qr, 'text_v1')
-    require(all(isinstance(av.get(k),str) and av.get(k) == qv.get(k) for k in ('job_id','installation_id','accepted_terms_hash','plan_hash')), 'children must belong to the same accepted parent plan')
+    require(all(isinstance(av.get(k),str) and av.get(k) and av.get(k) == qv.get(k) for k in ('job_id','installation_id','accepted_terms_hash','plan_hash')), 'children must belong to the same accepted parent plan')
     require(ac.get('room_id') != qc.get('room_id') and ac.get('service_id') != qc.get('service_id'), 'art and QA must use independent rooms and services')
-    require(ac['result'].get('pixel_grid') == art, 'supplied art differs from approved native art')
+    grid = ac['result'].get('pixel_grid')
+    require(isinstance(grid,dict) and canonical(grid) == canonical(art), 'supplied art differs from approved native art')
     require(export in qc['brief'] and sha(export.encode()) in qc['brief'] and sha(art_source.encode()) in qc['brief'], 'QA input does not contain the exact runtime, source hash and art hash')
     return {'job_id':av['job_id'], 'art_result_hash':ac['result']['result_hash'], 'qa_result_hash':qc['result']['result_hash'],
             'verification':'Structural consistency only. Native authority must authenticate these exports before delivery.'}
