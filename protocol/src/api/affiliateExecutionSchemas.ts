@@ -20,7 +20,11 @@ export const affiliateCreativeCommand = z
         hook: text(300),
         visual_direction: text(1200),
         call_to_action: text(240),
-        claim_ids: z.array(id).min(1).max(6),
+        claim_ids: z
+          .array(id)
+          .min(1)
+          .max(6)
+          .refine((claims) => new Set(claims).size === claims.length),
         reference_pattern: z
           .object({ reference_id: externalId, summary: text(400) })
           .strict()
@@ -78,16 +82,15 @@ export function affiliateCreativeFingerprint(
   campaign: string,
   input: AffiliateCreativeCommand,
 ): string {
+  const parsedRoom = externalId.parse(room);
+  const parsedCampaign = id.parse(campaign);
+  const parsedInput = affiliateCreativeCommand.parse(input);
   return (
     "sha256:" +
     bytesToHex(
       sha256(
         new TextEncoder().encode(
-          JSON.stringify([
-            room,
-            campaign,
-            affiliateCreativeCommand.parse(input),
-          ]),
+          JSON.stringify([parsedRoom, parsedCampaign, parsedInput]),
         ),
       ),
     )
@@ -97,16 +100,13 @@ export function affiliateCreativeFingerprint(
 export function affiliateCreativeRetirementKey(
   original: AffiliateCreativePending,
 ): string {
+  const parsed = affiliateCreativePending.parse(original);
   return (
     "retire_" +
     bytesToHex(
       sha256(
         new TextEncoder().encode(
-          JSON.stringify([
-            original.campaign_id,
-            original.key,
-            original.request_hash,
-          ]),
+          JSON.stringify([parsed.campaign_id, parsed.key, parsed.request_hash]),
         ),
       ),
     )
