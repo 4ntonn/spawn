@@ -382,6 +382,78 @@ class ImporterHelpersTest(unittest.TestCase):
         self.assertEqual(video, {"codec_type": "video", "disposition": "bad"})
         self.assertEqual(audio, {"codec_type": "audio"})
 
+    def test_fetch_direct_handles_overlong_content_length_without_value_error(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        huge_response = mock.MagicMock(status_code=200, headers={"content-length": "9" * 4301})
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(httpx.Client, "send", return_value=huge_response),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                importer._fetch_direct("https://cdn.example.com/talk.mp4", Path(tmpdir) / "out.mp4")
+            self.assertEqual(caught.exception.code, "IMPORT_TOO_LARGE")
+            huge_response.close.assert_called_once()
+
+    def test_platform_media_url_rejects_multi_dot_host_and_unsafe_fragment_or_manifest_urls(self):
+        import sys
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        with self.assertRaises(PolicyError) as caught:
+            importer._validate_platform_media_url("https://cdn.example.com../v.mp4")
+        self.assertEqual(caught.exception.code, "IMPORT_URL_PRIVATE")
+
+        for bad_format in (
+            {"url": "https://cdn.example.com/v.mp4", "manifest_url": "http://169.254.169.254/latest/meta-data"},
+            {"url": "https://cdn.example.com/v.mp4", "fragment_base_url": "https://127.0.0.1/"},
+            {"url": "https://cdn.example.com/v.mp4", "fragments": [{"url": "https://169.254.169.254/seg.ts"}]},
+            {"url": "https://cdn.example.com/v.mp4", "fragment_base_url": "https://cdn.example.com/base/", "fragments": [{"path": "//127.0.0.1/seg.ts"}]},
+            {"url": "https://cdn.example.com/v.mp4", "fragments": "not-a-list"},
+        ):
+            with self.subTest(bad_format=bad_format):
+                processed = []
+
+                class FakeYDL:
+                    def __init__(self, _opts):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_exc):
+                        return False
+
+                    def extract_info(self, _url, download=False):
+                        return {"duration": 10, "requested_formats": [bad_format]}
+
+                    def process_info(self, info):
+                        processed.append(info)
+
+                fake_yt_dlp = types.SimpleNamespace(
+                    YoutubeDL=FakeYDL,
+                    utils=types.SimpleNamespace(DownloadError=Exception),
+                )
+                with (
+                    tempfile.TemporaryDirectory() as tmpdir,
+                    mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                    mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+                ):
+                    with self.assertRaises(PolicyError):
+                        importer._fetch_platform("https://www.youtube.com/watch?v=abc", ("youtube",), Path(tmpdir), MAX_DURATION_MS)
+                self.assertEqual(processed, [])
+
 
 if __name__ == "__main__":
     unittest.main()
