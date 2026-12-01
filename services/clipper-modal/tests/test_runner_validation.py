@@ -1,0 +1,71 @@
+import math
+import unittest
+
+from spawn_clipper import runner
+
+
+class RunnerInputValidationTest(unittest.TestCase):
+    def test_transcript_handles_non_dict_payload_non_list_segments_and_bool_times(self):
+        self.assertEqual(runner._transcript(["not-a-dict"], 10_000), {"language": "unknown", "segments": []})
+        self.assertEqual(runner._transcript({"segments": {"bad": 1}, "language": "en"}, 10_000), {"language": "en", "segments": []})
+        result = runner._transcript(
+            {
+                "language": "en",
+                "segments": [
+                    {"start": False, "end": True, "text": "bool timestamps"},
+                    {
+                        "start": 1.0,
+                        "end": 3.0,
+                        "text": "valid segment",
+                        "words": [
+                            {"word": "valid", "start": True, "end": 2.0},
+                            {"word": "segment", "start": 2.0, "end": 3.0},
+                        ],
+                    },
+                ],
+            },
+            10_000,
+        )
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertEqual(result["segments"][0]["text"], "valid segment")
+        self.assertNotIn("words", result["segments"][0])
+
+    def test_from_shorts_skips_non_dict_nonfinite_and_bool_timestamps(self):
+        job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        clips = runner._from_shorts(
+            [
+                "not-a-dict",
+                None,
+                {"start": float("inf"), "end": 5.0, "title": "inf start"},
+                {"start": 1.0, "end": float("nan"), "title": "nan end"},
+                {"start": False, "end": True, "title": "bool clip"},
+                {"start": 2.0, "end": 8.0, "title": "good clip"},
+            ],
+            transcript,
+            job,
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual(len(clips), 1)
+        self.assertEqual(clips[0]["in_ms"], 2000)
+        self.assertEqual(clips[0]["out_ms"], 8000)
+        self.assertEqual(clips[0]["title"], "good clip")
+
+    def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
+        ass = runner._ass(
+            [
+                "not-a-dict",
+                {"text": "nan start", "from_ms": math.nan, "to_ms": 1000},
+                {"text": "inf end", "from_ms": 0, "to_ms": math.inf},
+                {"text": "bool timing", "from_ms": False, "to_ms": True},
+                {"text": "valid line", "from_ms": 500, "to_ms": 1500},
+            ],
+            duration_ms=5000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("valid line", dialogues[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

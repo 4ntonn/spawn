@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -164,15 +165,46 @@ def _blocked(*_args, **_kwargs):
     raise PolicyError("URL_INGEST_DISABLED")
 
 
-def _transcript(raw: dict, duration_ms: int) -> dict:
+def _seconds_to_ms(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds):
+        return None
+    scaled = seconds * 1000
+    if not math.isfinite(scaled):
+        return None
+    return int(round(scaled))
+
+
+def _coerce_ms(value: object) -> int | None:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric):
+        return None
+    return int(numeric)
+
+
+def _transcript(raw: object, duration_ms: int) -> dict:
+    payload = raw if isinstance(raw, dict) else {}
+    raw_segments = payload.get("segments")
+    segment_list = raw_segments if isinstance(raw_segments, list) else []
     segments = []
-    for segment in ((raw or {}).get("segments") or [])[:512]:
+    for segment in segment_list[:512]:
         if not isinstance(segment, dict):
             continue
-        try:
-            start = int(round(float(segment.get("start", 0)) * 1000))
-            end = int(round(float(segment.get("end", 0)) * 1000))
-        except (TypeError, ValueError, OverflowError):
+        start = _seconds_to_ms(segment.get("start", 0))
+        end = _seconds_to_ms(segment.get("end", 0))
+        if start is None or end is None:
             continue
         text = str(segment.get("text") or "").strip()
         if text and 0 <= start < end <= duration_ms:
@@ -181,7 +213,7 @@ def _transcript(raw: dict, duration_ms: int) -> dict:
             if words:
                 normalized["words"] = words
             segments.append(normalized)
-    language = str((raw or {}).get("language") or "unknown")[:32]
+    language = str(payload.get("language") or "unknown")[:32]
     return {"language": language, "segments": segments[:512]}
 
 
@@ -193,10 +225,11 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
     for word in raw:
         if not isinstance(word, dict) or not isinstance(word.get("word"), str):
             return []
-        try:
-            word_start = int(round(float(word["start"]) * 1000))
-            word_end = int(round(float(word["end"]) * 1000))
-        except (KeyError, TypeError, ValueError, OverflowError):
+        if "start" not in word or "end" not in word:
+            return []
+        word_start = _seconds_to_ms(word["start"])
+        word_end = _seconds_to_ms(word["end"])
+        if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
         if not text or len(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
@@ -223,13 +256,21 @@ def _frame(source: Path) -> dict | None:
 
 
 def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) -> list[dict]:
+    if not isinstance(shorts, list):
+        return []
     clips = []
     duration = int(job["duration_ms"])
-    for short in shorts[: int(job["max_clips"])]:
-        try:
-            start = int(round(float(short.get("start", 0)) * 1000))
-            end = int(round(float(short.get("end", 0)) * 1000))
-        except (TypeError, ValueError):
+    max_clips = int(job["max_clips"])
+    if max_clips <= 0:
+        return []
+    for short in shorts:
+        if len(clips) >= max_clips:
+            break
+        if not isinstance(short, dict):
+            continue
+        start = _seconds_to_ms(short.get("start", 0))
+        end = _seconds_to_ms(short.get("end", 0))
+        if start is None or end is None:
             continue
         end = min(end, start + 60_000, duration)
         if start < 0 or end <= start:
@@ -502,11 +543,17 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         lines.extend(_karaoke_events(caption_words, style))
         return "\n".join(lines) + "\n"
     for caption in captions[:32]:
+        if not isinstance(caption, dict):
+            continue
         text = _ass_literal(str(caption.get("text") or "")[:240])
         if not text:
             continue
-        start = max(0, int(caption.get("from_ms") or 0))
-        end = min(duration_ms, int(caption.get("to_ms") or 0))
+        raw_start = _coerce_ms(caption.get("from_ms"))
+        raw_end = _coerce_ms(caption.get("to_ms"))
+        if raw_start is None or raw_end is None:
+            continue
+        start = max(0, raw_start)
+        end = min(duration_ms, raw_end)
         if end <= start:
             continue
         if caption_style is None:
