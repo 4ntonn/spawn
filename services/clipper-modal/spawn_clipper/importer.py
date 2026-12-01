@@ -26,6 +26,7 @@ from spawn_clipper.policy import (
     PolicyError,
     assert_direct_source_url,
     assert_public_addresses,
+    assert_public_import_host,
     classify_import_url,
     refuse_publish_environment,
 )
@@ -104,19 +105,25 @@ def _fetch_direct(url: str, dest: Path) -> Path:
                 headers={"host": host, "user-agent": "spawn-source-import/1", "accept": "video/*,*/*;q=0.5"},
                 extensions={"sni_hostname": host},
             )
-            response = client.send(request, stream=True)
+            response = None
             try:
+                response = client.send(request, stream=True)
                 if response.status_code in (301, 302, 303, 307, 308):
                     location = response.headers.get("location")
                     if not location:
                         raise PolicyError("IMPORT_FETCH_FAILED")
-                    current = urljoin(current, location)
+                    try:
+                        current = urljoin(current, location)
+                    except ValueError as error:
+                        raise PolicyError("IMPORT_URL_INVALID") from error
                     continue
                 if response.status_code != 200:
                     raise PolicyError("IMPORT_FETCH_FAILED")
                 declared = response.headers.get("content-length")
-                if declared and declared.isdigit() and int(declared) > MAX_IMPORT_DOWNLOAD_BYTES:
-                    raise PolicyError("IMPORT_TOO_LARGE")
+                if declared and declared.isascii() and declared.isdigit():
+                    stripped = declared.lstrip("0") or "0"
+                    if len(stripped) > len(str(MAX_IMPORT_DOWNLOAD_BYTES)) or int(stripped) > MAX_IMPORT_DOWNLOAD_BYTES:
+                        raise PolicyError("IMPORT_TOO_LARGE")
                 count = 0
                 with dest.open("wb") as handle:
                     for chunk in response.iter_bytes():
@@ -130,7 +137,8 @@ def _fetch_direct(url: str, dest: Path) -> Path:
             except httpx.HTTPError as error:
                 raise PolicyError("IMPORT_FETCH_FAILED") from error
             finally:
-                response.close()
+                if response is not None:
+                    response.close()
     raise PolicyError("IMPORT_FETCH_FAILED")
 
 
@@ -168,8 +176,57 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
     if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
         raise PolicyError("IMPORT_LIVE_UNSUPPORTED")
     duration = info.get("duration")
-    if isinstance(duration, (int, float)) and duration * 1000 > max_duration_ms:
-        raise PolicyError("IMPORT_TOO_LONG")
+    if duration is not None:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if duration * 1000 > max_duration_ms:
+            raise PolicyError("IMPORT_TOO_LONG")
+
+
+def _validate_platform_media_url(media: object) -> str:
+    if not isinstance(media, str) or not media or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in media):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    try:
+        parsed = urlparse(media)
+        port = parsed.port
+    except ValueError as error:
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
+    if parsed.scheme != "https" or parsed.username or parsed.password or "@" in parsed.netloc or port not in (None, 443):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    host = (parsed.hostname or "").lower()
+    if host.endswith("."):
+        host = host[:-1]
+    assert_public_import_host(host)
+    return host
+
+
+def _validate_platform_format_urls(chosen: dict) -> None:
+    resolve_public(_validate_platform_media_url(chosen.get("url")))
+    for field in ("manifest_url", "fragment_base_url"):
+        value = chosen.get(field)
+        if value is not None:
+            resolve_public(_validate_platform_media_url(value))
+    fragments = chosen.get("fragments")
+    if fragments is None:
+        return
+    if not isinstance(fragments, list):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    base = chosen.get("fragment_base_url")
+    for fragment in fragments:
+        if not isinstance(fragment, dict):
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if fragment.get("url") is not None:
+            resolve_public(_validate_platform_media_url(fragment.get("url")))
+        path = fragment.get("path")
+        if path is not None:
+            if not isinstance(path, str):
+                raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            if isinstance(base, str):
+                try:
+                    joined = urljoin(base, path)
+                except ValueError as error:
+                    raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
+                resolve_public(_validate_platform_media_url(joined))
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
@@ -218,12 +275,13 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
             # Resolves short links with the same extractor list and picks formats. Nothing is downloaded yet.
             info = ydl.extract_info(url, download=False)
             check_platform_info(info, max_duration_ms)
-            for chosen in info.get("requested_formats") or [info]:
-                media = chosen.get("url")
-                host = (urlparse(media).hostname or "") if isinstance(media, str) else ""
-                if not host or urlparse(media).scheme != "https":
+            raw_formats = info.get("requested_formats")
+            if raw_formats is not None and not isinstance(raw_formats, list):
+                raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            for chosen in raw_formats or [info]:
+                if not isinstance(chosen, dict):
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-                resolve_public(host.lower())
+                _validate_platform_format_urls(chosen)
             ydl.process_info(info)
     except PolicyError:
         raise
@@ -253,8 +311,16 @@ def _probe(path: Path) -> dict:
 
 
 def _duration_ms(probe: dict) -> int:
+    if not isinstance(probe, dict):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    fmt = probe.get("format")
+    if not isinstance(fmt, dict):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    raw = fmt.get("duration")
+    if isinstance(raw, bool):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
     try:
-        seconds = float((probe.get("format") or {}).get("duration"))
+        seconds = float(raw)
     except (TypeError, ValueError) as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if not math.isfinite(seconds) or seconds <= 0:
@@ -268,8 +334,22 @@ def _duration_ms(probe: dict) -> int:
 
 
 def _streams(probe: dict) -> tuple[dict | None, dict | None]:
-    video = next((s for s in probe.get("streams") or [] if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
-    audio = next((s for s in probe.get("streams") or [] if s.get("codec_type") == "audio"), None)
+    if not isinstance(probe, dict):
+        return None, None
+    raw_streams = probe.get("streams")
+    if not isinstance(raw_streams, list):
+        return None, None
+    streams = [s for s in raw_streams if isinstance(s, dict)]
+    video = next(
+        (
+            s
+            for s in streams
+            if s.get("codec_type") == "video"
+            and not (isinstance(s.get("disposition"), dict) and s["disposition"].get("attached_pic"))
+        ),
+        None,
+    )
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return video, audio
 
 
@@ -297,7 +377,11 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
     video, audio = _streams(probe)
     if not video:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    maps = ["-map", "0:v:0"] + (["-map", "0:a:0"] if audio else [])
+    video_index = video.get("index")
+    video_map = f"0:{video_index}" if type(video_index) is int and video_index >= 0 else "0:V:0"
+    audio_index = audio.get("index") if audio else None
+    audio_map = f"0:{audio_index}" if type(audio_index) is int and audio_index >= 0 else "0:a:0"
+    maps = ["-map", video_map] + (["-map", audio_map] if audio else [])
     common = ["-map_metadata", "-1", "-dn", "-sn", "-movflags", "+faststart", "-f", "mp4"]
     copied = root / "copy.mp4"
     if (

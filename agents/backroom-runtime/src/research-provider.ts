@@ -3,7 +3,7 @@ import { createAssistantMessageEventStream, createProvider,
   type AssistantMessage, type Provider, type ProviderStreams } from '@earendil-works/pi-ai';
 import { NATIVE_RESEARCH_MODEL, NATIVE_RESEARCH_PROTOCOL, NATIVE_RESEARCH_PROVIDER,
   type NativeResearchAuthority } from './native-research-contract.ts';
-import { requireCondition, sha256 } from './contracts.ts';
+import { interruptible, requireCondition, sha256 } from './contracts.ts';
 import { nativeExecutionContext } from './execution-context.ts';
 import { parseResearchBinding, researchReplySchema } from './research-contracts.ts';
 import { selectResearchOriginal } from './research-wire.ts';
@@ -13,13 +13,19 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
     const output = createAssistantMessageEventStream(), execution = nativeExecutionContext();
     void (async () => {
       const native = authority(), instance = execution.flue.eventContext?.id ?? execution.flue.instanceId;
+      requireCondition(native, 'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE');
       requireCondition(instance, 'NATIVE_RESEARCH_CONTEXT_REQUIRED');
       const binding = await parseResearchBinding(await native.resolveConversation(instance));
       requireCondition(binding.conversation_id === instance, 'NATIVE_RESEARCH_CONTEXT_CHANGED');
       const original = await selectResearchOriginal(binding, execution.callSite, model, context, options);
       requireCondition(!options?.signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
-      const result = v.parse(researchReplySchema, await native.executeModel(original));
+      const result = v.parse(researchReplySchema, await interruptible(
+        native.executeModel(original),
+        binding.deadline_ms,
+        options?.signal,
+        { aborted: 'NATIVE_RESEARCH_ABORTED', deadlineExceeded: 'NATIVE_RESEARCH_DEADLINE_EXCEEDED' },
+      ));
       requireCondition(result.binding_hash === binding.binding_hash && result.wire_sha256 === binding.wire_sha256 &&
         result.output_hash === await sha256(result.output), 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
       requireCondition(!options?.signal?.aborted, 'NATIVE_RESEARCH_ABORTED');

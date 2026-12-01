@@ -32,5 +32,40 @@ describe('finalized source fee ledger',()=>{
 
 describe('strict public economy contracts',()=>{
  it('rejects extra fields instead of retaining authority or secrets in records',()=>{expect(()=>api.createEconomyPolicy!({...policy(),secret_key:'never-store-this'})).toThrow('UNKNOWN_POLICY_FIELD');expect(()=>api.registerEconomy!([],{...association,private_key:'never-store-this'},receipt)).toThrow('UNKNOWN_ASSOCIATION_FIELD');});
+ it('rejects omitted required fields in registerEconomy',()=>{
+  for(const omitted of ['economy_id','agent_id','owner_id','launch_intent_id'] as const){
+   const partial={...association} as Record<string,unknown>;
+   delete partial[omitted];
+   expect(()=>api.registerEconomy!([],partial,receipt)).toThrow(token.LaunchError);
+  }
+ });
+ it('rejects non-object launch receipts and malformed receipt text fields with LaunchError',()=>{
+  const catchErr=(fn:()=>unknown)=>{try{fn();return null;}catch(e){return e;}};
+  for(const badLaunch of [null,undefined,[],'bad',123]){
+   const err=catchErr(()=>api.registerEconomy!([],association,badLaunch));
+   expect(err).toBeInstanceOf(token.LaunchError);
+   expect((err as token.LaunchError).code).toBe('INVALID_LAUNCH_RECEIPT');
+  }
+  for(const patch of [{genesis_hash:'   '},{genesis_hash:'bad\nhash'},{genesis_hash:123},{transaction_signature:'   '},{transaction_signature:true}]){
+   const err=catchErr(()=>api.registerEconomy!([],association,{...receipt,...patch}));
+   expect(err).toBeInstanceOf(token.LaunchError);
+   expect((err as token.LaunchError).code).toBe('INVALID_LAUNCH_RECEIPT');
+  }
+ });
+ it('rejects empty or invalid platform_recipient and non-array recipients or actions with LaunchError',()=>{
+  const catchErr=(fn:()=>unknown)=>{try{fn();return null;}catch(e){return e;}};
+  const emptyRecipient=catchErr(()=>api.createEconomyPolicy!({economy_id:'e1',owner_id:'o1',version:1,platform_recipient:''}));
+  expect(emptyRecipient).toBeInstanceOf(token.LaunchError);
+  expect((emptyRecipient as token.LaunchError).code).toBe('INVALID_PUBLIC_KEY');
+  const badPubkey=catchErr(()=>api.createEconomyPolicy!({economy_id:'e1',owner_id:'o1',version:1,platform_recipient:'not-a-pubkey'}));
+  expect(badPubkey).toBeInstanceOf(token.LaunchError);
+  expect((badPubkey as token.LaunchError).code).toBe('INVALID_PUBLIC_KEY');
+  const badRecipients=catchErr(()=>api.createEconomyPolicy!({economy_id:'e1',owner_id:'o1',version:1,other_recipients:''}));
+  expect(badRecipients).toBeInstanceOf(token.LaunchError);
+  expect((badRecipients as token.LaunchError).code).toBe('INVALID_RECIPIENTS');
+  const badActions=catchErr(()=>api.createEconomyPolicy!({economy_id:'e1',owner_id:'o1',version:1,allowed_actions:123}));
+  expect(badActions).toBeInstanceOf(token.LaunchError);
+  expect((badActions as token.LaunchError).code).toBe('INVALID_ALLOWED_ACTIONS');
+ });
  it('requires exactly the source receipts actually credited and reports overpayment explicitly',()=>{let ledger=api.createEconomyLedger!(binding(),policy());ledger=api.reconcileEconomyFee!(ledger,fee('overpayment','100','21'));const report=api.economyTreasuryReport!(ledger,[]);expect(report.platform_outstanding_lamports).toBe('0');expect(report.platform_overpaid_lamports).toBe('1');});
 });

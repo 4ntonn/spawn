@@ -175,3 +175,35 @@ test("a non-object proposal is reported as a validation error", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("prototype property names for room kind report a validation error instead of throwing", () => {
+  for (const badKind of ["toString", "constructor", "valueOf", "hasOwnProperty"]) {
+    const errors = checkTemplate({ ...researchTemplate(["Q?"]), kind: badKind }, "test", "proposed");
+    assert.ok(errors.some((error) => error.includes("test.kind")), `expected kind error for ${badKind}`);
+  }
+});
+
+test("video shot_id rejects whitespace-only strings", () => {
+  const errors = checkTemplate(
+    videoTemplate([{ shot_id: "   ", description: "Blank shot id.", duration_seconds: null }]),
+    "test",
+    "proposed",
+  );
+  assert.ok(errors.some((error) => error.includes(".config.shots[0].shot_id")));
+});
+
+test("a non-object catalogue entry or non-array catalogue.templates reports a validation error without TypeError", () => {
+  const nullEntry = runChecker((catalogue) => {
+    catalogue.templates.push(null);
+  });
+  assert.equal(nullEntry.status, 1, nullEntry.stdout);
+  assert.match(nullEntry.stderr, /templates\[6\]: must be an object/);
+  assert.doesNotMatch(nullEntry.stderr, /TypeError/);
+
+  const badTemplates = runChecker((catalogue) => {
+    catalogue.templates = null;
+  });
+  assert.equal(badTemplates.status, 1, badTemplates.stdout);
+  assert.match(badTemplates.stderr, /templates: must be a list/);
+  assert.doesNotMatch(badTemplates.stderr, /TypeError/);
+});

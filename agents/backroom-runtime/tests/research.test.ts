@@ -8,7 +8,8 @@ import {
   NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH, nativeResearchConversation, nativeResearchSystem,
   type NativeResearchAuthority, type NativeResearchBinding, type NativeResearchModelReply,
 } from '../src/native-research-contract.ts';
-import { canonicalJson, sha256 } from '../src/contracts.ts';
+import { canonicalJson, modelResultSchema, sha256 } from '../src/contracts.ts';
+import * as v from 'valibot';
 import { nativeExecutionInstrumentation } from '../src/execution-context.ts';
 import { NativeResearchBridge } from '../src/research-bridge.ts';
 import { parseResearchBinding } from '../src/research-contracts.ts';
@@ -165,4 +166,82 @@ test('a research deadline crossed during the native call rejects delivery of the
   assert.equal(result.errorMessage, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
   assert.equal(f.calls(), 1);
   assert.deepEqual(result.content, []);
+});
+
+test('an in-flight research call stops promptly on abort or deadline even when executeModel never settles', async () => {
+  const raceTimeout = async <T>(promise: Promise<T>, ms = 400): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('HUNG_PAST_TIMEOUT')), ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const fAbort = await setup(Date.now() + 60_000);
+  fAbort.native.executeModel = () => new Promise(() => {});
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 25);
+  const aborted = await raceTimeout(fAbort.invoke(fAbort.context(), { signal: controller.signal }));
+  assert.equal(aborted.stopReason, 'aborted');
+  assert.equal(aborted.errorMessage, 'NATIVE_RESEARCH_ABORTED');
+  assert.deepEqual(aborted.content, []);
+
+  const fDeadline = await setup(Date.now() + 40);
+  fDeadline.native.executeModel = () => new Promise(() => {});
+  const timedOut = await raceTimeout(fDeadline.invoke());
+  assert.equal(timedOut.stopReason, 'error');
+  assert.equal(timedOut.errorMessage, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
+  assert.deepEqual(timedOut.content, []);
+});
+
+test('research bridge read and abort refuse a resolved binding for a different selector', async () => {
+  const f = await setup();
+  const requested = { owner_id: 'other_owner', project_id: 'native_project', run_id: 'native_run' };
+  const sideEffects: string[] = [];
+  f.native.admission = async () => {
+    sideEffects.push('admission');
+    return { submissionId: 'original_submission', acceptedAt: '2026-11-12T00:00:00.000Z', uid: 'original_uid' };
+  };
+  f.native.stop = async () => { sideEffects.push('stop'); };
+  const bridge = new NativeResearchBridge(f.native, id => ({
+    dispatch: async () => { throw new Error(`unexpected dispatch for ${id}`); },
+    read: async () => { sideEffects.push(`read:${id}`); return { text: 'leaked' }; },
+    abort: async () => { sideEffects.push(`abort:${id}`); },
+  }));
+  await assert.rejects(bridge.read(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
+  await assert.rejects(bridge.abort(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
+  assert.deepEqual(sideEffects, []);
+});
+
+test('research contracts and model results reject unsafe integer deadlines, ordinals, and overflowing token sums', async () => {
+  const f = await setup(1e25);
+  await assert.rejects(parseResearchBinding(f.binding));
+
+  const valid = await setup();
+  for (const tokens of [
+    { input_tokens: 1e308, output_tokens: 1e308 },
+    { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 1 },
+  ]) {
+    valid.native.executeModel = async () => ({ ...valid.reply, ...tokens });
+    const rejected = await valid.invoke();
+    assert.equal(rejected.stopReason, 'error');
+    assert.equal(rejected.errorMessage, 'NATIVE_RESEARCH_PROVIDER_FAILED');
+  }
+
+  assert.throws(() => v.parse(modelResultSchema, {
+    protocol: 'spawn.openrouter-flue-chat.v1',
+    request_key: valid.binding.binding_hash,
+    wire_sha256: valid.binding.wire_sha256,
+    operation_id: 'op_unsafe_ordinal',
+    operation_ordinal: 1e25,
+    hold_ref: 'hold_1',
+    state: 'unknown',
+    accounting: 'held',
+  }));
 });

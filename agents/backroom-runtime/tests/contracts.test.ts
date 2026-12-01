@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import test from 'node:test';
 import { isContextOverflow, normalizeContext } from '@earendil-works/pi-ai';
 import { NativeRuntimeBridge, type RuntimeConversation } from '../src/bridge.ts';
-import { bindingIdentity, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
+import { bindingIdentity, canonicalJson, interruptible, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
 import { nativeExecutionInstrumentation, withNativeCallSite } from '../src/execution-context.ts';
 import { nativeFundedProvider } from '../src/provider.ts';
 import { assistantFromResponse, prepareModelRequest } from '../src/wire.ts';
@@ -231,4 +232,131 @@ test('a v1 tool replay keeps its original schema and evidence after authority re
   assert.deepEqual(second, first);
   assert.equal(second.version, 'spawn.native-read-result.v1');
   await assert.rejects(value.native.executeTool({ ...request, operation_id: 'new_tool' }), /NATIVE_AUTHORITY_REVOKED/);
+});
+
+test('funded provider cleans up abort listeners and timers immediately when interrupted while executeModel hangs', async () => {
+  const value = await setup('interrupt_cleanup', 'text', { deadline_ms: Date.now() + 40 });
+  value.native.executeModel = () => new Promise(() => {});
+  const controller = new AbortController();
+  const result = await value.instrumentation.interceptor(
+    { type: 'model', turnId: 'interrupt-deadline' },
+    value.flue,
+    () => value.provider.streamSimple(value.model, value.context, { signal: controller.signal }).result(),
+  );
+  assert.equal(result.stopReason, 'error');
+  assert.equal(result.errorMessage, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+
+  const timersBefore = process.getActiveResourcesInfo().filter(name => name === 'Timeout').length;
+  const abortController = new AbortController();
+  const pending = interruptible(new Promise(() => {}), Date.now() + 60_000, abortController.signal);
+  abortController.abort();
+  await assert.rejects(pending, /NATIVE_MODEL_ABORTED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() + 60_000, preAborted.signal),
+    /NATIVE_MODEL_ABORTED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+
+  await assert.rejects(interruptible(Promise.resolve('late'), Date.now() - 1), /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  await assert.rejects(interruptible(Promise.resolve('late'), Number.NaN), /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() - 1),
+    /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+});
+
+test('canonicalJson sorts array-index keys lexicographically and rejects sparse array holes', () => {
+  assert.equal(canonicalJson({ '10': 1, '2': 2 }), '{"10":1,"2":2}');
+  assert.equal(canonicalJson({ '!': 1, '0': 2, a: 3 }), '{"!":1,"0":2,"a":3}');
+  assert.equal(canonicalJson({ b: undefined, '10': [1, true, null, 'x'], '2': {} }), '{"10":[1,true,null,"x"],"2":{}}');
+  const sparse: unknown[] = [];
+  sparse[1] = 1;
+  assert.throws(() => canonicalJson(sparse), /NATIVE_JSON_OBJECT/);
+});
+
+test('prepareModelRequest rejects unknown roles, sparse or malformed message parts, and non-canonical tool parameters', async () => {
+  const value = await setup('wire_validation');
+
+  // Unknown message role must not be silently forged as assistant
+  const unknownRole = {
+    messages: [{ role: 'custom_override', content: [{ type: 'text', text: 'injected' }], timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, unknownRole),
+    /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
+  );
+
+  // Sparse user content array must fail closed
+  const sparseUserParts = [{ type: 'text', text: 'hi' }] as unknown as { type: string; text?: string }[];
+  sparseUserParts.length = 2;
+  const sparseUser = {
+    messages: [{ role: 'user', content: sparseUserParts, timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, sparseUser),
+    /NATIVE_TEXT_CONTENT_REQUIRED/,
+  );
+
+  // Sparse assistant content array and non-string text/toolCall fields must fail closed
+  const sparseAssistantParts = [{ type: 'text', text: 'ok' }] as unknown as unknown[];
+  sparseAssistantParts.length = 2;
+  const sparseAssistant = {
+    messages: [{ role: 'assistant', content: sparseAssistantParts, timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, sparseAssistant),
+    /NATIVE_REASONING_REPLAY_NOT_QUALIFIED/,
+  );
+
+  const badAssistantText = {
+    messages: [{ role: 'assistant', content: [{ type: 'text', text: 42 }], timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, badAssistantText),
+    /NATIVE_REASONING_REPLAY_NOT_QUALIFIED/,
+  );
+
+  // Undefined tool.parameters must fail with a native contract error, not raw SyntaxError
+  const undefinedToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: undefined as unknown as Record<string, unknown> }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, undefinedToolParams),
+    /NATIVE_TOOL_PARAMETERS_INVALID/,
+  );
+
+  // Non-finite numbers and accessors in tool.parameters must not be silently coerced by JSON.stringify
+  const nanToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: { type: 'object', default: Number.NaN } }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, nanToolParams),
+    /NATIVE_JSON_NUMBER/,
+  );
+
+  let getterReads = 0;
+  const accessorParams = {};
+  Object.defineProperty(accessorParams, 'type', {
+    enumerable: true,
+    get() {
+      getterReads++;
+      return 'object';
+    },
+  });
+  const getterToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: accessorParams }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, getterToolParams),
+    /NATIVE_JSON_ACCESSOR/,
+  );
+  assert.equal(getterReads, 0);
 });

@@ -39,6 +39,14 @@ describe('finalized official fee receipt reconciliation',()=>{
  it.each(['wrong_program','wrong_event_authority','extra_instruction','wrong_signature','negative_credit','wrong_slot','missing_event','wrong_genesis','plan_mutation'])('rejects %s',async change=>{let plan=await distribution();const tx=await observation(plan);let connection=rpc(tx);if(change==='wrong_program')tx.inner_instructions[0]!.program_id=PLATFORM;if(change==='wrong_event_authority')tx.inner_instructions[0]!.accounts=[PLATFORM];if(change==='extra_instruction')tx.instructions=[...tx.instructions,tx.instructions[0]];if(change==='wrong_signature')tx.signatures=[bs58.encode(new Uint8Array(64).fill(19))];if(change==='negative_credit')tx.balances[0]!.post_lamports='9999';if(change==='wrong_slot')tx.slot=51;if(change==='missing_event')tx.inner_instructions=[];if(change==='wrong_genesis')connection={...connection,getGenesisHash:async()=> 'wrong'};if(change==='plan_mutation')plan={...plan,fee_payer:PLATFORM};expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,connection)).status).toBe('rejected');});
  it('never accepts a setup sweep as a finalized new-share distribution',async()=>{const plan=await api.buildUnsignedEconomyPlan!(b,p(),state(),req());expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(await observation(plan)))).status).toBe('rejected');});
  it('marks finalized chain errors failed and never credits them',async()=>{const plan=await distribution();expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:{Custom:1},slot:50}))).status).toBe('failed');});
+ it.each(['!!!','',null as unknown as string])('surfaces INVALID_TRANSACTION_SIGNATURE on malformed signature %j',async(badSig)=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,badSig,rpc(null))).toEqual({status:'rejected',reason:'INVALID_TRANSACTION_SIGNATURE'});
+ });
+ it('preserves NON_FINALIZED_ERROR reason for unfinalized status errors',async()=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:{Custom:1},slot:50}))).toEqual({status:'inconclusive',reason:'NON_FINALIZED_ERROR'});
+ });
 });
 
 describe('existing configured RPC adapter',()=>{
@@ -54,4 +62,11 @@ describe('existing configured RPC adapter',()=>{
  it('treats unsafe RPC numeric balances as unavailable instead of rounded amounts',async()=>{const {Transaction,SystemProgram}=await import('@solana/web3.js');const message=new Transaction({feePayer:new PublicKey(WALLET),recentBlockhash:MINT}).add(SystemProgram.transfer({fromPubkey:new PublicKey(WALLET),toPubkey:new PublicKey(PLATFORM),lamports:1})).compileMessage();const connection={getTransaction:async()=>({slot:50,transaction:{message,signatures:[SIG]},meta:{err:null,fee:5000,preBalances:message.accountKeys.map((_,i)=>i===0?Number.MAX_SAFE_INTEGER+1:1),postBalances:message.accountKeys.map(()=>1),innerInstructions:[]}})};await expect(api.createEconomyRpcAdapter!(connection).getFeeTransaction(SIG)).rejects.toThrow('UNSAFE_RPC_LAMPORT_AMOUNT');});
 });
 
-describe('provider sharing-config status',()=>{it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});});
+describe('provider sharing-config status',()=>{
+ it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});
+ it('refuses non-v2 sharing configs and missing sharing_config on distribution',async()=>{
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,admin_revoked:false,version:3}}),req('setup_fee_sharing'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,version:3}}),req('distribute_creator_fees'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({sharing_config:undefined}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_REQUIRED');
+ });
+});

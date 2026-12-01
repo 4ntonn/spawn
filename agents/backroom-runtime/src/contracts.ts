@@ -70,7 +70,7 @@ const original = {
   request_key: digest,
   wire_sha256: digest,
   operation_id: identifier,
-  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
   hold_ref: identifier,
 };
 export const modelResultSchema = v.variant('state', [
@@ -126,24 +126,77 @@ export function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 
+export function interruptible<T>(
+  pending: Promise<T>,
+  deadline: number,
+  signal?: AbortSignal,
+  codes: { aborted: string; deadlineExceeded: string } = {
+    aborted: 'NATIVE_MODEL_ABORTED',
+    deadlineExceeded: 'NATIVE_MODEL_DEADLINE_EXCEEDED',
+  },
+): Promise<T> {
+  if (signal?.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error(codes.aborted));
+  }
+  if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error(codes.deadlineExceeded));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      complete();
+    };
+    const abort = () => finish(() => reject(new Error(codes.aborted)));
+    const timer = setTimeout(
+      () => finish(() => reject(new Error(codes.deadlineExceeded))),
+      Math.min(60_000, Math.max(0, deadline - Date.now())),
+    );
+    signal?.addEventListener('abort', abort, { once: true });
+    pending.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
+  });
+}
+
 export function canonicalJson(input: unknown): string {
-  const encode = (value: unknown, depth: number): unknown => {
+  const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
-      return value;
+      return JSON.stringify(value);
     }
-    if (Array.isArray(value)) return value.map(item => encode(item, depth + 1));
+    if (Array.isArray(value)) {
+      requireCondition(Reflect.ownKeys(value).length === value.length + 1, 'NATIVE_JSON_OBJECT');
+      const items: string[] = [];
+      for (let i = 0; i < value.length; i++) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+        requireCondition(descriptor && descriptor.enumerable, 'NATIVE_JSON_OBJECT');
+        requireCondition('value' in descriptor, 'NATIVE_JSON_ACCESSOR');
+        items.push(encode(descriptor.value, depth + 1));
+      }
+      return `[${items.join(',')}]`;
+    }
     requireCondition(value && typeof value === 'object' &&
       [Object.prototype, null].includes(Object.getPrototypeOf(value)), 'NATIVE_JSON_OBJECT');
+    requireCondition(Object.getOwnPropertySymbols(value).length === 0, 'NATIVE_JSON_OBJECT');
     const entries = Object.entries(Object.getOwnPropertyDescriptors(value));
     requireCondition(entries.every(([, descriptor]) => 'value' in descriptor), 'NATIVE_JSON_ACCESSOR');
-    return Object.fromEntries(entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    requireCondition(entries.every(([, descriptor]) => descriptor.enumerable), 'NATIVE_JSON_OBJECT');
+    return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
-      .map(([key, descriptor]) => [key, encode(descriptor.value, depth + 1)]));
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, descriptor]) => `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`)
+      .join(',')}}`;
   };
-  return JSON.stringify(encode(input, 0));
+  return encode(input, 0);
 }
 
 export async function sha256(text: string): Promise<string> {

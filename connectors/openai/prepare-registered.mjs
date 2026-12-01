@@ -1,5 +1,5 @@
 import { cp, mkdir, readFile, writeFile, realpath } from "node:fs/promises";
-import { dirname, basename, resolve, relative, isAbsolute } from "node:path";
+import { dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const template = resolve(dirname(fileURLToPath(import.meta.url)), "spawn");
@@ -39,17 +39,27 @@ async function canonicalPath(path) {
   }
 }
 
+export function isOutsideTemplate(
+  templateDir,
+  outputDir,
+  pathOps = { relative, isAbsolute, sep },
+) {
+  const relation = pathOps.relative(templateDir, outputDir);
+  return Boolean(
+    relation &&
+      (relation === ".." ||
+        relation.startsWith(`..${pathOps.sep}`) ||
+        pathOps.isAbsolute(relation)),
+  );
+}
+
 /** Package only: does not install, register, authenticate or change host settings. */
 export async function prepareRegistered(appId, outputDirectory) {
   const mapping = registeredAppMapping(appId);
   const output = resolve(outputDirectory);
   const canonicalTemplate = await canonicalPath(template);
   const canonicalOutput = await canonicalPath(output);
-  const relation = relative(canonicalTemplate, canonicalOutput);
-  if (
-    !relation ||
-    (relation !== ".." && !relation.startsWith("../") && !isAbsolute(relation))
-  )
+  if (!isOutsideTemplate(canonicalTemplate, canonicalOutput))
     throw new Error("Output must be outside the template");
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // Fail if it already exists. Never overwrite user files.

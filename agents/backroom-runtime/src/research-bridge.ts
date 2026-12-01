@@ -11,9 +11,13 @@ export class NativeResearchBridge {
     this.native = native;
     this.conversation = conversation;
   }
-  async send(selector: NativeResearchSelector) {
-    const binding = await parseResearchBinding(await this.native.resolve(selector, 'dispatch'));
+  private async resolveBinding(selector: NativeResearchSelector, operation: 'dispatch' | 'read' | 'abort') {
+    const binding = await parseResearchBinding(await this.native.resolve(selector, operation));
     requireCondition(canonicalJson(binding.selector) === canonicalJson(selector), 'NATIVE_RESEARCH_SCOPE_MISMATCH');
+    return binding;
+  }
+  async send(selector: NativeResearchSelector) {
+    const binding = await this.resolveBinding(selector, 'dispatch');
     const intent = { selector: binding.selector, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
@@ -27,12 +31,12 @@ export class NativeResearchBridge {
     return receipt;
   }
   async read(selector: NativeResearchSelector) {
-    const binding = await parseResearchBinding(await this.native.resolve(selector, 'read'));
+    const binding = await this.resolveBinding(selector, 'read');
     const receipt = v.parse(researchAdmissionSchema, await this.native.admission(selector));
     return this.conversation(binding.conversation_id).read(receipt.submissionId);
   }
   async abort(selector: NativeResearchSelector) {
-    const binding = await parseResearchBinding(await this.native.resolve(selector, 'abort'));
+    const binding = await this.resolveBinding(selector, 'abort');
     await this.native.stop(selector);
     await this.conversation(binding.conversation_id).abort();
   }

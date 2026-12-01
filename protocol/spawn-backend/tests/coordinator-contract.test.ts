@@ -145,6 +145,20 @@ describe("plan structural references", () => {
     const dupKeys = { ...validThreeStep, specialists: validThreeStep.specialists.map((entry) => entry.key === "s" ? { ...entry, key: "r" } : entry) };
     expect(() => coordinatorPlanOutput(JSON.stringify(dupKeys), threeStep())).toThrow();
   });
+  it("rejects reserved planning and review_ step IDs", () => {
+    const planningId = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "find" ? { ...step, step_id: "planning" } : { ...step, depends_on: step.depends_on.map((dep) => dep === "find" ? "planning" : dep) }) };
+    const reviewId = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "write" ? { ...step, step_id: "review_1" } : step) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(planningId), threeStep())).toThrow();
+    expect(() => coordinatorPlanOutput(JSON.stringify(reviewId), threeStep())).toThrow();
+  });
+  it("rejects unused specialists", () => {
+    const unused = { ...validThreeStep, steps: validThreeStep.steps.map((step) => ({ ...step, specialist_key: "r" })) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(unused), threeStep())).toThrow();
+  });
+  it("rejects duplicate depends_on entries", () => {
+    const dupDeps = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "write" ? { ...step, depends_on: ["find", "find"] } : step) };
+    expect(() => coordinatorPlanOutput(JSON.stringify(dupDeps), threeStep())).toThrow();
+  });
   it("rejects the same malformed plan through the work-decision path", () => {
     const contract = coordinatorWorkDecisionContract("research", "700", "100");
     const assessment = { required_capabilities: ["research.cited_findings"], unmet_requirements: [], requires_additional_authority: false, rationale: "Supplied sources suffice." };
@@ -228,5 +242,58 @@ describe("coordinator prompt versions", () => {
     const twoStepPlan = coordinatorPlanningPrompt("Summarize S1.", "research", "500", "100", undefined, undefined, undefined, "v2");
     expect(twoStepPlan).toContain("one research step plus exactly one final synthesis");
     expect(twoStepPlan).not.toContain("one researcher only");
+  });
+});
+
+describe("work decision diagnostics", () => {
+  const decisionContract = () => coordinatorWorkDecisionContract("research", "1000", "100");
+  it("forwards parse, schema, and nested plan diagnostics through coordinatorStructuredOutput", () => {
+    const parseUpdates: unknown[] = [];
+    expect(() =>
+      coordinatorStructuredOutput("{not json", decisionContract(), (u) => parseUpdates.push(u)),
+    ).toThrow();
+    expect(parseUpdates.length).toBeGreaterThan(0);
+
+    const schemaUpdates: Array<Record<string, unknown>> = [];
+    expect(() =>
+      coordinatorStructuredOutput(
+        JSON.stringify({ decision: "unknown_decision", plan: null }),
+        decisionContract(),
+        (u) => schemaUpdates.push(u as Record<string, unknown>),
+      ),
+    ).toThrow(/COORDINATOR_WORK_DECISION_INVALID/);
+    expect(schemaUpdates).toContainEqual(
+      expect.objectContaining({
+        structured_output_rejection: "schema",
+        action_schema_issues: expect.any(Array),
+      }),
+    );
+
+    const nestedPlanUpdates: Array<Record<string, unknown>> = [];
+    const assessment = {
+      required_capabilities: ["research.cited_findings"],
+      unmet_requirements: [],
+      requires_additional_authority: false,
+      rationale: "Supplied sources suffice.",
+    };
+    expect(() =>
+      coordinatorStructuredOutput(
+        JSON.stringify({
+          assessment,
+          plan: {
+            ...plan,
+            steps: [
+              { step_id: "planning", brief: "Reserved id.", specialist_key: "r", depends_on: [] },
+              { step_id: "write", brief: "Synthesize.", specialist_key: "s", depends_on: ["planning"] },
+            ],
+          },
+        }),
+        decisionContract(),
+        (u) => nestedPlanUpdates.push(u as Record<string, unknown>),
+      ),
+    ).toThrow(/INVALID_MODEL_OUTPUT/);
+    expect(nestedPlanUpdates).toContainEqual(
+      expect.objectContaining({ structured_output_rejection: "contract" }),
+    );
   });
 });

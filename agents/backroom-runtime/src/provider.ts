@@ -5,25 +5,11 @@ import {
 } from '@earendil-works/pi-ai';
 import {
   MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID, WIRE_PROTOCOL,
-  bindingIdentity, modelResultSchema, parseBinding, requireCondition, sha256,
+  bindingIdentity, interruptible, modelResultSchema, parseBinding, requireCondition, sha256,
   type NativeAuthority,
 } from './contracts.ts';
 import { nativeExecutionContext } from './execution-context.ts';
 import { assistantFromResponse, prepareModelRequest } from './wire.ts';
-
-function interruptible<T>(pending: Promise<T>, deadline: number, signal?: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(new Error('NATIVE_MODEL_ABORTED'));
-    const timer = setTimeout(() => reject(new Error('NATIVE_MODEL_DEADLINE_EXCEEDED')),
-      Math.min(60_000, Math.max(0, deadline - Date.now())));
-    signal?.addEventListener('abort', abort, { once: true });
-    if (signal?.aborted) abort();
-    pending.then(resolve, reject).finally(() => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-    });
-  });
-}
 
 export function nativeFundedProvider(authority: () => NativeAuthority): Provider {
   const stream: ProviderStreams['stream'] = (model, context, options) => {
@@ -55,6 +41,8 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
         output.push({ type: 'error', reason: 'error', error: message });
         return;
       }
+      const reason = message.stopReason;
+      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'start', partial: message });
       for (let index = 0; index < message.content.length; index++) {
         const part = message.content[index];
@@ -67,8 +55,6 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
           output.push({ type: 'toolcall_end', contentIndex: index, toolCall: part, partial: message });
         }
       }
-      const reason = message.stopReason;
-      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'done', reason, message });
     })().catch(error => {
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)

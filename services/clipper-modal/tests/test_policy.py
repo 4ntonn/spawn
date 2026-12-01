@@ -220,6 +220,27 @@ class PolicyTest(unittest.TestCase):
                 b"https://youtu.be/abc",
             ))
 
+    def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
+        for url in (
+            "https://169.254.169.254/latest/meta-data",
+            "https://127.0.0.1/source.mp4",
+            "https://localhost/source.mp4",
+            "https://metadata.google.internal/computeMetadata/v1",
+            "https://account.r2.cloudflarestorage.com:8443/bucket/source",
+            "https://account.r2.cloudflarestorage.com../bucket/source",
+            "https://m.facebook.com/watch?v=1",
+            "https://m.instagram.com/reel/1",
+            "https://m.vimeo.com/123",
+            "https://api.x.com/1",
+            "https://sub.twitch.tv/1",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(PolicyError) as caught:
+                    assert_direct_source_url(url)
+                self.assertEqual(caught.exception.code, "URL_INGEST_DISABLED")
+        assert_direct_source_url("https://account.r2.cloudflarestorage.com./bucket/source")
+        assert_direct_source_url("https://account.r2.cloudflarestorage.com:443/bucket/source")
+
 
 if __name__ == "__main__":
     unittest.main()

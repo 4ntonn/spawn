@@ -175,6 +175,18 @@ class RenderProgressTests(unittest.TestCase):
         self.assertIsNone(view["suggestion_sha256"])
         self.assertEqual(view["renders"], [])
 
+    def test_record_render_skips_write_after_cancel_or_terminal_state(self):
+        job_id = "clipjob_cancelled_row"
+        app.jobs[job_id] = {"state": "running", "renders": [{"index": 0, "bytes": 100, "sha256": "a" * 64}], "error": None}
+        app.cancelled[job_id] = True
+        app._record_render(job_id, {"index": 1, "bytes": 200, "sha256": "b" * 64})
+        self.assertEqual(len(app.jobs[job_id]["renders"]), 1)
+
+        term_id = "clipjob_terminal_row"
+        app.jobs[term_id] = {"state": "failed", "renders": [], "error": "RENDER_FAILED"}
+        app._record_render(term_id, {"index": 0, "bytes": 100, "sha256": "a" * 64})
+        self.assertEqual(app.jobs[term_id]["renders"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

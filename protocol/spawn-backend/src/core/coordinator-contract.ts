@@ -246,17 +246,27 @@ export function coordinatorWorkDecisionJsonSchema(
 export function coordinatorWorkDecisionOutput(
   source: string,
   contract: CoordinatorWorkDecisionOutputContract,
+  diagnostic?: (update: DiagnosticUpdate) => void,
 ) {
   coordinatorWorkDecisionOutputContractSchema.parse(contract);
   const parsed = coordinatorWorkDecisionOutputSchema.safeParse(
-    parseStructuredOutput(source),
+    parseStructuredOutput(source, diagnostic),
   );
+  if (!parsed.success)
+    diagnostic?.({
+      structured_output_rejection: "schema",
+      action_schema_issues: projectActionIssues(parsed.error.issues),
+    });
   assert(parsed.success, "COORDINATOR_WORK_DECISION_INVALID", 502);
   if (parsed.data.plan)
-    coordinatorPlanOutput(JSON.stringify(parsed.data.plan), {
-      ...contract,
-      kind: "coordinator_plan_json_v2",
-    });
+    coordinatorPlanOutput(
+      JSON.stringify(parsed.data.plan),
+      {
+        ...contract,
+        kind: "coordinator_plan_json_v2",
+      },
+      diagnostic,
+    );
   return parsed.data;
 }
 /** Coordinator prompt versions, explicitly selected by the caller. "v1" is
@@ -441,13 +451,19 @@ function planReferencesValid(plan: z.infer<typeof planSchema>): boolean {
   const specialistKeys = plan.specialists.map((entry) => entry.key);
   if (new Set(stepIds).size !== stepIds.length) return false;
   if (new Set(specialistKeys).size !== specialistKeys.length) return false;
+  if (stepIds.some((id) => id === "planning" || id.startsWith("review_")))
+    return false;
   if (
     plan.steps.some((step) => !specialistKeys.includes(step.specialist_key))
   )
     return false;
+  const usedSpecialists = new Set(plan.steps.map((step) => step.specialist_key));
+  if (specialistKeys.some((key) => !usedSpecialists.has(key))) return false;
   if (
-    plan.steps.some((step) =>
-      step.depends_on.some((dep) => !stepIds.includes(dep)),
+    plan.steps.some(
+      (step) =>
+        new Set(step.depends_on).size !== step.depends_on.length ||
+        step.depends_on.some((dep) => !stepIds.includes(dep)),
     )
   )
     return false;
@@ -505,7 +521,7 @@ export function coordinatorStructuredOutput(
   diagnostic?: (update: DiagnosticUpdate) => void,
 ): unknown {
   if (value.kind === "coordinator_work_decision_json_v1")
-    return coordinatorWorkDecisionOutput(source, value);
+    return coordinatorWorkDecisionOutput(source, value, diagnostic);
   if (value.kind === "coordinator_plan_json_v2")
     return coordinatorPlanOutput(source, value, diagnostic);
   const contract = coordinatorReviewOutputContractSchema.parse(value);

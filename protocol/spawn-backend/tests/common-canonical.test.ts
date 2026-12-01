@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonical, hash } from "../src/common";
+import { canonical, hash, remoteDomainError } from "../src/common";
 
 // Canonical JSON is used for commission operation and acceptance digests.
 // An optional field explicitly set to undefined must not change the digest.
@@ -14,5 +14,78 @@ describe("canonical digests ignore undefined optional fields", () => {
 
   it("serializes undefined array holes as null like JSON.stringify", () => {
     expect(canonical([1, undefined, 3])).toBe("[1,null,3]");
+  });
+
+  it("serializes sparse array holes and non-JSON elements as null like JSON.stringify", () => {
+    const sparse: unknown[] = [];
+    sparse[0] = 1;
+    sparse[2] = 3;
+    expect(canonical(sparse)).toBe("[1,null,3]");
+    expect(canonical(new Array(2))).toBe("[null,null]");
+    expect(canonical([1, () => {}, Symbol("s"), 3])).toBe("[1,null,null,3]");
+  });
+
+  it("omits function and symbol object members like JSON.stringify", () => {
+    expect(canonical({ a: () => {}, b: Symbol("s"), c: 1 })).toBe('{"c":1}');
+    expect(hash({ a: () => {}, b: Symbol("s"), c: 1 })).toBe(hash({ c: 1 }));
+  });
+
+  it("snapshots array length and reads each array element and object property once", () => {
+    const mutatingGetter: unknown[] = [];
+    let reads = 0;
+    Object.defineProperty(mutatingGetter, 0, {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? 7 : undefined;
+      },
+    });
+    expect(canonical(mutatingGetter)).toBe("[7]");
+    expect(reads).toBe(1);
+
+    const appendingGetter: unknown[] = [];
+    Object.defineProperty(appendingGetter, 0, {
+      enumerable: true,
+      get() {
+        appendingGetter.push(8);
+        return 7;
+      },
+    });
+    expect(canonical(appendingGetter)).toBe("[7]");
+
+    let propReads = 0;
+    const obj: Record<string, unknown> = {};
+    Object.defineProperty(obj, "a", {
+      enumerable: true,
+      get() {
+        propReads += 1;
+        return propReads === 1 ? 7 : undefined;
+      },
+    });
+    expect(canonical(obj)).toBe('{"a":7}');
+    expect(propReads).toBe(1);
+  });
+});
+
+describe("remoteDomainError field normalization", () => {
+  it("falls back when code is blank or non-string and sanitizes non-string message and non-boolean retryable", () => {
+    const err = remoteDomainError(
+      502,
+      { code: "   ", message: 123 as never, retryable: "yes" as never, details: { ok: true } },
+      "UPSTREAM_ERROR",
+    );
+    expect(err.code).toBe("UPSTREAM_ERROR");
+    expect(err.message).toBe("UPSTREAM_ERROR");
+    expect(err.retryable).toBe(false);
+    expect(err.envelope).toEqual({ retryable: undefined, details: { ok: true } });
+
+    const nonStringCode = remoteDomainError(
+      500,
+      { code: 42 as never, message: "", retryable: 1 as never },
+      "FALLBACK_CODE",
+    );
+    expect(nonStringCode.code).toBe("FALLBACK_CODE");
+    expect(nonStringCode.message).toBe("FALLBACK_CODE");
+    expect(nonStringCode.retryable).toBe(false);
   });
 });

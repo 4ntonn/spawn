@@ -23,6 +23,14 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+function assertValidTime(now: number): void {
+  assert(Number.isSafeInteger(now) && now >= 0, "COMMISSION_TIME_INVALID", 422);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /** Server resolver must establish room ownership/contact assignment before calling. */
 export function createServiceCard(
   publication: Omit<
@@ -84,6 +92,7 @@ export function validateCommissionTerms(
   currentCard: RoomServiceCard,
   now: number,
 ): CommissionTerms {
+  assertValidTime(now);
   const terms = parse(termsSchema, value);
   const card = parse(serviceCardSchema, currentCard);
   assert(
@@ -120,6 +129,7 @@ export function validateCommissionQuote(
   terms: CommissionTerms,
   now: number,
 ): CommissionQuote {
+  assertValidTime(now);
   const checkedTerms = parse(termsSchema, terms);
   const quote = parse(quoteSchema, value);
   assert(
@@ -184,10 +194,12 @@ export function validateCommissionAcceptance(
   current: CurrentCommissionAuthority,
   now: number,
 ): string {
-  validateCommissionTerms(terms, current.card, now);
-  validateCommissionQuote(quote, terms, now);
+  assertValidTime(now);
+  assert(isPlainRecord(current), "COMMISSION_CONTRACT_INVALID", 422);
+  const checkedTerms = validateCommissionTerms(terms, current.card, now);
+  const checkedQuote = validateCommissionQuote(quote, checkedTerms, now);
   assert(!current.revoked, "GRANT_REVOKED", 409);
-  assert(current.terms_hash === hash(terms), "TERMS_CHANGED", 409);
+  assert(current.terms_hash === hash(checkedTerms), "TERMS_CHANGED", 409);
   assert(current.inputs_authorized, "EXPORT_GRANT_REQUIRED", 403);
   assert(current.tools_and_routes_authorized, "POLICY_DENIED", 403);
   assert(current.payer_authorized, "PAYER_REQUIRED", 403);
@@ -196,9 +208,9 @@ export function validateCommissionAcceptance(
     "GRANT_REQUIRED",
     403,
   );
-  assert(receipts.length === 2, "APPROVAL_REQUIRED", 403);
+  assert(Array.isArray(receipts) && receipts.length === 2, "APPROVAL_REQUIRED", 403);
   const approvals = receipts.map((v) => parse(acceptanceSchema, v));
-  const digest = commissionOperationDigest(terms, quote);
+  const digest = commissionOperationDigest(checkedTerms, checkedQuote);
   assert(
     new Set(approvals.map((v) => v.side)).size === 2 &&
       new Set(approvals.map((v) => v.approval_id)).size === 2 &&
@@ -219,7 +231,7 @@ export function validateCommissionAcceptance(
     assert(
       approval.issued_at <= now &&
         now < approval.expires_at &&
-        approval.expires_at <= quote.expires_at,
+        approval.expires_at <= checkedQuote.expires_at,
       "APPROVAL_EXPIRED",
       409,
     );
@@ -301,7 +313,9 @@ export function validateCommissionReview(
   },
   completedRevisions: number,
 ) {
-  const checkedManifest = validateCandidateManifest(manifest, terms);
+  const checkedTerms = parse(termsSchema, terms);
+  const checkedManifest = validateCandidateManifest(manifest, checkedTerms);
+  assert(isPlainRecord(currentReviewer), "REVIEW_AUTHORITY_REQUIRED", 403);
   assert(
     checkedManifest.attempt_id === currentReviewer.attempt_id &&
       checkedManifest.executor_agent_id === currentReviewer.executor_agent_id &&
@@ -312,7 +326,7 @@ export function validateCommissionReview(
   );
   const review = parse(reviewSchema, value);
   assert(
-    review.order_id === terms.order_id &&
+    review.order_id === checkedTerms.order_id &&
       review.manifest_hash === hash(checkedManifest),
     "REVIEW_SCOPE_MISMATCH",
     409,
@@ -325,8 +339,8 @@ export function validateCommissionReview(
     403,
   );
   assert(
-    !terms.independent_review_required ||
-      review.reviewer_agent_id !== manifest.executor_agent_id,
+    !checkedTerms.independent_review_required ||
+      review.reviewer_agent_id !== checkedManifest.executor_agent_id,
     "INDEPENDENT_REVIEW_REQUIRED",
     409,
   );
@@ -337,13 +351,13 @@ export function validateCommissionReview(
   );
   if (review.decision === "approve")
     assert(
-      manifest.checks.every((v) => v.passed),
+      checkedManifest.checks.every((v) => v.passed),
       "ACCEPTANCE_CHECK_FAILED",
       409,
     );
   if (review.decision === "request_changes")
     assert(
-      completedRevisions < terms.limits.max_revisions,
+      completedRevisions < checkedTerms.limits.max_revisions,
       "REVISION_ALLOWANCE_EXHAUSTED",
       409,
     );

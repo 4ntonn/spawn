@@ -3,6 +3,7 @@ import { Message, Transaction, PublicKey } from '@solana/web3.js';
 import { BorshInstructionCoder, type Idl } from '@coral-xyz/anchor';
 import { pumpIdl, PUMP_PROGRAM_ID } from '@pump-fun/pump-sdk';
 import * as candidate from '../src/launch.js';
+import { LaunchError } from '../src/metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch } from '../src/types.js';
 import { input, rpc, clock, MINT, WALLET } from './fixtures.js';
 const api = candidate as unknown as {
@@ -70,4 +71,39 @@ describe('launch snapshot integrity',()=>{
 describe('strict monetary and hash limits',()=>{
  it.each(['-1','01','NaN','18446744073709551616','1000000000000000000000'])('rejects invalid lamport cap %s',async max_user_spend_lamports=>await expect(api.prepareLaunch({...input,max_user_spend_lamports} as LaunchInput,rpc(),clock)).rejects.toThrow('LAMPORT'));
  it('rejects unsigned metadata content hashes',async()=>await expect(api.prepareLaunch({...input,metadata_hash:'unverified'},rpc(),clock)).rejects.toThrow('METADATA_HASH'));
+ it('rejects malformed pubkeys, blockhashes, and missing quote with LaunchError',async()=>{
+  const catchAsync=async(fn:()=>Promise<unknown>)=>{try{await fn();return null;}catch(e){return e;}};
+  const badWallet=await catchAsync(()=>api.prepareLaunch({...input,wallet_public_key:'bad'},rpc(),clock));
+  expect(badWallet).toBeInstanceOf(LaunchError);
+  expect((badWallet as LaunchError).code).toBe('INVALID_MINT_OR_WALLET');
+  const badBlockhash=await catchAsync(()=>api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>({blockhash:'bad',last_valid_block_height:100})}),clock));
+  expect(badBlockhash).toBeInstanceOf(LaunchError);
+  expect((badBlockhash as LaunchError).code).toBe('INVALID_BLOCKHASH');
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  const badPreparedBlockhash=await catchAsync(()=>api.validatePreparedLaunch({...launch,blockhash:'bad'}));
+  expect(badPreparedBlockhash).toBeInstanceOf(LaunchError);
+  expect((badPreparedBlockhash as LaunchError).code).toBe('INVALID_BLOCKHASH');
+  const missingQuote=await catchAsync(()=>api.validatePreparedLaunch({...launch,quote:null as unknown as PreparedLaunch['quote']}));
+  expect(missingQuote).toBeInstanceOf(LaunchError);
+  expect((missingQuote as LaunchError).code).toBe('QUOTE_MISMATCH');
+  const arrayInput=await catchAsync(()=>api.prepareLaunch([] as unknown as LaunchInput,rpc(),clock));
+  expect(arrayInput).toBeInstanceOf(LaunchError);
+  expect((arrayInput as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
+  for(const badPrepared of [null,undefined,[],'bad']){
+   const err=await catchAsync(()=>api.validatePreparedLaunch(badPrepared as unknown as PreparedLaunch));
+   expect(err).toBeInstanceOf(LaunchError);
+   expect((err as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
+  }
+ });
+ it('rejects default zero public keys, extra prepared/quote fields, and non-canonical quoted_at',async()=>{
+  const defaultKey='11111111111111111111111111111111';
+  await expect(api.prepareLaunch({...input,wallet_public_key:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  await expect(api.prepareLaunch({...input,mint_address:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  await expect(api.validatePreparedLaunch({...launch,extra_field:'injected'} as unknown as PreparedLaunch)).rejects.toThrow('UNKNOWN_LAUNCH_FIELD');
+  const injectedQuote={...launch.quote,extra_quote:'injected'};
+  await expect(api.validatePreparedLaunch({...launch,quote:injectedQuote,review:{...launch.review,quote:injectedQuote}} as unknown as PreparedLaunch)).rejects.toThrow('QUOTE_MISMATCH');
+  const nonIsoQuote={...launch.quote,quoted_at:launch.quote.quoted_at.replace('Z','+00:00')};
+  await expect(api.validatePreparedLaunch({...launch,quote:nonIsoQuote,review:{...launch.review,quote:nonIsoQuote}})).rejects.toThrow('STALE_QUOTE');
+ });
 });

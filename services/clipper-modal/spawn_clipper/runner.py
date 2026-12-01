@@ -95,29 +95,35 @@ def _download(url: str, dest: Path, expected_bytes: int, expected_sha: str) -> N
     assert_direct_source_url(url)
     digest = hashlib.sha256()
     count = 0
-    with httpx.stream("GET", url, follow_redirects=False, timeout=120.0) as response:
-        if response.status_code != 200:
-            raise PolicyError("SOURCE_FETCH_FAILED")
-        with dest.open("wb") as handle:
-            for chunk in response.iter_bytes():
-                count += len(chunk)
-                if count > expected_bytes:
-                    raise PolicyError("SOURCE_TOO_LARGE")
-                digest.update(chunk)
-                handle.write(chunk)
+    try:
+        with httpx.stream("GET", url, follow_redirects=False, timeout=120.0) as response:
+            if response.status_code != 200:
+                raise PolicyError("SOURCE_FETCH_FAILED")
+            with dest.open("wb") as handle:
+                for chunk in response.iter_bytes():
+                    count += len(chunk)
+                    if count > expected_bytes:
+                        raise PolicyError("SOURCE_TOO_LARGE")
+                    digest.update(chunk)
+                    handle.write(chunk)
+    except httpx.HTTPError as error:
+        raise PolicyError("SOURCE_FETCH_FAILED") from error
     if count != expected_bytes or digest.hexdigest() != expected_sha:
         raise PolicyError("SOURCE_DIGEST_MISMATCH")
 
 
 def _put(url: str, body: bytes, content_type: str) -> None:
     assert_direct_source_url(url)
-    response = httpx.put(
-        url,
-        content=body,
-        headers={"content-type": content_type},
-        follow_redirects=False,
-        timeout=120.0,
-    )
+    try:
+        response = httpx.put(
+            url,
+            content=body,
+            headers={"content-type": content_type},
+            follow_redirects=False,
+            timeout=120.0,
+        )
+    except httpx.HTTPError as error:
+        raise PolicyError("SUGGESTION_UPLOAD_FAILED") from error
     if response.status_code not in (200, 201, 204):
         raise PolicyError("SUGGESTION_UPLOAD_FAILED")
 
@@ -413,7 +419,10 @@ def _probe_size(source: Path) -> tuple[int, int]:
     parts = (probe.stdout or "").strip().split("x")
     if probe.returncode != 0 or len(parts) != 2:
         raise PolicyError("RENDER_FAILED")
-    width, height = int(parts[0]), int(parts[1])
+    try:
+        width, height = int(parts[0]), int(parts[1])
+    except ValueError as error:
+        raise PolicyError("RENDER_FAILED") from error
     if width <= 0 or height <= 0:
         raise PolicyError("RENDER_FAILED")
     return width, height

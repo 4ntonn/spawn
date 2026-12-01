@@ -109,7 +109,7 @@ function checkConfig(errors, where, kind, config) {
       config.shots.forEach((shot, i) => {
         const at = `${where}.shots[${i}]`;
         if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
-        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && shot.shot_id.length >= 1 && shot.shot_id.length <= 160, "must be 1-160 characters");
+        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && shot.shot_id.trim().length >= 1 && shot.shot_id.length <= 160, "must be 1-160 non-blank characters");
         check(errors, at + ".shot_id", !ids.has(shot.shot_id), "must be unique");
         ids.add(shot.shot_id);
         text(errors, at + ".description", shot.description, 4096);
@@ -140,7 +140,7 @@ export function checkTemplate(template, where, status) {
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name.trim()).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
-  const roles = ROLES_BY_KIND[template.kind];
+  const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
@@ -195,16 +195,27 @@ async function main() {
   const errors = [];
   const catalogue = await json(join(here, "catalogue/platform-rooms.v1.json"));
   const taken = { ids: new Set(), names: new Set() };
-  catalogue.templates.forEach((template, i) => {
-    errors.push(...checkTemplate(template, `catalogue/platform-rooms.v1.json templates[${i}]`, "editable_proposed_default"));
-    // The catalogue is the store list: two entries under one seed_id or
-    // name leave one room unreachable by that key, so the catalogue itself
-    // needs the same uniqueness check proposals get below.
-    check(errors, `catalogue/platform-rooms.v1.json templates[${i}].seed_id`, !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
-    check(errors, `catalogue/platform-rooms.v1.json templates[${i}].name`, !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
-    taken.ids.add(template.seed_id);
-    taken.names.add(roomNameKey(template.name));
-  });
+  const catalogueWhere = "catalogue/platform-rooms.v1.json";
+  if (
+    check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
+    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+  ) {
+    catalogue.templates.forEach((template, i) => {
+      errors.push(...checkTemplate(template, `${catalogueWhere} templates[${i}]`, "editable_proposed_default"));
+      if (!template || typeof template !== "object" || Array.isArray(template)) return;
+      // The catalogue is the store list: two entries under one seed_id or
+      // name leave one room unreachable by that key, so the catalogue itself
+      // needs the same uniqueness check proposals get below.
+      if (typeof template.seed_id === "string") {
+        check(errors, `${catalogueWhere} templates[${i}].seed_id`, !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
+        taken.ids.add(template.seed_id);
+      }
+      if (typeof template.name === "string") {
+        check(errors, `${catalogueWhere} templates[${i}].name`, !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
+        taken.names.add(roomNameKey(template.name));
+      }
+    });
+  }
   const args = process.argv.slice(2);
   const proposals = args.length ? args : [...(await jsonFiles(join(here, "examples"))), ...(await jsonFiles(join(here, "proposals")))];
   for (const path of proposals) {
