@@ -26,14 +26,18 @@ class DirectUrlAndRunnerErrorsTest(unittest.TestCase):
     def test_download_maps_httpx_error_to_source_fetch_failed(self):
         with (
             tempfile.TemporaryDirectory() as tmpdir,
-            mock.patch.object(httpx, "stream", side_effect=httpx.ConnectError("reset")),
+            mock.patch.object(runner, "pinned_target", return_value=("https://93.184.216.34/source.mp4", "r2.example.com")),
+            mock.patch.object(httpx.Client, "send", side_effect=httpx.ConnectError("reset")),
         ):
             with self.assertRaises(PolicyError) as caught:
                 runner._download("https://r2.example.com/source.mp4", Path(tmpdir) / "s.mp4", 10, "0" * 64)
             self.assertEqual(caught.exception.code, "SOURCE_FETCH_FAILED")
 
     def test_put_maps_httpx_error_to_suggestion_upload_failed(self):
-        with mock.patch.object(httpx, "put", side_effect=httpx.ReadTimeout("timeout")):
+        with (
+            mock.patch.object(runner, "pinned_target", return_value=("https://93.184.216.34/out.json", "r2.example.com")),
+            mock.patch.object(httpx.Client, "send", side_effect=httpx.ReadTimeout("timeout")),
+        ):
             with self.assertRaises(PolicyError) as caught:
                 runner._put("https://r2.example.com/out.json", b"{}", "application/json")
             self.assertEqual(caught.exception.code, "SUGGESTION_UPLOAD_FAILED")
