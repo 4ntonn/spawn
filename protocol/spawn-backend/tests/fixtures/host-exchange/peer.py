@@ -490,6 +490,7 @@ def download(retained, locator, grant, recipient, now=10):
         "READ_DENIED",
     )
     _validate_source(locator)
+    require(locator.get("kind") != "git" and "sha256" in locator and "size_bytes" in locator, "READ_DENIED")
     raw = read_regular_bounded(retained, MAX_FILE_BYTES, "BYTES")
     require(sha(raw) == locator["sha256"] and len(raw) == locator["size_bytes"], "BYTES")
     return raw
@@ -759,8 +760,10 @@ def run(vectors):
         big_vec = Path(tmp) / "big_vectors.json"
         big_vec.write_bytes(b" " * (MAX_VECTOR_BYTES + 1))
         expect("RESEARCH_SIZE", lambda: load_vectors(big_vec))
+        small_vec = Path(tmp) / "small_vectors.json"
+        small_vec.write_text("{}", encoding="utf-8")
         vec_link = Path(tmp) / "vec_link.json"
-        vec_link.symlink_to(big_vec)
+        vec_link.symlink_to(small_vec)
         expect("RESEARCH_SIZE", lambda: load_vectors(vec_link))
 
     print("PASS: four wire records; restart/original/conflict; scope and expiry; selected offline bytes and read denials (synthetic)")
