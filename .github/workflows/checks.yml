@@ -75,13 +75,13 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev
       - run: npm run check
-            - run: node workbench/check.mjs --all
+      - run: node workbench/check.mjs --all
 
   clipper:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-  defaults:
-      run:
+    defaults:
+       run:
         working-directory: services/clipper-modal
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
