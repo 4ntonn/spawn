@@ -38,6 +38,7 @@ from spawn_clipper.policy import (
 )
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
+MAX_SHORTS_SCAN = 64
 
 
 def run_job(job: dict) -> dict:
@@ -263,7 +264,8 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
     max_clips = int(job["max_clips"])
     if max_clips <= 0:
         return []
-    for short in shorts:
+    scan_limit = min(MAX_SHORTS_SCAN, max_clips * 8)
+    for short in shorts[:scan_limit]:
         if len(clips) >= max_clips:
             break
         if not isinstance(short, dict):

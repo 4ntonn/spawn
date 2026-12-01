@@ -51,6 +51,30 @@ class RunnerInputValidationTest(unittest.TestCase):
         self.assertEqual(clips[0]["out_ms"], 8000)
         self.assertEqual(clips[0]["title"], "good clip")
 
+    def test_from_shorts_enforces_bounded_scan_window(self):
+        transcript = {"language": "en", "segments": []}
+        frame = {"width": 1920, "height": 1080}
+        valid = {"start": 2.0, "end": 8.0, "title": "after malformed"}
+
+        # Valid entries following malformed entries inside the scan window are still returned.
+        within = ["bad"] * 7 + [valid]
+        clips = runner._from_shorts(within, transcript, {"duration_ms": 30_000, "max_clips": 1, "aspect": "9:16"}, frame)
+        self.assertEqual([c["title"] for c in clips], ["after malformed"])
+
+        # Entries past min(MAX_SHORTS_SCAN, max_clips * 8) are not scanned.
+        past_scaled_window = ["bad"] * 8 + [valid]
+        clips_past = runner._from_shorts(
+            past_scaled_window, transcript, {"duration_ms": 30_000, "max_clips": 1, "aspect": "9:16"}, frame
+        )
+        self.assertEqual(clips_past, [])
+
+        # Hard ceiling MAX_SHORTS_SCAN caps work even when max_clips is large.
+        past_hard_cap = ["bad"] * runner.MAX_SHORTS_SCAN + [valid]
+        clips_capped = runner._from_shorts(
+            past_hard_cap, transcript, {"duration_ms": 30_000, "max_clips": 100, "aspect": "9:16"}, frame
+        )
+        self.assertEqual(clips_capped, [])
+
     def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
         ass = runner._ass(
             [
