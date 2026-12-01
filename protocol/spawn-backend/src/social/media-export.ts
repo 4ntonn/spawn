@@ -833,7 +833,11 @@ function measure(bytes: Uint8Array): Measurement {
  * Values come from validated container bytes, never requested ratio/duration. */
 export const inspectGeneratedMediaBytes = measure;
 
+/** undefined: serve the whole snapshot; null: 416. Only one byte range is served.
+ * Another range unit (MUST be ignored, RFC 9110 section 14.2) or several ranges
+ * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
+  if (!/^bytes=[^,]*$/.test(header)) return undefined;
   const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
   const start = match[1] ? Number(match[1]) : null;
