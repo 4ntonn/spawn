@@ -6,9 +6,14 @@ import {
   coordinatorPlanningPrompt,
   coordinatorStructuredOutput,
   coordinatorWorkDecisionContract,
+  coordinatorWorkDecisionJsonSchema,
   coordinatorWorkDecisionOutput,
   coordinatorWorkDecisionPrompt,
 } from "../src/core/coordinator-contract";
+import {
+  roomRoutingCapability,
+  workDecisionCapabilities,
+} from "../src/core/native-work-requirement";
 
 // Self-contained: how SPAWN's room coordinator plans work. No storage, routing
 // or spending. Published with SPAWN's open agent code.
@@ -63,6 +68,37 @@ describe("work decision", () => {
     expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan }), contract()).plan).toEqual(plan);
     const stop = { ...assessment, unmet_requirements: ["Needs web browsing"], requires_additional_authority: true };
     expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment: stop, plan: null }), contract()).plan).toBeNull();
+  });
+  it("accepts a repeated capability, because the strict response schema never asks for unique items", () => {
+    // response_format is {type:"array", maxItems:4, items:{enum}} with no
+    // uniqueItems, and the prompt says nothing about uniqueness. A repeated
+    // entry therefore satisfies the contract the model was given; rejecting it
+    // spends the call and returns COORDINATOR_WORK_DECISION_INVALID.
+    const assessment = { required_capabilities: ["coding.diff_review", "coding.diff_review"], unmet_requirements: [], requires_additional_authority: false, rationale: "A local diff review suffices." };
+    const decision = () => coordinatorWorkDecisionContract("coding", "1000", "100");
+    expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: null }), decision()).assessment).toEqual(assessment);
+    expect(coordinatorStructuredOutput(JSON.stringify({ assessment, plan: null }), decision())).toEqual({ assessment, plan: null });
+  });
+  it("offers the model exactly the capabilities the validator accepts", () => {
+    const decision = () => coordinatorWorkDecisionContract("coding", "1000", "100");
+    const advertised = coordinatorWorkDecisionJsonSchema(decision()).properties.assessment.properties.required_capabilities as {
+      items: { enum: readonly string[] }; uniqueItems?: boolean;
+    };
+    const prompt = coordinatorWorkDecisionPrompt("Fix the bug in S1.", "coding", "1000", "100");
+    expect(advertised.items.enum).toEqual([...workDecisionCapabilities]);
+    expect(advertised.uniqueItems).toBeUndefined();
+    for (const capability of workDecisionCapabilities) expect(prompt).toContain(capability);
+    const accepts = (capability: string) => {
+      const assessment = { required_capabilities: [capability], unmet_requirements: [], requires_additional_authority: false, rationale: "Local work suffices." };
+      return (coordinatorStructuredOutput(JSON.stringify({ assessment, plan: null }), decision()) as {
+        assessment: { required_capabilities: string[] };
+      }).assessment.required_capabilities;
+    };
+    for (const capability of roomRoutingCapability.options) {
+      if ((workDecisionCapabilities as readonly string[]).includes(capability)) expect(accepts(capability)).toEqual([capability]);
+      // A routing capability the decision never offers (art.pixel_grid) is not a valid answer.
+      else expect(() => accepts(capability)).toThrow(/COORDINATOR_WORK_DECISION_INVALID/);
+    }
   });
 });
 
