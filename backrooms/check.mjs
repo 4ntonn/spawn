@@ -195,16 +195,27 @@ async function main() {
   const errors = [];
   const catalogue = await json(join(here, "catalogue/platform-rooms.v1.json"));
   const taken = { ids: new Set(), names: new Set() };
-  catalogue.templates.forEach((template, i) => {
-    errors.push(...checkTemplate(template, `catalogue/platform-rooms.v1.json templates[${i}]`, "editable_proposed_default"));
-    // The catalogue is the store list: two entries under one seed_id or
-    // name leave one room unreachable by that key, so the catalogue itself
-    // needs the same uniqueness check proposals get below.
-    check(errors, `catalogue/platform-rooms.v1.json templates[${i}].seed_id`, !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
-    check(errors, `catalogue/platform-rooms.v1.json templates[${i}].name`, !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
-    taken.ids.add(template.seed_id);
-    taken.names.add(roomNameKey(template.name));
-  });
+  const catalogueWhere = "catalogue/platform-rooms.v1.json";
+  if (
+    check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
+    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+  ) {
+    catalogue.templates.forEach((template, i) => {
+      errors.push(...checkTemplate(template, `${catalogueWhere} templates[${i}]`, "editable_proposed_default"));
+      if (!template || typeof template !== "object" || Array.isArray(template)) return;
+      // The catalogue is the store list: two entries under one seed_id or
+      // name leave one room unreachable by that key, so the catalogue itself
+      // needs the same uniqueness check proposals get below.
+      if (typeof template.seed_id === "string") {
+        check(errors, `${catalogueWhere} templates[${i}].seed_id`, !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
+        taken.ids.add(template.seed_id);
+      }
+      if (typeof template.name === "string") {
+        check(errors, `${catalogueWhere} templates[${i}].name`, !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
+        taken.names.add(roomNameKey(template.name));
+      }
+    });
+  }
   const args = process.argv.slice(2);
   const proposals = args.length ? args : [...(await jsonFiles(join(here, "examples"))), ...(await jsonFiles(join(here, "proposals")))];
   for (const path of proposals) {

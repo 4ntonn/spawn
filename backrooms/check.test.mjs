@@ -191,3 +191,19 @@ test("video shot_id rejects whitespace-only strings", () => {
   );
   assert.ok(errors.some((error) => error.includes(".config.shots[0].shot_id")));
 });
+
+test("a non-object catalogue entry or non-array catalogue.templates reports a validation error without TypeError", () => {
+  const nullEntry = runChecker((catalogue) => {
+    catalogue.templates.push(null);
+  });
+  assert.equal(nullEntry.status, 1, nullEntry.stdout);
+  assert.match(nullEntry.stderr, /templates\[6\]: must be an object/);
+  assert.doesNotMatch(nullEntry.stderr, /TypeError/);
+
+  const badTemplates = runChecker((catalogue) => {
+    catalogue.templates = null;
+  });
+  assert.equal(badTemplates.status, 1, badTemplates.stdout);
+  assert.match(badTemplates.stderr, /templates: must be a list/);
+  assert.doesNotMatch(badTemplates.stderr, /TypeError/);
+});
