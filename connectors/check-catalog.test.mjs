@@ -231,9 +231,9 @@ test('rejects deeply nested input schemas with depth_exceeded', () => {
   assert.throws(() => run(f), /depth_exceeded/);
 });
 
-test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 50 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 43);
+  assert.equal(REAL_CONTRACT.tools.length, 50);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -271,6 +271,49 @@ test('real contract: full-scope capture matches all 43 tools; drift on ungrouped
   assert.equal(coreOnly.features.children.matches, false);
   assert.equal(coreOnly.all_in_scope.matches, true);
   assert.equal(coreOnly.overallMatch, true);
+});
+
+test('conversation schemas retain their generated scopes and participate in full-catalog comparison', () => {
+  const expected = {
+    spawn_agree_conversation: 'conversations:write',
+    spawn_draft_conversation_proposal: 'conversations:write',
+    spawn_list_conversation_targets: 'conversations:read',
+    spawn_list_conversations: 'conversations:read',
+    spawn_open_conversation: 'conversations:write',
+    spawn_read_conversation: 'conversations:read',
+    spawn_send_message: 'conversations:write',
+  };
+  const actual = REAL_CONTRACT.tools.filter(t => t.required_scopes.some(scope => scope.startsWith('conversations:')));
+  assert.deepEqual(actual.map(t => t.name).sort(), Object.keys(expected).sort());
+  for (const tool of actual) assert.deepEqual(tool.required_scopes, [expected[tool.name]]);
+
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  for (const name of Object.keys(expected)) {
+    const missing = realContractCapture(allScopes);
+    for (const page of missing.pages) page.tools = page.tools.filter(t => t.name !== name);
+    const missingResult = checkCatalog(missing, REAL_CONTRACT);
+    assert.equal(missingResult.overallMatch, false, name);
+    assert.deepEqual(missingResult.all_in_scope.missing, [name]);
+
+    const changed = realContractCapture(allScopes);
+    const changedTool = changed.pages.flatMap(p => p.tools).find(t => t.name === name);
+    changedTool.inputSchema = { ...changedTool.inputSchema, additionalProperties: true };
+    const changedResult = checkCatalog(changed, REAL_CONTRACT);
+    assert.equal(changedResult.overallMatch, false, name);
+    assert.deepEqual(changedResult.all_in_scope.schemaMismatch, [name]);
+  }
+
+  const withoutConversations = allScopes.filter(s => !s.startsWith('conversations:'));
+  assert.equal(checkCatalog(realContractCapture(withoutConversations), REAL_CONTRACT).overallMatch, true);
+  const exposedWithoutScope = realContractCapture(allScopes);
+  exposedWithoutScope.before.scopes = withoutConversations;
+  exposedWithoutScope.after.scopes = withoutConversations;
+  const scopeResult = checkCatalog(exposedWithoutScope, REAL_CONTRACT);
+  assert.equal(scopeResult.overallMatch, false);
+  assert.deepEqual(scopeResult.outsideScope, Object.keys(expected).sort());
+
+  const readOnly = allScopes.filter(s => s !== 'conversations:write');
+  assert.equal(checkCatalog(realContractCapture(readOnly), REAL_CONTRACT).overallMatch, true);
 });
 
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
