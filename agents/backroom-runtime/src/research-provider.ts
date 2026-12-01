@@ -13,6 +13,7 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
     const output = createAssistantMessageEventStream(), execution = nativeExecutionContext();
     void (async () => {
       const native = authority(), instance = execution.flue.eventContext?.id ?? execution.flue.instanceId;
+      requireCondition(native, 'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE');
       requireCondition(instance, 'NATIVE_RESEARCH_CONTEXT_REQUIRED');
       const binding = await parseResearchBinding(await native.resolveConversation(instance));
       requireCondition(binding.conversation_id === instance, 'NATIVE_RESEARCH_CONTEXT_CHANGED');
