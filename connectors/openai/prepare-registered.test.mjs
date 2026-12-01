@@ -120,3 +120,24 @@ test("CLI runs when invoked through a symlinked directory path", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI still reports its usage when it is reached through a symlinked directory", async () => {
+  // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts).
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
+  try {
+    const aliasDir = join(dir, "linked-connectors");
+    await symlink(
+      HERE,
+      aliasDir,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const result = spawnSync(process.execPath, [join(aliasDir, "prepare-registered.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Usage: node connectors\/openai\/prepare-registered\.mjs /);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
