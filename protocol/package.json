@@ -11,7 +11,7 @@
     "test": "vitest run",
     "check:types": "tsc --noEmit -p .",
     "check": "npm run check:types && npm test && npm run test:markets-boundary",
-    "test:markets-boundary": "node --test spawn-backend/tests/paper-input-boundary.test.mjs spawn-backend/tests/historical-clock.test.mjs"
+    "test:markets-boundary": "node --test spawn-backend/tests/paper-input-boundary.test.mjs spawn-backend/tests/historical-clock.test.mjs spawn-backend/tests/markets-causal-oracle.test.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.2.0",

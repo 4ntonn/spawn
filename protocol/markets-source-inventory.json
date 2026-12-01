@@ -91,6 +91,10 @@
       "git_blob_sha1": "43be10bdbc72c362523acdb7e3ebfbd759ce4a54"
     },
     {
+      "path": "protocol/spawn-backend/tests/markets-causal-oracle.test.mjs",
+      "git_blob_sha1": "f98aa850d780c18e736e0988b041b397ab62bf90"
+    },
+    {
       "path": "protocol/spawn-backend/tests/markets-offline-boundary.test.ts",
       "git_blob_sha1": "6fddf767ab0bf43616a8bcae8907a428b662fb6b"
     },
