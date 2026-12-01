@@ -5,6 +5,34 @@ import {
 } from './native-research-contract.ts';
 import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const DATE_LABEL_PATTERN = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9][0-9]?), ([0-9]{4})$/;
+
+function isValidCalendarDateLabel(value: string): boolean {
+  const match = DATE_LABEL_PATTERN.exec(value);
+  if (!match) return false;
+  const [, weekday, month, dayText, yearText] = match;
+  const monthIndex = MONTHS.indexOf(month as typeof MONTHS[number]);
+  const day = Number(dayText);
+  const year = Number(yearText);
+  const date = new Date(Date.UTC(year, monthIndex, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === monthIndex &&
+    date.getUTCDate() === day &&
+    WEEKDAYS[date.getUTCDay()] === weekday;
+}
+
+function isValidIsoCalendarDate(value: string): boolean {
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const nonNegativeSafeInteger = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
@@ -17,12 +45,12 @@ export const researchBindingSchema = v.strictObject({
   normalization_version: v.literal(NATIVE_RESEARCH_NORMALIZATION), transport: v.literal('synthetic_native'),
   system_instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(32768)),
   message: v.pipe(v.string(), v.minLength(1), v.maxLength(131072)),
-  date_label: v.pipe(v.string(), v.regex(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/)),
+  date_label: v.pipe(v.string(), v.check(isValidCalendarDateLabel)),
   wire_sha256: digest, max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
   deadline_ms: nonNegativeSafeInteger,
 });
 export const researchAdmissionSchema = v.strictObject({
-  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp()), uid: identifier,
+  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isValidIsoCalendarDate)), uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
 export const researchReplySchema = v.pipe(
