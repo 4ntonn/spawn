@@ -1,0 +1,146 @@
+{
+  "schema": "spawn.public-source-inventory.v1",
+  "source_kind": "merged-reusable-source",
+  "files": [
+    {
+      "path": "protocol/spawn-backend/src/pnp/journal.ts",
+      "git_blob_sha1": "2e7ececcbe00bfb002095b617d699e9179bbb792",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/src/pnp/research-check-binding.d.mts",
+      "git_blob_sha1": "c08f23fccee890c3bb1cb7497a03a8407f4aac82",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/src/pnp/research-check-binding.mjs",
+      "git_blob_sha1": "4607fa814a2c3afa6eb7f67e489315461a80f9f2",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/src/pnp/worker-client.ts",
+      "git_blob_sha1": "2dce7c0e7e57bf05f169b91c32d44513b076eebe",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/src/pnp/worker-contracts.ts",
+      "git_blob_sha1": "048c6406eec54d10b23fa646cd759abab47704bb",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/src/worker-fetch.ts",
+      "git_blob_sha1": "61bef1dec36bd75ef0c80a0f73861b1a9140d546",
+      "mode": "100644"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/pnp-research-check-binding.test.mjs",
+      "git_blob_sha1": "f5583a0bda924fc8be09e58c73f149541f0e39e8",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/DESIGN.md",
+      "git_blob_sha1": "79a218f77275d7e715db3215578f1c44521a1e32",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/image/check.sh",
+      "git_blob_sha1": "5f139ec92c0b4c71936bbf2207eb81d7b18aeb4c",
+      "mode": "100755"
+    },
+    {
+      "path": "services/pnp-proof-worker/image/Dockerfile",
+      "git_blob_sha1": "f2ceb5ed29ef9b5e9ac60c181b0a3dd35d52c58f",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/image/lake_locked.py",
+      "git_blob_sha1": "c47249cc2666af68d739adf4e8399fe6cb753f73",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/image/prewarm.py",
+      "git_blob_sha1": "cac5e90f53deb954a22e85f663d8957035b87e1e",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/image/runtime.py",
+      "git_blob_sha1": "d5bd9cf17840bd93d0fee68267e169c77d858180",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/IMPLEMENTATION.md",
+      "git_blob_sha1": "e73f5ffc44e8d1cea90f0406bbd4ceaed68c7dd8",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/pnp_worker/__init__.py",
+      "git_blob_sha1": "0b371d819635aeb8bacaa316fa074aa17f270a57",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/pnp_worker/contracts.py",
+      "git_blob_sha1": "47087f6abfab6636eabd320c74c3c24de1a7ec19",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/pnp_worker/runner.py",
+      "git_blob_sha1": "c237bfafe5b713ffd7f21570ee0da51a4e2b6967",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/pnp_worker/server.py",
+      "git_blob_sha1": "1a19fce5964f22d52a3faa2e4c88105b73544429",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/pnp_worker/store.py",
+      "git_blob_sha1": "e64ce55d9fab9851d628ef6fe09cfb4649a7e040",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/provision.py",
+      "git_blob_sha1": "b62717a6c6277dd5b2a05606a04b9e5003a01f3a",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/PROVISIONING.md",
+      "git_blob_sha1": "05d18c926af3bb3e03a732abf61c33d0baad0e4e",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/README.md",
+      "git_blob_sha1": "a0ad04214bdd5c41180fe8a71b79d4f6211a10d5",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/source-pins.json",
+      "git_blob_sha1": "9b40d074569029639ce3e2bbbd545dd425f0a3db",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/tests/test_launcher_home.py",
+      "git_blob_sha1": "d8ab723bafba9c3222f02825ca87162cfda30d3a",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/tests/test_official_evidence.py",
+      "git_blob_sha1": "c59f3cd563905abcbe8e5530ebb05307298a865f",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/tests/test_prewarm.py",
+      "git_blob_sha1": "3df89f7da0c2a4564808fcdbebb69c145f94cb21",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/tests/test_source_profile.py",
+      "git_blob_sha1": "21c125e3f0f8a209dc559920ead89d58ca8c3923",
+      "mode": "100644"
+    },
+    {
+      "path": "services/pnp-proof-worker/tests/test_worker.py",
+      "git_blob_sha1": "79ce8e338fdbd72932c83546d39e4dcf929950ff",
+      "mode": "100644"
+    }
+  ]
+}

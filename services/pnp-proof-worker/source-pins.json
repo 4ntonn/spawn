@@ -1,0 +1,166 @@
+{
+  "repository": "https://github.com/open-goat/pequalnp-proofs",
+  "revision": "218e6c6a3be9786e97215d4786f82a34d4d4b36e",
+  "lean_toolchain": "leanprover/lean4:v4.36.0",
+  "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
+  "files": [
+    {
+      "path": "tools/check-lean.mjs",
+      "bytes": 14865,
+      "sha256": "d3f8ca82be7a4aabcf5aba7727b715140c82fa575340c6a8f5d7b134bf4d23ad",
+      "git_blob_sha1": "196628c1a3f5cfcdaaf668c347588c7a96cc31c5",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/check-lean.mjs",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/check-lean.mjs"
+    },
+    {
+      "path": "lean/CheckLemma.lean",
+      "bytes": 30349,
+      "sha256": "86997b026ef2b80d738df77f4c214166cf5b0b2ea8cc98d4bd3c8b5e420dbdd5",
+      "git_blob_sha1": "ac56f4ac0d4dd060e1a532a15a01f8f4e0047dc7",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/CheckLemma.lean",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/CheckLemma.lean"
+    },
+    {
+      "path": ".github/scripts/outside-guard.mjs",
+      "bytes": 36528,
+      "sha256": "a4fde1897820a2a4a3e0d74bf1079259e310de1f1ede37c9a91adaf895842781",
+      "git_blob_sha1": "ed6eb822f950c95ea304a162e3a4f7da3a736510",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/outside-guard.mjs",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/outside-guard.mjs"
+    },
+    {
+      "path": ".github/workflows/authoritative.yml",
+      "bytes": 51573,
+      "sha256": "ae8daf0b9a9e6be379c422ad50ab268e3cdd1695bae3d95664fbcfcd317ca89e",
+      "git_blob_sha1": "b092519916a947ca1c0b853623c84ebc9618b92c",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/workflows/authoritative.yml",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/workflows/authoritative.yml"
+    },
+    {
+      "path": ".github/scripts/lake-locked.sh",
+      "bytes": 3885,
+      "sha256": "7d33c50ace717f62d13703863d6dd38f68906920682758495900509e43d109a0",
+      "git_blob_sha1": "d6a5c5d9b57aac27d13e25df7d2430dec8bffc89",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/lake-locked.sh",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/lake-locked.sh"
+    },
+    {
+      "path": "lean/lean-toolchain",
+      "bytes": 25,
+      "sha256": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
+      "git_blob_sha1": "00f848359b1cdaf7c12cd6b7acc5b4364752e154",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lean-toolchain",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lean-toolchain"
+    },
+    {
+      "path": "lean/lakefile.toml",
+      "bytes": 677,
+      "sha256": "ee756ab61cf24d2fd5f561d89080cf162e34f35b06d9b6101bc680ef1619a7bf",
+      "git_blob_sha1": "4d044804ee00adf08b36d3f47dc4629cfb3d5fc5",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lakefile.toml",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lakefile.toml"
+    },
+    {
+      "path": "lean/lake-manifest.json",
+      "bytes": 3155,
+      "sha256": "d0af863cde532caaef1b1bee0d63ec47100208e33e488309cb80abc88b8f1509",
+      "git_blob_sha1": "1587feea6e89986bee71234159ec08da1b9349be",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lake-manifest.json",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/lean/lake-manifest.json"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "bytes": 4645,
+      "sha256": "a9746119eae5d543b52fabcb19110e77a661957a827ae2fc21de0f5a0274da40",
+      "git_blob_sha1": "a6f7d8d32cdc74078cb85043b585c4fbd0145cca",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/CONTRIBUTING.md",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/CONTRIBUTING.md"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4057,
+      "sha256": "3978f486edf474c49c52064f3d74ad00bc8f850ccdae4fed8c906970dfc3b6f5",
+      "git_blob_sha1": "521313889467f720499545eb6f43bb6602385653",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/README.md",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/README.md"
+    },
+    {
+      "path": "tools/build.sh",
+      "bytes": 2511,
+      "sha256": "0ddbc90616593ec69d54a4154be17af1f79b876db03cb3f0f16f691e3ca693a3",
+      "git_blob_sha1": "17126aac90cd804c23f2da3ed6b2bb8bd2a76735",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/build.sh",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/build.sh"
+    },
+    {
+      "path": "tools/bin/lake",
+      "bytes": 849,
+      "sha256": "cb93d28f2d24e6fbff5fcd5bd408b54184119040b254a5e25c11cfb9e41a1cac",
+      "git_blob_sha1": "cac680a4b6eecab77dbe35fe5ad5d09b4e174220",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/bin/lake",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/tools/bin/lake"
+    },
+    {
+      "path": ".github/scripts/locked-ns.sh",
+      "bytes": 7003,
+      "sha256": "5a39522539c3fdcc7c1b1cddeee9829d59253c5b034b63babc30e49731f2c6c0",
+      "git_blob_sha1": "cc8755d1d1d1676565dc8336289dab46b1d4706f",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/locked-ns.sh",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/locked-ns.sh"
+    },
+    {
+      "path": ".github/scripts/install-elan.sh",
+      "bytes": 2817,
+      "sha256": "80e422fc15982dcc31cb3dc68d8c3d53b9bda25a970bd82d7cd7914222278328",
+      "git_blob_sha1": "d4d07f2da8dde5d3b95c27d9a38568c34b663b07",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/install-elan.sh",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/install-elan.sh"
+    },
+    {
+      "path": ".github/scripts/memory-watch.sh",
+      "bytes": 5665,
+      "sha256": "3875d95d51b6aea53aa02316922189f7efa856942e361573ed9bc0f95e7fb858",
+      "git_blob_sha1": "d66ca6c3d41cb59e7b06e9e55e963cc52028d756",
+      "github_url": "https://github.com/open-goat/pequalnp-proofs/blob/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/memory-watch.sh",
+      "raw_url": "https://raw.githubusercontent.com/open-goat/pequalnp-proofs/218e6c6a3be9786e97215d4786f82a34d4d4b36e/.github/scripts/memory-watch.sh"
+    }
+  ],
+  "contract_constants": {
+    "maximum_proof_bytes": 524288,
+    "maximum_outside_dependencies": 16,
+    "checker_limit_seconds": {
+      "base": 1200,
+      "per_outside_dependency": 240,
+      "maximum": 2700
+    },
+    "workflow_step_backstop_minutes": 50,
+    "workflow_job_backstop_minutes": 150,
+    "forced_kill_grace_seconds": 30,
+    "cpu_count": 2,
+    "memory_reserve_kib": 1572864,
+    "maximum_swap_mib": 12288,
+    "swap_disk_headroom_mib": 6144,
+    "allowed_axioms": [
+      "propext",
+      "Classical.choice",
+      "Quot.sound"
+    ],
+    "production_mode": "check",
+    "guard_exit_codes": {
+      "passed": 0,
+      "refused": 1,
+      "usage": 3
+    },
+    "checker_exit_codes": {
+      "accepted": 0,
+      "rejected": 1,
+      "fault": 3
+    },
+    "human_review_is_separate_from_proof_verdict": true,
+    "worker_memory_cap_kib": 6815744,
+    "upstream_memory_cap_kib_formula": "max(min(MemTotal - 1572864, 6815744), MemTotal - 3145728)",
+    "worker_launcher": "separately-qualified rootless Docker + lake_locked.py; upstream namespace scripts retained for provenance"
+  },
+  "schema": "spawn.pnp.trusted-sources.v1",
+  "checker_version": "check-lean 4"
+}
