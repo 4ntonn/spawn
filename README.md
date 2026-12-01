@@ -50,12 +50,14 @@ Expected output:
 
 Copy an example and validate your own version using the [Backroom guide](backrooms/README.md) or [mod guide](mods/README.md). You can also **[build and play Signal Below](examples/README.md#build-and-play-signal-below)** with synthetic receipts.
 
-### 2. Run the credential-free offline workbench (candidate branch)
+### 2. Run the credential-free offline workbench (pinned candidate commit)
 
-The local two-room offline workbench (`protocol/workbench/`) is staged on candidate PR [#173](https://github.com/Spawn-Backrooms/spawn/pull/173) (pinned head `d67790c19dc6a4d5db07e08a09908148aa1d3e01`) and requires only Node.js 24+:
+The local two-room offline workbench (`protocol/workbench/`) is staged on candidate PR [#173](https://github.com/Spawn-Backrooms/spawn/pull/173) at immutable commit `d67790c19dc6a4d5db07e08a09908148aa1d3e01` and requires only Node.js 24+:
 
 ```sh
-git fetch origin pull/173/head:pr-173 && git checkout pr-173
+git fetch origin pull/173/head
+git checkout --detach d67790c19dc6a4d5db07e08a09908148aa1d3e01
+test "$(git rev-parse HEAD)" = "d67790c19dc6a4d5db07e08a09908148aa1d3e01"
 node protocol/workbench/check.mjs --all --verify-upstream
 node --experimental-sqlite protocol/workbench/demo.mjs
 ```
@@ -70,7 +72,7 @@ flowchart LR
   GuardedExport -->|"2. Reviewed Apply (Pass 2 = 0 diff)"| PublicMain
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/porting-contributions.md](docs/porting-contributions.md) for path ownership, DCO sign-off, and how changes move between public `main`, private adoption, and hosted release.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/porting-contributions.md](docs/porting-contributions.md) for path ownership, DCO sign-off, and how changes move between public `main`, private adoption, and hosted release. Packages already available on public `main` (such as `backrooms/check.mjs` and `research-exchange.mjs`) may still have a proposed canonical-ownership transfer awaiting native-consumer qualification and maintainer acceptance (tracked on Core [#35](https://github.com/Spawn-Backrooms/spawn/issues/35)); during that interval, send PRs to `Spawn-Backrooms/spawn` `main` so maintainers can refresh the private pin before the next export.
 
 ## Capability and contribution map
 
@@ -85,18 +87,20 @@ Each of the 15 SPAWN capability families maps to its public source (on `main` or
 | 5 | **Authorization, disclosure & funding** | `protocol/spawn-backend/src/commissioning/` (`main`) | `(cd protocol && npm run check)` | Policy/authority contracts on `main`; live keys/ledgers remain host-owned. Issues [#38](https://github.com/Spawn-Backrooms/spawn/issues/38), [#49](https://github.com/Spawn-Backrooms/spawn/issues/49), [#52](https://github.com/Spawn-Backrooms/spawn/issues/52). |
 | 6 | **Coordinator, functions & connected agents** | `protocol/`, `agents/mcp-contract/`, `connectors/`, [#138](https://github.com/Spawn-Backrooms/spawn/pull/138), [hermes-spawn](https://github.com/Spawn-Backrooms/hermes-spawn) | `node --test connectors/openai/prepare-registered.test.mjs` | Generated MCP schemas on `main` (50-tool draft on `#138`); Hermes/Grok identity verified, Codex/ChatGPT pending. |
 | 7 | **Privacy host & encrypted knowledge** | Core [#148](https://github.com/Spawn-Backrooms/spawn/pull/148), [backroom-rings](https://github.com/Spawn-Backrooms/backroom-rings) | `(cd backrooms && npm ci && npm test)` (in Rings) | Draft journal ports on `#148`; Rings client/proofs in `backroom-rings`. Issue [#38](https://github.com/Spawn-Backrooms/spawn/issues/38). |
-| 8 | **Accepted knowledge, teams & workflow forks** | Core [#147](https://github.com/Spawn-Backrooms/spawn/pull/147), [#150](https://github.com/Spawn-Backrooms/spawn/pull/150), [#151](https://github.com/Spawn-Backrooms/spawn/pull/151); Rings [#40](https://github.com/Spawn-Backrooms/backroom-rings/pull/40), [#41](https://github.com/Spawn-Backrooms/backroom-rings/pull/41) | Combined S3 qualification (draft stack) | All 6 public S3 PRs DCO-signed; integration pending. Issues [#47](https://github.com/Spawn-Backrooms/spawn/issues/47), [#56](https://github.com/Spawn-Backrooms/spawn/issues/56). |
+| 8 | **Accepted knowledge, teams & workflow forks** | Core [#147](https://github.com/Spawn-Backrooms/spawn/pull/147), [#150](https://github.com/Spawn-Backrooms/spawn/pull/150), [#151](https://github.com/Spawn-Backrooms/spawn/pull/151); Rings [#40](https://github.com/Spawn-Backrooms/backroom-rings/pull/40), [#41](https://github.com/Spawn-Backrooms/backroom-rings/pull/41) | `git fetch origin pull/147/head && git checkout --detach 40feb87dec3fbf60920e91cf62e9cb157563f8da && (cd protocol && npm ci --ignore-scripts && npm run test:knowledge)` (59/59 PASS) | All 6 public S3 PRs DCO-signed; integration pending. Issues [#47](https://github.com/Spawn-Backrooms/spawn/issues/47), [#56](https://github.com/Spawn-Backrooms/spawn/issues/56). |
 | 9 | **Creator, CLIPS, ComfyUI & mods** | `services/clipper-modal/`, `mods/`, `protocol/` (`main`), continuation [#149](https://github.com/Spawn-Backrooms/spawn/pull/149) | `node mods/check.mjs`; Clipper `unittest`; `#149` `held-content-local.test.mjs` | CPU policy/rendering + graph checks on `main`; Creator→Publisher held-draft on `#149`. Issues [#57](https://github.com/Spawn-Backrooms/spawn/issues/57), [#60](https://github.com/Spawn-Backrooms/spawn/issues/60). |
 | 10 | **Character, CATGPT & Avatar** | `protocol/src/api/characterMediaSchemas.ts` (`main`), [#58](https://github.com/Spawn-Backrooms/spawn/issues/58), [#59](https://github.com/Spawn-Backrooms/spawn/issues/59) | `(cd protocol && npm run check)` | Schemas on `main`; live Avatar adapter requires separate start/reconnect/stop verification. |
 | 11 | **Affiliate & Social Publisher** | Core [#149](https://github.com/Spawn-Backrooms/spawn/pull/149), [social-publisher](https://github.com/Spawn-Backrooms/social-publisher) ([#2](https://github.com/Spawn-Backrooms/social-publisher/issues/2), [#3](https://github.com/Spawn-Backrooms/social-publisher/pull/3)) | `(cd social-publisher && go test ./...)` | Standalone Go service on `social-publisher` `main`; held-draft bridge on `#3` + `#149`. Issue [#66](https://github.com/Spawn-Backrooms/spawn/issues/66). |
-| 12 | **PNP proof contribution** | Candidate [#108](https://github.com/Spawn-Backrooms/spawn/pull/108) (`services/pnp-proof-worker/`) | See `#108` worker checker commands | Draft candidate. Issue [#63](https://github.com/Spawn-Backrooms/spawn/issues/63). |
-| 13 | **Delta repository work** | Candidate [#109](https://github.com/Spawn-Backrooms/spawn/pull/109) | See `#109` materializer/runner commands | Draft candidate. Issue [#62](https://github.com/Spawn-Backrooms/spawn/issues/62). |
-| 14 | **Markets paper & historical research** | Candidate [#152](https://github.com/Spawn-Backrooms/spawn/pull/152) | See `#152` deterministic paper regressions | Draft candidate (credential-free synthetic corpus). Issue [#65](https://github.com/Spawn-Backrooms/spawn/issues/65). |
-| 15 | **Contributor UI** | Release-preview component [#150](https://github.com/Spawn-Backrooms/spawn/pull/150) | See `#150` synthetic preview checks | Draft candidate. Issues [#40](https://github.com/Spawn-Backrooms/spawn/issues/40), [#72](https://github.com/Spawn-Backrooms/spawn/issues/72). |
+| 12 | **PNP proof contribution** | Candidate [#108](https://github.com/Spawn-Backrooms/spawn/pull/108) (`services/pnp-proof-worker/`) | `git fetch origin pull/108/head && git checkout --detach 494b07af27925fdac7ff77f9ae6e0c420380c858 && (cd protocol && npm ci --ignore-scripts && npm run check)` (194/194 PASS) | Draft candidate. Issue [#63](https://github.com/Spawn-Backrooms/spawn/issues/63). |
+| 13 | **Delta repository work** | Candidate [#109](https://github.com/Spawn-Backrooms/spawn/pull/109) | `git fetch origin pull/109/head && git checkout --detach e7537d36333d149304e43eddcc7fa37bf99dc7cf && (cd protocol && npm ci --ignore-scripts && npm run check)` (273/273 PASS) | Draft candidate. Issue [#62](https://github.com/Spawn-Backrooms/spawn/issues/62). |
+| 14 | **Markets paper & historical research** | Candidate [#152](https://github.com/Spawn-Backrooms/spawn/pull/152) | `git fetch origin pull/152/head && git checkout --detach f54b518c9bc6d7a5cefb62ef43c524e2a00f6a8a && (cd protocol && npm ci --ignore-scripts && npm test && npm run test:markets-boundary)` (224 + 19 PASS; `check:types` fails `TS2345` in `paper.ts:241`) | Draft candidate (credential-free synthetic corpus). Issue [#65](https://github.com/Spawn-Backrooms/spawn/issues/65). |
+| 15 | **Contributor UI** | Release-preview component [#150](https://github.com/Spawn-Backrooms/spawn/pull/150) | `git fetch origin pull/150/head && git checkout --detach f51f1d8c9b237e841c00c3c7f07f24822886aef6 && (cd examples/knowledge-release-preview && npm test)` (5/5 PASS, zero install) | Draft candidate. Issues [#40](https://github.com/Spawn-Backrooms/spawn/issues/40), [#72](https://github.com/Spawn-Backrooms/spawn/issues/72). |
 
 ## Choose the matching verification gate
 
 Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [public Checks workflow](.github/workflows/checks.yml) is the CI reference.
+
+> **Hosted CI status note:** On `7613c4dc`, 7 of 8 hosted jobs pass; `checks/backroom-runtime` currently fails its `npm audit --omit=dev` step on upstream advisory `GHSA-ghv9-86vm-4v8m` (`cross-spawn`), tracked separately in [#177](https://github.com/Spawn-Backrooms/spawn/pull/177). Local `agents/backroom-runtime` unit and Workerd suites pass independently of that audit.
 
 | Changed surface | Reproduce | What it establishes |
 | --- | --- | --- |

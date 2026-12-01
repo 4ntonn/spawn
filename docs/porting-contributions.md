@@ -4,13 +4,13 @@
 
 ## Path ownership map
 
-| Classification | Paths | Canonical direction |
+| Classification | Paths | Canonical direction & where to send changes |
 | --- | --- | --- |
-| **Public-canonical pins** | `backrooms/check.mjs`, `backrooms/check.test.mjs`, `protocol/spawn-backend/src/core/research-exchange.mjs`, `protocol/spawn-backend/tests/research-exchange.test.ts` (and pinned exchange conformance fixtures) | Public `main` is authoritative; private SPAWN consumes exact pinned blobs and refuses stale overwrites. |
-| **Unmanaged public-owned** | `spawn-token/`, root `.gitignore`, `LICENSE`, `NOTICE`, CI workflows | Untouched by the Core exporter; native adoption is qualified explicitly. |
-| **Private-managed mirrors** | `agents/backroom-runtime/`, `protocol/`, `services/clipper-modal/`, `connectors/` | Accepted public PRs are ported into private SPAWN (preserving author and DCO sign-off) before the next export. |
-| **Reviewed public overlays** | `README.md`, `CONTRIBUTING.md`, `mods/`, `docs/`, package-specific standalone overlays | Maintained in private `public-export/overlay/` and reviewed explicitly on every delta. |
-| **Authoritative generated contracts** | `agents/mcp-contract/spawn-mcp-tools.v1.json` | Emitted by the native registry generator; never hand-edit the JSON. |
+| **Public-canonical pins (accepted or proposed)** | `backrooms/check.mjs`, `backrooms/check.test.mjs`, `protocol/spawn-backend/src/core/research-exchange.mjs`, `protocol/spawn-backend/tests/research-exchange.test.ts` (and pinned exchange conformance fixtures) | Public `main` is the target home; private SPAWN consumes exact pinned blobs and refuses stale overwrites. **While a proposed ownership transfer awaits native-consumer qualification and explicit maintainer acceptance**, open PRs against public `main` (`Spawn-Backrooms/spawn`) and tag the owning maintainer on Core `#35` so the private pin is updated before the next export. |
+| **Unmanaged public-owned** | `spawn-token/`, root `.gitignore`, `LICENSE`, `NOTICE` | Untouched by the Core exporter; native adoption is qualified explicitly. Open PRs directly against `Spawn-Backrooms/spawn` `main`. |
+| **Private-managed mirrors** | `agents/backroom-runtime/`, `protocol/`, `services/clipper-modal/`, `connectors/` | Open PRs against `Spawn-Backrooms/spawn` `main`. After public review, a maintainer ports accepted behavior into private SPAWN (preserving original author and DCO sign-off) before the next export. |
+| **Reviewed public overlays** | `README.md`, `CONTRIBUTING.md`, `mods/`, `docs/`, `.github/workflows/checks.yml`, `.github/workflows/dco.yml`, package-specific standalone overlays | Managed by the Core exporter from private `public-export/overlay/`. Open PRs against `Spawn-Backrooms/spawn` `main`; after acceptance, a maintainer carries the exact change into the generating overlay under `public-export/overlay/` (for example, `public-export/overlay/.github/workflows/checks.yml` or `dco.yml`) so the subsequent export preserves it instead of reverting it. |
+| **Authoritative generated contracts** | `agents/mcp-contract/spawn-mcp-tools.v1.json` | Emitted by the native registry generator; never hand-edit the JSON. Open an issue or PR describing the desired tool/scope change. |
 
 Related repositories keep their own ownership: [social-publisher](https://github.com/Spawn-Backrooms/social-publisher) owns the Go service and provider adapters, [hermes-spawn](https://github.com/Spawn-Backrooms/hermes-spawn) is public-canonical for the Hermes plugin, and [backroom-rings](https://github.com/Spawn-Backrooms/backroom-rings) owns the Rings engine (`backrooms/`).
 
