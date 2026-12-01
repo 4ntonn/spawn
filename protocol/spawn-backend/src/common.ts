@@ -67,27 +67,45 @@ export function assert(
 function isOmittedJsonValue(v: unknown): boolean {
   return v === undefined || typeof v === "function" || typeof v === "symbol";
 }
-export function canonical(v: unknown): string {
+function unwrapJsonValue(v: unknown, key: string): unknown {
+  if (v !== null && typeof v === "object") {
+    const toJSON = (v as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === "function") {
+      return (toJSON as (k: string) => unknown).call(v, key);
+    }
+  }
+  return v;
+}
+function canonicalValue(v: unknown, seen: Set<object>): string {
   if (isOmittedJsonValue(v)) return "undefined";
   if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
-  if (Array.isArray(v)) {
-    const len = v.length;
-    const items: string[] = [];
-    for (let i = 0; i < len; i++) {
-      const item = v[i];
-      items.push(isOmittedJsonValue(item) ? "null" : canonical(item));
+  if (seen.has(v)) throw new TypeError("Converting circular structure to JSON");
+  seen.add(v);
+  try {
+    if (Array.isArray(v)) {
+      const len = v.length;
+      const items: string[] = [];
+      for (let i = 0; i < len; i++) {
+        const item = unwrapJsonValue(v[i], String(i));
+        items.push(isOmittedJsonValue(item) ? "null" : canonicalValue(item, seen));
+      }
+      return "[" + items.join(",") + "]";
     }
-    return "[" + items.join(",") + "]";
-  }
-  const rec = v as Record<string, unknown>;
-  const entries: string[] = [];
-  for (const k of Object.keys(rec).sort()) {
-    const val = rec[k];
-    if (!isOmittedJsonValue(val)) {
-      entries.push(JSON.stringify(k) + ":" + canonical(val));
+    const rec = v as Record<string, unknown>;
+    const entries: string[] = [];
+    for (const k of Object.keys(rec).sort()) {
+      const val = unwrapJsonValue(rec[k], k);
+      if (!isOmittedJsonValue(val)) {
+        entries.push(JSON.stringify(k) + ":" + canonicalValue(val, seen));
+      }
     }
+    return "{" + entries.join(",") + "}";
+  } finally {
+    seen.delete(v);
   }
-  return "{" + entries.join(",") + "}";
+}
+export function canonical(v: unknown): string {
+  return canonicalValue(unwrapJsonValue(v, ""), new Set());
 }
 export function hash(v: unknown): string {
   return (
