@@ -109,7 +109,7 @@ function checkConfig(errors, where, kind, config) {
       config.shots.forEach((shot, i) => {
         const at = `${where}.shots[${i}]`;
         if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
-        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && shot.shot_id.length >= 1 && shot.shot_id.length <= 160, "must be 1-160 characters");
+        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && shot.shot_id.trim().length >= 1 && shot.shot_id.length <= 160, "must be 1-160 non-blank characters");
         check(errors, at + ".shot_id", !ids.has(shot.shot_id), "must be unique");
         ids.add(shot.shot_id);
         text(errors, at + ".description", shot.description, 4096);
@@ -140,7 +140,7 @@ export function checkTemplate(template, where, status) {
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name.trim()).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
-  const roles = ROLES_BY_KIND[template.kind];
+  const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
