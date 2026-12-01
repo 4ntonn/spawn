@@ -128,6 +128,133 @@ class ImportPolicyTest(unittest.TestCase):
             self.assertEqual(self.code(assert_direct_source_url, url), "URL_INGEST_DISABLED")
 
 
+    def test_fetch_platform_enforces_host_port_userinfo_and_format_dict_policy(self):
+        import sys
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        for info, expected_code in (
+            ({"url": "https://1.1.1.1/video.mp4"}, "IMPORT_URL_PRIVATE"),
+            ({"url": "https://localhost./video.mp4"}, "IMPORT_URL_PRIVATE"),
+            ({"url": "https://cdn.example.com:8443/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://@cdn.example.com/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://user:pass@cdn.example.com/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://[::1/video.mp4"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"url": "https://cdn.example.com/video.mp4\n"}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"requested_formats": ["not-a-dict"]}, "IMPORT_FORMAT_UNSUPPORTED"),
+            ({"requested_formats": "not-a-list"}, "IMPORT_FORMAT_UNSUPPORTED"),
+        ):
+            with self.subTest(info=info):
+                processed = []
+
+                class _FakeYDL:
+                    def __init__(self, _opts):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_exc):
+                        return False
+
+                    def extract_info(self, _url, download=False):
+                        return info
+
+                    def process_info(self, _info):
+                        processed.append(True)
+
+                fake_yt_dlp = types.ModuleType("yt_dlp")
+                fake_yt_dlp.YoutubeDL = _FakeYDL
+                fake_yt_dlp.utils = types.SimpleNamespace(DownloadError=RuntimeError)
+                with (
+                    tempfile.TemporaryDirectory() as tmpdir,
+                    mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                    mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+                ):
+                    with self.assertRaises(PolicyError) as caught:
+                        importer._fetch_platform("https://www.youtube.com/watch?v=abc", ("youtube",), Path(tmpdir), MAX_DURATION_MS)
+                    self.assertEqual(caught.exception.code, expected_code)
+                    self.assertEqual(processed, [])
+
+
+    def test_fit_maps_chosen_non_attached_pic_video_stream_index(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        probe_with_cover = {
+            "format": {"duration": "10.0"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
+                {"index": 1, "codec_type": "video", "codec_name": "h264", "disposition": {"attached_pic": 0}},
+                {"index": 2, "codec_type": "audio", "codec_name": "aac"},
+            ],
+        }
+        seen_args: list[list[str]] = []
+
+        def fake_ffmpeg(args: list[str]) -> None:
+            seen_args.append(args)
+            Path(args[-1]).write_bytes(b"mp4-output")
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "_probe", return_value=probe_with_cover),
+            mock.patch.object(importer, "_ffmpeg", side_effect=fake_ffmpeg),
+        ):
+            root = Path(tmpdir)
+            source = root / "in.mp4"
+            source.write_bytes(b"x" * 128)
+            out = importer._fit(source, root, max_bytes=10_000_000, max_duration_ms=60_000)
+            self.assertEqual(out, root / "copy.mp4")
+
+        self.assertEqual(len(seen_args), 1)
+        args = seen_args[0]
+        mapped = [args[i + 1] for i in range(len(args) - 1) if args[i] == "-map"]
+        self.assertEqual(mapped, ["0:1", "0:2"])
+
+
+    def test_fit_falls_back_to_non_attached_pic_selector_without_stream_index(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        probe_without_index = {
+            "format": {"duration": "10.0"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "disposition": {"attached_pic": 0}},
+            ],
+        }
+        seen_args: list[list[str]] = []
+
+        def fake_ffmpeg(args: list[str]) -> None:
+            seen_args.append(args)
+            Path(args[-1]).write_bytes(b"mp4-output")
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "_probe", return_value=probe_without_index),
+            mock.patch.object(importer, "_ffmpeg", side_effect=fake_ffmpeg),
+        ):
+            root = Path(tmpdir)
+            source = root / "in.mp4"
+            source.write_bytes(b"x" * 128)
+            importer._fit(source, root, max_bytes=10_000_000, max_duration_ms=60_000)
+
+        self.assertEqual(len(seen_args), 1)
+        args = seen_args[0]
+        mapped = [args[i + 1] for i in range(len(args) - 1) if args[i] == "-map"]
+        self.assertEqual(mapped, ["0:V:0"])
+
+
+
 class ImporterHelpersTest(unittest.TestCase):
     def setUp(self):
         try:
