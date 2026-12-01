@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import type { NativeResearchAuthority, NativeResearchSelector } from './native-research-contract.ts';
 import type { RuntimeConversation } from './bridge.ts';
 import { canonicalJson, requireCondition } from './contracts.ts';
-import { parseResearchBinding, researchAdmissionSchema } from './research-contracts.ts';
+import { parseResearchBinding, researchAdmissionSchema, researchSelectorSchema } from './research-contracts.ts';
 
 export class NativeResearchBridge {
   private native: NativeResearchAuthority;
@@ -12,13 +12,15 @@ export class NativeResearchBridge {
     this.conversation = conversation;
   }
   private async resolveBinding(selector: NativeResearchSelector, operation: 'dispatch' | 'read' | 'abort') {
-    const binding = await parseResearchBinding(await this.native.resolve(selector, operation));
-    requireCondition(canonicalJson(binding.selector) === canonicalJson(selector), 'NATIVE_RESEARCH_SCOPE_MISMATCH');
+    const requestedJson = canonicalJson(selector);
+    const requested = v.parse(researchSelectorSchema, JSON.parse(requestedJson));
+    const binding = await parseResearchBinding(await this.native.resolve({ ...requested }, operation));
+    requireCondition(canonicalJson(binding.selector) === canonicalJson(requested), 'NATIVE_RESEARCH_SCOPE_MISMATCH');
     return binding;
   }
   async send(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'dispatch');
-    const intent = { selector: binding.selector, binding_ref: binding.binding_ref,
+    const intent = { selector: { ...binding.selector }, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
     await this.native.prepare(intent);
@@ -32,12 +34,12 @@ export class NativeResearchBridge {
   }
   async read(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'read');
-    const receipt = v.parse(researchAdmissionSchema, await this.native.admission(selector));
+    const receipt = v.parse(researchAdmissionSchema, await this.native.admission({ ...binding.selector }));
     return this.conversation(binding.conversation_id).read(receipt.submissionId);
   }
   async abort(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'abort');
-    await this.native.stop(selector);
+    await this.native.stop({ ...binding.selector });
     await this.conversation(binding.conversation_id).abort();
   }
 }
