@@ -205,3 +205,21 @@ test('prototype property names cannot bypass additionalProperties: false', () =>
   rejects(data, /\$\.constructor: unsupported field/);
   rejects(data, /\$\.toString: unsupported field/);
 });
+
+test('rolled-over or impossible UTC calendar timestamps are rejected in observed_window and pull requests', () => {
+  const rolledWindow = copy();
+  rolledWindow.observed_window.started_at = '2026-02-30T00:00:00Z';
+  rolledWindow.observed_window.ended_at = '2026-03-03T00:00:00Z';
+  rejects(rolledWindow, /observation window: invalid timestamp/);
+
+  const bogusPrTime = copy();
+  const repoWithPr = bogusPrTime.repositories.find((r) => r.prs.length > 0);
+  repoWithPr.prs[0].updated_at = '2026-99-99T99:99:99Z';
+  rejects(bogusPrTime, /invalid updated_at timestamp/);
+});
+
+test('duplicate handoff_ids inside a first_wave entry are rejected', () => {
+  const data = copy();
+  data.first_wave[0].handoff_ids.push(data.first_wave[0].handoff_ids[0]);
+  rejects(data, /preparation handoffs: duplicate value/);
+});
