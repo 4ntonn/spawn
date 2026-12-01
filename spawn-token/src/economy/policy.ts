@@ -60,18 +60,22 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
  if(!policy.basis_confirmed)return 'FEE_BASIS_CONFIRMATION_REQUIRED';if(policy.fee_basis!=='creator_fees_received')return 'UNSUPPORTED_FEE_BASIS';return null;
 }
 /** Stored audit entries come from recordEconomyProposal. Evaluating re-reads that stored list, so a
- * corrupted or forged entry must fail closed with the same typed error instead of crashing with a
- * raw TypeError or silently undercounting the reserved budget. */
+ * corrupted or forged entry must fail closed with a typed error instead of crashing with a raw
+ * TypeError or silently undercounting the reserved budget. Only eligible_human_review entries reach
+ * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
+ * counted and stays readable even when a writer before #165 stored it without validation. */
 function requireStoredAuditEntry(item:unknown):void{
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
  validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT');
+ requireCondition(entry.proposal!==null&&typeof entry.proposal==='object'&&!Array.isArray(entry.proposal),'INVALID_PROPOSAL_AUDIT');
+ if(entry.status!=='eligible_human_review')return;
  onlyFields(entry.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'INVALID_PROPOSAL_AUDIT');
  for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
  validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT');
- lamports(entry.proposal.requested_lamports);
+ try{lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');

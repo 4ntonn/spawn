@@ -24,6 +24,12 @@ const storedAudit=(id:string):readonly EvaluatedEconomyProposal[]=>{
  const item=evaluateEconomyProposal(binding,policy,{...proposal,proposal_id:id},[]);
  return recordEconomyProposal([],item);
 };
+const evaluate=(audit:unknown)=>()=>evaluateEconomyProposal(binding,policy,proposal,audit as readonly EvaluatedEconomyProposal[]);
+/** A writer before #165 stored whatever evaluateEconomyProposal returned, so a blocked entry can
+ * carry fields the current writer would reject. Blocked entries never reach the reserved sum. */
+const legacyBlocked=(fields:Record<string,unknown>,reason:string):EvaluatedEconomyProposal=>({
+ proposal:{...proposal,...fields} as EconomyProposal,status:'blocked',reason,can_sign:false,can_execute:false,
+});
 
 describe('evaluateEconomyProposal audit ledger shape', () => {
  it('keeps counting well-formed stored reservations and blocks beyond the reserved cap',()=>{
@@ -37,21 +43,32 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   ['number entry',[42]],
   ['string entry',['corrupted']],
   ['entry without a proposal',[{status:'eligible_human_review'}]],
-  ['entry with a null proposal',[{status:'eligible_human_review',proposal:null}]],
-  ['entry with a string proposal',[{status:'eligible_human_review',proposal:'corrupted'}]],
+  ['eligible entry with a null proposal',[{status:'eligible_human_review',proposal:null}]],
+  ['eligible entry with a string proposal',[{status:'eligible_human_review',proposal:'corrupted'}]],
+  ['blocked entry with a null proposal',[{status:'blocked',reason:'POLICY_VERSION_MISMATCH',can_sign:false,can_execute:false,proposal:null}]],
  ])('rejects a malformed audit ledger with %s as a typed error, not a raw TypeError',(_name,audit)=>{
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,audit as unknown as readonly EvaluatedEconomyProposal[]))
-   .toThrow(LaunchError);
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,audit as unknown as readonly EvaluatedEconomyProposal[]))
-   .toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate(audit)).toThrow(LaunchError);
+  expect(evaluate(audit)).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
  it('rejects forged authority flags and unknown fields on stored entries',()=>{
-  const [item]=storedAudit('p1');
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,[{...item,can_sign:true}] as any)).toThrow('INVALID_PROPOSAL_AUDIT');
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,[{...item,can_execute:true}] as any)).toThrow('INVALID_PROPOSAL_AUDIT');
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,[{...item,status:'approved'}] as any)).toThrow('INVALID_PROPOSAL_AUDIT');
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,[{...item,secret_key:'leak'}] as any)).toThrow('INVALID_PROPOSAL_AUDIT');
-  expect(()=>evaluateEconomyProposal(binding,policy,proposal,[{...item,proposal:null}] as any)).toThrow('INVALID_PROPOSAL_AUDIT');
+  const item=storedAudit('p1')[0]!;
+  expect(evaluate([{...item,can_sign:true}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,can_execute:true}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,status:'approved'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,secret_key:'leak'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,policy_version:'1'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,requested_lamports:10}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,secret_key:'leak'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('still evaluates a ledger where a pre-#165 writer stored blocked entries with rejected fields',()=>{
+  const audit=[
+   legacyBlocked({proposal_id:'p_old_unapproved',policy_version:0},'OWNER_APPROVAL_REQUIRED'),
+   legacyBlocked({proposal_id:'p_old_empty_agent',agent_id:''},'PROPOSAL_IDENTITY_MISMATCH'),
+   legacyBlocked({proposal_id:'p_old_foreign',agent_id:'someone-else',action:'a'.repeat(500)},'PROPOSAL_IDENTITY_MISMATCH'),
+  ];
+  expect(evaluateEconomyProposal(binding,policy,proposal,audit)).toMatchObject({status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED'});
+  expect(evaluateEconomyProposal(binding,policy,proposal,[...audit,...storedAudit('p1')]).reason).toBe('RESERVED_BUDGET_EXCEEDED');
  });
 });
