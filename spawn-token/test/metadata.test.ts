@@ -25,5 +25,22 @@ describe('public metadata',()=>{
   expect('website' in validated).toBe(false);
   expect(api.canonicalJson(validated)).toBe(api.canonicalJson(api.validatePublicMetadata(withoutWebsite)));
  });
+ it('rejects sparse arrays, negative zero, cycles, and non-data or symbol properties in canonicalJson',()=>{
+  const sparse: unknown[] = [1];
+  sparse[2] = 3;
+  expect(()=>api.canonicalJson(sparse)).toThrow(/NON_CANONICAL_VALUE/);
+  expect(()=>api.canonicalJson(-0)).toThrow(/NON_CANONICAL_NUMBER/);
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  expect(()=>api.canonicalJson(cyclic)).toThrow(/NON_CANONICAL_VALUE/);
+  let getterCalled = false;
+  const withGetter = Object.defineProperty({}, 'a', { enumerable: true, get() { getterCalled = true; return 1; } });
+  expect(()=>api.canonicalJson(withGetter)).toThrow(/NON_CANONICAL_VALUE/);
+  expect(getterCalled).toBe(false);
+  const withSymbol = { a: 1, [Symbol('hidden')]: 2 };
+  expect(()=>api.canonicalJson(withSymbol)).toThrow(/NON_CANONICAL_VALUE/);
+  const withNonEnum = Object.defineProperty({ a: 1 }, 'hidden', { value: 2, enumerable: false });
+  expect(()=>api.canonicalJson(withNonEnum)).toThrow(/NON_CANONICAL_VALUE/);
+ });
  it('hashes exact immutable bytes',async()=>expect(await api.sha256('abc')).toBe('sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
 });
