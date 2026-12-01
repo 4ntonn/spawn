@@ -41,3 +41,80 @@ test("parseEnvelope rejects unknown initial payload kinds with RESEARCH_KIND", (
   };
   expect(() => api.parseEnvelope(envelope)).toThrow("RESEARCH_KIND");
 });
+
+test("parseEnvelope rejects self-reply envelopes where reply_to equals message_id", () => {
+  const digest = `sha256:${createHash("sha256").update("fixture", "utf8").digest("hex")}`;
+  const payload = { kind: "clarify", text: "Need more details." };
+  const envelope = {
+    version: api.VERSION,
+    assignment: { agenda_id: "agenda", question_id: "question", assignment_id: "assignment" },
+    source: { room_ref: "private_a", project_ref: "project_a" },
+    target: { room_ref: "main", project_ref: "project_main" },
+    actor: { principal_ref: "owner_project_a", installation_ref: null, agent_ref: "agent_private_a" },
+    message_id: "t_2",
+    thread_id: "t",
+    sequence: 2,
+    reply_to: "t_2",
+    original_key: "t_2",
+    grant: { ref: "grant_private_a_main", epoch: 1 },
+    disclosure: {
+      decision_ref: "decision_t_2",
+      policy_sha256: digest,
+      purpose: "research",
+      recipient: { room_ref: "main", project_ref: "project_main" },
+    },
+    expires_at_ms: 1000,
+    payload,
+    payload_sha256: `sha256:${createHash("sha256").update(api.canonicalJson(payload), "utf8").digest("hex")}`,
+  };
+  expect(() => api.parseEnvelope(envelope)).toThrow("RESEARCH_INVALID");
+});
+
+test("originalScope validates required scope fields and fails closed with RESEARCH_INVALID", () => {
+  for (const bad of [
+    null,
+    {},
+    {
+      assignment: { agenda_id: "agenda", question_id: "question", assignment_id: "assignment" },
+      source: { room_ref: "private_a", project_ref: "project_a" },
+      actor: { principal_ref: "owner_project_a", installation_ref: null, agent_ref: "agent_private_a" },
+      original_key: "",
+    },
+    {
+      assignment: { agenda_id: "agenda", question_id: "question", assignment_id: "assignment", extra: "bad" },
+      source: { room_ref: "private_a", project_ref: "project_a" },
+      actor: { principal_ref: "owner_project_a", installation_ref: null, agent_ref: "agent_private_a" },
+      original_key: "k_1",
+    },
+  ]) {
+    expect(() => api.originalScope(bad as never)).toThrow("RESEARCH_INVALID");
+  }
+});
+
+test("verifyEnvelope rejects non-function sha256 with RESEARCH_INVALID", async () => {
+  const digest = `sha256:${createHash("sha256").update("fixture", "utf8").digest("hex")}`;
+  const payload = { kind: "clarify", text: "Need more details." };
+  const valid = {
+    version: api.VERSION,
+    assignment: { agenda_id: "agenda", question_id: "question", assignment_id: "assignment" },
+    source: { room_ref: "private_a", project_ref: "project_a" },
+    target: { room_ref: "main", project_ref: "project_main" },
+    actor: { principal_ref: "owner_project_a", installation_ref: null, agent_ref: "agent_private_a" },
+    message_id: "t_2",
+    thread_id: "t",
+    sequence: 2,
+    reply_to: "t_1",
+    original_key: "t_2",
+    grant: { ref: "grant_private_a_main", epoch: 1 },
+    disclosure: {
+      decision_ref: "decision_t_2",
+      policy_sha256: digest,
+      purpose: "research",
+      recipient: { room_ref: "main", project_ref: "project_main" },
+    },
+    expires_at_ms: 1000,
+    payload,
+    payload_sha256: `sha256:${createHash("sha256").update(api.canonicalJson(payload), "utf8").digest("hex")}`,
+  };
+  await expect(api.verifyEnvelope(valid as never, null as never)).rejects.toThrow("RESEARCH_INVALID");
+});

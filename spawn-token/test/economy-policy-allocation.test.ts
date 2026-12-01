@@ -79,6 +79,29 @@ describe('economy policy recipient allocation', () => {
     })).toThrow('INVALID_RECIPIENT_SHARE');
   });
 
+  it('rejects combined platform_share_bps + other_recipients sum exceeding 10000 on report-only policies', () => {
+    expect(() => createEconomyPolicy({
+      ...feeInput,
+      allowed_actions: ['report'],
+      platform_recipient: platform,
+      other_recipients: [{address: WALLET, share_bps: 8001}],
+    })).toThrow('INVALID_RECIPIENT_SHARE');
+
+    expect(createEconomyPolicy({
+      ...feeInput,
+      allowed_actions: ['report'],
+      platform_recipient: platform,
+      other_recipients: [{address: WALLET, share_bps: 8000}],
+    }).other_recipients).toEqual([{address: WALLET, share_bps: 8000}]);
+
+    expect(createEconomyPolicy({
+      ...feeInput,
+      allowed_actions: ['report'],
+      platform_recipient: null,
+      other_recipients: [{address: WALLET, share_bps: 10000}],
+    }).other_recipients).toEqual([{address: WALLET, share_bps: 10000}]);
+  });
+
   it('rejects 10 other_recipients when platform_recipient is set (11 total recipients)', () => {
     const tenOthers = Array.from({length: 10}, (_, i) => ({
       address: new PublicKey(new Uint8Array(32).fill(20 + i)).toBase58(),

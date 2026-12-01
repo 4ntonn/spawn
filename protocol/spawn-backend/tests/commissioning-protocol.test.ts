@@ -37,6 +37,14 @@ const publication = {
 };
 const card = () => createServiceCard(publication, offer, capability);
 const now = 1_000_000;
+function capture(run: () => unknown): unknown {
+  try {
+    run();
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+}
 
 function terms(overrides: Record<string, unknown> = {}) {
   return {
@@ -102,6 +110,26 @@ describe("room service card", () => {
     expect(createServiceCard(publication, { ...(offer as object), enabled: false } as never, capability))
       .toMatchObject({ availability: "unavailable", unavailable_reason: "OFFER_DISABLED" });
     expect(() => createServiceCard({ ...publication, contact_public_agent_id: "other" }, offer, capability)).toThrow();
+  });
+
+  it("rejects a missing publication, offer or capability with DomainError instead of TypeError", () => {
+    for (const missing of [null, undefined, [], "row"]) {
+      for (const caught of [
+        capture(() => createServiceCard(missing as never, offer, capability)),
+        capture(() => createServiceCard(publication, missing as never, capability)),
+      ]) {
+        expect(caught).toBeInstanceOf(DomainError);
+        expect((caught as DomainError).code).toBe("COMMISSION_CONTRACT_INVALID");
+        expect((caught as DomainError).status).toBe(422);
+      }
+    }
+    // A room without the published capability is the documented mismatch, not a crash.
+    for (const missing of [null, undefined, {}, [], "capability"]) {
+      const caught = capture(() => createServiceCard(publication, offer, missing as never));
+      expect(caught).toBeInstanceOf(DomainError);
+      expect((caught as DomainError).code).toBe("CAPABILITY_MISMATCH");
+      expect((caught as DomainError).status).toBe(409);
+    }
   });
 });
 

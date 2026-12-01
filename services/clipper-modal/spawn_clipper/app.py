@@ -259,7 +259,7 @@ def process_import(payload: dict) -> None:
     imports[job_id] = {**current, "state": "running", "error": None}
     # The progress row is not authority. Cancellation may have won since
     # the first read, including before the provider call ID was published.
-    if _import_terminal(job_id, current) is not None:
+    if _import_terminal(job_id, imports.get(job_id)) is not None:
         return
     try:
         from spawn_clipper.importer import run_import
@@ -387,10 +387,12 @@ def _cancel_job(job_id: str) -> dict | None:
     finished stays at its terminal state; a cancelled job stays cancelled
     even if a worker already overwrote its row to "succeeded".
     """
+    if job_id in cancelled:
+        return _view(job_id)
     row = jobs.get(job_id)
     if not row:
         return None
-    if job_id in cancelled or row.get("state") in ("succeeded", "failed"):
+    if row.get("state") in ("succeeded", "failed"):
         return _view(job_id)
     # Cancellation does not enqueue a replacement GPU input.
     cancelled[job_id] = True
@@ -421,7 +423,7 @@ def api():
         except PolicyError as error:
             return JSONResponse({"error": error.code}, status_code=422)
         # Claim the job id atomically: both API containers can receive the same id at once.
-        claimed = jobs.put(
+        claimed = payload["job_id"] not in cancelled and jobs.put(
             payload["job_id"],
             {
                 "state": "queued",
@@ -446,7 +448,7 @@ def api():
             payload = parse_render_request(body)
         except PolicyError as error:
             return JSONResponse({"error": error.code}, status_code=422)
-        claimed = jobs.put(
+        claimed = payload["job_id"] not in cancelled and jobs.put(
             payload["job_id"],
             {"state": "queued", "suggestion_sha256": None, "renders": [], "error": None},
             skip_if_exists=True,

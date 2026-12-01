@@ -455,5 +455,144 @@ class ImporterHelpersTest(unittest.TestCase):
                 self.assertEqual(processed, [])
 
 
+class PinnedFetchTest(unittest.TestCase):
+    """Signed-URL fetches must resolve once, refuse non-public answers, and
+    connect to the checked address (Host/SNI keep the original hostname)."""
+
+    def setUp(self):
+        try:
+            import httpx  # noqa: F401
+        except ImportError:
+            self.skipTest("httpx is installed in the Modal image, not required for policy tests")
+
+    def _addrinfo(self, address):
+        import socket
+
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
+
+    def test_runner_download_refuses_private_resolution_before_connecting(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("169.254.169.254")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                runner._download("https://r2.example.com/source.mp4", Path(tmpdir) / "s.mp4", 4, "0" * 64)
+            self.assertEqual(caught.exception.code, "SOURCE_FETCH_FAILED")
+            send.assert_not_called()
+
+    def test_runner_put_refuses_private_resolution_before_connecting(self):
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("10.0.0.5")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                runner._put("https://r2.example.com/out.json", b"{}", "application/json")
+            self.assertEqual(caught.exception.code, "SUGGESTION_UPLOAD_FAILED")
+            send.assert_not_called()
+
+    def test_importer_put_file_refuses_private_resolution_before_connecting(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("127.0.0.1")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            media = Path(tmpdir) / "media.mp4"
+            media.write_bytes(b"data")
+            with self.assertRaises(PolicyError) as caught:
+                importer._put_file("https://r2.example.com/up.mp4", media, 4)
+            self.assertEqual(caught.exception.code, "IMPORT_UPLOAD_FAILED")
+            send.assert_not_called()
+
+    def test_runner_download_connects_to_checked_address_with_host_and_sni(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        body = b"data"
+        captured = {}
+
+        def fake_send(_client, request, stream=False):
+            captured["request"] = request
+            response = mock.MagicMock(status_code=200)
+            response.iter_bytes.return_value = [body]
+            return response
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("93.184.216.34")),
+            mock.patch.object(httpx.Client, "send", fake_send),
+        ):
+            dest = Path(tmpdir) / "s.mp4"
+            runner._download("https://r2.example.com/source.mp4?sig=abc", dest, len(body), hashlib.sha256(body).hexdigest())
+            self.assertEqual(dest.read_bytes(), body)
+        request = captured["request"]
+        self.assertEqual(request.url.host, "93.184.216.34")
+        self.assertEqual(request.url.params.get("sig"), "abc")
+        self.assertEqual(request.headers["host"], "r2.example.com")
+        self.assertEqual(request.extensions["sni_hostname"], "r2.example.com")
+
+    def test_importer_put_file_connects_to_checked_address_with_host_and_sni(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        captured = {}
+
+        def fake_send(_client, request, stream=False):
+            captured["request"] = request
+            return mock.MagicMock(status_code=204)
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("93.184.216.34")),
+            mock.patch.object(httpx.Client, "send", fake_send),
+        ):
+            media = Path(tmpdir) / "media.mp4"
+            media.write_bytes(b"data")
+            importer._put_file("https://r2.example.com/up.mp4?sig=xyz", media, 4)
+        request = captured["request"]
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(request.url.host, "93.184.216.34")
+        self.assertEqual(request.url.params.get("sig"), "xyz")
+        self.assertEqual(request.headers["host"], "r2.example.com")
+        self.assertEqual(request.headers["content-length"], "4")
+        self.assertEqual(request.extensions["sni_hostname"], "r2.example.com")
+
+
 if __name__ == "__main__":
     unittest.main()

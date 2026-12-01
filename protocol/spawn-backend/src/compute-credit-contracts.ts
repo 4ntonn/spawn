@@ -13,7 +13,9 @@ export const microUsd = z
   .string()
   .regex(/^(0|[1-9][0-9]*)$/)
   .max(30);
-const positive = microUsd.refine((x) => BigInt(x) > 0n);
+const positive = microUsd.refine(
+  (x) => x.length <= 30 && /^[1-9][0-9]*$/.test(x),
+);
 export const identifier = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);

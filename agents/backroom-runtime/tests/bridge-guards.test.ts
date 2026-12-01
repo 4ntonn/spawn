@@ -70,3 +70,28 @@ test('NativeRuntimeBridge forwards verified binding.binding_ref on valid read an
     'conv.abort',
   ]);
 });
+
+test('NativeRuntimeBridge fails closed with explicit error when authority or conversation factory is unavailable', async () => {
+  const calls: string[] = [];
+  assert.throws(
+    () => new NativeRuntimeBridge(undefined as unknown as NativeAuthority, () => spyConversation(calls)),
+    /NATIVE_AUTHORITY_UNAVAILABLE/,
+  );
+  assert.throws(
+    () => new NativeRuntimeBridge(null as unknown as NativeAuthority, () => spyConversation(calls)),
+    /NATIVE_AUTHORITY_UNAVAILABLE/,
+  );
+  assert.throws(
+    () => new NativeRuntimeBridge(spyAuthority(calls), null as unknown as (id: string) => RuntimeConversation),
+    /NATIVE_CONVERSATION_UNAVAILABLE/,
+  );
+
+  const binding = await fixtureBinding('bridge_bad_conv');
+  const brokenBridge = new NativeRuntimeBridge(
+    spyAuthority(calls, binding),
+    () => null as unknown as RuntimeConversation,
+  );
+  await assert.rejects(brokenBridge.send(binding.binding_ref), /NATIVE_CONVERSATION_UNAVAILABLE/);
+  await assert.rejects(brokenBridge.read(binding.binding_ref, 'sub_1'), /NATIVE_CONVERSATION_UNAVAILABLE/);
+  await assert.rejects(brokenBridge.abort(binding.binding_ref), /NATIVE_CONVERSATION_UNAVAILABLE/);
+});

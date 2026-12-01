@@ -85,4 +85,65 @@ describe('createEconomyRpcAdapter malformed RPC payload guards', () => {
       await expect(badInnerData.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'MALFORMED_INNER_INSTRUCTION_DATA' });
     }
   });
+
+  it('rejects out-of-range or duplicate inner-instruction group indices and non-integer account indices', async () => {
+    const outOfRangeGroup = createEconomyRpcAdapter({
+      getTransaction: async () =>
+        baseTransaction({
+          innerInstructions: [{ index: 1, instructions: [{ programIdIndex: 1, accounts: [0], data: '11' }] }],
+        }),
+    } as unknown as Connection);
+    await expect(outOfRangeGroup.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'MALFORMED_INNER_INSTRUCTION' });
+
+    const duplicateGroup = createEconomyRpcAdapter({
+      getTransaction: async () =>
+        baseTransaction({
+          innerInstructions: [
+            { index: 0, instructions: [{ programIdIndex: 1, accounts: [0], data: '11' }] },
+            { index: 0, instructions: [{ programIdIndex: 1, accounts: [0], data: '11' }] },
+          ],
+        }),
+    } as unknown as Connection);
+    await expect(duplicateGroup.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'MALFORMED_INNER_INSTRUCTION' });
+
+    const stringAccountIndex = createEconomyRpcAdapter({
+      getTransaction: async () => {
+        const tx = baseTransaction({
+          innerInstructions: [{ index: 0, instructions: [{ programIdIndex: '1', accounts: ['0'], data: '11' }] }],
+        });
+        const keys = [Keypair.generate().publicKey, Keypair.generate().publicKey];
+        tx.transaction.message.getAccountKeys = () => ({
+          length: 2,
+          get: (index: number) => keys[index as unknown as number],
+        });
+        return tx;
+      },
+    } as unknown as Connection);
+    await expect(stringAccountIndex.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'MISSING_TRANSACTION_ACCOUNT' });
+  });
+
+  it('guards missing err fields and malformed transaction signatures', async () => {
+    const missingStatusErr = createEconomyRpcAdapter({
+      getSignatureStatuses: async () => ({ value: [{ confirmationStatus: 'finalized', slot: 42 }] }),
+    } as unknown as Connection);
+    await expect(missingStatusErr.getSignatureStatus('sig')).rejects.toMatchObject({ code: 'INVALID_SIGNATURE_STATUS' });
+
+    const missingMetaErr = createEconomyRpcAdapter({
+      getTransaction: async () => {
+        const tx = baseTransaction();
+        delete (tx.meta as Record<string, unknown>).err;
+        return tx;
+      },
+    } as unknown as Connection);
+    await expect(missingMetaErr.getFeeTransaction('sig')).resolves.toBeNull();
+
+    const emptySignatures = createEconomyRpcAdapter({
+      getTransaction: async () => {
+        const tx = baseTransaction();
+        tx.transaction.signatures = [];
+        return tx;
+      },
+    } as unknown as Connection);
+    await expect(emptySignatures.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'INVALID_TRANSACTION_SIGNATURES' });
+  });
 });
