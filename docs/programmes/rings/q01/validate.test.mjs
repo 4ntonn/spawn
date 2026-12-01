@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -173,6 +175,27 @@ test('removing serving evidence cannot bypass the full reconciliation gate', () 
   const result = validateProjection(data, { requireReconciled: true });
   assert.equal(result.valid, false);
   assert.match(result.errors.join('\n'), /handoffs: missing records/);
+});
+
+test('the CLI still validates when it is reached through a symlinked directory', (t) => {
+  // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, as for a
+  // macOS TMPDIR or a linked worktree, so a lexical entry check skipped the CLI body.
+  const home = mkdtempSync(join(tmpdir(), 'q01-validate-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  symlinkSync(directory, join(home, 'linked-q01'), 'dir');
+  const run = (...args) => spawnSync(process.execPath, [join(home, 'linked-q01', 'validate.mjs'), ...args], { encoding: 'utf8' });
+  const gate = run('--require-reconciled');
+  assert.equal(gate.status, 1, 'the reconciliation gate must still fail for this snapshot');
+  assert.equal(JSON.parse(gate.stdout).valid, false);
+  const baselineRun = run();
+  assert.equal(baselineRun.status, 0);
+  assert.equal(JSON.parse(baselineRun.stdout).summary.units, 60);
+  const missing = run('/nonexistent/projection.json');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Invalid projection/);
+  const usage = run('a.json', 'b.json');
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /Usage: node validate\.mjs/);
 });
 
 test('prototype property names cannot bypass additionalProperties: false', () => {

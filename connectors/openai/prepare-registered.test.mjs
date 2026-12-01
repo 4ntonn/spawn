@@ -6,14 +6,18 @@
 // reference plugins (openai/plugins canva/hubspot/notion/linear).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   isOutsideTemplate,
   prepareRegistered,
   registeredAppMapping,
 } from "./prepare-registered.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
 
 const HEX32 = "a".repeat(32);
 const BARE = `asdk_app_${HEX32}`;
@@ -82,4 +86,37 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/nested", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/..nested", posix), false);
+});
+
+test("rejects missing, non-string, or blank outputDirectory before touching the filesystem", async () => {
+  for (const badOut of ["", "   ", null, undefined, 42]) {
+    await assert.rejects(
+      prepareRegistered(BARE, badOut),
+      /Output directory must be a non-empty path/,
+    );
+  }
+});
+
+test("CLI runs when invoked through a symlinked directory path", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-cli-"));
+  try {
+    const linkDir = join(dir, "openai-link");
+    const out = join(dir, "packaged");
+    await symlink(HERE, linkDir);
+    const result = spawnSync(
+      process.execPath,
+      [join(linkDir, "prepare-registered.mjs"), DISPLAYED, out],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      status: "packaged_not_installed",
+      format: "codex-compatibility",
+      installed: false,
+    });
+    const mapping = JSON.parse(await readFile(join(out, ".app.json"), "utf8"));
+    assert.deepEqual(mapping, { apps: { spawn: { id: BARE } } });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -48,6 +48,12 @@ with tempfile.TemporaryDirectory() as tmp:
     v=copy.deepcopy(qr);v['children'][0]['review']['result_hash']='0'*64;cases.append(v)
     v=copy.deepcopy(qr);v['children'][0]['room_id']=ar['children'][0]['room_id'];v['children'][0]['native']['pins']['room_id']=v['children'][0]['room_id'];signed_pins(v['children'][0]);cases.append(v)
     v=copy.deepcopy(qr);v['children'][0]['lifecycle']={'is_current':False};cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['result']=[];cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['review']='approved';cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['native']='not-an-object';cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['native']['pins']=[];cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['lifecycle']=[];cases.append(v)
+    v=copy.deepcopy(qr);v['children'][0]['native']['pins']['origin']=[];signed_pins(v['children'][0]);cases.append(v)
     v=copy.deepcopy(qr);v['synthetic']=True;cases.append(v)
     for invalid in cases:
         qrp.write_text(json.dumps(invalid))
@@ -109,4 +115,4 @@ with tempfile.TemporaryDirectory() as tmp:
         assert b'@@ ' in diff and b'-<html>x</html>' in diff and b'+<html>x</html>' in diff
         if not before.endswith('\n') or not after.endswith('\n'):assert b'\\ No newline at end of file' in diff
         if '\r\n' in before:assert b'-<html>x</html>\r\n' in diff
-print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and fourteen provenance/argument rejection cases; no authenticity assertion')
+print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and twenty provenance/argument rejection cases; no authenticity assertion')

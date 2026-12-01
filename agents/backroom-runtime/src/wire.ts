@@ -8,6 +8,9 @@ import {
   type NativeModelRequest, type NativeWorkBinding,
 } from './contracts.ts';
 
+const TOOL_CALL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
 function readDenseParts(content: unknown, code: string): unknown[] {
   requireCondition(Array.isArray(content), code);
   const len = content.length;
@@ -54,22 +57,39 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   requireCondition(model.provider === PROVIDER_ID && model.api === WIRE_PROTOCOL &&
     [MODEL_ID, SUMMARY_MODEL_ID].includes(model.id as typeof MODEL_ID),
     'NATIVE_MODEL_NOT_QUALIFIED');
-  requireCondition(!options?.apiKey && !options?.fetch && !options?.env && !options?.headers &&
-    !options?.onPayload && !options?.onResponse && !options?.samplingParams && !options?.reasoning &&
-    !options?.deferred, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(options?.maxTokens === undefined ||
-    (Number.isSafeInteger(options.maxTokens) && options.maxTokens > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
-  requireCondition(options?.temperature === undefined ||
-    (Number.isFinite(options.temperature) && options.temperature >= 0 && options.temperature <= 2),
+  requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
+    'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+  const opts = options as (SimpleStreamOptions & {
+    onProviderStreamEvent?: unknown;
+    metadata?: unknown;
+    thinkingBudgets?: unknown;
+  }) | undefined;
+  requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
+    opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
+    opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
+    opts?.reasoning === undefined && opts?.deferred === undefined && opts?.metadata === undefined &&
+    opts?.thinkingBudgets === undefined, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+  requireCondition(opts?.maxTokens === undefined ||
+    (Number.isSafeInteger(opts.maxTokens) && opts.maxTokens > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
+  requireCondition(opts?.temperature === undefined ||
+    (Number.isFinite(opts.temperature) && opts.temperature >= 0 && opts.temperature <= 2),
   'NATIVE_TEMPERATURE_INVALID');
+  let rawTools: ReturnType<typeof getCurrentTools>;
+  try {
+    rawTools = getCurrentTools(context.messages);
+  } catch {
+    throw new Error('NATIVE_TOOL_PARAMETERS_INVALID');
+  }
   const system = getCurrentSystemPrompt(context.messages);
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
   for (const message of context.messages) {
     if (message.role === 'system') continue;
     if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
-    else if (message.role === 'toolResult') messages.push({ role: 'tool', tool_call_id: message.toolCallId,
-      content: textContent(message.content) });
-    else if (message.role === 'assistant') {
+    else if (message.role === 'toolResult') {
+      requireCondition(typeof message.toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(message.toolCallId),
+        'NATIVE_TOOL_CALL_ID_INVALID');
+      messages.push({ role: 'tool', tool_call_id: message.toolCallId, content: textContent(message.content) });
+    } else if (message.role === 'assistant') {
       const parts = readDenseParts(message.content, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
       const texts: string[] = [];
       const calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = [];
@@ -107,8 +127,13 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
     }
   }
-  const tools = getCurrentTools(context.messages).map(tool => {
-    requireCondition(tool.parameters !== undefined, 'NATIVE_TOOL_PARAMETERS_INVALID');
+  const tools = rawTools.map(tool => {
+    requireCondition(tool !== null && typeof tool === 'object' && !Array.isArray(tool), 'NATIVE_TOOL_PARAMETERS_INVALID');
+    requireCondition(typeof tool.name === 'string' && TOOL_NAME_PATTERN.test(tool.name),
+      'NATIVE_TOOL_NAME_INVALID');
+    requireCondition(typeof tool.description === 'string' &&
+      tool.parameters !== null && typeof tool.parameters === 'object' && !Array.isArray(tool.parameters),
+    'NATIVE_TOOL_PARAMETERS_INVALID');
     return { type: 'function', function: {
       name: tool.name, description: tool.description, parameters: tool.parameters,
     } };
@@ -135,23 +160,26 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
 }
 
 export function assistantFromResponse(rawText: string, model: Model<Api>, httpStatus = 200): AssistantMessage {
+  requireCondition(typeof rawText === 'string', 'NATIVE_RESPONSE_INVALID');
   requireCondition(new TextEncoder().encode(rawText).byteLength <= MAX_RESPONSE_BYTES, 'NATIVE_RESPONSE_TOO_LARGE');
   const raw = parseWireJson(rawText, 'NATIVE_RESPONSE_INVALID');
   if (httpStatus === 400 && raw?.error?.code === 'context_length_exceeded') {
+    const responseId = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : undefined;
     return { role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
-      responseId: raw.id, stopReason: 'error',
+      responseId, stopReason: 'error',
       errorMessage: `NATIVE_CONTEXT_LENGTH_EXCEEDED: maximum context length is ${model.contextWindow} tokens`,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, timestamp: 0 };
   }
-  requireCondition(httpStatus >= 200 && httpStatus < 300, 'NATIVE_PROVIDER_REJECTED');
-  requireCondition(raw && typeof raw === 'object' && typeof raw.id === 'string' &&
+  requireCondition(Number.isInteger(httpStatus) && httpStatus >= 200 && httpStatus < 300, 'NATIVE_PROVIDER_REJECTED');
+  requireCondition(raw && typeof raw === 'object' && !Array.isArray(raw) &&
+    typeof raw.id === 'string' && raw.id.length > 0 &&
     raw.model === model.id && Array.isArray(raw.choices) && raw.choices.length === 1,
     'NATIVE_RESPONSE_INVALID');
   const choice = raw.choices[0];
   requireCondition(choice && typeof choice === 'object' && !Array.isArray(choice), 'NATIVE_RESPONSE_INVALID');
   const value = choice.message;
-  requireCondition(value && value.role === 'assistant' &&
+  requireCondition(value && typeof value === 'object' && !Array.isArray(value) && value.role === 'assistant' &&
     (value.content === null || typeof value.content === 'string'), 'NATIVE_RESPONSE_INVALID');
   const content: AssistantMessage['content'] = value.content ? [{ type: 'text', text: value.content }] : [];
   if (value.tool_calls !== undefined) {
@@ -161,10 +189,10 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
       requireCondition(call?.type === 'function' && typeof call.id === 'string' &&
         typeof call.function?.name === 'string' && typeof call.function.arguments === 'string',
         'NATIVE_TOOL_CALL_INVALID');
-      requireCondition(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(call.id) && !ids.has(call.id),
+      requireCondition(TOOL_CALL_ID_PATTERN.test(call.id) && !ids.has(call.id),
         'NATIVE_TOOL_CALL_ID_INVALID');
       ids.add(call.id);
-      requireCondition(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(call.function.name), 'NATIVE_TOOL_NAME_INVALID');
+      requireCondition(TOOL_NAME_PATTERN.test(call.function.name), 'NATIVE_TOOL_NAME_INVALID');
       const args = parseWireJson(call.function.arguments, 'NATIVE_TOOL_ARGUMENTS_INVALID');
       requireCondition(args && typeof args === 'object' && !Array.isArray(args), 'NATIVE_TOOL_ARGUMENTS_INVALID');
       content.push({ type: 'toolCall', id: call.id, name: call.function.name, arguments: args });
@@ -173,8 +201,9 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition(['stop', 'length', 'tool_calls'].includes(choice.finish_reason), 'NATIVE_FINISH_REASON_INVALID');
   requireCondition((choice.finish_reason === 'tool_calls') === content.some(part => part.type === 'toolCall'),
     'NATIVE_FINISH_REASON_MISMATCH');
-  requireCondition(raw.usage && ['prompt_tokens', 'completion_tokens'].every(key =>
-    Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
+  requireCondition(raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) &&
+    ['prompt_tokens', 'completion_tokens'].every(key =>
+      Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
     Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens), 'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
