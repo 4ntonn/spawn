@@ -264,14 +264,28 @@ test("rejects sparse clip arrays in clip-recipe manifests", () => {
   assert.ok(errors.some((e) => e.includes(".content.clips[1]: must be an object")), JSON.stringify(errors));
 });
 
-test("rejects github_pat_ and Bearer tokens in name and description", () => {
+test("rejects github_pat_ and Bearer tokens without false positives on English prose", () => {
   const pat = structuredClone(validStyle);
   pat.description = `Use github_pat_${"a".repeat(22)}_${"b".repeat(30)}`;
   assert.ok(checkManifest(pat).some((e) => e.includes("looks like it contains a secret")));
 
-  const bearer = structuredClone(validStyle);
-  bearer.description = `Authorization: Bearer ${"A".repeat(24)}`;
-  assert.ok(checkManifest(bearer).some((e) => e.includes("looks like it contains a secret")));
+  const jwtBearer = structuredClone(validStyle);
+  jwtBearer.description = "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890";
+  assert.ok(checkManifest(jwtBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  const hexBearer = structuredClone(validStyle);
+  hexBearer.description = "Authorization: Bearer 0123456789abcdef";
+  assert.ok(checkManifest(hexBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  for (const prose of [
+    "Standard-bearer internationalization",
+    "Ring-bearer responsibilities captions",
+    "A bearer extraordinaire-level karaoke",
+  ]) {
+    const clean = structuredClone(validStyle);
+    clean.description = prose;
+    assert.deepEqual(checkManifest(clean), [], `unexpected secret false positive for: ${prose}`);
+  }
 });
 
 test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenames", () => {

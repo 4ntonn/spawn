@@ -21,7 +21,7 @@ const SECRET = [
   /\bsk-[A-Za-z0-9_-]{20,}/,
   /\bgh[pousr]_[A-Za-z0-9]{30,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
-  /\bBearer\s+[A-Za-z0-9._~+/=-]{16,}/i,
+  /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
 ];
 
