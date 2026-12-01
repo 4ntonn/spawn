@@ -4,6 +4,7 @@ import {
   purchaseInput,
   refundInput,
   reserveInput,
+  settleInput,
 } from "../src/compute-credit-contracts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
@@ -99,5 +100,51 @@ describe("compute-credit-contracts positive microUsd validation", () => {
         `reserveInput.run_limit_micro_usd(${bad})`,
       ).toBe(false);
     }
+  });
+
+  it("rejects duplicate source_lot_ids and finish_by preceding dispatch_by in reserveInput", () => {
+    expect(
+      reserveInput.safeParse({
+        ...validReserve,
+        source_lot_ids: ["lot1", "lot1"],
+      }).success,
+    ).toBe(false);
+    expect(
+      reserveInput.safeParse({
+        ...validReserve,
+        dispatch_by: 3000,
+        finish_by: 2000,
+      }).success,
+    ).toBe(false);
+    expect(
+      reserveInput.safeParse({
+        ...validReserve,
+        dispatch_by: 2000,
+        finish_by: 2000,
+      }).success,
+    ).toBe(true);
+  });
+
+  it("enforces charge attribution sum conservation in settleInput", () => {
+    const validSettle = {
+      action: "settle" as const,
+      reservation_id: "res1",
+      receipt_id: "rcpt1",
+      effect_id: "eff1",
+      evidence_hash: HASH,
+      charge_micro_usd: "100",
+      actual_cost_micro_usd: "75",
+      provider_charge_micro_usd: "70",
+      platform_fee_micro_usd: "15",
+      room_fee_micro_usd: "10",
+      tax_micro_usd: "5",
+    };
+    expect(settleInput.safeParse(validSettle).success).toBe(true);
+    expect(
+      settleInput.safeParse({ ...validSettle, tax_micro_usd: "6" }).success,
+    ).toBe(false);
+    expect(
+      settleInput.safeParse({ ...validSettle, charge_micro_usd: "99" }).success,
+    ).toBe(false);
   });
 });

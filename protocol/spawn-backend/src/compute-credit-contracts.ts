@@ -105,9 +105,14 @@ export const reserveInput = z
     dispatch_by: time,
     finish_by: time,
     // Explicit payer-approved order, no implicit grant/purchased fallback.
-    source_lot_ids: z.array(identifier).min(1).max(32),
+    source_lot_ids: z
+      .array(identifier)
+      .min(1)
+      .max(32)
+      .refine((ids) => new Set(ids).size === ids.length),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.finish_by >= v.dispatch_by);
 export const settleInput = z
   .object({
     action: z.literal("settle"),
@@ -123,7 +128,15 @@ export const settleInput = z
     room_fee_micro_usd: microUsd,
     tax_micro_usd: microUsd,
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) =>
+      BigInt(v.provider_charge_micro_usd) +
+        BigInt(v.platform_fee_micro_usd) +
+        BigInt(v.room_fee_micro_usd) +
+        BigInt(v.tax_micro_usd) ===
+      BigInt(v.charge_micro_usd),
+  );
 export const refundInput = z
   .object({
     action: z.literal("lock_refund"),
