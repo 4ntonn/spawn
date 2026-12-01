@@ -2,6 +2,10 @@
 
 Start with the [local Backroom and mod checks](README.md#validate-a-backroom-and-a-clips-mod). For a pull request, run the checks for the area you changed and include the commands and results.
 
+## Find implementation work
+
+Start with the [OSS contribution map](docs/oss-contribution-map.md) for package ownership, existing implementation issues, local commands, and what is published, in draft review or waiting for extraction. Use the linked issue to coordinate a focused change to the actual implementation and its tests.
+
 ## Ways to contribute
 
 | You want to | Do this |
