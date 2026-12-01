@@ -7,6 +7,7 @@ No layout LLM, upload, moment picker, publishing, or watermark is invoked here.
 """
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -30,6 +31,22 @@ def _whole_frame(source: Path, output: Path) -> None:
     ], check=True, capture_output=True, timeout=180)
 
 
+def _valid_face_box(face_box) -> tuple[float, float, float, float] | None:
+    if not isinstance(face_box, (tuple, list)) or len(face_box) != 4:
+        return None
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        for value in face_box
+    ):
+        return None
+    fx, fy, fw, fh = (float(value) for value in face_box)
+    if fw <= 0 or fh <= 0:
+        return None
+    return (fx, fy, fw, fh)
+
+
 def _face_safe_camera(base):
     """Retain upstream jitter rejection but keep an accepted face inside crop.
 
@@ -50,8 +67,9 @@ def _face_safe_camera(base):
 
         def update_target(self, face_box):
             super().update_target(face_box)
-            if face_box and abs(self.target_center_x - (face_box[0] + face_box[2] / 2)) < 1:
-                self._safe_face = tuple(face_box)
+            valid = _valid_face_box(face_box)
+            if valid and abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
+                self._safe_face = valid
 
         def get_crop_box(self, force_snap=False):
             x1, y1, x2, y2 = super().get_crop_box(force_snap=force_snap)
@@ -63,7 +81,8 @@ def _face_safe_camera(base):
                     x1 = min(max(x1, right - self.crop_width), left)
                 else:
                     x1 = fx + fw / 2 - self.crop_width / 2
-                x1 = int(min(max(0, x1), self.video_width - self.crop_width))
+                max_x = max(0, self.video_width - self.crop_width)
+                x1 = int(min(max(0, x1), max_x))
                 x2 = x1 + self.crop_width
                 self.current_center_x = x1 + self.crop_width / 2
             self._spawn_faces.append(self._safe_face)
