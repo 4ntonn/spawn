@@ -69,9 +69,14 @@ MCP's 65,536-byte HTTP limit applies to the complete serialized JSON-RPC request
 
 ## How your change reaches production
 
-The private repository is the source of truth for exported files, including the root README and contributor guide. After public review, a maintainer ports accepted changes before the next export and keeps the commit author and sign-off. A hosted release follows its own review and verification. [Porting and export process](docs/porting-contributions.md)
+Different paths in this repository have different canonical homes—see [docs/porting-contributions.md](docs/porting-contributions.md) for the full ownership table:
 
-The MCP contract in [`agents/mcp-contract`](agents/mcp-contract) is generated from the server source. Don't edit the JSON by hand; propose the change in an issue or pull request description and we'll make it in the server.
+- **Public-canonical packages** (`backrooms/check.mjs`, `protocol/spawn-backend/src/core/research-exchange.mjs`, and their pinned tests): accepted here first, then consumed into private SPAWN by updating exact pins.
+- **Public-owned unmanaged packages** (`spawn-token/`): never overwritten by the Core exporter; native adoption is qualified separately.
+- **Private-managed mirrors & overlays** (`agents/backroom-runtime/`, `protocol/`, `services/clipper-modal/`, `connectors/`, `mods/`, root docs): after public review, a maintainer ports accepted behavior into private SPAWN preserving your commit author and `Signed-off-by` trailer, then verifies a two-pass guarded export.
+- **Generated MCP contracts** (`agents/mcp-contract/spawn-mcp-tools.v1.json`): generated from the authoritative native registry. Don't edit the JSON by hand; describe the desired change in an issue or PR.
+
+Always distinguish five separate states in PRs and issues: **draft PR**, **merged on public `main`**, **independently reproduced**, **installed on a live host**, and **deployed to hosted SPAWN**. A merge to public `main` is not a production deployment.
 
 ## Ground rules
 

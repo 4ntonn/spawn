@@ -1,23 +1,23 @@
-# How a contribution reaches production
+# Ownership, porting, and export
 
-SPAWN's live service is built from a private repository. That repository is the source of truth for the packages published here (`agents`, `connectors`, `backrooms`, and the docs that describe them). This repository is an export of them.
+`Spawn-Backrooms/spawn` is a mixed-ownership repository. Each path falls into one of five classifications so outside contributors know where a change lands first and how it survives the next sync.
 
-## The flow
+## Path ownership map
 
-1. You open a pull request here. The `checks` and `dco` workflows run once a maintainer approves the run.
-2. A maintainer reviews and merges it here.
-3. The maintainer applies the same change to the private repository, keeping you as the commit author and keeping your `Signed-off-by` line.
-4. The change ships through SPAWN's normal release process.
-5. The next export replaces the managed folders here with the private copy, which now includes your change.
+| Classification | Paths | Canonical direction |
+| --- | --- | --- |
+| **Public-canonical pins** | `backrooms/check.mjs`, `backrooms/check.test.mjs`, `protocol/spawn-backend/src/core/research-exchange.mjs`, `protocol/spawn-backend/tests/research-exchange.test.ts` (and pinned exchange conformance fixtures) | Public `main` is authoritative; private SPAWN consumes exact pinned blobs and refuses stale overwrites. |
+| **Unmanaged public-owned** | `spawn-token/`, root `.gitignore`, `LICENSE`, `NOTICE`, CI workflows | Untouched by the Core exporter; native adoption is qualified explicitly. |
+| **Private-managed mirrors** | `agents/backroom-runtime/`, `protocol/`, `services/clipper-modal/`, `connectors/` | Accepted public PRs are ported into private SPAWN (preserving author and DCO sign-off) before the next export. |
+| **Reviewed public overlays** | `README.md`, `CONTRIBUTING.md`, `mods/`, `docs/`, package-specific standalone overlays | Maintained in private `public-export/overlay/` and reviewed explicitly on every delta. |
+| **Authoritative generated contracts** | `agents/mcp-contract/spawn-mcp-tools.v1.json` | Emitted by the native registry generator; never hand-edit the JSON. |
 
-If the private side needs a different shape (for example, a tool description change has to happen in the server), the maintainer says so on your pull request, and the export brings the result back here.
+Related repositories keep their own ownership: [social-publisher](https://github.com/Spawn-Backrooms/social-publisher) owns the Go service and provider adapters, [hermes-spawn](https://github.com/Spawn-Backrooms/hermes-spawn) is public-canonical for the Hermes plugin, and [backroom-rings](https://github.com/Spawn-Backrooms/backroom-rings) owns the Rings engine (`backrooms/`).
 
-## What this means for you
+## How a contribution moves
 
-- A merged pull request here is not live until it has been ported and released. The maintainer comments on the pull request when it ships.
-- Don't edit `agents/mcp-contract/spawn-mcp-tools.v1.json` by hand. It is generated from the live server, and a check fails if it drifts.
-- Backroom proposals under `backrooms/proposals` are merged as proposals. Promoting one into the live catalogue is a versioned catalogue change made by a maintainer.
-
-## For maintainers
-
-The export is `node scripts/public-export.mjs <public-checkout>` in the private repository. It replaces only the managed paths listed in its manifest, never touches `spawn-token`, and refuses to write if any file matches a credential or private-reference pattern. Run it with `--check` first. Port contributions before re-exporting, or the export will overwrite them.
+1. **Open a signed public PR.** Include `Signed-off-by` on every commit (DCO 1.1) and run the package checks for the files you changed.
+2. **Public review and merge.** Maintainers review against the package's contract and tests and merge to public `main`.
+3. **Private adoption (when applicable).** For managed paths, a maintainer ports the accepted behavior into private SPAWN preserving attribution and regression tests; for public-canonical paths, the maintainer refreshes the exact pin in `public-export/manifest.json`.
+4. **Guarded two-pass export.** Maintainers run `node scripts/public-export.mjs <public-checkout> --check`, `--audit`, and `--apply-reviewed <review.json>` in a disposable checkout, verifying every first-pass delta, preserved unmanaged files and modes, and an empty second audit (`0` changes).
+5. **Hosted release (separate gate).** Production deployment on Cloudflare follows its own review and release process. A public merge is not a deployment.
