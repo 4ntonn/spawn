@@ -10,8 +10,9 @@
   "scripts": {
     "test": "vitest run",
     "check:types": "tsc --noEmit -p .",
-    "check": "npm run check:types && npm test",
-    "test:knowledge": "node --experimental-strip-types --test spawn-backend/tests/knowledge-fork-coordinator.node.test.mjs spawn-backend/tests/knowledge-fork-admission.node.test.mjs spawn-backend/tests/knowledge-recipient-lifecycle.node.test.mjs spawn-backend/tests/knowledge-correction-delivery.node.test.mjs spawn-backend/tests/knowledge-process-recovery.node.test.mjs spawn-backend/tests/knowledge-composed.node.test.mjs tests/knowledge-release-preview.node-check.mjs"
+    "check": "npm run check:types && npm test && npm run test:knowledge",
+    "test:knowledge": "node --experimental-strip-types --test spawn-backend/tests/knowledge-fork-coordinator.node.test.mjs spawn-backend/tests/knowledge-fork-admission.node.test.mjs spawn-backend/tests/knowledge-recipient-lifecycle.node.test.mjs spawn-backend/tests/knowledge-correction-delivery.node.test.mjs spawn-backend/tests/knowledge-process-recovery.node.test.mjs spawn-backend/tests/knowledge-composed.node.test.mjs tests/knowledge-release-preview.node-check.mjs spawn-backend/tests/encrypted-journal.node.test.mjs spawn-backend/tests/knowledge-definition-transfer.node.test.mjs",
+    "test:knowledge:composition": "node --experimental-strip-types --test spawn-backend/tests/knowledge-encrypted-composition.node.test.mjs"
   },
   "dependencies": {
     "@noble/hashes": "2.2.0",
