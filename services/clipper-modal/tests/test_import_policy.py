@@ -454,6 +454,40 @@ class ImporterHelpersTest(unittest.TestCase):
                         importer._fetch_platform("https://www.youtube.com/watch?v=abc", ("youtube",), Path(tmpdir), MAX_DURATION_MS)
                 self.assertEqual(processed, [])
 
+    def test_platform_fragment_path_without_fragment_base_url_is_validated(self):
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        for bad_path, expected_code in (
+            ("http://169.254.169.254/latest/meta-data", "IMPORT_FORMAT_UNSUPPORTED"),
+            ("https://127.0.0.1/seg.ts", "IMPORT_URL_PRIVATE"),
+            ("//127.0.0.1/seg.ts", "IMPORT_FORMAT_UNSUPPORTED"),
+            ("relative/seg.ts", "IMPORT_FORMAT_UNSUPPORTED"),
+        ):
+            with self.subTest(bad_path=bad_path):
+                chosen = {
+                    "url": "https://cdn.example.com/v.mp4",
+                    "fragments": [{"path": bad_path}],
+                }
+                with mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]):
+                    with self.assertRaises(PolicyError) as caught:
+                        importer._validate_platform_format_urls(chosen)
+                self.assertEqual(caught.exception.code, expected_code)
+
+        resolved_hosts: list[str] = []
+        valid = {
+            "url": "https://cdn.example.com/v.mp4",
+            "fragments": [{"path": "https://media.example.com/seg.ts"}],
+        }
+        with mock.patch.object(
+            importer,
+            "resolve_public",
+            side_effect=lambda host: (resolved_hosts.append(host), ["93.184.216.34"])[1],
+        ):
+            importer._validate_platform_format_urls(valid)
+        self.assertEqual(resolved_hosts, ["cdn.example.com", "media.example.com"])
+
 
 class PinnedFetchTest(unittest.TestCase):
     """Signed-URL fetches must resolve once, refuse non-public answers, and
