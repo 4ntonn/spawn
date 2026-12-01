@@ -8,11 +8,33 @@ import {
   type NativeModelRequest, type NativeWorkBinding,
 } from './contracts.ts';
 
+function readDenseParts(content: unknown, code: string): unknown[] {
+  requireCondition(Array.isArray(content), code);
+  const len = content.length;
+  const items: unknown[] = [];
+  for (let i = 0; i < len; i++) {
+    const desc = Object.getOwnPropertyDescriptor(content, String(i));
+    requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, code);
+    items.push(desc.value);
+  }
+  return items;
+}
+
 function textContent(content: string | readonly { type: string; text?: string }[]): string {
   if (typeof content === 'string') return content;
-  requireCondition(content.every(part => part.type === 'text' && typeof part.text === 'string'),
+  const parts = readDenseParts(content, 'NATIVE_TEXT_CONTENT_REQUIRED');
+  const texts: string[] = [];
+  for (const part of parts) {
+    requireCondition(part !== null && typeof part === 'object' && !Array.isArray(part),
+      'NATIVE_TEXT_CONTENT_REQUIRED');
+    const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
+    const textDesc = Object.getOwnPropertyDescriptor(part, 'text');
+    requireCondition(typeDesc !== undefined && 'value' in typeDesc && typeDesc.value === 'text' &&
+      textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
     'NATIVE_TEXT_CONTENT_REQUIRED');
-  return content.map(part => part.text).join('\n');
+    texts.push(textDesc.value);
+  }
+  return texts.join('\n');
 }
 
 // Provider bodies and tool arguments are untrusted wire data. A malformed JSON
@@ -47,19 +69,50 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
     else if (message.role === 'toolResult') messages.push({ role: 'tool', tool_call_id: message.toolCallId,
       content: textContent(message.content) });
-    else {
-      requireCondition(message.content.every(part => part.type === 'text' || part.type === 'toolCall'),
-        'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-      const calls = message.content.filter(part => part.type === 'toolCall');
-      messages.push({ role: 'assistant', content: message.content.filter(part => part.type === 'text')
-        .map(part => part.text).join('\n') || null,
-      ...(calls.length ? { tool_calls: calls.map(call => ({ id: call.id, type: 'function',
-        function: { name: call.name, arguments: canonicalJson(call.arguments) } })) } : {}) });
+    else if (message.role === 'assistant') {
+      const parts = readDenseParts(message.content, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+      const texts: string[] = [];
+      const calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = [];
+      for (const part of parts) {
+        requireCondition(part !== null && typeof part === 'object' && !Array.isArray(part),
+          'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+        const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
+        requireCondition(typeDesc !== undefined && 'value' in typeDesc, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+        const partType = typeDesc.value;
+        if (partType === 'text') {
+          const textDesc = Object.getOwnPropertyDescriptor(part, 'text');
+          requireCondition(textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
+            'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          texts.push(textDesc.value);
+        } else if (partType === 'toolCall') {
+          const idDesc = Object.getOwnPropertyDescriptor(part, 'id');
+          const nameDesc = Object.getOwnPropertyDescriptor(part, 'name');
+          const argsDesc = Object.getOwnPropertyDescriptor(part, 'arguments');
+          requireCondition(idDesc !== undefined && 'value' in idDesc && typeof idDesc.value === 'string' &&
+            nameDesc !== undefined && 'value' in nameDesc && typeof nameDesc.value === 'string' &&
+            argsDesc !== undefined && 'value' in argsDesc,
+          'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          calls.push({
+            id: idDesc.value,
+            type: 'function',
+            function: { name: nameDesc.value, arguments: canonicalJson(argsDesc.value) },
+          });
+        } else {
+          throw new Error('NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+        }
+      }
+      messages.push({ role: 'assistant', content: texts.join('\n') || null,
+        ...(calls.length ? { tool_calls: calls } : {}) });
+    } else {
+      throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
     }
   }
-  const tools = getCurrentTools(context.messages).map(tool => ({ type: 'function', function: {
-    name: tool.name, description: tool.description, parameters: JSON.parse(JSON.stringify(tool.parameters)),
-  } }));
+  const tools = getCurrentTools(context.messages).map(tool => {
+    requireCondition(tool.parameters !== undefined, 'NATIVE_TOOL_PARAMETERS_INVALID');
+    return { type: 'function', function: {
+      name: tool.name, description: tool.description, parameters: tool.parameters,
+    } };
+  });
   const wireText = canonicalJson({ model: model.id, messages,
     max_tokens: Math.min(binding.max_output_tokens, options?.maxTokens ?? binding.max_output_tokens),
     ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
@@ -121,7 +174,8 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition((choice.finish_reason === 'tool_calls') === content.some(part => part.type === 'toolCall'),
     'NATIVE_FINISH_REASON_MISMATCH');
   requireCondition(raw.usage && ['prompt_tokens', 'completion_tokens'].every(key =>
-    Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0), 'NATIVE_USAGE_REQUIRED');
+    Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
+    Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens), 'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
     responseId: raw.id, stopReason: choice.finish_reason === 'tool_calls' ? 'toolUse' : choice.finish_reason,

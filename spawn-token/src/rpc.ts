@@ -27,8 +27,8 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
         if(i===payerIndex)continue;
         const previous=before.value[i];const current=after[i];
         if(!previous&&!current)continue;
-        if(previous){if(!current||previous.lamports!==current.lamports)return base;continue;}
-        if(!current||current.executable||!Array.isArray(current.data)||current.data[1]!=='base64')return base;
+        if(previous){if(!current||numberLamports(previous.lamports)!==numberLamports(current.lamports))return base;continue;}
+        if(!current||current.executable||!Array.isArray(current.data)||typeof current.data[0]!=='string'||current.data[1]!=='base64')return base;
         const data=Buffer.from(current.data[0]!,'base64');
         const expectedRent=await connection.getMinimumBalanceForRentExemption(data.length,'confirmed');
         // Anything besides runtime account allocation rent is an unexplained debit and blocks preparation.
@@ -52,7 +52,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       if(!result.meta)return null;
       return {message_base64:Buffer.from(result.transaction.message.serialize()).toString('base64'),signatures:result.transaction.signatures,meta_err:result.meta.err,slot:result.slot};
     },
-    async getAccount(address,minimum_slot){const result=await connection.getAccountInfoAndContext(new PublicKey(address),{commitment:'finalized',minContextSlot:minimum_slot});requireCondition(result.context.slot>=minimum_slot,'STALE_ACCOUNT_CONTEXT');return result.value;}
+    async getAccount(address,minimum_slot){requireCondition(Number.isSafeInteger(minimum_slot)&&minimum_slot>=0,'STALE_ACCOUNT_CONTEXT');const result=await connection.getAccountInfoAndContext(new PublicKey(address),{commitment:'finalized',minContextSlot:minimum_slot});requireCondition(Number.isSafeInteger(result.context.slot)&&result.context.slot>=minimum_slot,'STALE_ACCOUNT_CONTEXT');return result.value;}
   };
   return {launch,receipt};
 }

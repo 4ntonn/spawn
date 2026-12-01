@@ -139,13 +139,30 @@ def _parse_url(url: str, code: str):
         raise PolicyError(code) from error
 
 
+_PLATFORM_APEX_DOMAINS = (
+    "youtube.com",
+    "youtu.be",
+    "youtube-nocookie.com",
+    "tiktok.com",
+    "instagram.com",
+    "twitter.com",
+    "x.com",
+    "vimeo.com",
+    "twitch.tv",
+    "facebook.com",
+    "fb.watch",
+)
+
+
 def assert_direct_source_url(url: str) -> None:
     if not isinstance(url, str) or not url or any(ord(char) <= 0x20 or ord(char) == 0x7F for char in url):
         raise PolicyError("URL_INGEST_DISABLED")
     parsed = _parse_url(url, "URL_INGEST_DISABLED")
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = (parsed.hostname or "").lower()
+    if host.endswith("."):
+        host = host[:-1]
     try:
-        parsed.port
+        port = parsed.port
     except ValueError as error:
         raise PolicyError("URL_INGEST_DISABLED") from error
     if (
@@ -153,13 +170,17 @@ def assert_direct_source_url(url: str) -> None:
         or parsed.username
         or parsed.password
         or "@" in parsed.netloc
+        or port not in (None, 443)
         or not host
         or host in _PLATFORM_HOSTS
         or host in _IMPORT_PLATFORMS
-        or host.endswith(".youtube.com")
-        or host.endswith(".tiktok.com")
+        or any(host == domain or host.endswith(f".{domain}") for domain in _PLATFORM_APEX_DOMAINS)
     ):
         raise PolicyError("URL_INGEST_DISABLED")
+    try:
+        assert_public_import_host(host)
+    except PolicyError as error:
+        raise PolicyError("URL_INGEST_DISABLED") from error
 
 
 MAX_IMPORT_URL_LENGTH = 2048

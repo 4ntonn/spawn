@@ -7,7 +7,7 @@
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -96,18 +96,23 @@ async function main() {
   const errors = [];
   const ids = new Set();
   for (const file of files) {
-    const at = relative(here, file);
+    const fullPath = resolve(file);
+    const dir = dirname(fullPath);
+    const at = relative(here, fullPath);
     let manifest;
-    try { manifest = JSON.parse(await readFile(file, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
+    try { manifest = JSON.parse(await readFile(fullPath, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
     errors.push(...checkManifest(manifest, at));
     // A non-object JSON value is already reported by checkManifest. The
     // field checks below assume an object and would throw on null/[]/42.
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) continue;
-    if (basename(dirname(file)) !== manifest.id) errors.push(`${at}: the folder name must be the mod id "${manifest.id}"`);
-    if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
-    ids.add(manifest.id);
-    for (const entry of await readdir(dirname(file)))
-      if (!["mod.json", "preview.png", "preview.webp"].includes(entry)) errors.push(`${relative(here, join(dirname(file), entry))}: v1 mods contain only mod.json and an optional preview image`);
+    if (typeof manifest.id === "string" && ID.test(manifest.id)) {
+      if (basename(dir) !== manifest.id) errors.push(`${at}: the folder name must be the mod id "${manifest.id}"`);
+      if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
+      ids.add(manifest.id);
+    }
+    for (const entry of await readdir(dir, { withFileTypes: true }))
+      if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
+        errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);
   }
   if (errors.length) {
     console.error(errors.map((e) => "✗ " + e).join("\n") + `\n\n${errors.length} problem(s).`);
@@ -116,4 +121,4 @@ async function main() {
   }
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

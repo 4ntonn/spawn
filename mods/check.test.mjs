@@ -143,3 +143,53 @@ test("a non-object manifest is reported as a validation error", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI accepts a relative mod.json path inside a matching mod folder", () => {
+  const result = spawnSync(process.execPath, [join(here, "check.mjs"), "mod.json"], {
+    cwd: join(here, "neon-karaoke"),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /1 mod\(s\) are valid/);
+});
+
+test("CLI rejects a subdirectory named preview.png inside a mod folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    mkdirSync(join(modDir, "preview.png"));
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /preview\.png: v1 mods contain only/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI does not report bogus undefined folder or duplicate-id errors when id is missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
+  try {
+    const files = [];
+    for (const name of ["first-mod", "second-mod"]) {
+      const modDir = join(dir, name);
+      mkdirSync(modDir);
+      const manifest = structuredClone(validStyle);
+      delete manifest.id;
+      const file = join(modDir, "mod.json");
+      writeFileSync(file, JSON.stringify(manifest));
+      files.push(file);
+    }
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), ...files], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /missing "id"/);
+    assert.doesNotMatch(result.stderr, /"undefined"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
