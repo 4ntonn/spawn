@@ -41,6 +41,35 @@ class CameraPathTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             _smooth_analysis(original)('v',[(0,2)],['TRACK'],30,1280,720,Camera(),None)
 
+    def test_nonfinite_or_zero_width_boxes_do_not_poison_neighbors_or_bool_fps(self):
+        import math
+        from spawn_clipper.camera_path import frame_aligned_commands
+
+        # One NaN detection box must not poison neighboring frames' 35% composition corridor.
+        valid = (500.0, 50.0, 100.0, 100.0)
+        corrupt = (math.nan, 50.0, 100.0, 100.0)
+        xs = [0] * 10
+        with_none = smooth_scene_camera(xs, [valid] * 4 + [None] + [valid] * 5, 30, 320, 1280)
+        with_nan = smooth_scene_camera(xs, [valid] * 4 + [corrupt] + [valid] * 5, 30, 320, 1280)
+        self.assertEqual(with_nan, with_none)
+        self.assertEqual(_interpolate_boxes([valid, corrupt, valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 0.0, 100.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, -10.0, 100.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 100.0, 0.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 100.0, -25.0), valid])[1], None)
+        self.assertEqual(
+            smooth_scene_camera([0, 0, 0], [valid, (500.0, 50.0, 100.0, 0.0), valid], 30, 320, 1280),
+            smooth_scene_camera([0, 0, 0], [valid, None, valid], 30, 320, 1280),
+        )
+        self.assertEqual(
+            smooth_scene_camera([0, 0, 0], [valid, (500.0, 50.0, 100.0, -25.0), valid], 30, 320, 1280),
+            smooth_scene_camera([0, 0, 0], [valid, None, valid], 30, 320, 1280),
+        )
+
+        with self.assertRaises(ValueError):
+            frame_aligned_commands([100], True)
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], True, 320, 1280), [100, 200])
+
 class CameraCommandRenderTest(unittest.TestCase):
     def test_commands_hit_every_intended_frame_in_real_ffmpeg(self):
         import shutil, tempfile, subprocess
