@@ -9,10 +9,22 @@ function validateBinding(binding:unknown):EconomyBinding{
  publicKey(b.mint_address);publicKey(b.creator_public_key);
  return b;
 }
+function isDeeplyFrozen(value:unknown,seen=new Set<object>()):boolean{
+ if(value===null||typeof value!=='object')return true;
+ if(seen.has(value))return true;
+ if(!Object.isFrozen(value))return false;
+ seen.add(value);
+ return Object.values(value).every(item=>isDeeplyFrozen(item,seen));
+}
+function isNormalizedLedger(ledger:EconomyLedger):boolean{
+ const keys=Object.keys(ledger);
+ return keys.length===3&&keys.includes('binding')&&keys.includes('policy')&&keys.includes('receipts')&&isDeeplyFrozen(ledger);
+}
 function requireLedger(ledger:unknown):asserts ledger is EconomyLedger{
  requireCondition(ledger!==null&&typeof ledger==='object'&&!Array.isArray(ledger),'INVALID_ECONOMY_LEDGER');
  const candidate=ledger as EconomyLedger;
  requireCondition(Array.isArray(candidate.receipts)&&candidate.binding!==null&&typeof candidate.binding==='object'&&!Array.isArray(candidate.binding)&&candidate.policy!==null&&typeof candidate.policy==='object'&&!Array.isArray(candidate.policy),'INVALID_ECONOMY_LEDGER');
+ validateBinding(candidate.binding);
 }
 export function createEconomyLedger(binding:EconomyBinding,policy:EconomyPolicy):Readonly<EconomyLedger>{
  validateBinding(binding);
@@ -26,9 +38,12 @@ export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeRec
  validateText(receipt.receipt_id,300,'INVALID_RECEIPT_ID');validateText(receipt.transaction_signature,160,'INVALID_RECEIPT_SIGNATURE');
  requireCondition(receipt.status==='finalized'&&receipt.source==='pump_shared_creator_distribution'&&receipt.fee_basis==='creator_fees_received','UNVERIFIED_OR_UNATTRIBUTABLE_FEE');
  const b=ledger.binding;requireCondition(receipt.economy_id===b.economy_id&&receipt.network===b.network&&receipt.genesis_hash===b.genesis_hash&&receipt.mint_address===b.mint_address&&receipt.policy_version===ledger.policy.version,'FEE_IDENTITY_MISMATCH');
- requireCondition(Number.isSafeInteger(receipt.slot)&&receipt.slot>=0&&Number.isSafeInteger(b.launch_slot)&&b.launch_slot>=0&&receipt.slot>=b.launch_slot&&Number.isSafeInteger(receipt.event_index)&&receipt.event_index>=0,'INVALID_FEE_COORDINATES');
+ requireCondition(Number.isSafeInteger(receipt.slot)&&receipt.slot>=b.launch_slot&&Number.isSafeInteger(receipt.event_index)&&receipt.event_index>=0,'INVALID_FEE_COORDINATES');
  const previous=ledger.receipts.find(item=>item.receipt_id===receipt.receipt_id);
- if(previous){requireCondition(canonicalJson(previous)===canonicalJson(receipt),'FEE_RECEIPT_CONFLICT');return ledger;}
+ if(previous){
+  requireCondition(canonicalJson(previous)===canonicalJson(receipt),'FEE_RECEIPT_CONFLICT');
+  return isNormalizedLedger(ledger)?ledger:frozen({binding:structuredClone(ledger.binding),policy:structuredClone(ledger.policy),receipts:ledger.receipts.map(item=>frozen(structuredClone(item)))});
+ }
  const received=lamports(receipt.eligible_received_lamports),platform=lamports(receipt.platform_received_lamports),distributed=lamports(receipt.source_distributed_lamports),dust=lamports(receipt.source_dust_lamports);
  requireCondition(platform<=received&&received+dust===distributed,'INCONSISTENT_FEE_AMOUNTS');
  requireCondition(!ledger.receipts.some(item=>item.network===receipt.network&&item.transaction_signature===receipt.transaction_signature&&item.event_index===receipt.event_index),'FEE_SOURCE_ALREADY_ACCOUNTED');

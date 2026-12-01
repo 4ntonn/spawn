@@ -44,21 +44,69 @@ describe('economy ledger binding, slot, isolation, and treasury report invariant
   expect(()=>createEconomyLedger(badBinding as any,validPolicy)).toThrow(LaunchError);
  });
 
- it('reconcileEconomyFee rejects negative receipt slot even if ledger.binding.launch_slot is negative',()=>{
-  const corruptLedger:EconomyLedger={
-   binding:{...validBinding,launch_slot:-10},
-   policy:validPolicy,
-   receipts:[],
-  };
-  expect(()=>reconcileEconomyFee(corruptLedger,makeFee({slot:-1}))).toThrow('INVALID_FEE_COORDINATES');
+ it('reconcileEconomyFee rejects malformed ledger bindings even when receipt fields match',()=>{
+  const corruptSlotLedger:EconomyLedger={binding:{...validBinding,launch_slot:-10},policy:validPolicy,receipts:[]};
+  expect(()=>reconcileEconomyFee(corruptSlotLedger,makeFee({slot:-1}))).toThrow('INVALID_ECONOMY_BINDING');
+
+  const badMintLedger:EconomyLedger={binding:{...validBinding,mint_address:'not-a-pubkey'},policy:validPolicy,receipts:[]};
+  expect(()=>reconcileEconomyFee(badMintLedger,makeFee({mint_address:'not-a-pubkey'}))).toThrow('INVALID_PUBLIC_KEY');
+
+  const blankIdLedger:EconomyLedger={binding:{...validBinding,economy_id:'   '},policy:validPolicy,receipts:[]};
+  expect(()=>reconcileEconomyFee(blankIdLedger,makeFee({economy_id:'   '}))).toThrow('INVALID_ECONOMY_BINDING');
+
+  const unknownNetworkLedger={binding:{...validBinding,network:'foreign'},policy:validPolicy,receipts:[]} as unknown as EconomyLedger;
+  expect(()=>reconcileEconomyFee(unknownNetworkLedger,makeFee({network:'foreign' as any}))).toThrow('INVALID_ECONOMY_BINDING');
+
+  const extraBindingFieldLedger={binding:{...validBinding,secret_key:'drop'},policy:validPolicy,receipts:[]} as unknown as EconomyLedger;
+  expect(()=>reconcileEconomyFee(extraBindingFieldLedger,makeFee())).toThrow('INVALID_ECONOMY_BINDING');
  });
 
- it('reconcileEconomyFee does not mutate caller-owned unfrozen ledger objects or retain unknown fields',()=>{
+ it('reconcileEconomyFee rejects negative receipt slot on a valid ledger',()=>{
+  const ledger=createEconomyLedger({...validBinding,launch_slot:0},validPolicy);
+  expect(()=>reconcileEconomyFee(ledger,makeFee({slot:-1}))).toThrow('INVALID_FEE_COORDINATES');
+ });
+
+ it('reconcileEconomyFee does not mutate caller-owned unfrozen ledger objects or retain unknown fields on append or replay',()=>{
   const mutableBinding={...validBinding};
   const mutableLedger={binding:mutableBinding,policy:{...validPolicy},receipts:[],secret_extra:'drop-me'} as unknown as EconomyLedger;
   const next=reconcileEconomyFee(mutableLedger,makeFee());
   expect(Object.isFrozen(mutableBinding)).toBe(false);
   expect('secret_extra' in next).toBe(false);
+  expect(Object.isFrozen(next)).toBe(true);
+  expect(reconcileEconomyFee(next,makeFee())).toBe(next);
+
+  const replayBinding={...validBinding};
+  const replayReceipt=makeFee();
+  const replayLedger={binding:replayBinding,policy:{...validPolicy},receipts:[replayReceipt],extra:'x'} as unknown as EconomyLedger;
+  const replayed=reconcileEconomyFee(replayLedger,makeFee());
+  expect(replayed).not.toBe(replayLedger);
+  expect(Object.isFrozen(replayed)).toBe(true);
+  expect(Object.isFrozen(replayed.binding)).toBe(true);
+  expect(Object.isFrozen(replayed.receipts)).toBe(true);
+  expect(Object.isFrozen(replayed.receipts[0])).toBe(true);
+  expect('extra' in replayed).toBe(false);
+  expect(Object.isFrozen(replayLedger)).toBe(false);
+  expect(Object.isFrozen(replayBinding)).toBe(false);
+  expect(Object.isFrozen(replayReceipt)).toBe(false);
+
+  const frozenWithExtra=Object.freeze({binding:Object.freeze({...validBinding}),policy:validPolicy,receipts:Object.freeze([Object.freeze(makeFee())]),extra:'x'}) as unknown as EconomyLedger;
+  const cleanedReplay=reconcileEconomyFee(frozenWithExtra,makeFee());
+  expect(cleanedReplay).not.toBe(frozenWithExtra);
+  expect(Object.isFrozen(cleanedReplay)).toBe(true);
+  expect('extra' in cleanedReplay).toBe(false);
+ });
+
+ it('economyTreasuryReport rejects malformed ledger bindings with LaunchError',()=>{
+  for(const badBinding of [
+   {...validBinding,mint_address:'not-a-pubkey'},
+   {...validBinding,economy_id:'   '},
+   {...validBinding,network:'foreign'},
+   {...validBinding,launch_slot:-1},
+   {...validBinding,secret_key:'never-store'},
+  ]){
+   const ledger={binding:badBinding,policy:validPolicy,receipts:[]} as unknown as EconomyLedger;
+   expect(()=>economyTreasuryReport(ledger,[])).toThrow(LaunchError);
+  }
  });
 
  it('reconcileEconomyFee rejects non-object ledger with LaunchError',()=>{
