@@ -10,6 +10,12 @@ export interface RuntimeConversation {
   abort(): Promise<void>;
 }
 
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+
+function assertIdentifier(value: unknown, code: string): asserts value is string {
+  requireCondition(typeof value === 'string' && IDENTIFIER_PATTERN.test(value), code);
+}
+
 export class NativeRuntimeBridge {
   private native: NativeAuthority;
   private conversation: (id: string) => RuntimeConversation;
@@ -20,6 +26,7 @@ export class NativeRuntimeBridge {
   }
 
   async send(bindingRef: string): Promise<NativeDispatchReceipt> {
+    assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
     await this.native.prepareDispatch(intent);
@@ -34,17 +41,20 @@ export class NativeRuntimeBridge {
   }
 
   async read(bindingRef: string, submissionId: string): Promise<unknown> {
+    assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
+    assertIdentifier(submissionId, 'NATIVE_SUBMISSION_ID_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'read'), bindingRef);
     const intent = await bindingIdentity(binding);
-    const receipt = v.parse(receiptSchema, await this.native.readAdmission(bindingRef));
+    const receipt = v.parse(receiptSchema, await this.native.readAdmission(binding.binding_ref));
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
-    return this.conversation(intent.conversation_id).read(submissionId);
+    return this.conversation(intent.conversation_id).read(receipt.submissionId);
   }
 
   async abort(bindingRef: string): Promise<void> {
+    assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'abort'), bindingRef);
     const intent = await bindingIdentity(binding);
-    await this.native.stop(bindingRef);
+    await this.native.stop(binding.binding_ref);
     await this.conversation(intent.conversation_id).abort();
   }
 }

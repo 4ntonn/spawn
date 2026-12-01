@@ -62,4 +62,11 @@ describe('existing configured RPC adapter',()=>{
  it('treats unsafe RPC numeric balances as unavailable instead of rounded amounts',async()=>{const {Transaction,SystemProgram}=await import('@solana/web3.js');const message=new Transaction({feePayer:new PublicKey(WALLET),recentBlockhash:MINT}).add(SystemProgram.transfer({fromPubkey:new PublicKey(WALLET),toPubkey:new PublicKey(PLATFORM),lamports:1})).compileMessage();const connection={getTransaction:async()=>({slot:50,transaction:{message,signatures:[SIG]},meta:{err:null,fee:5000,preBalances:message.accountKeys.map((_,i)=>i===0?Number.MAX_SAFE_INTEGER+1:1),postBalances:message.accountKeys.map(()=>1),innerInstructions:[]}})};await expect(api.createEconomyRpcAdapter!(connection).getFeeTransaction(SIG)).rejects.toThrow('UNSAFE_RPC_LAMPORT_AMOUNT');});
 });
 
-describe('provider sharing-config status',()=>{it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});});
+describe('provider sharing-config status',()=>{
+ it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});
+ it('refuses non-v2 sharing configs and missing sharing_config on distribution',async()=>{
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,admin_revoked:false,version:3}}),req('setup_fee_sharing'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,version:3}}),req('distribute_creator_fees'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({sharing_config:undefined}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_REQUIRED');
+ });
+});
