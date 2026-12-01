@@ -2,7 +2,7 @@
 
 Mods change how a Backroom looks or works. Anyone can make one; a room's owner installs it from **Mods** in the room's tools. Installed mods are pinned to an exact version, so a room never changes underneath its owner.
 
-Version 1 mods contain a `mod.json` file and an optional preview image. The local checker validates the manifest. The hosted renderer applies its own validation. [Known caption color discrepancy](../CONTRIBUTING.md#known-source-findings)
+Version 1 mods contain a `mod.json` file and an optional preview image. The local checker validates the manifest. The hosted renderer applies its own validation. [Known caption color discrepancy](../CONTRIBUTING.md#resolved-source-findings)
 
 ## Kinds
 
