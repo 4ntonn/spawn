@@ -129,3 +129,12 @@ class TerminalTests(unittest.TestCase):
         self.run.assert_not_called()
         self.assertEqual(app._cancel_import("srcimport_missing"),
                          ({"job_id": "srcimport_missing", "state": "not_found", "error": None}, False))
+
+    def test_legacy_terminal_row_written_during_worker_start_stops_import(self):
+        def legacy_cancel():
+            self.store[self.job] = {"state": "failed", "error": "CANCELLED"}
+
+        self.store.after_write = legacy_cancel
+        getattr(app.process_import, "fn", app.process_import)(self.payload)
+        self.run.assert_not_called()
+        self.assertCancelled(app._import_view(self.job))
