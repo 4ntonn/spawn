@@ -125,7 +125,59 @@ describe('economy ledger binding, slot, isolation, and treasury report invariant
    policy:validPolicy,
    receipts:[makeFee({eligible_received_lamports:'10',platform_received_lamports:'15'})],
   };
-  expect(()=>economyTreasuryReport(ledger,[])).toThrow('INCONSISTENT_FEE_AMOUNTS');
+  // The inconsistent receipt is stored, so the ledger is what reads as invalid.
+  expect(()=>economyTreasuryReport(ledger,[])).toThrow('INVALID_ECONOMY_LEDGER');
+ });
+
+ it('a reloaded ledger whose stored receipt is not one the writer admits is refused as INVALID_ECONOMY_LEDGER by both readers',()=>{
+  const next=makeFee({receipt_id:'r2',transaction_signature:'sig-r2',event_index:1});
+  const broken:readonly [string,unknown][]=[
+   ['null entry',null],
+   ['unfinalized entry',makeFee({status:'confirmed' as never})],
+   ['entry of another economy',makeFee({economy_id:'economy_02'})],
+   ['entry of another mint',makeFee({mint_address:PLATFORM})],
+   ['entry whose distribution does not add up',makeFee({source_distributed_lamports:'900'})],
+   ['entry with platform above eligible',makeFee({eligible_received_lamports:'10',platform_received_lamports:'15'})],
+   ['entry with policy version 0',makeFee({policy_version:0})],
+   ['entry from a slot before launch',makeFee({slot:41})],
+   ['entry with an extra field',{...makeFee(),memo:'drop'}],
+  ];
+  for(const [name,receipt] of broken){
+   const ledger={binding:validBinding,policy:validPolicy,receipts:[receipt]} as unknown as EconomyLedger;
+   expect(()=>economyTreasuryReport(ledger,[]),name).toThrow(LaunchError);
+   expect(()=>economyTreasuryReport(ledger,[]),name).toThrow('INVALID_ECONOMY_LEDGER');
+   expect(()=>reconcileEconomyFee(ledger,next),name).toThrow('INVALID_ECONOMY_LEDGER');
+   // The stored ledger is checked before the submitted receipt, so a replay of the broken entry is not reported as its conflict.
+   expect(()=>reconcileEconomyFee(ledger,makeFee()),name).toThrow('INVALID_ECONOMY_LEDGER');
+  }
+ });
+
+ it('a reloaded ledger is refused when a stored receipt ID or source coordinate repeats',()=>{
+  const next=makeFee({receipt_id:'r3',transaction_signature:'sig-r3',event_index:2});
+  for(const receipts of [[makeFee(),makeFee({transaction_signature:'sig-r1b'})],[makeFee(),makeFee({receipt_id:'r2'})]]){
+   const ledger={binding:validBinding,policy:validPolicy,receipts} as unknown as EconomyLedger;
+   expect(()=>economyTreasuryReport(ledger,[])).toThrow('INVALID_ECONOMY_LEDGER');
+   expect(()=>reconcileEconomyFee(ledger,next)).toThrow('INVALID_ECONOMY_LEDGER');
+  }
+ });
+
+ it('a ledger the writer wrote still reloads, reports, replays and extends after a JSON round trip',()=>{
+  let ledger=createEconomyLedger(validBinding,validPolicy);
+  ledger=reconcileEconomyFee(ledger,makeFee());
+  ledger=reconcileEconomyFee(ledger,makeFee({receipt_id:'r2',transaction_signature:'sig-r2',event_index:1}));
+  const reloaded=JSON.parse(JSON.stringify(ledger)) as EconomyLedger;
+  expect(economyTreasuryReport(reloaded,[])).toMatchObject({receipt_count:2,eligible_received_lamports:'200',platform_received_lamports:'40',platform_entitlement_lamports:'40'});
+  expect(reconcileEconomyFee(reloaded,makeFee()).receipts).toHaveLength(2);
+  expect(reconcileEconomyFee(reloaded,makeFee({receipt_id:'r3',transaction_signature:'sig-r3',event_index:2})).receipts).toHaveLength(3);
+ });
+
+ it('a stored receipt keeps the policy version it was admitted under when the policy moves on',()=>{
+  const ledger=reconcileEconomyFee(createEconomyLedger(validBinding,validPolicy),makeFee());
+  const rotated={...JSON.parse(JSON.stringify(ledger)),policy:{...validPolicy,version:2}} as EconomyLedger;
+  expect(economyTreasuryReport(rotated,[])).toMatchObject({receipt_count:1,eligible_received_lamports:'100',platform_entitlement_lamports:'20'});
+  const next=makeFee({receipt_id:'r2',transaction_signature:'sig-r2',event_index:1});
+  expect(reconcileEconomyFee(rotated,{...next,policy_version:2}).receipts).toHaveLength(2);
+  expect(()=>reconcileEconomyFee(rotated,next)).toThrow('FEE_IDENTITY_MISMATCH');
  });
 
  it('economyTreasuryReport rejects non-array audit or malformed ledger with LaunchError',()=>{
