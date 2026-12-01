@@ -29,5 +29,5 @@ import {start,step,active,powered,maps,spikes,plate,keyAt,exit,W,H,PLAYING} from
   document.onkeyup=e=>{if(dirs[e.key.toLowerCase()]===held)held=null;};
   window.onpointerup=window.onpointercancel=window.onblur=()=>held=null;
   document.onvisibilitychange=()=>{held=null;last=performance.now();};
-  function tick(now){const dt=Math.min((now-last)/1000,.1);last=now;if(state&&state.phase===PLAYING&&!document.hidden){state=step(state,'wait',dt);if(held)state=step(state,held,0);draw();}requestAnimationFrame(tick);}
+  function tick(now){const dt=Math.max(0,Math.min((now-last)/1000,.1));last=now;if(state&&state.phase===PLAYING&&!document.hidden){state=step(state,'wait',dt);if(held)state=step(state,held,0);draw();}requestAnimationFrame(tick);}
   requestAnimationFrame(tick);
