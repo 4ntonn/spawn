@@ -28,7 +28,7 @@ export function lamports(value:unknown, code = 'INVALID_LAMPORTS'): bigint {
   const amount = BigInt(value); requireCondition(amount <= 18_446_744_073_709_551_615n,code); return amount;
 }
 export function validateLaunchInput(input:LaunchInput):void {
-  requireCondition(input !== null && typeof input === 'object' && Object.keys(input).every(key=>INPUT_KEYS.includes(key as typeof INPUT_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
+  requireCondition(input !== null && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(key=>INPUT_KEYS.includes(key as typeof INPUT_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
   validateText(input.intent_id,128,'INVALID_INTENT'); validateText(input.agent_id,128,'INVALID_AGENT');
   requireCondition(Number.isSafeInteger(input.agent_version) && input.agent_version > 0,'INVALID_AGENT_VERSION');
   requireCondition(input.network === 'mainnet-beta' || input.network === 'devnet','UNSUPPORTED_NETWORK');
@@ -84,6 +84,7 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
 }
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
 export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
+  requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch), 'UNKNOWN_LAUNCH_FIELD');
   launch=structuredClone(launch);
   const input=launchInput(launch); validateLaunchInput(input);
   parsePublicKey(launch.blockhash, 'INVALID_BLOCKHASH');
