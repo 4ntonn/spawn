@@ -28,10 +28,11 @@ function toBigIntBE(buf) {
 
 function toBufferBE(num, width) {
   if (typeof num !== 'bigint') throw new TypeError('Expected a BigInt');
-  if (!Number.isInteger(width) || width < 0) throw new RangeError('Invalid width');
+  if (!Number.isSafeInteger(width) || width < 0) throw new RangeError('Invalid width');
   if (num < 0n) throw new RangeError('Negative BigInt is not supported');
-  const hex = num.toString(16);
-  return Buffer.from(hex.padStart(width * 2, '0').slice(0, width * 2), 'hex');
+  if (width === 0) return Buffer.alloc(0);
+  const hex = num.toString(16).padStart(width * 2, '0');
+  return Buffer.from(hex.slice(-width * 2), 'hex');
 }
 
 function toBufferLE(num, width) {

@@ -27,4 +27,13 @@ describe('bigint-buffer substitute', () => {
     expect(substitute.toBigIntBE(Buffer.alloc(0))).toBe(0n);
     expect(substitute.toBufferLE(0n, 8).equals(Buffer.alloc(8))).toBe(true);
   });
+
+  it('retains the least-significant bytes when a BigInt exceeds the target width', () => {
+    expect(substitute.toBufferBE(0x123456n, 2)).toEqual(Buffer.from([0x34, 0x56]));
+    expect(substitute.toBufferBE(0x12345n, 2)).toEqual(Buffer.from([0x23, 0x45]));
+    expect(substitute.toBufferLE(0x12345n, 2)).toEqual(Buffer.from([0x45, 0x23]));
+    expect(substitute.toBufferLE(0x101n, 1)).toEqual(Buffer.from([0x01]));
+    expect(substitute.toBufferBE(0x1234n, 0)).toEqual(Buffer.alloc(0));
+    expect(substitute.toBufferLE(0x1234n, 0)).toEqual(Buffer.alloc(0));
+  });
 });
