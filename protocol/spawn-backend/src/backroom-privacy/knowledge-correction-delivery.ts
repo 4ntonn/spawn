@@ -61,7 +61,7 @@ export async function deliverCorrection(port: CorrectionDeliveryPort): Promise<D
   const retry = async (): Promise<DeliveryStep> => {
     try { return await port.retry(structuredClone(claim)) ? "retry" : "stale"; } catch { return "unknown"; }
   };
-  if (!opaque(claim.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
+  if (!opaque(claim.fence) || p === null || typeof p !== "object" || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
       !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536 ||
       await sha256(p.noticeBytes) !== p.noticeDigest) {
     try { return await port.hold(structuredClone(claim)) ? "held" : "stale"; } catch { return "unknown"; }
