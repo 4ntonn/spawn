@@ -514,8 +514,8 @@ def validate_crop(crop: object) -> None:
         and 0 <= crop["y"] <= 1
         and 0 < crop["width"] <= 1
         and 0 < crop["height"] <= 1
-        and crop["x"] + crop["width"] <= 1
-        and crop["y"] + crop["height"] <= 1
+        and crop["x"] + crop["width"] <= 1 + 1e-6
+        and crop["y"] + crop["height"] <= 1 + 1e-6
     ):
         raise PolicyError("REQUEST_INVALID")
 

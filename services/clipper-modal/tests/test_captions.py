@@ -110,6 +110,8 @@ class RenderAdmissionTest(unittest.TestCase):
     def test_rejects_malformed_crop_and_captions_at_admission(self):
         valid = render_request(crop={"x": 0.3, "y": 0, "width": 0.4, "height": 1})
         self.assertEqual(parse_render_request(json.dumps(valid).encode())["clips"][0]["crop"]["width"], 0.4)
+        slack_valid = render_request(crop={"x": 0.3333334, "y": 0.3333334, "width": 0.6666667, "height": 0.6666667})
+        self.assertAlmostEqual(parse_render_request(json.dumps(slack_valid).encode())["clips"][0]["crop"]["width"], 0.6666667)
         for bad_crop in (
             "bad",
             {"x": 0.3, "y": 0, "width": 0.4},
@@ -122,6 +124,7 @@ class RenderAdmissionTest(unittest.TestCase):
             {"x": 0.9, "y": 0, "width": 0.2, "height": 1},
             {"x": 0, "y": 0.8, "width": 1, "height": 0.3},
             {"x": 1, "y": 0, "width": 0.5, "height": 1},
+            {"x": 0.333334, "y": 0, "width": 0.666668, "height": 1},
         ):
             with self.subTest(crop=bad_crop):
                 with self.assertRaises(PolicyError):
