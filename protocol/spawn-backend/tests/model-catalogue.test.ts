@@ -154,20 +154,36 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
     ]);
   });
 
-  it("rejects non-positive or non-integer context_length, duplicate recommendations, and duplicate model/route options", async () => {
+  it("rejects negative or non-integer context_length while allowing 0 for media models, and rejects duplicate recommendations/options", async () => {
     const { modelOptionsSchema, modelRecommendationSchema } = await import(
       "../../src/features/models/modelCatalogue"
     );
-    const badCatalogue = {
-      schema_version: "spawn.model-catalogue.v1",
+    const baseCatalogue = {
+      schema_version: "spawn.model-catalogue.v1" as const,
       fetched_at: "2026-12-01T00:00:00Z",
       source_catalogue_sha256: "a".repeat(64),
       total_count: 1,
-      complete: true,
+      complete: true as const,
       links: { next: null },
-      models: [makeModel({ context_length: -1 })],
     };
-    expect(catalogueSchema.safeParse(badCatalogue).success).toBe(false);
+    expect(
+      catalogueSchema.safeParse({
+        ...baseCatalogue,
+        models: [makeModel({ context_length: -1 })],
+      }).success,
+    ).toBe(false);
+    expect(
+      catalogueSchema.safeParse({
+        ...baseCatalogue,
+        models: [makeModel({ context_length: 1.5 })],
+      }).success,
+    ).toBe(false);
+    expect(
+      catalogueSchema.safeParse({
+        ...baseCatalogue,
+        models: [makeModel({ context_length: 0 })],
+      }).success,
+    ).toBe(true);
 
     expect(
       modelRecommendationSchema.safeParse({

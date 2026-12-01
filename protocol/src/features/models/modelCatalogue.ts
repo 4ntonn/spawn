@@ -8,7 +8,7 @@ const modelSchema = z
     id: z.string().min(1),
     name: z.string().min(1),
     canonical_slug: z.string().optional(),
-    context_length: z.number().int().positive().nullable(),
+    context_length: z.number().int().nonnegative().nullable(),
     expiration_date: z.string().nullable().optional(),
     architecture: z.object({
       input_modalities: z.array(z.string()),
