@@ -77,7 +77,8 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   const rent=lamports(simulation.account_rent_lamports); const networkFee=lamports(fee); const total=rent+networkFee;
   requireCondition(total <= lamports(input.max_user_spend_lamports),'MAX_SPEND_EXCEEDED');
   requireCondition(total <= lamports(simulation.wallet_balance_lamports),'INSUFFICIENT_WALLET_BALANCE');
-  requireCondition(clock.now().getTime() < expiry && await rpc.getBlockHeight() <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
+  const blockHeight=await rpc.getBlockHeight();
+  requireCondition(clock.now().getTime() < expiry && Number.isSafeInteger(blockHeight) && blockHeight >= 0 && blockHeight <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
   const required_signer_public_keys=message.accountKeys.slice(0,message.header.numRequiredSignatures).map(key=>key.toBase58());
   requireCondition(canonicalJson(required_signer_public_keys) === canonicalJson([input.wallet_public_key,input.mint_address]),'UNEXPECTED_SIGNERS');
   const parameters_hash=await hashLaunchParameters(input); const message_hash=await sha256(bytes);
