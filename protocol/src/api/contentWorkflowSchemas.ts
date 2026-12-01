@@ -80,7 +80,9 @@ export const contentWorkflowOutput = z.discriminatedUnion("kind", [
         .array(id)
         .min(1)
         .max(32)
-        .refine((ids) => new Set(ids).size === ids.length),
+        .refine((ids) => new Set(ids).size === ids.length, {
+          message: "Duplicate artifact_id in generated_artifacts",
+        }),
     })
     .strict(),
   z
@@ -107,6 +109,9 @@ export const contentWorkflowSource = z
         (outputs) =>
           new Set(outputs.map((output) => output.node_id)).size ===
           outputs.length,
+        {
+          message: "Duplicate node_id in workflow source outputs",
+        },
       ),
   })
   .strict();
@@ -267,7 +272,9 @@ export const contentWorkflowCatalog = z
                       .refine(
                         (value) => {
                           if (!URL.canParse(value)) return false;
-                          if (/^https:\/\/[^/?#]*@/i.test(value)) return false;
+                          if (!/^https:\/\//i.test(value)) return false;
+                          if (/^https:[\\/]*[^\\/?#]*@/i.test(value))
+                            return false;
                           const parsed = new URL(value);
                           return (
                             parsed.protocol === "https:" &&

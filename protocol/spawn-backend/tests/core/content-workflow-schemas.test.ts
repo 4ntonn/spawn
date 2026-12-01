@@ -76,6 +76,10 @@ describe("contentWorkflowSchemas invariants", () => {
     for (const badUrl of [
       "https://@example.com/docs",
       "https://:@example.com/docs",
+      "https:@example.com/docs",
+      "https:/@example.com/docs",
+      "https:\\\\@example.com/docs",
+      "https://\\\\@example.com/docs",
     ]) {
       const candidate = structuredClone(base);
       candidate.providers[0]!.sources[0]!.url = badUrl;
@@ -83,6 +87,11 @@ describe("contentWorkflowSchemas invariants", () => {
         false,
       );
     }
+
+    const validAtInPath = structuredClone(base);
+    validAtInPath.providers[0]!.sources[0]!.url =
+      "https://example.com/docs/@scope/pkg?q=a@b#c@d";
+    expect(contentWorkflowCatalog.safeParse(validAtInPath).success).toBe(true);
   });
 
   it("rejects duplicate artifact_ids in outputs and duplicate node_ids in source outputs", () => {
