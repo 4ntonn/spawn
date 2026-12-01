@@ -40,6 +40,7 @@ export class ResearchWorkbenchQueue<Subject> {
   observe(raw: unknown, subject: Subject): ResearchObservation;
   settle(raw: unknown, observation: unknown, subject: Subject): ResearchObservation['status'];
   recordRecoveryFailure(raw: unknown, subject: Subject): void;
+  prepareRecovery(id: Digest, subject: Subject, serviceSubject: Subject): {reference: ResearchReference; retained: ResearchObservation | null};
   observation(id: Digest, subject: Subject): ResearchObservation | null;
 }
 export class OfflineWorkspace<Subject> {
@@ -59,4 +60,5 @@ export class OfflineWorker<Subject> {
   drain(visits?: number): WorkerTick;
   resume(): void;
   reconcileConversation(source: Endpoint, id: Digest, subject: Subject, mode?: RecoveryMode, sealSubject?: Subject): ConversationObservation;
+  reconcileResearch(source: Endpoint, id: Digest, subject: Subject): ResearchObservation;
 }
