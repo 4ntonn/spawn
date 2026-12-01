@@ -509,7 +509,14 @@ def validate_crop(crop: object) -> None:
         value = crop[key]
         if type(value) not in (int, float) or not math.isfinite(value):
             raise PolicyError("REQUEST_INVALID")
-    if not (0 <= crop["x"] <= 1 and 0 <= crop["y"] <= 1 and 0 < crop["width"] <= 1 and 0 < crop["height"] <= 1):
+    if not (
+        0 <= crop["x"] <= 1
+        and 0 <= crop["y"] <= 1
+        and 0 < crop["width"] <= 1
+        and 0 < crop["height"] <= 1
+        and crop["x"] + crop["width"] <= 1 + 1e-6
+        and crop["y"] + crop["height"] <= 1 + 1e-6
+    ):
         raise PolicyError("REQUEST_INVALID")
 
 
@@ -527,6 +534,10 @@ def validate_captions(captions: object) -> None:
             value = caption.get(key)
             if value is not None and (type(value) is not int or value < 0):
                 raise PolicyError("REQUEST_INVALID")
+        start = caption.get("from_ms")
+        end = caption.get("to_ms")
+        if start is not None and end is not None and start >= end:
+            raise PolicyError("REQUEST_INVALID")
 
 
 def validate_caption_style(style: object) -> dict:
