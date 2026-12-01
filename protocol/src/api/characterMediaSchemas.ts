@@ -62,9 +62,33 @@ const videoSettings = z
     generate_audio: z.boolean(),
   })
   .strict();
+const enforceModelKind = (
+  r: { kind: "image" | "video"; model: string },
+  c: z.RefinementCtx,
+) => {
+  if (
+    r.model === "openai/gpt-6.1-sol" ||
+    (r.kind === "image" &&
+      ["bytedance/seedance-2.5", "runway/gen-4.5", "gen4.5"].includes(
+        r.model,
+      )) ||
+    (r.kind === "video" &&
+      [
+        "openai/gpt-image-2.5-sunburst",
+        "openai/gpt-image-2.5-flare",
+        "gpt_image_2_5_sunburst",
+        "gpt_image_2_5_flare",
+      ].includes(r.model))
+  )
+    c.addIssue({
+      code: "custom",
+      message: "Model does not support this media kind",
+    });
+};
 export const characterSettings = z
   .discriminatedUnion("kind", [imageSettings, videoSettings])
   .superRefine((r, c) => {
+    enforceModelKind(r, c);
     if (
       isReviewedImage(r.model) &&
       (r.kind !== "image" ||
@@ -184,24 +208,7 @@ const nativeRequestRefinement = (
   r: z.infer<typeof characterRequestBase>,
   c: z.RefinementCtx,
 ) => {
-  if (
-    r.model === "openai/gpt-6.1-sol" ||
-    (r.kind === "image" &&
-      ["bytedance/seedance-2.5", "runway/gen-4.5", "gen4.5"].includes(
-        r.model,
-      )) ||
-    (r.kind === "video" &&
-      [
-        "openai/gpt-image-2.5-sunburst",
-        "openai/gpt-image-2.5-flare",
-        "gpt_image_2_5_sunburst",
-        "gpt_image_2_5_flare",
-      ].includes(r.model))
-  )
-    c.addIssue({
-      code: "custom",
-      message: "Model does not support this media kind",
-    });
+  enforceModelKind(r, c);
   if (
     isReviewedImage(r.model) &&
     (r.kind !== "image" ||

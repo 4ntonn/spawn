@@ -7,6 +7,7 @@ import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
 
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
+const nonNegativeSafeInteger = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 export const researchSelectorSchema = v.strictObject({ owner_id: identifier, project_id: identifier, run_id: identifier });
 export const researchBindingSchema = v.strictObject({
   version: v.literal('spawn.native-research-binding.v2'), selector: researchSelectorSchema,
@@ -18,20 +19,23 @@ export const researchBindingSchema = v.strictObject({
   message: v.pipe(v.string(), v.minLength(1), v.maxLength(131072)),
   date_label: v.pipe(v.string(), v.regex(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/)),
   wire_sha256: digest, max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
-  deadline_ms: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  deadline_ms: nonNegativeSafeInteger,
 });
 export const researchAdmissionSchema = v.strictObject({
   submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp()), uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
-export const researchReplySchema = v.strictObject({
-  version: v.literal('spawn.native-research-model-result.v2'), binding_hash: digest,
-  wire_sha256: digest, operation_id: identifier, provenance: v.literal('synthetic_native'),
-  output: v.pipe(v.string(), v.minLength(1), v.maxLength(65536)), output_hash: digest, capture_hash: digest,
-  input_tokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  output_tokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  accounting: v.picklist(['settled', 'held']),
-});
+export const researchReplySchema = v.pipe(
+  v.strictObject({
+    version: v.literal('spawn.native-research-model-result.v2'), binding_hash: digest,
+    wire_sha256: digest, operation_id: identifier, provenance: v.literal('synthetic_native'),
+    output: v.pipe(v.string(), v.minLength(1), v.maxLength(65536)), output_hash: digest, capture_hash: digest,
+    input_tokens: nonNegativeSafeInteger,
+    output_tokens: nonNegativeSafeInteger,
+    accounting: v.picklist(['settled', 'held']),
+  }),
+  v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens)),
+);
 export async function parseResearchBinding(value: unknown): Promise<NativeResearchBinding> {
   const binding = v.parse(researchBindingSchema, value);
   const { binding_hash, wire_sha256: _wire, ...basis } = binding;

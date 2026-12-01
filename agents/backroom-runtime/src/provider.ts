@@ -41,6 +41,8 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
         output.push({ type: 'error', reason: 'error', error: message });
         return;
       }
+      const reason = message.stopReason;
+      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'start', partial: message });
       for (let index = 0; index < message.content.length; index++) {
         const part = message.content[index];
@@ -53,8 +55,6 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
           output.push({ type: 'toolcall_end', contentIndex: index, toolCall: part, partial: message });
         }
       }
-      const reason = message.stopReason;
-      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'done', reason, message });
     })().catch(error => {
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)

@@ -244,3 +244,56 @@ describe("coordinator prompt versions", () => {
     expect(twoStepPlan).not.toContain("one researcher only");
   });
 });
+
+describe("work decision diagnostics", () => {
+  const decisionContract = () => coordinatorWorkDecisionContract("research", "1000", "100");
+  it("forwards parse, schema, and nested plan diagnostics through coordinatorStructuredOutput", () => {
+    const parseUpdates: unknown[] = [];
+    expect(() =>
+      coordinatorStructuredOutput("{not json", decisionContract(), (u) => parseUpdates.push(u)),
+    ).toThrow();
+    expect(parseUpdates.length).toBeGreaterThan(0);
+
+    const schemaUpdates: Array<Record<string, unknown>> = [];
+    expect(() =>
+      coordinatorStructuredOutput(
+        JSON.stringify({ decision: "unknown_decision", plan: null }),
+        decisionContract(),
+        (u) => schemaUpdates.push(u as Record<string, unknown>),
+      ),
+    ).toThrow(/COORDINATOR_WORK_DECISION_INVALID/);
+    expect(schemaUpdates).toContainEqual(
+      expect.objectContaining({
+        structured_output_rejection: "schema",
+        action_schema_issues: expect.any(Array),
+      }),
+    );
+
+    const nestedPlanUpdates: Array<Record<string, unknown>> = [];
+    const assessment = {
+      required_capabilities: ["research.cited_findings"],
+      unmet_requirements: [],
+      requires_additional_authority: false,
+      rationale: "Supplied sources suffice.",
+    };
+    expect(() =>
+      coordinatorStructuredOutput(
+        JSON.stringify({
+          assessment,
+          plan: {
+            ...plan,
+            steps: [
+              { step_id: "planning", brief: "Reserved id.", specialist_key: "r", depends_on: [] },
+              { step_id: "write", brief: "Synthesize.", specialist_key: "s", depends_on: ["planning"] },
+            ],
+          },
+        }),
+        decisionContract(),
+        (u) => nestedPlanUpdates.push(u as Record<string, unknown>),
+      ),
+    ).toThrow(/INVALID_MODEL_OUTPUT/);
+    expect(nestedPlanUpdates).toContainEqual(
+      expect.objectContaining({ structured_output_rejection: "contract" }),
+    );
+  });
+});

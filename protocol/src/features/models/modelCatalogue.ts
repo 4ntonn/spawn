@@ -112,13 +112,25 @@ export function basePrice(value: unknown): string {
     : "";
   return "$" + integer + "." + remainder.padEnd(2, "0");
 }
+function knownBasePrice(value: unknown): string | null {
+  const formatted = basePrice(value);
+  return formatted.startsWith("$") ? formatted : null;
+}
 export function executionRoute(
   model: CatalogueModel,
   routes: ModelRoute[],
 ): ModelRoute | null {
   // Catalogue membership is never permission or qualification of a new route.
+  const modelInputPrice = knownBasePrice(
+    model.display.input_usd_per_million_tokens,
+  );
+  const modelOutputPrice = knownBasePrice(
+    model.display.output_usd_per_million_tokens,
+  );
   if (
     model.display.token_price_status !== "known" ||
+    modelInputPrice === null ||
+    modelOutputPrice === null ||
     !model.architecture.input_modalities.includes("text") ||
     model.architecture.output_modalities.length !== 1 ||
     model.architecture.output_modalities[0] !== "text"
@@ -135,10 +147,8 @@ export function executionRoute(
         !!route.pricing_version &&
         route.input_micro_usd_per_token !== null &&
         route.output_micro_usd_per_token !== null &&
-        basePrice(route.input_micro_usd_per_token) ===
-          basePrice(model.display.input_usd_per_million_tokens) &&
-        basePrice(route.output_micro_usd_per_token) ===
-          basePrice(model.display.output_usd_per_million_tokens) &&
+        knownBasePrice(route.input_micro_usd_per_token) === modelInputPrice &&
+        knownBasePrice(route.output_micro_usd_per_token) === modelOutputPrice &&
         route.supported_output_schema === "spawn_action_v1",
     ) ?? null
   );
@@ -185,9 +195,9 @@ function projectedOfficialName(raw: string): string {
 
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
-  const media = model.architecture.output_modalities.filter(
-    (value) => value !== "text",
-  );
+  const media = model.architecture.output_modalities
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0 && value !== "text");
   return [
     ...media.map((value) => {
       const price = priceDetails(model).find(

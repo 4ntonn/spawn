@@ -31,18 +31,19 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
     availability,
     async reviewAndSubmit(intent){
       requireCondition(availability().available,'UNSUPPORTED_WALLET_FEATURE');
+      requireCondition(intent!==null && typeof intent==='object' && !Array.isArray(intent),'INVALID_LAUNCH_STATE');
       const envelope=structuredClone(intent);
       requireCondition(envelope.state==='prepared'||envelope.state==='awaiting_wallet','INVALID_LAUNCH_STATE');
-      requireCondition(envelope.prepared_launch!==null && typeof envelope.prepared_launch==='object','FULL_PREPARED_LAUNCH_REQUIRED');
+      requireCondition(envelope.prepared_launch!==null && typeof envelope.prepared_launch==='object' && !Array.isArray(envelope.prepared_launch),'FULL_PREPARED_LAUNCH_REQUIRED');
       const launch=envelope.prepared_launch as PreparedLaunch;
-      requireCondition(envelope.intent_id===launch.intent_id && envelope.agent_id===launch.agent_id && envelope.agent_version===launch.agent_version && envelope.expected_wallet_public_key===launch.wallet_public_key && envelope.network===launch.network && envelope.parameters_hash===launch.parameters_hash,'LAUNCH_ENVELOPE_MISMATCH');
+      requireCondition(typeof envelope.intent_id==='string' && envelope.intent_id.length>0 && envelope.intent_id===launch.intent_id && envelope.agent_id===launch.agent_id && envelope.agent_version===launch.agent_version && envelope.expected_wallet_public_key===launch.wallet_public_key && envelope.network===launch.network && envelope.parameters_hash===launch.parameters_hash,'LAUNCH_ENVELOPE_MISMATCH');
       requireCondition(!attempts.has(envelope.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       attempts.add(envelope.intent_id);
       await validatePreparedLaunch(launch);
       const now=(options.clock?.now()??new Date()).getTime();
       requireCondition(now>=Date.parse(launch.quote.quoted_at)&&now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
       requireCondition(await options.confirmReview(structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
-      const mint_signer=await options.resolveMintSigner(launch);
+      const mint_signer=await options.resolveMintSigner(structuredClone(launch));
       const result=await bridge.executeReviewedLaunch({launch,approval:{intent_id:launch.intent_id,message_hash:launch.message_hash,user_approved:true},mint_signer,
         recordSigned:submission=>options.recordSigned(launch.intent_id,{transaction_signature:submission.signature,message_hash:submission.message_hash}),submitSigned:options.submitSigned});
       return {transaction_signature:result.submission.signature,outcome:result.status};
