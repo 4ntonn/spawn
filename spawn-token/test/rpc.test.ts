@@ -60,4 +60,29 @@ describe('read-only Solana RPC production adapter, injected connection',()=>{
   f3.connection.getAccountInfoAndContext=async()=>({context:{slot:51.5},value:info(1)});
   await expect(f3.adapters.receipt.getAccount(input.mint_address,51)).rejects.toThrow('STALE_ACCOUNT_CONTEXT');
  });
+ it('refuses rent quote on malformed base64 simulated account data',async()=>{
+  const f=await setup();
+  f.post[f.mint]!.data=['!!!not-base64!!!','base64'];
+  expect((await f.adapters.launch.simulateAndQuote(f.tx)).account_rent_lamports).toBeNull();
+  const f2=await setup();
+  f2.post[f2.mint]!.data=['abc','base64'];
+  expect((await f2.adapters.launch.simulateAndQuote(f2.tx)).account_rent_lamports).toBeNull();
+ });
+ it('validates signature status and finalized transaction RPC payloads with LaunchError or null',async()=>{
+  const f=await setup();
+  f.connection.getSignatureStatuses=async()=>({value:null as unknown as []});
+  await expect(f.adapters.receipt.getSignatureStatus('sig')).rejects.toMatchObject({name:'LaunchError',code:'INVALID_SIGNATURE_STATUS'});
+  f.connection.getSignatureStatuses=async()=>({value:[{confirmationStatus:'finalized',slot:51} as any]});
+  await expect(f.adapters.receipt.getSignatureStatus('sig')).rejects.toMatchObject({name:'LaunchError',code:'INVALID_SIGNATURE_STATUS'});
+  for(const badSlot of [-1,51.5,Number.NaN,Number.POSITIVE_INFINITY]){
+   f.connection.getSignatureStatuses=async()=>({value:[{confirmationStatus:'finalized',err:null,slot:badSlot}]});
+   await expect(f.adapters.receipt.getSignatureStatus('sig')).rejects.toMatchObject({name:'LaunchError',code:'INVALID_STATUS_SLOT'});
+   f.connection.getTransaction=async()=>({slot:badSlot,meta:{err:null},transaction:{message:f.tx.compileMessage(),signatures:['fake-signature']}});
+   await expect(f.adapters.receipt.getTransaction('sig')).rejects.toMatchObject({name:'LaunchError',code:'INVALID_TRANSACTION_SLOT'});
+  }
+  f.connection.getTransaction=async()=>({slot:51,meta:{} as any,transaction:{message:f.tx.compileMessage(),signatures:['fake-signature']}});
+  await expect(f.adapters.receipt.getTransaction('sig')).resolves.toBeNull();
+  f.connection.getTransaction=async()=>({slot:51,meta:{err:null},transaction:{message:f.tx.compileMessage(),signatures:[]}});
+  await expect(f.adapters.receipt.getTransaction('sig')).rejects.toMatchObject({name:'LaunchError',code:'INVALID_TRANSACTION_SIGNATURES'});
+ });
 });
