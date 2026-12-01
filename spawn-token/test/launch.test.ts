@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Message, Transaction, PublicKey } from '@solana/web3.js';
+import { ComputeBudgetProgram, Message, Transaction, PublicKey } from '@solana/web3.js';
 import { BorshInstructionCoder, type Idl } from '@coral-xyz/anchor';
 import { pumpIdl, PUMP_PROGRAM_ID } from '@pump-fun/pump-sdk';
 import * as candidate from '../src/launch.js';
@@ -108,5 +108,23 @@ describe('strict monetary and hash limits',()=>{
   await expect(api.validatePreparedLaunch({...launch,quote:injectedQuote,review:{...launch.review,quote:injectedQuote}} as unknown as PreparedLaunch)).rejects.toThrow('QUOTE_MISMATCH');
   const nonIsoQuote={...launch.quote,quoted_at:launch.quote.quoted_at.replace('Z','+00:00')};
   await expect(api.validatePreparedLaunch({...launch,quote:nonIsoQuote,review:{...launch.review,quote:nonIsoQuote}})).rejects.toThrow('STALE_QUOTE');
+ });
+ it('isolates the unsigned transaction from mutation inside rpc.simulateAndQuote',async()=>{
+  const baseRpc=rpc();
+  const mutatingRpc=rpc({
+   async simulateAndQuote(tx){
+    const quote=await baseRpc.simulateAndQuote(tx);
+    tx.add(ComputeBudgetProgram.setComputeUnitPrice({microLamports:999}));
+    return quote;
+   },
+  });
+  const launch=await api.prepareLaunch(input,mutatingRpc,clock);
+  await expect(api.validatePreparedLaunch(launch)).resolves.toBeUndefined();
+  const tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
+  expect(tx.instructions).toHaveLength(2);
+ });
+ it('rejects malformed blockhash and simulation RPC responses with LaunchError',async()=>{
+  await expect(api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['getLatestBlockhash']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_BLOCKHASH'});
+  await expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['simulateAndQuote']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'SIMULATION_FAILED'});
  });
 });
