@@ -54,6 +54,17 @@ class CameraPathTest(unittest.TestCase):
         self.assertEqual(with_nan, with_none)
         self.assertEqual(_interpolate_boxes([valid, corrupt, valid])[1], None)
         self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 0.0, 100.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, -10.0, 100.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 100.0, 0.0), valid])[1], None)
+        self.assertEqual(_interpolate_boxes([valid, (500.0, 50.0, 100.0, -25.0), valid])[1], None)
+        self.assertEqual(
+            smooth_scene_camera([0, 0, 0], [valid, (500.0, 50.0, 100.0, 0.0), valid], 30, 320, 1280),
+            smooth_scene_camera([0, 0, 0], [valid, None, valid], 30, 320, 1280),
+        )
+        self.assertEqual(
+            smooth_scene_camera([0, 0, 0], [valid, (500.0, 50.0, 100.0, -25.0), valid], 30, 320, 1280),
+            smooth_scene_camera([0, 0, 0], [valid, None, valid], 30, 320, 1280),
+        )
 
         with self.assertRaises(ValueError):
             frame_aligned_commands([100], True)

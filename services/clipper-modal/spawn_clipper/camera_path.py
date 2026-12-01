@@ -15,7 +15,13 @@ Box = tuple[float, float, float, float] | None
 
 
 def _valid_box(box: Box) -> bool:
-    return box is not None and len(box) == 4 and all(not isinstance(v, bool) and math.isfinite(v) for v in box) and box[2] > 0
+    return (
+        isinstance(box, (tuple, list))
+        and len(box) == 4
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in box)
+        and box[2] > 0
+        and box[3] > 0
+    )
 
 
 def _interpolate_boxes(boxes: Sequence[Box]) -> list[Box]:
@@ -91,8 +97,8 @@ def smooth_scene_camera(
         x = total / weight
         box = composed[i]
         if box is not None:
-            fx, _fy, fw, _fh = box
-            if all(math.isfinite(v) for v in box) and fw > 0:
+            fx, _fy, fw, fh = box
+            if all(math.isfinite(v) for v in box) and fw > 0 and fh > 0:
                 pad = min(fw * .35, max(0, (crop_width - fw) / 2))
                 left, right = fx - pad, fx + fw + pad
                 if right - left <= crop_width:
@@ -102,7 +108,7 @@ def smooth_scene_camera(
                     # whole by horizontal motion; retain the existing centre.
                     x = fx + fw / 2 - crop_width / 2
         raw = measurements[i]
-        if raw is not None and all(math.isfinite(v) for v in raw) and raw[2] > 0:
+        if raw is not None and all(math.isfinite(v) for v in raw) and raw[2] > 0 and raw[3] > 0:
             fx, _fy, fw, _fh = raw
             # Do not sacrifice the observed face to make a smooth camera path.
             # The larger composition margin above handles headroom; this hard
