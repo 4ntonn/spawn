@@ -1,0 +1,6 @@
+tree f1b46359686d510c2463af3d4e3703286b1cfbd6
+parent 078e4a9fb01239ab8357de3d3211b7aa11860caa
+author Shaw Walters <shawmakesmagic@gmail.com> 1794536601 -0800
+committer Shaw Walters <shawmakesmagic@gmail.com> 1794536601 -0800
+
+fix: reconcile post-merge validation with repository layout

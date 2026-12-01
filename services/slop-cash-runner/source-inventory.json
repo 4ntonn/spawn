@@ -1,0 +1,321 @@
+{
+  "schema": "spawn.public-source-inventory.v1",
+  "source_kind": "merged-reusable-source",
+  "files": [
+    {
+      "path": "services/slop-cash-runner/Dockerfile.supervisor",
+      "git_blob_sha1": "60287adc2bcac699b4987859d22aa62ca6fc31ae",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/native/build-launcher.sh",
+      "git_blob_sha1": "a0889d1eff9363bdfcfacb44494b9cd9ea6c5105",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/native/build-supervisor-image.mjs",
+      "git_blob_sha1": "5de05548fd11ecd159dd159d5d1ebb2781184710",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/native/slop-cash-launcher.c",
+      "git_blob_sha1": "ec08dd7318978f05bd3cd1e307fa2e0a31c22fd3",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/package-lock.json",
+      "git_blob_sha1": "c0aa2437becb390aff3fb7d1fbc5ce97d62d11ba",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/package.json",
+      "git_blob_sha1": "4373d193a2d56e0f3496c5a03e3a6cfa10b134c3",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/acquisition.ts",
+      "git_blob_sha1": "3b8bb6c26c0fa20b68701fb97a390d6b63d60474",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/contracts.ts",
+      "git_blob_sha1": "f36cb10aea75a7d1402e7774d4810a56b998162a",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/dependency-bundle-cli.ts",
+      "git_blob_sha1": "a06e0c59f2081c9241c5b6e5df05a91e2e119f5b",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/dependency-bundle.ts",
+      "git_blob_sha1": "dd49786cbc6146a7b8ed1159cbf893b21256d7e5",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/dependency-source-graph.ts",
+      "git_blob_sha1": "0501179d0e7f51324bb5f9a61536f8ef97e933c2",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/execution-preparation.ts",
+      "git_blob_sha1": "162e733786625a82c5d0106e58a1b6b08a675f9e",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/git-checkout-files.ts",
+      "git_blob_sha1": "84746a5ec70220a38d9250ec7fd1ac1f2353cf65",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/git-checkout-layout.ts",
+      "git_blob_sha1": "77831516b7ecfb74eea2f14c6aed03cc331258ff",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/git-input-directory.ts",
+      "git_blob_sha1": "96476a6942bae75ae2449761308499b10c72c4cb",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/git-object.ts",
+      "git_blob_sha1": "7b3545bdd46e104e876fb21f93eb528423687f24",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/historical-git-input.ts",
+      "git_blob_sha1": "4c88108df8e9b2b60ca0073abee2582196f7de14",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/http.ts",
+      "git_blob_sha1": "9a3bbef8835c87a8fe5be7aae8fad6bc9bcc1be4",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/lake-lock.ts",
+      "git_blob_sha1": "e1cd1c45d1b30f842e7fcb272f4d059b9d4f4929",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/linux-supervisor-executor.ts",
+      "git_blob_sha1": "d104cd90fdb90340e3f16293df7d901bf52ae6c9",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/preparation-cli.ts",
+      "git_blob_sha1": "bac2b640eb4e55d1894f63e67f484a4142469b3e",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/prepared-source.ts",
+      "git_blob_sha1": "c69becaaf7e4578ab80e0e4509efb1c3f8a51f7d",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/root-git-checkout-cli.ts",
+      "git_blob_sha1": "c1fbe5984c0a4848ba7be5a090cc11d638bef7c0",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/root-git-checkout.ts",
+      "git_blob_sha1": "5ae1021add671bd767940f83e1a8fd835cbccb83",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/runner-contracts.ts",
+      "git_blob_sha1": "b2792c90a69024d251332a4af6421994fbdff191",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/runner-http.ts",
+      "git_blob_sha1": "de928f0bee64581616d506d5878d282b18d9ad7f",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/runner-listener.ts",
+      "git_blob_sha1": "33b00f88dd28eafdbf7a92c1621c89aaa6529d74",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/runner-resources.ts",
+      "git_blob_sha1": "1660c343599c91689e24c63f358fe297307c6832",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/runner-service.ts",
+      "git_blob_sha1": "1de135eb6bf08661d35cbef4e76a008a8a15106f",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/server.mjs",
+      "git_blob_sha1": "bb86da2c08bf33eba54f1fcdf6afd47e1550347a",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/source-materializer.ts",
+      "git_blob_sha1": "6d8abafd5992131915bd58bd2765a3a4eafa17c9",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/source-stage.ts",
+      "git_blob_sha1": "d1bd82dcf216b67004dfefbcaa64ab2afb0699c6",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-evidence.ts",
+      "git_blob_sha1": "4fa5634b3383761ede0f812e9881f32d5032ebc0",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-host-contract.ts",
+      "git_blob_sha1": "60feed926fa8fbebc9db21420acd51606179f824",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-host-http.ts",
+      "git_blob_sha1": "b50bb29b7b944b9c858fc7532363e7d08de44e97",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-host-listener.ts",
+      "git_blob_sha1": "61c59cb4c7d329a50cebe574dbb4396cc16a75cf",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-host-main.ts",
+      "git_blob_sha1": "63793b4cae2d5244cfe0df6270dabf41d5ead492",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-host.ts",
+      "git_blob_sha1": "2d3036ec0b4c3955a68e6878e714d950c5205887",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-protocol.ts",
+      "git_blob_sha1": "d1c1f7b16d81a72217b118712336fb75133af250",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/src/supervisor-runtime.ts",
+      "git_blob_sha1": "c041a1e8fa2169b6b4e7079804552dc8fd8bd512",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/acquisition-crash-child.mjs",
+      "git_blob_sha1": "444f333543da7a6f65f47932c0a75f3ebaa6cbbb",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/acquisition.test.mjs",
+      "git_blob_sha1": "03a5703929dd16a7c74439486cbe78b783570284",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/dependency-bundle.test.mjs",
+      "git_blob_sha1": "49363ebeb6f2fa219c1211ae497beb3cc16b70b0",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/dependency-checkout-fixture.mjs",
+      "git_blob_sha1": "e30a73377a08a1064e53d08afcb45478d340e965",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/dependency-git-checkout.test.mjs",
+      "git_blob_sha1": "4171831b4ae3162c6878591ec4c4f1a4c59db0d3",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/dependency-git-oracle.mjs",
+      "git_blob_sha1": "6d7a8ef7a6d9845bca5c26f1c71105d22ad8b922",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/execution-preparation.test.mjs",
+      "git_blob_sha1": "6b9e1621bfd31db2ed657c728778e63c333757ec",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/fixtures/proximityprize-a15abf5.commit",
+      "git_blob_sha1": "eea9ca2279dabffed646ac76f06e225056c515e1",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/historical-git-checkout.test.mjs",
+      "git_blob_sha1": "98d984992cc3061fdc4b1b2d1561ba32b6cae9f3",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/linux-supervisor-executor.test.mjs",
+      "git_blob_sha1": "9e8ca42bab370aa629ab140fc56e4976ead2702e",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/materializer-crash-child.mjs",
+      "git_blob_sha1": "7c2d9a392d466c9552e80a0ae0cf941cefd540ec",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/preparation-cli.test.mjs",
+      "git_blob_sha1": "9207247077eabfd11c332749a8dd84675b00e56c",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/root-git-checkout.test.mjs",
+      "git_blob_sha1": "3897b8afb80d1931768ba827e8a893d87497f1d7",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/runner.test.mjs",
+      "git_blob_sha1": "ba9228ab1af8adc84fc88006d770bf685573d430",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/source-materializer.test.mjs",
+      "git_blob_sha1": "a3e2ed3edae1eeec025b12d08bd021b4424bf06d",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/source-stage.test.mjs",
+      "git_blob_sha1": "bf8b66b9396e22b33ba37bd0ec680c53cf5237bf",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor-evidence-child.mjs",
+      "git_blob_sha1": "391240d6f24968cc38d2cd7257d9fafabb0c22c4",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor-evidence.test.mjs",
+      "git_blob_sha1": "d1ee28888d9304ae17aaba9f2402821a7ef16d0c",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor-fixture.mjs",
+      "git_blob_sha1": "97dd3a8dcc520fdb8389a24a4ed4d5d45ea750b5",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor-host-child.mjs",
+      "git_blob_sha1": "2aee3631881ffa8d9788a844729c82f0777026a0",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor-host.test.mjs",
+      "git_blob_sha1": "e04113f6a2aad349e12431e60aebcbfe0bdd2108",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tests/supervisor.test.mjs",
+      "git_blob_sha1": "0a944a754414e3a63598da04425a9fdd1fa5eba7",
+      "mode": "100644"
+    },
+    {
+      "path": "services/slop-cash-runner/tsconfig.json",
+      "git_blob_sha1": "10a632fb8c5691c9c0bef287f12755a7c24d48d0",
+      "mode": "100644"
+    }
+  ]
+}

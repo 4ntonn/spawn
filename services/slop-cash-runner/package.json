@@ -1,0 +1,22 @@
+{
+  "name": "@spawn/slop-cash-source-preparation",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 tests/acquisition.test.mjs tests/runner.test.mjs tests/supervisor.test.mjs tests/supervisor-evidence.test.mjs tests/source-materializer.test.mjs tests/source-stage.test.mjs tests/execution-preparation.test.mjs tests/preparation-cli.test.mjs tests/root-git-checkout.test.mjs tests/historical-git-checkout.test.mjs tests/dependency-git-checkout.test.mjs tests/dependency-bundle.test.mjs tests/supervisor-host.test.mjs tests/linux-supervisor-executor.test.mjs",
+    "typecheck": "tsc --project tsconfig.json",
+    "prepare-source": "node src/preparation-cli.ts",
+    "prepare-root-git": "node src/root-git-checkout-cli.ts",
+    "dependency-bundle": "node src/dependency-bundle-cli.ts",
+    "supervisor-host": "node src/supervisor-host-main.ts",
+    "build-supervisor-image": "node native/build-supervisor-image.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.4",
+    "typescript": "7.0.2"
+  }
+}

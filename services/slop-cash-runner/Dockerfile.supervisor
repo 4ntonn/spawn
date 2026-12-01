@@ -1,0 +1,13 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
+USER 0:0
+RUN node -e 'if (!/^[a-z0-9][a-z0-9._:/-]*@sha256:[a-f0-9]{64}$/.test(process.env.BASE_IMAGE || "") || Number(process.versions.node.split(".")[0]) < 24) process.exit(1); const version = require("node:child_process").execFileSync("bwrap", ["--version"], {encoding:"utf8"}).match(/^bubblewrap (\d+)\.(\d+)\./); if (!version || Number(version[1]) === 0 && Number(version[2]) < 12) process.exit(1);'
+WORKDIR /opt/spawn/slop-cash-runner
+COPY package.json ./package.json
+COPY src/ ./src/
+COPY native/ ./native/
+RUN sh native/build-launcher.sh /opt/spawn/slop-cash-runner/native/slop-cash-launcher && chmod 0555 /opt/spawn/slop-cash-runner/native/slop-cash-launcher
+USER 1000:1000
+ENV NODE_ENV=production
+ENTRYPOINT ["node", "/opt/spawn/slop-cash-runner/src/supervisor-host-main.ts"]
