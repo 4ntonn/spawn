@@ -20,3 +20,17 @@ The tests retain the existing pure paper and historical vectors, including futur
 The historical kernel imports the pure resolver directly; only the synthetic corpus is exposed, not its native acquisition/authorization producer. Host-specific paper tests remain in native authority work; the public kernel tests are not proof of mounted session or storage behavior. Existing public common.ts is retained to avoid overwriting approved public semantics. Source inventory records that canonical hash normalization differs from the native revision on undefined values; full clean public test execution is required before parity acceptance. bs58 6.0.0 and base-x 5.0.1 are locked with integrity hashes copied from the existing public token dependency lock; their use here is only public-key encoding. Source licenses: Apache-2.0; see THIRD_PARTY_NOTICES.md for dependencies.
 
 No live signing, custody keys, exchange credentials, external transport or provider placement is exposed. No production admission, real portfolio evaluation, real funds or deployment. Human DCO and independent review required.
+
+
+## Versioned offline hardening
+
+The new public candidate uses `risk-accounting.v2` and `historical-evaluation-kernel.v3`. The earlier v1/v2 results remain pinned to their previous source revision; do not change version labels on retained states or registrations to force replay.
+
+- Paper mutation entrypoints validate plain data, exact fixture-mode provenance, the existing strict command and strategy schemas, bounded quote lists, and safe attempt identifiers before copying or applying a ledger change. Descriptor checks reject ordinary getters, functions, cycles and special dictionary keys; these checks are not a sandbox for hostile JS proxies. A plain-data node/depth ceiling is an additional public offline bound. Direct risk/decision entrypoints also reject foreign fixture labels.
+- Settlement reselects the exact admitted quote from the hashed original input and recomputes the expected reservation, rejecting changed, dropped or duplicate pending bindings. The deterministic tie-break now uses code-unit order rather than host locale. This is a behavior change, not a migration of native stored attempts.
+- Historical execution candidates must be available/effective at their actual fill and at the score cutoff. Native fee-asset identity is checked only against records known at that fill. Later fee-asset changes cannot retroactively refuse earlier fills. Unknown or expired evidence remains unavailable.
+- The public library has no signer, provider placement or transport import. It does not authenticate a caller-supplied portfolio, historical record, or receipt as a native original.
+
+Run the new dependency-free checks with `cd protocol && npm run test:markets-boundary`. They are also included in `npm run check`.
+
+Verification at this candidate: Node 22.16.0 normal node:test entrypoint, 15/15 passed (9 input/quote checks, 6 clock/identity checks). All four helper/test blobs match the tested bytes. TAP log SHA-256 10eb756f3b76ec02a00a8309dcc797d8f0d4e8edd4e87651cfe41dd5f1a56a8d. Source-projected static scan of 18 exact source modules, 49 import references, and five injected live/network probes passed. New integrated paper and historical Vitest tests are committed but have not run; complete pinned Node >=24 typecheck/Vitest, independent reproduction, native versioned adoption and maintainer acceptance remain gates. No production authority or real funds.
