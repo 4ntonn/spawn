@@ -1,0 +1,293 @@
+/** Only the existing Go publisher owns OAuth grants, dispatch, throttling and retries. */
+export interface SocialScope {
+  owner_id: string;
+  project_id: string;
+}
+export type SocialPlatform = "tiktok" | "x" | "instagram";
+export interface PublisherAccount {
+  id: string;
+  platform: SocialPlatform;
+  status: string;
+  identity: {
+    id: string;
+    username: string;
+    display_name: string;
+    account_type?: string;
+  };
+  token_expires_at?: string;
+}
+export interface PublisherCapabilities {
+  can_publish: boolean;
+  privacy_levels?: string[];
+  max_video_duration_seconds?: number;
+  comment_disabled?: boolean;
+  duet_disabled?: boolean;
+  stitch_disabled?: boolean;
+}
+export interface PublisherTarget {
+  id: string;
+  account_id: string;
+  platform: SocialPlatform;
+  status: string;
+  remote_id?: string;
+  remote_url?: string;
+  last_error?: string;
+  warnings?: string[];
+  [key: string]: unknown;
+}
+export interface PublisherPost {
+  id: string;
+  status: string;
+  targets: PublisherTarget[];
+  version: number;
+  publish_at: string;
+  [key: string]: unknown;
+}
+export type PublisherFailureCategory =
+  | "service_unavailable"
+  | "maintenance"
+  | "container_unavailable"
+  | "lifecycle_disabled"
+  | "admission_unavailable"
+  | "unknown";
+export class PublisherFailure extends Error {
+  constructor(
+    public code: string,
+    public status: number,
+    message = code,
+    public retryAfter?: string,
+    public failureCategory?: PublisherFailureCategory,
+  ) {
+    super(message);
+  }
+}
+export interface PublisherClientOptions {
+  binding: {
+    fetch(request: Request): Promise<Response>;
+  };
+  hmacKey: string;
+  issuer: string;
+  audience: string;
+  origin: string;
+  now?: () => number;
+}
+function base64url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const value of bytes) binary += String.fromCharCode(value);
+  return btoa(binary)
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+const encode = (value: unknown) =>
+  base64url(new TextEncoder().encode(JSON.stringify(value)));
+function uncertainRequest() {
+  return new PublisherFailure(
+    "PUBLISHER_SUBMISSION_UNCERTAIN",
+    504,
+    "Request outcome is uncertain. Keep this review and retry its unchanged submission.",
+  );
+}
+export async function boundedJSON(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  if (!response.body)
+    throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
+  const reader = response.body.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  if (signal?.aborted) {
+    cancel();
+    reader.releaseLock();
+    throw uncertainRequest();
+  }
+  signal?.addEventListener("abort", cancel, { once: true });
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const item = await reader.read();
+      if (item.done) break;
+      size += item.value.byteLength;
+      if (size > 2 * 1024 * 1024) {
+        await reader.cancel();
+        throw new PublisherFailure("PUBLISHER_RESPONSE_TOO_LARGE", 502);
+      }
+      parts.push(item.value);
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
+  }
+}
+export class PublisherClient {
+  readonly origin: string;
+  private now: () => number;
+  constructor(private config: PublisherClientOptions) {
+    const origin = new URL(config.origin);
+    if (
+      origin.protocol !== "https:" ||
+      origin.origin !== config.origin ||
+      origin.username ||
+      origin.password
+    )
+      throw new PublisherFailure("SOCIAL_ORIGIN_UNCONFIGURED", 503);
+    this.origin = config.origin;
+    this.now = config.now ?? Date.now;
+  }
+  async token(scope: SocialScope): Promise<string> {
+    if (
+      ![scope.owner_id, scope.project_id].every((value) =>
+        /^[A-Za-z0-9_-]{1,160}$/.test(value),
+      )
+    )
+      throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
+    let bytes: Uint8Array;
+    try {
+      bytes = Uint8Array.from(atob(this.config.hmacKey), (c) =>
+        c.charCodeAt(0),
+      );
+    } catch {
+      throw new PublisherFailure("SOCIAL_SIGNING_KEY_UNCONFIGURED", 503);
+    }
+    if (bytes.length < 32 || !this.config.issuer || !this.config.audience)
+      throw new PublisherFailure("SOCIAL_SIGNING_KEY_UNCONFIGURED", 503);
+    const issued = Math.floor(this.now() / 1000);
+    // Tenant = verified project, subject = verified SPAWN owner. Browser never sets either.
+    const value =
+      encode({ alg: "HS256", typ: "JWT" }) +
+      "." +
+      encode({
+        iss: this.config.issuer,
+        aud: this.config.audience,
+        tenant_id: scope.project_id,
+        sub: scope.owner_id,
+        iat: issued,
+        nbf: issued,
+        exp: issued + 120,
+      });
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new Uint8Array(bytes),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+    const signature = await crypto.subtle.sign(
+      "HMAC",
+      key,
+      new TextEncoder().encode(value),
+    );
+    return value + "." + base64url(new Uint8Array(signature));
+  }
+  async request<T>(
+    scope: SocialScope,
+    path: string,
+    input: {
+      method?: string;
+      body?: unknown;
+      key?: string;
+      guard?: () => Promise<void>;
+      timeoutMs?: number;
+    } = {},
+  ): Promise<{ data: T; status: number; headers: Headers }> {
+    const timeout = input.timeoutMs ?? 30000;
+    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000)
+      throw new PublisherFailure("SOCIAL_TIMEOUT_INVALID", 500);
+    if (
+      !path.startsWith("/v1/") ||
+      path.includes("#") ||
+      path.includes("\\") ||
+      path.includes("..")
+    )
+      throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    const headers = new Headers({
+      Authorization: "Bearer " + (await this.token(scope)),
+    });
+    if (input.body !== undefined)
+      headers.set("Content-Type", "application/json");
+    if (input.key) headers.set("Idempotency-Key", input.key);
+    if (input.guard) await input.guard();
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        // A service binding or response stream may ignore Request.signal. Bound
+        // the whole observation explicitly, without retrying any transport.
+        reject(uncertainRequest());
+        controller.abort();
+      }, timeout);
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          let response: Response;
+          try {
+            response = await this.config.binding.fetch(
+              new Request(this.origin + path, {
+                method: input.method ?? "GET",
+                headers,
+                ...(input.body !== undefined
+                  ? { body: JSON.stringify(input.body) }
+                  : {}),
+                redirect: "manual",
+                signal: controller.signal,
+              }),
+            );
+          } catch {
+            throw uncertainRequest();
+          }
+          const data = await boundedJSON(response, controller.signal);
+          if (!response.ok) {
+            const error = (
+              data as { error?: string | { code?: string; message?: string } }
+            )?.error;
+            const structured = typeof error === "object" ? error : undefined;
+            let failureCategory: PublisherFailureCategory | undefined;
+            if (response.status === 503) {
+              // Closed controller/Go boundary labels only; never copy arbitrary errors.
+              failureCategory = "unknown";
+              if (error === "service unavailable")
+                failureCategory = "service_unavailable";
+              else if (error === "maintenance") failureCategory = "maintenance";
+              else if (error === "container unavailable")
+                failureCategory = "container_unavailable";
+              else if (structured?.code === "lifecycle_disabled")
+                failureCategory = "lifecycle_disabled";
+              else if (structured?.code === "admission_unavailable")
+                failureCategory = "admission_unavailable";
+            }
+            throw new PublisherFailure(
+              structured?.code ?? "PUBLISHER_UNAVAILABLE",
+              response.status,
+              structured?.message ?? "Publisher unavailable.",
+              response.headers.get("retry-after") ?? undefined,
+              failureCategory,
+            );
+          }
+          return {
+            data: data as T,
+            status: response.status,
+            headers: response.headers,
+          };
+        })(),
+        deadline,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
