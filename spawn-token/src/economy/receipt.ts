@@ -26,20 +26,23 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   requireCondition(plan.action==='distribute_creator_fees','SETUP_SWEEP_REQUIRES_SEPARATE_ALLOCATION');
   const {plan_hash,...unsigned}=plan;requireCondition(plan_hash===await sha256(canonicalJson(unsigned)),'PLAN_HASH_MISMATCH');
   requireCondition(plan.economy_id===binding.economy_id&&plan.agent_id===binding.agent_id&&plan.owner_id===binding.owner_id&&plan.policy_version===policy.version&&plan.network===binding.network&&plan.genesis_hash===binding.genesis_hash&&plan.mint_address===binding.mint_address&&policy.economy_id===binding.economy_id&&policy.owner_id===binding.owner_id&&policy.fee_basis==='creator_fees_received'&&policy.platform_share_bps===2000,'PLAN_IDENTITY_MISMATCH');
+  requireCondition(Number.isSafeInteger(binding.launch_slot)&&binding.launch_slot>=0&&Number.isSafeInteger(plan.observed_slot)&&plan.observed_slot>=binding.launch_slot,'FINALITY_SLOT_MISMATCH');
   requireCondition(plan.sharing_config_address===feeSharingConfigPda(new PublicKey(binding.mint_address)).toBase58(),'SHARING_CONFIG_MISMATCH');
   const recipients=policyRecipients(policy);requireCondition(canonicalJson(plan.recipient_shares)===canonicalJson(recipients),'PLAN_SHARE_MISMATCH');
   const expected=await distributionInstructions(binding.mint_address,plan.fee_payer,plan.phase,recipients);requireCondition(canonicalJson(expected)===canonicalJson(plan.instructions),'PLAN_INSTRUCTION_MISMATCH');
   requireCondition(await read(()=>rpc.getGenesisHash())===binding.genesis_hash,'NETWORK_GENESIS_MISMATCH');
   const status=await read(()=>rpc.getSignatureStatus(signature));if(!status)return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
+  requireCondition(typeof status==='object'&&!Array.isArray(status)&&Number.isSafeInteger(status.slot)&&status.slot>=plan.observed_slot,'FINALITY_SLOT_MISMATCH');
   if(status.confirmation_status!=='finalized'){
    if(status.err!==null)return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
    return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
   }
   if(status.err!==null)return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
   const transaction=await read(()=>rpc.getFeeTransaction(signature));if(!transaction)return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
+  requireCondition(typeof transaction==='object'&&!Array.isArray(transaction),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   if(transaction.meta_err!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
-  requireCondition(Number.isSafeInteger(status.slot)&&status.slot>=plan.observed_slot&&transaction.slot===status.slot,'FINALITY_SLOT_MISMATCH');
-  requireCondition(transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
+  requireCondition(transaction.slot===status.slot,'FINALITY_SLOT_MISMATCH');
+  requireCondition(Array.isArray(transaction.signatures)&&transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
   requireCondition(canonicalJson(transaction.instructions)===canonicalJson(expected),'TRANSACTION_INSTRUCTION_MISMATCH');
   if(!transaction.inner_instructions)return {status:'inconclusive',reason:'INNER_INSTRUCTIONS_UNAVAILABLE'};
   const decoder=new BorshEventCoder(pumpIdl as Idl);

@@ -246,17 +246,27 @@ export function coordinatorWorkDecisionJsonSchema(
 export function coordinatorWorkDecisionOutput(
   source: string,
   contract: CoordinatorWorkDecisionOutputContract,
+  diagnostic?: (update: DiagnosticUpdate) => void,
 ) {
   coordinatorWorkDecisionOutputContractSchema.parse(contract);
   const parsed = coordinatorWorkDecisionOutputSchema.safeParse(
-    parseStructuredOutput(source),
+    parseStructuredOutput(source, diagnostic),
   );
+  if (!parsed.success)
+    diagnostic?.({
+      structured_output_rejection: "schema",
+      action_schema_issues: projectActionIssues(parsed.error.issues),
+    });
   assert(parsed.success, "COORDINATOR_WORK_DECISION_INVALID", 502);
   if (parsed.data.plan)
-    coordinatorPlanOutput(JSON.stringify(parsed.data.plan), {
-      ...contract,
-      kind: "coordinator_plan_json_v2",
-    });
+    coordinatorPlanOutput(
+      JSON.stringify(parsed.data.plan),
+      {
+        ...contract,
+        kind: "coordinator_plan_json_v2",
+      },
+      diagnostic,
+    );
   return parsed.data;
 }
 /** Coordinator prompt versions, explicitly selected by the caller. "v1" is
@@ -511,7 +521,7 @@ export function coordinatorStructuredOutput(
   diagnostic?: (update: DiagnosticUpdate) => void,
 ): unknown {
   if (value.kind === "coordinator_work_decision_json_v1")
-    return coordinatorWorkDecisionOutput(source, value);
+    return coordinatorWorkDecisionOutput(source, value, diagnostic);
   if (value.kind === "coordinator_plan_json_v2")
     return coordinatorPlanOutput(source, value, diagnostic);
   const contract = coordinatorReviewOutputContractSchema.parse(value);
