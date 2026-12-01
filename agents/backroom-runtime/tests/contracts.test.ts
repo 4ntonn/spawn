@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import test from 'node:test';
 import { isContextOverflow, normalizeContext } from '@earendil-works/pi-ai';
 import { NativeRuntimeBridge, type RuntimeConversation } from '../src/bridge.ts';
-import { bindingIdentity, interruptible, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
+import { bindingIdentity, canonicalJson, interruptible, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
 import { nativeExecutionInstrumentation, withNativeCallSite } from '../src/execution-context.ts';
 import { nativeFundedProvider } from '../src/provider.ts';
 import { assistantFromResponse, prepareModelRequest } from '../src/wire.ts';
@@ -265,4 +265,13 @@ test('funded provider cleans up abort listeners and timers immediately when inte
   await assert.rejects(interruptible(Promise.reject(new Error('LATE_FAILURE')), Date.now() - 1),
     /NATIVE_MODEL_DEADLINE_EXCEEDED/);
   assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
+});
+
+test('canonicalJson sorts array-index keys lexicographically and rejects sparse array holes', () => {
+  assert.equal(canonicalJson({ '10': 1, '2': 2 }), '{"10":1,"2":2}');
+  assert.equal(canonicalJson({ '!': 1, '0': 2, a: 3 }), '{"!":1,"0":2,"a":3}');
+  assert.equal(canonicalJson({ b: undefined, '10': [1, true, null, 'x'], '2': {} }), '{"10":[1,true,null,"x"],"2":{}}');
+  const sparse: unknown[] = [];
+  sparse[1] = 1;
+  assert.throws(() => canonicalJson(sparse), /NATIVE_JSON_OBJECT/);
 });
