@@ -35,31 +35,26 @@ describe("creator-media-capacity guards", () => {
         "{not-json",
         "sha256:0",
       );
-      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(DomainError);
-      try {
-        creatorMediaUsage(sql, "o1", "p1");
-      } catch (err) {
-        expect(err).toBeInstanceOf(DomainError);
-        expect((err as DomainError).code).toBe("CREATOR_SOURCE_RECORD_CORRUPT");
-        expect((err as DomainError).status).toBe(500);
-      }
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({
+          code: "CREATOR_SOURCE_RECORD_CORRUPT",
+          status: 500,
+        }),
+      );
 
       db.exec("DELETE FROM creator_sources");
-      const nullBody = "null";
       db.prepare("INSERT INTO creator_sources VALUES(?,?,?,?)").run(
         "o1",
         "p1",
-        nullBody,
+        "null",
         hash(null),
       );
-      try {
-        creatorMediaUsage(sql, "o1", "p1");
-        expect.unreachable();
-      } catch (err) {
-        expect(err).toBeInstanceOf(DomainError);
-        expect((err as DomainError).code).toBe("CREATOR_SOURCE_RECORD_CORRUPT");
-        expect((err as DomainError).status).toBe(500);
-      }
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({
+          code: "CREATOR_SOURCE_RECORD_CORRUPT",
+          status: 500,
+        }),
+      );
     } finally {
       db.close();
     }
@@ -69,7 +64,7 @@ describe("creator-media-capacity guards", () => {
     const { db, sql } = makeDb();
     try {
       db.exec(
-        "CREATE TABLE creator_source_imports(owner TEXT NOT NULL, project TEXT NOT NULL, reserved_bytes INTEGER NOT NULL)",
+        "CREATE TABLE creator_source_imports(owner TEXT NOT NULL, project TEXT NOT NULL, reserved_bytes INTEGER)",
       );
       db.prepare("INSERT INTO creator_source_imports VALUES(?,?,?)").run(
         "o1",
@@ -91,17 +86,26 @@ describe("creator-media-capacity guards", () => {
       expect(caught).toBeInstanceOf(DomainError);
       expect((caught as DomainError).code).toBe("CREATOR_MEDIA_STORAGE_CORRUPT");
       expect((caught as DomainError).status).toBe(500);
+
+      // NULL reserved_bytes continues to count as 0
+      db.exec("DELETE FROM creator_source_imports");
+      db.prepare("INSERT INTO creator_source_imports VALUES(?,?,?)").run("o1", "p1", null);
+      expect(creatorMediaUsage(sql, "o1", "p1").source_bytes).toBe(0);
     } finally {
       db.close();
     }
   });
 
-  it("rejects negative or non-integer per-row bytes in creator_clips and creator_analyses", () => {
+  it("rejects negative, boolean, float, or corrupt per-row bytes in creator_clips and creator_analyses", () => {
     const { db, sql } = makeDb();
     try {
       db.exec(
         "CREATE TABLE creator_clips(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
       );
+      db.exec(
+        "CREATE TABLE creator_analyses(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
+      );
+
       db.prepare("INSERT INTO creator_clips VALUES(?,?,?)").run(
         "o1",
         "p1",
@@ -136,12 +140,44 @@ describe("creator-media-capacity guards", () => {
       expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
         expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
       );
+
+      db.exec("DELETE FROM creator_clips");
+      // creator_analyses: negative cancellation, boolean coercion, and corrupt JSON
+      db.prepare("INSERT INTO creator_analyses VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ analysis: { audio: { bytes: 500_000 } } }),
+      );
+      db.prepare("INSERT INTO creator_analyses VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ analysis: { audio: { bytes: -400_000 } } }),
+      );
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
+      );
+
+      db.exec("DELETE FROM creator_analyses");
+      db.prepare("INSERT INTO creator_analyses VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ analysis: { audio: { bytes: true } } }),
+      );
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
+      );
+
+      db.exec("DELETE FROM creator_analyses");
+      db.prepare("INSERT INTO creator_analyses VALUES(?,?,?)").run("o1", "p1", "{bad");
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
+      );
     } finally {
       db.close();
     }
   });
 
-  it("rejects negative or string bytes in creator_clip_suggestions while allowing omitted optional fields", () => {
+  it("rejects negative, boolean, or string bytes in creator_clip_suggestions while allowing omitted/null optional fields", () => {
     const { db, sql } = makeDb();
     try {
       db.exec(
@@ -150,7 +186,7 @@ describe("creator-media-capacity guards", () => {
       db.prepare("INSERT INTO creator_clip_suggestions VALUES(?,?,?)").run(
         "o1",
         "p1",
-        JSON.stringify({ rendered_bytes: 1000 }),
+        JSON.stringify({ rendered_bytes: 1000, audio_reserved_bytes: null }),
       );
       expect(creatorMediaUsage(sql, "o1", "p1").used_bytes).toBe(1000);
 
@@ -158,6 +194,76 @@ describe("creator-media-capacity guards", () => {
         "o1",
         "p1",
         JSON.stringify({ rendered_bytes: -500, audio_reserved_bytes: "200" }),
+      );
+      expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+        expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it("computes exact breakdown across all five tables and rejects safe-integer overflow", () => {
+    const { db, sql } = makeDb();
+    try {
+      db.exec(
+        "CREATE TABLE creator_sources(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL, body_hash TEXT NOT NULL)",
+      );
+      db.exec(
+        "CREATE TABLE creator_source_imports(owner TEXT NOT NULL, project TEXT NOT NULL, reserved_bytes INTEGER NOT NULL)",
+      );
+      db.exec(
+        "CREATE TABLE creator_clips(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
+      );
+      db.exec(
+        "CREATE TABLE creator_analyses(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
+      );
+      db.exec(
+        "CREATE TABLE creator_clip_suggestions(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
+      );
+
+      const activeSrc = { source: { descriptor: { bytes: 100 } } };
+      const pendingSrc = { source: { descriptor: { bytes: 200 } }, retirement: { state: "pending" } };
+      const removedSrc = { source: { descriptor: { bytes: 300 } }, retirement: { state: "removed" } };
+      for (const rec of [activeSrc, pendingSrc, removedSrc]) {
+        db.prepare("INSERT INTO creator_sources VALUES(?,?,?,?)").run(
+          "o1",
+          "p1",
+          JSON.stringify(rec),
+          hash(rec),
+        );
+      }
+      db.prepare("INSERT INTO creator_source_imports VALUES(?,?,?)").run("o1", "p1", 400);
+      db.prepare("INSERT INTO creator_clips VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ clip: { output: { bytes: 500 } } }),
+      );
+      db.prepare("INSERT INTO creator_analyses VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ analysis: { audio: { bytes: 600 } } }),
+      );
+      db.prepare("INSERT INTO creator_clip_suggestions VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ rendered_bytes: 700, audio_reserved_bytes: 800 }),
+      );
+
+      expect(creatorMediaUsage(sql, "o1", "p1")).toEqual({
+        used_bytes: 3300,
+        limit_bytes: CREATOR_MEDIA_STORAGE_BYTES,
+        source_bytes: 700,
+        clip_bytes: 500,
+        analysis_audio_bytes: 1400,
+        pending_cleanup_bytes: 200,
+      });
+
+      // Safe-integer overflow across rows must throw CREATOR_MEDIA_STORAGE_CORRUPT
+      db.prepare("INSERT INTO creator_clips VALUES(?,?,?)").run(
+        "o1",
+        "p1",
+        JSON.stringify({ clip: { output: { bytes: Number.MAX_SAFE_INTEGER } } }),
       );
       expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
         expect.objectContaining({ code: "CREATOR_MEDIA_STORAGE_CORRUPT", status: 500 }),
