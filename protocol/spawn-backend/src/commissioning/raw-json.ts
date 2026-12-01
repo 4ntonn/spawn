@@ -118,7 +118,14 @@ function isUtf8JsonContentType(header: string | null): boolean {
     if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
       value = value.slice(1, -1);
     }
-    if (value.toLowerCase() !== "utf-8") return false;
+    if (!value) return false;
+    let encoding: string;
+    try {
+      encoding = new TextDecoder(value).encoding;
+    } catch {
+      return false;
+    }
+    if (encoding !== "utf-8") return false;
   }
   return true;
 }
@@ -151,7 +158,7 @@ export async function commissioningJsonBody(
     }
     source += decoder.decode();
   } catch (error) {
-    await reader.cancel().catch(() => {});
+    void reader.cancel().catch(() => {});
     if (error instanceof DomainError) throw error;
     throw new DomainError("INVALID_JSON", 400);
   } finally {

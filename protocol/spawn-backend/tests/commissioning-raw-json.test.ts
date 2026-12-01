@@ -42,10 +42,13 @@ describe("commissioning raw-json guards", () => {
     }
   });
 
-  it("rejects non-UTF-8 Content-Type charset parameters while allowing UTF-8 and bare application/json", async () => {
+  it("rejects non-UTF-8 Content-Type charset parameters while allowing UTF-8 labels and bare application/json", async () => {
     for (const ct of [
       "application/json",
       "application/json; charset=utf-8",
+      "application/json; charset=utf8",
+      "application/json; Charset=UTF8",
+      "application/json; charset=unicode-1-1-utf-8",
       'application/json; charset="UTF-8"',
       "application/json; version=1; charset=utf-8",
     ]) {
@@ -60,8 +63,12 @@ describe("commissioning raw-json guards", () => {
     for (const badCt of [
       "application/json; charset=iso-8859-1",
       "application/json; charset=utf-16",
+      "application/json; charset=us-ascii",
       'application/json; charset="latin1"',
       "application/json; charset=",
+      'application/json; charset=""',
+      "application/json; charset='utf-8'",
+      'application/json; charset="utf-8',
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",
@@ -82,15 +89,15 @@ describe("commissioning raw-json guards", () => {
     await expectAsyncDomainError(() => commissioningJsonBody(req), "INVALID_JSON", 400);
   });
 
-  it("awaits stream cancellation before rejecting on oversized bodies", async () => {
-    let cancelSettled = false;
+  it("rejects oversized bodies promptly even when stream cancel() never settles", async () => {
+    let cancelCalled = false;
     const stream = new ReadableStream<Uint8Array>({
       pull(controller) {
         controller.enqueue(new Uint8Array(131073));
       },
-      async cancel() {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-        cancelSettled = true;
+      cancel() {
+        cancelCalled = true;
+        return new Promise<void>(() => {});
       },
     });
     const req = new Request("https://fixture.invalid/commission", {
@@ -101,6 +108,6 @@ describe("commissioning raw-json guards", () => {
     } as RequestInit);
 
     await expectAsyncDomainError(() => commissioningJsonBody(req), "BODY_TOO_LARGE", 413);
-    expect(cancelSettled).toBe(true);
+    expect(cancelCalled).toBe(true);
   });
 });
