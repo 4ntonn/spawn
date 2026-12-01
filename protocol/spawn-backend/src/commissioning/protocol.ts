@@ -198,11 +198,11 @@ export function validateCommissionAcceptance(
   assert(isPlainRecord(current), "COMMISSION_CONTRACT_INVALID", 422);
   const checkedTerms = validateCommissionTerms(terms, current.card, now);
   const checkedQuote = validateCommissionQuote(quote, checkedTerms, now);
-  assert(!current.revoked, "GRANT_REVOKED", 409);
+  assert(current.revoked === false, "GRANT_REVOKED", 409);
   assert(current.terms_hash === hash(checkedTerms), "TERMS_CHANGED", 409);
-  assert(current.inputs_authorized, "EXPORT_GRANT_REQUIRED", 403);
-  assert(current.tools_and_routes_authorized, "POLICY_DENIED", 403);
-  assert(current.payer_authorized, "PAYER_REQUIRED", 403);
+  assert(current.inputs_authorized === true, "EXPORT_GRANT_REQUIRED", 403);
+  assert(current.tools_and_routes_authorized === true, "POLICY_DENIED", 403);
+  assert(current.payer_authorized === true, "PAYER_REQUIRED", 403);
   assert(
     Number.isSafeInteger(current.grant_epoch) && current.grant_epoch > 0,
     "GRANT_REQUIRED",
@@ -334,7 +334,7 @@ export function validateCommissionReview(
   assert(
     review.reviewer_agent_id === currentReviewer.agent_id &&
       review.reviewer_agent_version === currentReviewer.agent_version &&
-      currentReviewer.evidence_verified,
+      currentReviewer.evidence_verified === true,
     "REVIEW_AUTHORITY_REQUIRED",
     403,
   );
@@ -373,12 +373,13 @@ export function cancellationStatus(
   if (["cancelled", "rejected", "expired", "failed"].includes(status.phase))
     return { ...status };
   const budget = status.budget;
+  const postDispatch = dispatchCommitted || status.phase === "cancel_pending";
   return {
     ...status,
-    phase: dispatchCommitted ? "cancel_pending" : "cancelled",
+    phase: postDispatch ? "cancel_pending" : "cancelled",
     authorization: "revoked",
     budget:
-      dispatchCommitted ||
+      postDispatch ||
       budget === "unknown" ||
       budget === "settlement_pending" ||
       budget === "settled" ||

@@ -169,6 +169,13 @@ describe("cancellation", () => {
     expect(cancellationStatus(status("running", "reserved"), true)).toMatchObject({ phase: "cancel_pending", budget: "reserved" });
     expect(() => cancellationStatus(status("delivered", "settled"), false)).toThrow();
   });
+  it("preserves cancel_pending and unsettled budget when re-cancelled with dispatchCommitted=false", () => {
+    expect(cancellationStatus(status("cancel_pending", "reserved"), false)).toMatchObject({
+      phase: "cancel_pending",
+      authorization: "revoked",
+      budget: "reserved",
+    });
+  });
 });
 
 describe("acceptance validation", () => {
@@ -374,5 +381,129 @@ describe("acceptance validation", () => {
       expect((caught as DomainError).code).toBe("REVIEW_AUTHORITY_REQUIRED");
       expect((caught as DomainError).status).toBe(403);
     }
+  });
+
+  it("fails closed when authority or reviewer boolean flags are missing or non-boolean", () => {
+    const c = card();
+    const accepted = validateCommissionTerms(terms(), c, now);
+    const checkedQuote = validateCommissionQuote(
+      {
+        schema_version: "commission_quote.v1",
+        quote_id: "quote_1",
+        version: 1,
+        order_id: "order_1",
+        terms_hash: hash(accepted),
+        price_revision: "price_1",
+        charge_max_micro_usd: "300000",
+        cost_max_micro_usd: "250000",
+        issued_at: now - 1,
+        expires_at: now + 60_000,
+      },
+      accepted,
+      now,
+    );
+    const digest = commissionOperationDigest(accepted, checkedQuote);
+    const receipts = [
+      {
+        approval_id: "app_req",
+        side: "requester" as const,
+        approver_id: "approver_req",
+        authority_revision: 1,
+        grant_epoch: 1,
+        operation_digest: digest,
+        nonce: "nonce_req",
+        decision: "approved" as const,
+        issued_at: now - 1,
+        expires_at: now + 30_000,
+      },
+      {
+        approval_id: "app_rec",
+        side: "recipient" as const,
+        approver_id: "approver_rec",
+        authority_revision: 1,
+        grant_epoch: 1,
+        operation_digest: digest,
+        nonce: "nonce_rec",
+        decision: "approved" as const,
+        issued_at: now - 1,
+        expires_at: now + 30_000,
+      },
+    ];
+    const validCurrent = {
+      card: c,
+      terms_hash: hash(accepted),
+      grant_epoch: 1,
+      requester_approver_id: "approver_req",
+      recipient_approver_id: "approver_rec",
+      requester_authority_revision: 1,
+      recipient_authority_revision: 1,
+      revoked: false,
+      inputs_authorized: true,
+      tools_and_routes_authorized: true,
+      payer_authorized: true,
+    };
+    expect(validateCommissionAcceptance(accepted, checkedQuote, receipts, validCurrent, now)).toBe(digest);
+
+    for (const [override, code] of [
+      [{ revoked: undefined }, "GRANT_REVOKED"],
+      [{ revoked: "" }, "GRANT_REVOKED"],
+      [{ inputs_authorized: "false" }, "EXPORT_GRANT_REQUIRED"],
+      [{ tools_and_routes_authorized: "false" }, "POLICY_DENIED"],
+      [{ payer_authorized: 1 }, "PAYER_REQUIRED"],
+    ] as const) {
+      expect(() =>
+        validateCommissionAcceptance(accepted, checkedQuote, receipts, { ...validCurrent, ...override } as never, now),
+      ).toThrow(code);
+    }
+
+    const manifest = {
+      schema_version: "commission_manifest.v1" as const,
+      order_id: accepted.order_id,
+      terms_hash: hash(accepted),
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+      items: [
+        {
+          deliverable_name: "report",
+          schema: "markdown_v1",
+          artifact_id: "art_1",
+          artifact_revision: 1,
+          content_hash: h("1"),
+          byte_length: 128,
+          mime_type: "text/markdown",
+          license_hash: h("2"),
+          provenance_hash: h("3"),
+        },
+      ],
+      checks: [
+        {
+          acceptance_test: "Every claim cites a supplied source.",
+          passed: true,
+          evidence_hash: h("4"),
+        },
+      ],
+    };
+    const review = {
+      review_id: "rev_1",
+      order_id: accepted.order_id,
+      manifest_hash: hash(manifest),
+      reviewer_agent_id: "agent_rev",
+      reviewer_agent_version: 1,
+      decision: "approve" as const,
+      evidence_hash: h("5"),
+      reason: "All checks passed.",
+    };
+    const reviewer = {
+      agent_id: "agent_rev",
+      agent_version: 1,
+      evidence_verified: "false",
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+    };
+    expect(() => validateCommissionReview(review, manifest, accepted, reviewer as never, 0)).toThrow(
+      "REVIEW_AUTHORITY_REQUIRED",
+    );
   });
 });
