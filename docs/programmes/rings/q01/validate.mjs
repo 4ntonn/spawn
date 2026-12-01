@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { realpathSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -110,7 +110,16 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
   return { valid: errors.length === 0, errors, summary };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+ * comparison skipped the CLI body for a checkout reached through a symlinked directory (macOS
+ * TMPDIR, a linked worktree) and exited 0, which reads as a passing validation. */
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   const args = process.argv.slice(2);
   const requireReconciled = args.includes('--require-reconciled');
   const files = args.filter((arg) => arg !== '--require-reconciled');
