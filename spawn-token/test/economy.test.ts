@@ -39,6 +39,19 @@ describe('strict public economy contracts',()=>{
    expect(()=>api.registerEconomy!([],partial,receipt)).toThrow(token.LaunchError);
   }
  });
+ it('rejects non-object launch receipts and malformed receipt text fields with LaunchError',()=>{
+  const catchErr=(fn:()=>unknown)=>{try{fn();return null;}catch(e){return e;}};
+  for(const badLaunch of [null,undefined,[],'bad',123]){
+   const err=catchErr(()=>api.registerEconomy!([],association,badLaunch));
+   expect(err).toBeInstanceOf(token.LaunchError);
+   expect((err as token.LaunchError).code).toBe('INVALID_LAUNCH_RECEIPT');
+  }
+  for(const patch of [{genesis_hash:'   '},{genesis_hash:'bad\nhash'},{genesis_hash:123},{transaction_signature:'   '},{transaction_signature:true}]){
+   const err=catchErr(()=>api.registerEconomy!([],association,{...receipt,...patch}));
+   expect(err).toBeInstanceOf(token.LaunchError);
+   expect((err as token.LaunchError).code).toBe('INVALID_LAUNCH_RECEIPT');
+  }
+ });
  it('rejects empty or invalid platform_recipient and non-array recipients or actions with LaunchError',()=>{
   const catchErr=(fn:()=>unknown)=>{try{fn();return null;}catch(e){return e;}};
   const emptyRecipient=catchErr(()=>api.createEconomyPolicy!({economy_id:'e1',owner_id:'o1',version:1,platform_recipient:''}));

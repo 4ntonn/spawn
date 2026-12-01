@@ -12,9 +12,12 @@ export function frozen<T>(value:T):T {if(value!==null&&typeof value==='object'){
 export function registerEconomy(existing:readonly Readonly<EconomyBinding>[],input:EconomyAssociationInput,launch:VerifiedReceipt):Readonly<EconomyBinding>{
  onlyFields(input,['economy_id','agent_id','owner_id','launch_intent_id'],'UNKNOWN_ASSOCIATION_FIELD');
  for(const field of ['economy_id','agent_id','owner_id','launch_intent_id'] as const)validateText(input[field],160,'INVALID_ECONOMY_ID');
+ requireCondition(launch!==null&&typeof launch==='object'&&!Array.isArray(launch),'INVALID_LAUNCH_RECEIPT');
  requireCondition(launch.status==='finalized','UNFINALIZED_LAUNCH');requireCondition(input.launch_intent_id===launch.intent_id,'LAUNCH_INTENT_MISMATCH');
  requireCondition(Number.isSafeInteger(launch.slot)&&launch.slot>=0,'INVALID_LAUNCH_SLOT');publicKey(launch.mint_address);publicKey(launch.creator_public_key);
- requireCondition(['mainnet-beta','devnet'].includes(launch.network)&&!!launch.genesis_hash&&!!launch.transaction_signature,'INVALID_LAUNCH_RECEIPT');
+ requireCondition(['mainnet-beta','devnet'].includes(launch.network),'INVALID_LAUNCH_RECEIPT');
+ validateText(launch.genesis_hash,160,'INVALID_LAUNCH_RECEIPT');
+ validateText(launch.transaction_signature,160,'INVALID_LAUNCH_RECEIPT');
  const binding:EconomyBinding={...input,network:launch.network,genesis_hash:launch.genesis_hash,mint_address:launch.mint_address,creator_public_key:launch.creator_public_key,launch_signature:launch.transaction_signature,launch_slot:launch.slot};
  const conflicts=existing.filter(item=>item.economy_id===input.economy_id||item.agent_id===input.agent_id||(item.network===launch.network&&item.mint_address===launch.mint_address));
  if(conflicts.length){requireCondition(conflicts.length===1&&canonicalJson(conflicts[0])===canonicalJson(binding),'ECONOMY_ASSOCIATION_CONFLICT');return conflicts[0]!;}
