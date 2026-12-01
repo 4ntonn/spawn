@@ -1,0 +1,15 @@
+{
+  "schema": "spawn.local-test-evidence.v1",
+  "suite": "PNP retained checker binding",
+  "candidate_source_blob": "4607fa814a2c3afa6eb7f67e489315461a80f9f2",
+  "test_blob": "f5583a0bda924fc8be09e58c73f149541f0e39e8",
+  "command": "node --test tests/pnp-research-check-binding.test.mjs",
+  "runtime": "Node v22.16.0",
+  "result": {
+    "passed": 6,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tap_sha256": "30dcdb88b9a71e821e920a0ab4e88e695a1b9a8190df8729eaf2fa544d671ead",
+  "scope": "Exact two source blobs copied into a local synthetic test directory; official evidence callback is a fixture. No Lean/Docker execution, Node24 full suite, independent host reproduction or qualification."
+}

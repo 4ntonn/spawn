@@ -63,6 +63,14 @@ def run(args):
     with (state / "service.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         store = Store(state / "checks.sqlite3")
+        # Never reuse a serving/qualified journal or execute unrelated pending jobs.
+        expected = {request["operation_id"]: canonical(request) for _, request in cases}
+        with store.connection() as db:
+            if db.execute("SELECT 1 FROM qualifications LIMIT 1").fetchone() is not None:
+                raise ValueError("Use a separate unqualified reproduction journal")
+            for row in db.execute("SELECT operation_id, request_json FROM checks"):
+                if expected.get(row["operation_id"]) != row["request_json"]:
+                    raise ValueError("Reproduction journal contains unrelated originals")
         runner = DockerRunner(args.profile, state)
         engine = Engine(store, runner, fixture=False)
         summaries = []
