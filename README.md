@@ -55,7 +55,7 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The C
 
 | Changed surface | Reproduce | What it establishes |
 | --- | --- | --- |
-| Room catalogue or mod schemas | Root: `node backrooms/check.mjs`, `node --test backrooms/check.test.mjs`, `node mods/check.mjs` | Local JSON and catalogue invariants; no hosted room provisioning. |
+| Room catalogue or mod schemas | Root: `node backrooms/check.mjs`, `node --test backrooms/check.test.mjs`, `node mods/check.mjs` , `node --test mods/check.test.mjs`| Local JSON and catalogue invariants; no hosted room provisioning. |
 | Commissioning, coordinator, graph or evidence interfaces | `protocol/`: `npm ci --ignore-scripts`, `npm run check` | TypeScript and contract fixtures; no agents, provider, or funds. |
 | Flue/Worker adapter | `agents/backroom-runtime/`: `npm ci --ignore-scripts`, `npm test`, `npm run check:types`, `npm run test:workerd`, `npm run build` | Unit and Worker-hosted fixture behavior; synthetic authority and provider by default. |
 | CLIPS worker | `services/clipper-modal/`: install Python 3.11, FFmpeg, and DejaVu fonts, then `python -m pip install -r requirements-test.txt` and `python -m unittest discover -s tests -v` | CPU worker policy, state transitions, and render fixtures; not live Modal/GPU or signed media access. |
