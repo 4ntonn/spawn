@@ -71,7 +71,7 @@ export class ConversationJournal {
     const prior=one(this.sql,'SELECT packet FROM offline_conversation_outbox_v1 WHERE id=?',r.original_id);
     if(prior){const old=parsePacket(JSON.parse(prior.packet));this.gate('replay',subject,old.reference);require(eq(old,p),'OFFLINE_ORIGINAL_CONFLICT');return binding(r);}
     this.gate('enqueue',subject,r);const now=this.store.now();require(!this.store.draining()&&r.expires_at_ms>now&&r.expires_at_ms-now<=86400000,'OFFLINE_INTAKE_CLOSED');
-    if(p.reply_to!==null){const parent=one(this.sql,'SELECT packet FROM offline_conversation_inbox_v1 WHERE id=?',p.reply_to);require(parent?.packet,'OFFLINE_REPLY_PARENT');const before=parsePacket(JSON.parse(parent.packet)).reference;require(before.original_id===p.reply_to&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source),'OFFLINE_REPLY_PARENT');this.gate('read',subject,before);}
+    if(p.reply_to!==null){const parent=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',p.reply_to);require(parent,'OFFLINE_REPLY_PARENT');const before=validateRef(JSON.parse(parent.ref));require(before.original_id===p.reply_to&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source)&&before.expires_at_ms>now,'OFFLINE_REPLY_PARENT');this.gate('read',subject,before);require(this.inbox(before)?.o.status==='APPLIED','OFFLINE_REPLY_PARENT');}
     const c=this.counts();require(c.unresolved<this.limit&&c.retained<this.retention,'OFFLINE_CAPACITY');
     this.sql.exec('INSERT INTO offline_conversation_outbox_v1 VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',r.original_id,r.thread,canonicalJson(p),'queued',0,now,now,0);this.gate('enqueue',subject,r);return binding(r);
   });}
@@ -79,7 +79,7 @@ export class ConversationJournal {
     const existing=one(this.sql,'SELECT id FROM offline_conversation_inbox_v1 WHERE id=?',r.original_id);
     if(existing){this.gate('receive_replay',subject,r);return this.inbox(r).o;}
     this.gate('receive',subject,r);require(r.expires_at_ms>this.store.now(),'OFFLINE_EXPIRED');
-    if(p.reply_to!==null){const parent=this.out(p.reply_to);const before=parent.p.reference;require(parent.attempts>0&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source),'OFFLINE_REPLY_PARENT');}
+    if(p.reply_to!==null){const parent=this.out(p.reply_to);const before=parent.p.reference;require(parent.attempts>0&&parent.state!=='no_effect'&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source),'OFFLINE_REPLY_PARENT');if(final(parent.state))require(retainedResult(parent).status==='APPLIED','OFFLINE_REPLY_PARENT');}
     require(one(this.sql,'SELECT count(*) n FROM offline_conversation_inbox_v1').n<this.retention,'OFFLINE_CAPACITY');
     const o=applied(r);this.sql.exec('INSERT INTO offline_conversation_inbox_v1 VALUES(?,?,?,?)',r.original_id,canonicalJson(r),canonicalJson(p),canonicalJson(o));this.gate('receive',subject,r);return o;
   });}
