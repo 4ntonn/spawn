@@ -207,3 +207,56 @@ test("a non-object catalogue entry or non-array catalogue.templates reports a va
   assert.match(badTemplates.stderr, /templates: must be a list/);
   assert.doesNotMatch(badTemplates.stderr, /TypeError/);
 });
+
+test("checking an example file via relative filename from inside examples/ recognizes the examples directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-example-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const sample = join(dir, "examples", "sample.json");
+    writeFileSync(sample, readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs"), "sample.json"], {
+      cwd: join(dir, "examples"),
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1 proposal file\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a directory ending in .json inside proposals/ is ignored instead of throwing EISDIR", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dir-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    mkdirSync(join(dir, "proposals", "nested.json"));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("proposals missing seed_id or name do not emit spurious undefined filename or duplicate errors", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-missing-id-"));
+  try {
+    mkdirSync(join(dir, "proposals"));
+    const first = join(dir, "proposals", "first.json");
+    const second = join(dir, "proposals", "second.json");
+    const broken = { ...researchTemplate(["Q?"]) };
+    delete broken.seed_id;
+    delete broken.name;
+    writeFileSync(first, JSON.stringify(broken));
+    writeFileSync(second, JSON.stringify(broken));
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), first, second], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /missing "seed_id"/);
+    assert.match(result.stderr, /missing "name"/);
+    assert.doesNotMatch(result.stderr, /undefined\.json/);
+    assert.doesNotMatch(result.stderr, /"undefined" is already used/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

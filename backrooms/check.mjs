@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -185,7 +185,11 @@ async function json(path) {
 }
 async function jsonFiles(dir) {
   try {
-    return (await readdir(dir)).filter((name) => name.endsWith(".json")).sort().map((name) => join(dir, name));
+    return (await readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+      .map((entry) => entry.name)
+      .sort()
+      .map((name) => join(dir, name));
   } catch {
     return [];
   }
@@ -218,7 +222,8 @@ async function main() {
   }
   const args = process.argv.slice(2);
   const proposals = args.length ? args : [...(await jsonFiles(join(here, "examples"))), ...(await jsonFiles(join(here, "proposals")))];
-  for (const path of proposals) {
+  for (const rawPath of proposals) {
+    const path = resolve(rawPath);
     const where = relative(here, path);
     const template = await json(path);
     errors.push(...checkTemplate(template, where, "proposed"));
@@ -226,11 +231,15 @@ async function main() {
     // field checks below assume an object and would throw on null/[]/42.
     if (!template || typeof template !== "object" || Array.isArray(template)) continue;
     if (basename(dirname(path)) === "examples") continue;
-    check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
-    check(errors, where + ".seed_id", !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
-    check(errors, where + ".name", !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
-    taken.ids.add(template.seed_id);
-    taken.names.add(roomNameKey(template.name));
+    if (typeof template.seed_id === "string") {
+      check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
+      check(errors, where + ".seed_id", !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
+      taken.ids.add(template.seed_id);
+    }
+    if (typeof template.name === "string") {
+      check(errors, where + ".name", !taken.names.has(roomNameKey(template.name)), `the name "${template.name}" is already used`);
+      taken.names.add(roomNameKey(template.name));
+    }
   }
   if (errors.length) {
     console.error(errors.map((error) => "✗ " + error).join("\n"));
