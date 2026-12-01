@@ -15,7 +15,7 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
   // otherwise `https://localhost./x` slips past the reserved-name list.
   const rawHost = url.hostname.toLowerCase();
   const host = rawHost.endsWith('.') ? rawHost.slice(0, -1) : rawHost;
-  requireCondition(url.protocol === 'https:' && !url.username && !url.password && !authority.includes('@')
+  requireCondition(url.protocol === 'https:' && /^https:\/\/[^/\\]/i.test(value) && !value.includes('\\') && !url.username && !url.password && !authority.includes('@')
     && !url.hash && !url.search && !value.includes('?') && !value.includes('#')
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
