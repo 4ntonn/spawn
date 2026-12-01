@@ -57,11 +57,14 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 export async function deliverCorrection(port: CorrectionDeliveryPort): Promise<DeliveryStep> {
   const retained = await port.claim();
   if (!retained) return "idle";
-  const claim = structuredClone(retained), p = claim.packet;
+  const claim = structuredClone(retained);
+  const p = claim !== null && typeof claim === "object" && !Array.isArray(claim) ? claim.packet : null;
   const retry = async (): Promise<DeliveryStep> => {
     try { return await port.retry(structuredClone(claim)) ? "retry" : "stale"; } catch { return "unknown"; }
   };
-  if (!opaque(claim.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
+  if (claim === null || typeof claim !== "object" || Array.isArray(claim) ||
+      p === null || typeof p !== "object" || Array.isArray(p) ||
+      !opaque(claim.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
       !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536 ||
       await sha256(p.noticeBytes) !== p.noticeDigest) {
     try { return await port.hold(structuredClone(claim)) ? "held" : "stale"; } catch { return "unknown"; }
@@ -83,15 +86,24 @@ export type CorrectionMapping = {state: "resolved"; affected: string[]} | {state
 // by the donor. A missing dependency, cycle or over-cap graph cannot prove safety.
 export function mapCorrection(records: readonly LineageRecord[], target: string): CorrectionMapping {
   const unknown = (): CorrectionMapping => ({state:"unknown"});
-  if (!digest(target) || records.length > 4096) return unknown();
+  if (!digest(target) || !Array.isArray(records) || records.length > 4096) return unknown();
   const canonical = new Map<string,LineageRecord>(), aliases = new Map<string,string>();
   let edges = 0, aliasCount = 0;
-  for (const record of records) {
-    if (!digest(record.revision) || canonical.has(record.revision) || record.aliases.length > 128 || record.dependsOn.length > 128) return unknown();
+  for (let i = 0; i < records.length; i++) {
+    if (!Object.hasOwn(records, i)) return unknown();
+    const record = records[i];
+    if (!record || typeof record !== "object" || Array.isArray(record) ||
+        !digest(record.revision) || canonical.has(record.revision) ||
+        !Array.isArray(record.aliases) || record.aliases.length > 128 ||
+        !Array.isArray(record.dependsOn) || record.dependsOn.length > 128) return unknown();
     aliasCount += record.aliases.length + 1;
     if (aliasCount > 32768) return unknown();
     canonical.set(record.revision,record);
-    for (const alias of [record.revision,...record.aliases]) {
+    if (aliases.has(record.revision)) return unknown();
+    aliases.set(record.revision,record.revision);
+    for (let j = 0; j < record.aliases.length; j++) {
+      if (!Object.hasOwn(record.aliases, j)) return unknown();
+      const alias = record.aliases[j];
       if (!digest(alias) || aliases.has(alias)) return unknown();
       aliases.set(alias,record.revision);
     }
@@ -101,7 +113,9 @@ export function mapCorrection(records: readonly LineageRecord[], target: string)
   const children = new Map<string,string[]>(), indegree = new Map<string,number>();
   for (const record of records) {
     const parents = new Set<string>();
-    for (const dependency of record.dependsOn) {
+    for (let j = 0; j < record.dependsOn.length; j++) {
+      if (!Object.hasOwn(record.dependsOn, j)) return unknown();
+      const dependency = record.dependsOn[j];
       const parent = aliases.get(dependency);
       if (!parent || parents.has(parent)) return unknown();
       parents.add(parent);
@@ -130,9 +144,17 @@ export type CurrentCorrectionStatus = Readonly<ReuseFence & {state:"current"|"bl
 /** Local predicate, not a grant. Host checks authoritative status and consumes
  * this fence atomically with retrieval/admission; never cache an allow decision. */
 export function correctionFenceAllows(expected: ReuseFence, status: CurrentCorrectionStatus | null): boolean {
-  if (!status || status.state!=="current" || !scope(expected.scope) || !scope(status.scope) ||
+  if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+      !status || typeof status !== "object" || Array.isArray(status) || status.state!=="current" ||
+      !scope(expected.scope) || !scope(status.scope) ||
       !sameScope(expected.scope,status.scope) || !digest(expected.candidate) || status.candidate!==expected.candidate ||
       !Number.isSafeInteger(expected.epoch) || expected.epoch<0 || expected.epoch!==status.epoch ||
+      !Array.isArray(expected.sources) || !Array.isArray(status.sources) ||
       expected.sources.length<1 || expected.sources.length>128 || expected.sources.length!==status.sources.length) return false;
-  return expected.sources.every((pin,i)=>digest(pin) && (i===0 || expected.sources[i-1]!<pin) && status.sources[i]===pin);
+  for (let i = 0; i < expected.sources.length; i++) {
+    if (!Object.hasOwn(expected.sources, i) || !Object.hasOwn(status.sources, i)) return false;
+    const pin = expected.sources[i];
+    if (!digest(pin) || (i > 0 && !(expected.sources[i-1]! < pin)) || status.sources[i] !== pin) return false;
+  }
+  return true;
 }
