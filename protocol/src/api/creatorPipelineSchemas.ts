@@ -20,7 +20,8 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/);
 const externalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const amount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
+const AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+const amount = z.string().regex(AMOUNT_PATTERN);
 export const creatorLocalSource = z
   .object({
     source_id: id,
@@ -258,17 +259,25 @@ export const creatorReview = z
         .map((node) => node.node_id),
     );
     let sum = 0n;
-    for (const generation of value.generations) {
+    let allAmountsValid = AMOUNT_PATTERN.test(value.total_micro_usd);
+    for (let i = 0; i < value.generations.length; i++) {
+      const generation = value.generations[i];
       if (!generationIds.has(generation.node_id))
         ctx.addIssue({
           code: "custom",
+          path: ["generations", i, "node_id"],
           message: "Generation references unknown generate_video node",
         });
-      sum += BigInt(generation.upper_bound_micro_usd);
+      if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
+        sum += BigInt(generation.upper_bound_micro_usd);
+      } else {
+        allAmountsValid = false;
+      }
     }
-    if (BigInt(value.total_micro_usd) < sum)
+    if (allAmountsValid && BigInt(value.total_micro_usd) < sum)
       ctx.addIssue({
         code: "custom",
+        path: ["total_micro_usd"],
         message: "Total micro USD cannot be less than generation upper bounds",
       });
   });
@@ -362,21 +371,27 @@ export const creatorRun = z
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (
-      value.pipeline_id !== value.review.pipeline_id ||
-      value.room_id !== value.review.room_id
-    )
+    if (value.pipeline_id !== value.review.pipeline_id)
       ctx.addIssue({
         code: "custom",
-        message: "Run pipeline_id and room_id must match review",
+        path: ["pipeline_id"],
+        message: "Run pipeline_id must match review",
+      });
+    if (value.room_id !== value.review.room_id)
+      ctx.addIssue({
+        code: "custom",
+        path: ["room_id"],
+        message: "Run room_id must match review",
       });
     const definedNodes = new Set(
       value.review.definition.nodes.map((node) => node.node_id),
     );
-    for (const node of value.nodes) {
+    for (let i = 0; i < value.nodes.length; i++) {
+      const node = value.nodes[i];
       if (!definedNodes.has(node.node_id))
         ctx.addIssue({
           code: "custom",
+          path: ["nodes", i, "node_id"],
           message: "Run node references unknown definition node",
         });
     }
@@ -411,12 +426,20 @@ export const creatorProposal = z
         pricing_revision: z.string().nullable(),
       })
       .strict()
-      .refine(
-        (quote) =>
-          BigInt(quote.per_call_maximum_micro_usd) <=
-          BigInt(quote.max_budget_micro_usd),
-        "Per-call maximum cannot exceed max budget",
-      ),
+      .superRefine((quote, ctx) => {
+        if (
+          AMOUNT_PATTERN.test(quote.per_call_maximum_micro_usd) &&
+          AMOUNT_PATTERN.test(quote.max_budget_micro_usd) &&
+          BigInt(quote.per_call_maximum_micro_usd) >
+            BigInt(quote.max_budget_micro_usd)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["per_call_maximum_micro_usd"],
+            message: "Per-call maximum cannot exceed max budget",
+          });
+        }
+      }),
     definition: creatorDefinition.nullable(),
     error: z.string().nullable(),
   })

@@ -74,18 +74,23 @@ const baseRun = {
 describe("creatorPipelineSchemas cross-field guards", () => {
   it("rejects creatorReview with dangling generation node_id, under-reported total_micro_usd, or duplicate input_artifact_ids", () => {
     expect(creatorReview.safeParse(baseReview).success).toBe(true);
-    expect(
-      creatorReview.safeParse({
-        ...baseReview,
-        generations: [{ ...baseReview.generations[0], node_id: "gen_missing" }],
-      }).success,
-    ).toBe(false);
-    expect(
-      creatorReview.safeParse({
-        ...baseReview,
-        total_micro_usd: "500",
-      }).success,
-    ).toBe(false);
+    const badGen = creatorReview.safeParse({
+      ...baseReview,
+      generations: [{ ...baseReview.generations[0], node_id: "gen_missing" }],
+    });
+    expect(badGen.success).toBe(false);
+    if (!badGen.success) {
+      expect(badGen.error.issues[0]?.path).toEqual(["generations", 0, "node_id"]);
+    }
+
+    const badTotal = creatorReview.safeParse({
+      ...baseReview,
+      total_micro_usd: "500",
+    });
+    expect(badTotal.success).toBe(false);
+    if (!badTotal.success) {
+      expect(badTotal.error.issues[0]?.path).toEqual(["total_micro_usd"]);
+    }
     expect(
       creatorReview.safeParse({
         ...baseReview,
@@ -96,14 +101,26 @@ describe("creatorPipelineSchemas cross-field guards", () => {
 
   it("rejects creatorRun with mismatched pipeline/room IDs, unknown node_id, or duplicate completed artifact_ids", () => {
     expect(creatorRun.safeParse(baseRun).success).toBe(true);
-    expect(creatorRun.safeParse({ ...baseRun, pipeline_id: "pipe_other" }).success).toBe(false);
-    expect(creatorRun.safeParse({ ...baseRun, room_id: "room_other" }).success).toBe(false);
-    expect(
-      creatorRun.safeParse({
-        ...baseRun,
-        nodes: [{ node_id: "unknown_node", state: "waiting" }],
-      }).success,
-    ).toBe(false);
+    const badPipe = creatorRun.safeParse({ ...baseRun, pipeline_id: "pipe_other" });
+    expect(badPipe.success).toBe(false);
+    if (!badPipe.success) {
+      expect(badPipe.error.issues[0]?.path).toEqual(["pipeline_id"]);
+    }
+
+    const badRoom = creatorRun.safeParse({ ...baseRun, room_id: "room_other" });
+    expect(badRoom.success).toBe(false);
+    if (!badRoom.success) {
+      expect(badRoom.error.issues[0]?.path).toEqual(["room_id"]);
+    }
+
+    const badNode = creatorRun.safeParse({
+      ...baseRun,
+      nodes: [{ node_id: "unknown_node", state: "waiting" }],
+    });
+    expect(badNode.success).toBe(false);
+    if (!badNode.success) {
+      expect(badNode.error.issues[0]?.path).toEqual(["nodes", 0, "node_id"]);
+    }
     expect(
       creatorRun.safeParse({
         ...baseRun,
@@ -141,6 +158,50 @@ describe("creatorPipelineSchemas cross-field guards", () => {
       definition: null,
       error: null,
     };
+    const res = creatorProposal.safeParse(proposal);
+    expect(res.success).toBe(false);
+    if (!res.success) {
+      expect(res.error.issues[0]?.path).toEqual(["quote", "per_call_maximum_micro_usd"]);
+    }
+  });
+
+  it("returns success: false without throwing on malformed amount strings", () => {
+    expect(creatorReview.safeParse({ ...baseReview, total_micro_usd: "abc" }).success).toBe(false);
+    expect(creatorReview.safeParse({ ...baseReview, total_micro_usd: "1.5" }).success).toBe(false);
+    expect(
+      creatorReview.safeParse({
+        ...baseReview,
+        generations: [{ ...baseReview.generations[0], upper_bound_micro_usd: "x" }],
+      }).success,
+    ).toBe(false);
+
+    const proposal = {
+      proposal_id: "prop_1",
+      instruction: "Generate a teaser clip",
+      pipeline_id: "pipe_1",
+      room_id: "room_1",
+      source_revision: 1,
+      source_hash: digest,
+      capability_hash: digest,
+      coordinator_revision: 1,
+      phase: "ready",
+      quote_hash: digest,
+      quote: {
+        max_budget_micro_usd: "1.5",
+        per_call_maximum_micro_usd: "100",
+        expires_at: 1_700_000_000_000,
+        model_route_id: "route_1",
+        pricing_revision: null,
+      },
+      definition: null,
+      error: null,
+    };
     expect(creatorProposal.safeParse(proposal).success).toBe(false);
+    expect(
+      creatorProposal.safeParse({
+        ...proposal,
+        quote: { ...proposal.quote, max_budget_micro_usd: "1000", per_call_maximum_micro_usd: "abc" },
+      }).success,
+    ).toBe(false);
   });
 });
