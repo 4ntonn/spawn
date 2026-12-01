@@ -463,7 +463,11 @@ def load_json_strict(raw_bytes):
 
     try:
         text = raw_bytes.decode("utf-8")
-        return json.loads(text, object_pairs_hook=no_duplicate_keys)
+        return json.loads(
+            text,
+            object_pairs_hook=no_duplicate_keys,
+            parse_constant=lambda _: require(False, "RESEARCH_INVALID"),
+        )
     except Rejected:
         raise
     except (UnicodeError, json.JSONDecodeError):
@@ -479,12 +483,17 @@ def load_vectors(path):
 
 
 def download(retained, locator, grant, recipient, now=10):
-    require(type(now) is int and now >= 0 and type(grant) is dict, "READ_DENIED")
+    require(type(now) is int and now >= 0 and type(grant) is dict and type(recipient) is dict, "READ_DENIED")
+    try:
+        _validate_endpoint(recipient)
+    except Rejected:
+        raise Rejected("READ_DENIED") from None
     require(
         grant.get("active") is True
         and type(grant.get("expires")) is int
         and grant["expires"] > now
-        and grant.get("recipient") == recipient
+        and "recipient" in grant
+        and grant["recipient"] == recipient
         and type(locator) is dict
         and grant.get("locator") == canonical(locator),
         "READ_DENIED",
@@ -734,6 +743,11 @@ def run(vectors):
         expect("READ_DENIED", lambda: download(retained, locator, {**read_grant, "active": False}, recipient))
         expect("READ_DENIED", lambda: download(retained, locator, read_grant, recipient, now=100))
         expect("READ_DENIED", lambda: download(retained, {**locator, "size_bytes": len(raw) + 1}, read_grant, recipient))
+        expect("READ_DENIED", lambda: download(retained, locator, {"active": True, "expires": 100, "locator": canonical(locator)}, None))
+        expect("READ_DENIED", lambda: download(retained, locator, {**read_grant, "recipient": {}}, {}))
+        expect("RESEARCH_INVALID", lambda: load_json_strict(b'{"a": NaN}'))
+        expect("RESEARCH_INVALID", lambda: load_json_strict(b'{"a": Infinity}'))
+        expect("RESEARCH_INVALID", lambda: load_json_strict(b'{"a": -Infinity}'))
 
         # Truncated and tampered retained bytes under a matching read_grant both fail BYTES.
         retained.write_bytes(raw[:-1])
