@@ -11,7 +11,10 @@ from pnp_worker.contracts import (
     PIN_FIELDS, SOURCE_PINS, COMMAND_PROFILE, canonical, digest, intent_digest,
     sha256, validate_request,
 )
-from pnp_worker.runner import DockerRunner
+from pnp_worker.runner import DockerRunner, bounded_file
+from pnp_worker.reproduction import (
+    reproduction_scope, assert_reproduction_journal, verify_reproduction_receipt,
+)
 from pnp_worker.server import Engine
 from pnp_worker.store import Store
 
@@ -41,7 +44,7 @@ def requests(checkout, profile):
     for label, source in (("known_public_proof", good.decode("utf-8")), ("wrong_statement", INVALID)):
         manifest = {**{k: profile["pins"][k] for k in PIN_FIELDS},
                     "schema": "spawn.pnp.proof-manifest.v1",
-                    "scope": digest({"fixture": "local-pnp-reproduction-v1", "profile": profile["pins"]}),
+                    "scope": reproduction_scope(profile),
                     "attempt_id": "local-reproduction-" + label, "gap_id": "L-gct-126",
                     "file": FILE, "module": MODULE, "statement": STATEMENT,
                     "statement_sha256": sha256(STATEMENT), "imports": ["Mathlib", "PEqualNP.Defs"]}
@@ -58,20 +61,15 @@ def run(args):
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     if state.stat().st_mode & 0o077:
         raise ValueError("Use a private dedicated state directory")
-    profile = json.loads(Path(args.profile).read_text())
+    profile = json.loads(bounded_file(Path(args.profile), 262144))
     cases = requests(Path(args.checkout).resolve(), profile)
     with (state / "service.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         store = Store(state / "checks.sqlite3")
-        # Never reuse a serving/qualified journal or execute unrelated pending jobs.
-        expected = {request["operation_id"]: canonical(request) for _, request in cases}
-        with store.connection() as db:
-            if db.execute("SELECT 1 FROM qualifications LIMIT 1").fetchone() is not None:
-                raise ValueError("Use a separate unqualified reproduction journal")
-            for row in db.execute("SELECT operation_id, request_json FROM checks"):
-                if expected.get(row["operation_id"]) != row["request_json"]:
-                    raise ValueError("Reproduction journal contains unrelated originals")
+        assert_reproduction_journal(store, cases)
         runner = DockerRunner(args.profile, state)
+        if runner.profile_sha256 != digest(profile):
+            raise ValueError("Installed worker profile changed before execution")
         engine = Engine(store, runner, fixture=False)
         summaries = []
         for label, request in cases:
@@ -83,24 +81,18 @@ def run(args):
                 if time.monotonic() >= end or not engine.step():
                     raise RuntimeError("Original still unresolved; preserve state and recover the same operation")
                 item = engine.read(item["check_id"])
-            receipt = item["receipt"]
             original = engine.read(operation_id=request["operation_id"])
-            if original != item or receipt["candidate_sha256"] != request["candidate_sha256"] or receipt["manifest_sha256"] != request["manifest_sha256"]:
-                raise ValueError("Original receipt binding changed")
-            unsigned = {k: v for k, v in receipt.items() if k != "receipt_sha256"}
-            if digest(unsigned) != receipt["receipt_sha256"]:
-                raise ValueError("Receipt digest mismatch")
-            if receipt["execution"] != "isolated-official" or receipt["verdict"] != ("accepted" if label == "known_public_proof" else "rejected"):
-                raise RuntimeError("No expected official verdict: " + receipt["verdict"])
-            for stream in ("stdout", "stderr"):
-                data = (state / "jobs" / item["check_id"] / "output" / ("receipt." + stream + ".bin")).read_bytes()
-                if len(data) != receipt[stream]["bytes"] or sha256(data) != receipt[stream]["sha256"] or receipt[stream]["truncated"]:
-                    raise ValueError("Retained checker output changed")
+            output = state / "jobs" / intent_digest(request) / "output"
+            receipt = verify_reproduction_receipt(
+                request, item, original, profile,
+                "accepted" if label == "known_public_proof" else "rejected",
+                lambda stream, maximum: bounded_file(output / ("receipt." + stream + ".bin"), maximum),
+            )
             summaries.append({"fixture": label, "request": request, "receipt": receipt})
         # Dedicated local reproduction cannot qualify a production host.
         if store.qualification(runner.profile_sha256) is not None:
             raise ValueError("Use a separate unqualified reproduction journal")
-        print(canonical({"schema": "spawn.pnp.local-reproduction.v1", "results": summaries, "serving_authority": False,
+        print(canonical({"schema": "spawn.pnp.local-reproduction.v2", "profile_sha256": digest(profile), "results": summaries, "serving_authority": False,
                          "upstream_submission": False, "production_qualification": False}))
 
 

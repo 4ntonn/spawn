@@ -15,3 +15,9 @@ Use a dedicated journal owned by the execution user. The harness reads the exist
 ## Remaining boundaries
 
 The later qualification-only source profile, upstream check-job/reader separation, exact connected adoption and single-critic work are not merged and are not included here. The public worker/client/binding/journal are real source; the private controller's RoomStore, workspace session, grants and funded native stages are not yet portable. No gateway submission or credential acquisition is included. No live assignment, upstream submission, checker execution or production acceptance is established by this publication. Human DCO and independent review remain required. The local reproduction harness is a candidate and must run on a real approved Linux rootless Docker host before any claim of reproduction.
+
+### Exact local reproduction identity (v2)
+
+The reproduction scope now includes the canonical digest of the complete installed worker profile, not just its source/image pins. A changed resource configuration cannot recover an earlier profile's receipt. Start a new dedicated state directory if migrating from the v1 reproduction harness; do not delete or relabel earlier originals. Before admitting a local check, the harness rejects unrelated, qualified or mismatched journal entries and confirms that the DockerRunner loaded the exact profile used to derive the requests. The retained receipt is then checked against the exact original request, profile, command, bounds, and bounded stdout/stderr bytes; the official output is reparsed. This consistency check does not itself execute Lean or authenticate an arbitrary caller-supplied receipt.
+
+Run the focused regression from the repository root: `python3 -W error::ResourceWarning -m unittest discover -s services/pnp-proof-worker/tests -p test_reproduction.py -v`. The tests use real on-disk SQLite and explicitly synthetic receipt data; no qualification is written.
