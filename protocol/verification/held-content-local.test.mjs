@@ -127,7 +127,7 @@ test('real local MP4 bytes and retained review/output survive reopen and lost dr
   const cancelled={...structuredClone(run),run_id:'cancelled-run',state:'cancelled',nodes:[{node_id:'clip',state:'cancelled'}]};
   core.transactionSync(()=>records.put('run',room,cancelled.run_id,{run:cancelled}));openCore();
   const selectionHash=hash({run_id:retained.run_id,revision:retained.revision,definition_hash:review.definition_hash,review_hash:review.review_hash,output:held});
-  const inputDraft={schema:'spawn.backroom-activity.v1',event_id:'',work_ref:hash(['local-fixture',run.run_id]),source_sha256:selectionHash,account_ref:account.id,kind:'result_verified',room:'Fixture Creator',summary:'Synthetic local clip verified',detail:'Local fixture only; held output',url:'https://spawnbackrooms.com/fixture'};
+  const inputDraft={schema:'spawn.backroom-activity.v1',event_id:'',work_ref:hash(['local-fixture',run.run_id]),source_sha256:selectionHash,account_ref:account.id,kind:'evidence_ready',room:'Fixture Creator',summary:'Synthetic local clip evidence ready',detail:'Local fixture only; held output',url:'https://spawnbackrooms.com/fixture'};
   inputDraft.event_id=digest([inputDraft.schema,inputDraft.work_ref,inputDraft.source_sha256,inputDraft.kind,inputDraft.account_ref].join('\n'));
   const text=inputDraft.room+': '+inputDraft.summary+'\n\n'+inputDraft.detail+'\n\n'+inputDraft.url;
   const draft={state:'held_draft',input:inputDraft,text,text_sha256:digest(text)};
