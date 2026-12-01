@@ -401,6 +401,10 @@ def windows_from_transcript(
             clips.append(clip)
 
     for segment in segments:
+        # A transcript can carry a null/string entry among valid segments.
+        # Skip it instead of aborting planning with AttributeError.
+        if not isinstance(segment, dict):
+            continue
         try:
             seg_start = int(segment.get("start_ms"))
             seg_end = int(segment.get("end_ms"))
