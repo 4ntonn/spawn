@@ -5,6 +5,7 @@ const MAX_DEPTH = 64;
 
 /** Validate raw JSON before JSON.parse can discard duplicate object members. */
 export function parseCommissioningJson(source: string): unknown {
+  if (typeof source !== "string") throw new DomainError("INVALID_JSON", 400);
   if (bytes(source) > MAX_BYTES) throw new DomainError("BODY_TOO_LARGE", 413);
   let offset = 0;
   const invalid = (): never => {
@@ -102,14 +103,38 @@ export function parseCommissioningJson(source: string): unknown {
   }
 }
 
+function isUtf8JsonContentType(header: string | null): boolean {
+  if (!header) return false;
+  const [mediaType, ...params] = header.split(";");
+  if (mediaType?.trim().toLowerCase() !== "application/json") return false;
+  for (const param of params) {
+    const trimmed = param.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim().toLowerCase();
+    if (key !== "charset") continue;
+    let value = trimmed.slice(eq + 1).trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      value = value.slice(1, -1);
+    }
+    if (value.toLowerCase() !== "utf-8") return false;
+  }
+  return true;
+}
+
 /** Count streamed bytes before decoding; Content-Length is never the limit. */
 export async function commissioningJsonBody(
   request: Request,
 ): Promise<unknown> {
-  const contentType = request.headers.get("content-type")?.split(";", 1)[0];
-  if (contentType?.trim().toLowerCase() !== "application/json")
+  if (!isUtf8JsonContentType(request.headers.get("content-type")))
     throw new DomainError("JSON_REQUIRED", 415);
-  const reader = request.body?.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    reader = request.body?.getReader();
+  } catch {
+    throw new DomainError("INVALID_JSON", 400);
+  }
   if (!reader) throw new DomainError("INVALID_JSON", 400);
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let total = 0;
@@ -126,7 +151,7 @@ export async function commissioningJsonBody(
     }
     source += decoder.decode();
   } catch (error) {
-    void reader.cancel().catch(() => {});
+    await reader.cancel().catch(() => {});
     if (error instanceof DomainError) throw error;
     throw new DomainError("INVALID_JSON", 400);
   } finally {
