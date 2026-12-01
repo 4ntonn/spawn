@@ -59,10 +59,25 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
  if(policy.revoked)return 'POLICY_REVOKED';if(policy.approval_status!=='owner_approved')return 'OWNER_APPROVAL_REQUIRED';
  if(!policy.basis_confirmed)return 'FEE_BASIS_CONFIRMATION_REQUIRED';if(policy.fee_basis!=='creator_fees_received')return 'UNSUPPORTED_FEE_BASIS';return null;
 }
+/** Stored audit entries come from recordEconomyProposal. Evaluating re-reads that stored list, so a
+ * corrupted or forged entry must fail closed with the same typed error instead of crashing with a
+ * raw TypeError or silently undercounting the reserved budget. */
+function requireStoredAuditEntry(item:unknown):void{
+ onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
+ const entry=item as EvaluatedEconomyProposal;
+ requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
+ validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT');
+ onlyFields(entry.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'INVALID_PROPOSAL_AUDIT');
+ for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
+ requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
+ validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT');
+ lamports(entry.proposal.requested_lamports);
+}
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
  requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
+ for(const item of audit)requireStoredAuditEntry(item);
  onlyFields(proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
  validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON');const requested=lamports(proposal.requested_lamports);
  let reason=policyBlockReason(binding,policy);
