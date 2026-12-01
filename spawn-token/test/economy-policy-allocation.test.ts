@@ -92,6 +92,26 @@ describe('economy policy recipient allocation', () => {
     })).toThrow('TOO_MANY_RECIPIENTS');
   });
 
+  it('keeps retained report-only policies readable via createEconomyLedger even if they break new create-time recipient caps', () => {
+    const second = new PublicKey(new Uint8Array(32).fill(14)).toBase58();
+    const overAllocated = retained({
+      allowed_actions: ['report'],
+      other_recipients: [{address: WALLET, share_bps: 6000}, {address: second, share_bps: 6000}],
+    });
+    expect(createEconomyLedger(binding, overAllocated).policy.other_recipients).toHaveLength(2);
+
+    const tenOthers = Array.from({length: 10}, (_, i) => ({
+      address: new PublicKey(new Uint8Array(32).fill(20 + i)).toBase58(),
+      share_bps: 500,
+    }));
+    const elevenTotal = retained({
+      allowed_actions: ['report'],
+      platform_recipient: platform,
+      other_recipients: tenOthers,
+    });
+    expect(createEconomyLedger(binding, elevenTotal).policy.other_recipients).toHaveLength(10);
+  });
+
   it('rejects forged authority flags, extra fields, and malformed inputs in recordEconomyProposal', () => {
     const validProposal = {
       proposal_id: 'p1', agent_id: binding.agent_id, owner_id: binding.owner_id,
@@ -103,6 +123,8 @@ describe('economy policy recipient allocation', () => {
     expect(() => recordEconomyProposal([], {...validItem, can_execute: true} as any)).toThrow('INVALID_EVALUATED_PROPOSAL');
     expect(() => recordEconomyProposal([], {...validItem, status: 'approved'} as any)).toThrow('INVALID_EVALUATED_PROPOSAL');
     expect(() => recordEconomyProposal([], {...validItem, secret_key: 'leak'} as any)).toThrow('INVALID_EVALUATED_PROPOSAL');
+    expect(() => recordEconomyProposal([], {...validItem, proposal: {...validProposal, agent_id: ''}} as any)).toThrow('INVALID_EVALUATED_PROPOSAL');
+    expect(() => recordEconomyProposal([], {...validItem, proposal: {...validProposal, policy_version: 0}} as any)).toThrow('INVALID_EVALUATED_PROPOSAL');
     expect(() => recordEconomyProposal([], null as any)).toThrow(LaunchError);
     expect(() => recordEconomyProposal(null as any, validItem)).toThrow(LaunchError);
   });
