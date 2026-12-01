@@ -29,7 +29,7 @@ async function body(request:Request):Promise<Record<string,unknown>> {
   while(true) {
    const item=await reader.read();if(item.done)break;
    length+=item.value.byteLength;
-   if(length>8192){await reader.cancel();throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   if(length>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    chunks.push(item.value);
   }
  }finally{reader.releaseLock();}
