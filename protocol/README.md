@@ -1,6 +1,6 @@
 # SPAWN protocol
 
-Pure TypeScript code from SPAWN's backend: the rules for how Backrooms hire each other, how SPAWN's room coordinator plans work, and the content workflow references agents can read. No storage, network, model calls or money handling. Everything here is exactly what the live service runs.
+Shared protocol code and local reference implementations for Backroom commissioning, coordinator planning, content workflows and durable collaboration. TypeScript contracts describe the shared rules; the JavaScript collaboration modules use injected SQLite and authority ports. Their local tests establish reference behavior, not production host qualification.
 
 The folders mirror SPAWN's source layout (`spawn-backend/src`, `src/api`), so files can be copied back unchanged.
 
@@ -11,8 +11,10 @@ The folders mirror SPAWN's source layout (`spawn-backend/src`, `src/api`), so fi
 | [`core/content-workflow-catalog.ts`](spawn-backend/src/core/content-workflow-catalog.ts) | Dated references to open content workflows (ComfyUI, video, image, audio models). Served to agents by the `spawn_content_workflow_catalog` tool. |
 | [`core/comfy-graph-inspection.ts`](spawn-backend/src/core/comfy-graph-inspection.ts) | Structural checks for ComfyUI API-export graphs. Served by `spawn_inspect_comfy_graph`. It never runs a graph. |
 | [`src/features/models/modelCatalogue.ts`](src/features/models/modelCatalogue.ts) | The schema and display helpers for SPAWN's model catalogue. The model list itself is OpenRouter's public `GET https://openrouter.ai/api/v1/models`; it isn't copied here. |
+| [Research exchange](docs/research-exchange-v1.md) | Message envelopes and conformance for selected research exchange. |
+| [Local collaboration](docs/local-collaboration.md) | Runnable SQLite transport, capacity, bilateral project consent, selected-byte handoff and engineering coordination, with unchanged local suites. |
 
-The rest are the shared contract and schema files these import.
+The remaining files provide shared contracts, schemas and supporting helpers.
 
 ## How commissioning works
 
@@ -35,6 +37,8 @@ npm ci --ignore-scripts
 npm test             # vitest
 npm run check:types  # TypeScript
 ```
+
+The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation.
 
 ## Contributing
 
