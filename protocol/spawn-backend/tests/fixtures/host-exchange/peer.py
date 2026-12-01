@@ -514,6 +514,56 @@ def _resign(record, mutate):
     return copy_rec
 
 
+def _test_review_guards(vectors):
+    # Each digest corruption isolates its own check instead of re-signing all fields.
+    def flip(value):
+        return value[:-1] + ("0" if value[-1] != "0" else "1")
+
+    original = vectors["original"]
+    e = verify(original)
+    bad_payload = copy.deepcopy(original)
+    bad_payload["envelope"]["payload_sha256"] = flip(e["payload_sha256"])
+    bad_payload["envelope_sha256"] = digest(bad_payload["envelope"])
+    expect("RESEARCH_PAYLOAD_DIGEST", lambda: verify(bad_payload))
+    bad_envelope = {**original, "envelope_sha256": flip(original["envelope_sha256"])}
+    expect("RESEARCH_ENVELOPE_DIGEST", lambda: verify(bad_envelope))
+    other_scope = original_scope({**e, "original_key": "review_other_original"})
+    expect("RESEARCH_ORIGINAL_SCOPE", lambda: verify({**original, "original_scope": other_scope}))
+
+    db = sqlite3.connect(":memory:")
+    try:
+        init_db(db)
+        receive(db, original, make_approval(e), e["actor"])
+
+        def followup(env):
+            env.update(sequence=2, reply_to=e["message_id"], original_key="review_followup",
+                       message_id="review_followup", payload={"kind": "clarify", "text": "clarification"})
+
+        valid = _resign(original, followup)
+        unknown = _resign(valid, lambda env: env.__setitem__("thread_id", "review_unknown_thread"))
+        expect("THREAD_START", lambda: receive(db, unknown, make_approval(unknown["envelope"]), e["actor"]))
+        foreign = _resign(valid, lambda env: env["assignment"].__setitem__("assignment_id", "review_other_assignment"))
+        expect("THREAD_ASSIGNMENT", lambda: receive(db, foreign, make_approval(foreign["envelope"]), e["actor"]))
+        require(db.execute("SELECT COUNT(*) FROM originals").fetchone()[0] == 1, "UNEXPECTED_EFFECT")
+        receive(db, valid, make_approval(valid["envelope"]), e["actor"])
+        require(db.execute("SELECT COUNT(*) FROM originals").fetchone()[0] == 2, "MISSING_EFFECT")
+    finally:
+        db.close()
+
+    selected = verify(vectors["selected"])
+    locator, recipient = selected["payload"]["input"], selected["target"]
+    raw = vectors["bytes"].encode("utf-8")
+    grant = {"active": True, "expires": 100, "recipient": recipient, "locator": canonical(locator)}
+    git_locator = {"kind": "git", "repo_ref": "review_repo", "base": "a" * 40,
+                   "commit": "b" * 40, "tree": "c" * 40,
+                   "files": [{"path": "proof.lean", "sha256": locator["sha256"], "size_bytes": locator["size_bytes"]}]}
+    git_grant = {**grant, "locator": canonical(git_locator)}
+    with tempfile.TemporaryDirectory() as tmp:
+        retained = Path(tmp) / "retained"
+        retained.write_bytes(raw)
+        require(download(retained, locator, grant, recipient) == raw, "DOWNLOAD")
+        expect("READ_DENIED", lambda: download(retained, git_locator, git_grant, recipient))
+
 def _test_verify_invariants(vectors):
     expect("RESEARCH_INVALID", lambda: verify(None))
     expect("RESEARCH_INVALID", lambda: verify({}))
@@ -632,6 +682,7 @@ def run(vectors):
     for key in ("candidate", "selected", "original", "changed"):
         verify(vectors[key])
     _test_verify_invariants(vectors)
+    _test_review_guards(vectors)
 
     e = vectors["original"]["envelope"]
     changed = vectors["changed"]
