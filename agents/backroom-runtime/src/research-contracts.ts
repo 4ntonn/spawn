@@ -7,7 +7,14 @@ import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const LEGACY_DATE_LABEL_PATTERN = /^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/;
 const DATE_LABEL_PATTERN = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9][0-9]?), ([0-9]{4})$/;
+
+function utcDateFor(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
 
 function isValidCalendarDateLabel(value: string): boolean {
   const match = DATE_LABEL_PATTERN.exec(value);
@@ -16,7 +23,7 @@ function isValidCalendarDateLabel(value: string): boolean {
   const monthIndex = MONTHS.indexOf(month as typeof MONTHS[number]);
   const day = Number(dayText);
   const year = Number(yearText);
-  const date = new Date(Date.UTC(year, monthIndex, day));
+  const date = utcDateFor(year, monthIndex, day);
   return date.getUTCFullYear() === year &&
     date.getUTCMonth() === monthIndex &&
     date.getUTCDate() === day &&
@@ -27,7 +34,7 @@ function isValidIsoCalendarDate(value: string): boolean {
   const year = Number(value.slice(0, 4));
   const month = Number(value.slice(5, 7));
   const day = Number(value.slice(8, 10));
-  const date = new Date(Date.UTC(year, month - 1, day));
+  const date = utcDateFor(year, month - 1, day);
   return date.getUTCFullYear() === year &&
     date.getUTCMonth() === month - 1 &&
     date.getUTCDate() === day;
@@ -49,6 +56,10 @@ export const researchBindingSchema = v.strictObject({
   wire_sha256: digest, max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
   deadline_ms: nonNegativeSafeInteger,
 });
+export const retainedResearchBindingSchema = v.strictObject({
+  ...researchBindingSchema.entries,
+  date_label: v.pipe(v.string(), v.regex(LEGACY_DATE_LABEL_PATTERN)),
+});
 export const researchAdmissionSchema = v.strictObject({
   submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isValidIsoCalendarDate)), uid: identifier,
   deduplicated: v.optional(v.boolean()),
@@ -64,8 +75,12 @@ export const researchReplySchema = v.pipe(
   }),
   v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens)),
 );
-export async function parseResearchBinding(value: unknown): Promise<NativeResearchBinding> {
-  const binding = v.parse(researchBindingSchema, value);
+export async function parseResearchBinding(
+  value: unknown,
+  options?: { allowLegacyDateLabel?: boolean },
+): Promise<NativeResearchBinding> {
+  const schema = options?.allowLegacyDateLabel ? retainedResearchBindingSchema : researchBindingSchema;
+  const binding = v.parse(schema, value);
   const { binding_hash, wire_sha256: _wire, ...basis } = binding;
   requireCondition(binding_hash === await sha256(canonicalJson(basis)) &&
     binding.conversation_id === nativeResearchConversation(binding.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');
