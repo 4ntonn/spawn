@@ -231,6 +231,45 @@ test('rejects deeply nested input schemas with depth_exceeded', () => {
   assert.throws(() => run(f), /depth_exceeded/);
 });
 
+test('schema equality is key-order insensitive for JSON values', () => {
+  const f = fixture();
+  const tool = f.capture.pages[0].tools[0];
+  tool.inputSchema = { required: ['job_id'], additionalProperties: false, properties: { job_id: { type: 'string' } }, type: 'object' };
+  const r = run(f);
+  assert.equal(r.all_in_scope.matches, true);
+  assert.equal(r.overallMatch, true);
+});
+
+test('rejects non-JSON schema values instead of treating them as equal', () => {
+  const sparse = [, ,];
+  const circular = { type: 'object' };
+  circular.self = circular;
+  const cases = [
+    { type: 'object', extra: undefined },
+    { type: 'object', default: NaN },
+    { type: 'object', default: Infinity },
+    { type: 'object', enum: sparse },
+    { type: 'object', default: () => {} },
+    { type: 'object', default: 1n },
+    circular,
+  ];
+  for (const schema of cases) {
+    const f = fixture();
+    f.capture.pages[0].tools[0].inputSchema = schema;
+    assert.throws(() => run(f), /non_json_value/);
+  }
+});
+
+test('reports -0 versus 0 as schema drift', () => {
+  const f = fixture();
+  f.contract.tools[0].inputSchema = { type: 'object', default: 0 };
+  f.capture.pages[0].tools[0].inputSchema = { type: 'object', default: -0 };
+  const r = run(f);
+  assert.deepEqual(r.all_in_scope.schemaMismatch, ['spawn_identity']);
+  assert.equal(r.all_in_scope.matches, false);
+  assert.equal(r.overallMatch, false);
+});
+
 test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
   assert.equal(REAL_CONTRACT.tools.length, 43);

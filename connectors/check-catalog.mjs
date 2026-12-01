@@ -24,17 +24,42 @@ const strings = v => Array.isArray(v) && v.every(string) && new Set(v).size === 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function requireCondition(ok, reason) { if (!ok) throw new Error(reason); }
 
-function canonical(v, depth = 0) {
+function canonical(v, depth = 0, seen = new Set()) {
   requireCondition(depth <= MAX_DEPTH, 'depth_exceeded');
-  if (Array.isArray(v)) return v.map(item => canonical(item, depth + 1));
-  if (object(v)) {
-    return Object.fromEntries(
-      Object.keys(v).sort().map(k => [k, canonical(v[k], depth + 1)])
-    );
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return JSON.stringify(v);
+  if (typeof v === 'number') {
+    requireCondition(Number.isFinite(v), 'non_json_value');
+    // JSON.stringify collapses -0 to "0"; keep them distinct so schema
+    // drift between -0 and 0 is reported instead of silently matching.
+    return Object.is(v, -0) ? '-0' : JSON.stringify(v);
   }
-  return v;
+  if (Array.isArray(v)) {
+    requireCondition(!seen.has(v) && Object.keys(v).length === v.length, 'non_json_value');
+    seen.add(v);
+    try {
+      const items = [];
+      for (let i = 0; i < v.length; i++) {
+        requireCondition(Object.hasOwn(v, i), 'non_json_value');
+        items.push(canonical(v[i], depth + 1, seen));
+      }
+      return `[${items.join(',')}]`;
+    } finally { seen.delete(v); }
+  }
+  requireCondition(object(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v)), 'non_json_value');
+  requireCondition(!seen.has(v), 'non_json_value');
+  seen.add(v);
+  try {
+    const descriptors = Object.getOwnPropertyDescriptors(v);
+    const keys = Object.keys(descriptors).sort();
+    requireCondition(Reflect.ownKeys(v).length === keys.length, 'non_json_value');
+    return `{${keys.map(k => {
+      const descriptor = descriptors[k];
+      requireCondition('value' in descriptor, 'non_json_value');
+      return `${JSON.stringify(k)}:${canonical(descriptor.value, depth + 1, seen)}`;
+    }).join(',')}}`;
+  } finally { seen.delete(v); }
 }
-const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const equal = (a, b) => canonical(a) === canonical(b);
 
 function binding(identity) {
   requireCondition(object(identity), 'identity_missing');
