@@ -174,3 +174,11 @@ test('removing serving evidence cannot bypass the full reconciliation gate', () 
   assert.equal(result.valid, false);
   assert.match(result.errors.join('\n'), /handoffs: missing records/);
 });
+
+test('prototype property names cannot bypass additionalProperties: false', () => {
+  const data = copy();
+  data.constructor = { injected: true };
+  data.toString = 'bogus';
+  rejects(data, /\$\.constructor: unsupported field/);
+  rejects(data, /\$\.toString: unsupported field/);
+});
