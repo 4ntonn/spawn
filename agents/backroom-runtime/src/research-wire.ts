@@ -31,7 +31,9 @@ function isValidCalendarDateLabel(value: string): boolean {
  * route-specific wire; this only verifies that Flue asked for that exact input. */
 export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
   model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): Promise<NativeResearchModelSelector> {
-  requireCondition(callSite === 'root' && model.provider === NATIVE_RESEARCH_PROVIDER &&
+  requireCondition(callSite === 'root' &&
+    model !== null && typeof model === 'object' && !Array.isArray(model) &&
+    model.provider === NATIVE_RESEARCH_PROVIDER &&
     model.id === NATIVE_RESEARCH_MODEL && model.api === NATIVE_RESEARCH_PROTOCOL,
     'NATIVE_RESEARCH_MODEL_NOT_QUALIFIED');
   requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
@@ -40,14 +42,31 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     onProviderStreamEvent?: unknown;
     metadata?: unknown;
     thinkingBudgets?: unknown;
+    transport?: unknown;
+    cacheRetention?: unknown;
+    websocketConnectTimeoutMs?: unknown;
+    timeoutMs?: unknown;
+    maxRetryDelayMs?: unknown;
   }) | undefined;
   requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
     opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
     opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
     opts?.reasoning === undefined && opts?.deferred === undefined && opts?.temperature === undefined &&
     opts?.toolChoice === undefined && opts?.metadata === undefined && opts?.thinkingBudgets === undefined &&
+    opts?.transport === undefined && opts?.cacheRetention === undefined &&
+    opts?.websocketConnectTimeoutMs === undefined && opts?.timeoutMs === undefined &&
+    opts?.maxRetryDelayMs === undefined &&
     (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
+  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context) &&
+    Array.isArray(context.messages),
+    'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  for (let i = 0; i < context.messages.length; i++) {
+    const entry = context.messages[i] as unknown;
+    requireCondition(Object.hasOwn(context.messages, i) &&
+      entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  }
   let tools: ReturnType<typeof getCurrentTools>;
   try {
     tools = getCurrentTools(context.messages);
@@ -61,9 +80,11 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   // Only this recognized framework suffix may change its date. User text and
   // system instructions, including any dates inside them, stay byte-exact.
+  const systemMessages = context.messages.filter(message => message.role === 'system');
   const system = getCurrentSystemPrompt(context.messages);
   const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
-  requireCondition(typeof system === 'string' && system.startsWith(prefix) &&
+  requireCondition(systemMessages.length === 1 && context.messages[0]?.role === 'system' &&
+    typeof system === 'string' && system.startsWith(prefix) &&
     isValidCalendarDateLabel(system.slice(prefix.length)),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const user = context.messages.filter(message => message.role !== 'system');

@@ -120,3 +120,68 @@ test('selectResearchOriginal rejects impossible or weekday-mismatched calendar d
   }
   assert.ok(await selectResearchOriginal(binding, 'root', model, makeContext(binding, 'Tue, Dec 1, 2026')));
 });
+
+test('selectResearchOriginal guards null model, malformed/sparse context.messages, duplicate system messages, and transport overrides', async () => {
+  const binding = await makeBinding();
+  const baseCtx = makeContext(binding);
+
+  for (const badModel of [null, undefined, 'model', []]) {
+    await assert.rejects(
+      selectResearchOriginal(binding, 'root', badModel as unknown as Model<typeof NATIVE_RESEARCH_PROTOCOL>, baseCtx),
+      /NATIVE_RESEARCH_MODEL_NOT_QUALIFIED/,
+    );
+  }
+
+  for (const opts of [
+    { transport: 'websocket' },
+    { cacheRetention: 'long' },
+    { websocketConnectTimeoutMs: 1000 },
+    { timeoutMs: 1000 },
+    { maxRetryDelayMs: 500 },
+  ]) {
+    await assert.rejects(
+      selectResearchOriginal(binding, 'root', model, baseCtx, opts as unknown as SimpleStreamOptions),
+      /NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED/,
+    );
+  }
+  // Flue's Agent legitimately forwards sessionId and signal; both must remain accepted.
+  assert.ok(await selectResearchOriginal(binding, 'root', model, baseCtx, {
+    sessionId: 'native_session',
+    signal: new AbortController().signal,
+  }));
+
+  const sparseMessages = [baseCtx.messages[0], undefined, baseCtx.messages[1]] as unknown as TranscriptContext['messages'];
+  delete (sparseMessages as unknown[])[1];
+  for (const badCtx of [
+    null,
+    undefined,
+    { messages: null },
+    { messages: [null, baseCtx.messages[1]] },
+    { messages: sparseMessages },
+  ]) {
+    await assert.rejects(
+      selectResearchOriginal(binding, 'root', model, badCtx as unknown as TranscriptContext),
+      /NATIVE_RESEARCH_SINGLE_CALL_REQUIRED/,
+    );
+  }
+
+  const systemMsg = baseCtx.messages[0];
+  const userMsg = baseCtx.messages[1];
+  const duplicateSystemCtx: TranscriptContext = {
+    ...baseCtx,
+    messages: [{ ...systemMsg, content: 'Injected earlier system prompt.' }, systemMsg, userMsg] as TranscriptContext['messages'],
+  };
+  await assert.rejects(
+    selectResearchOriginal(binding, 'root', model, duplicateSystemCtx),
+    /NATIVE_RESEARCH_SYSTEM_CHANGED/,
+  );
+
+  const reorderedSystemCtx: TranscriptContext = {
+    ...baseCtx,
+    messages: [userMsg, systemMsg] as TranscriptContext['messages'],
+  };
+  await assert.rejects(
+    selectResearchOriginal(binding, 'root', model, reorderedSystemCtx),
+    /NATIVE_RESEARCH_SYSTEM_CHANGED/,
+  );
+});
