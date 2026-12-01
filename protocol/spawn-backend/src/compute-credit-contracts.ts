@@ -9,10 +9,10 @@ export const COMPUTE_ECONOMICS_CAPABILITIES = Object.freeze({
   provider_dispatch_enabled: false,
   transfers_enabled: false,
 });
-export const microUsd = z
-  .string()
-  .regex(/^(0|[1-9][0-9]*)$/)
-  .max(30);
+const MICRO_USD_RE = /^(0|[1-9][0-9]*)$/;
+const isMicroUsd = (x: unknown): x is string =>
+  typeof x === "string" && x.length <= 30 && MICRO_USD_RE.test(x);
+export const microUsd = z.string().regex(MICRO_USD_RE).max(30);
 const positive = microUsd.refine(
   (x) => x.length <= 30 && /^[1-9][0-9]*$/.test(x),
 );
@@ -129,14 +129,24 @@ export const settleInput = z
     tax_micro_usd: microUsd,
   })
   .strict()
-  .refine(
-    (v) =>
+  .refine((v) => {
+    if (
+      !isMicroUsd(v.charge_micro_usd) ||
+      !isMicroUsd(v.provider_charge_micro_usd) ||
+      !isMicroUsd(v.platform_fee_micro_usd) ||
+      !isMicroUsd(v.room_fee_micro_usd) ||
+      !isMicroUsd(v.tax_micro_usd)
+    ) {
+      return true;
+    }
+    return (
       BigInt(v.provider_charge_micro_usd) +
         BigInt(v.platform_fee_micro_usd) +
         BigInt(v.room_fee_micro_usd) +
         BigInt(v.tax_micro_usd) ===
-      BigInt(v.charge_micro_usd),
-  );
+      BigInt(v.charge_micro_usd)
+    );
+  });
 export const refundInput = z
   .object({
     action: z.literal("lock_refund"),
