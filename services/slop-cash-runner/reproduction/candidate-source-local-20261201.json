@@ -1,0 +1,95 @@
+{
+  "schema": "spawn.public-local-reproduction-evidence.v1",
+  "tested_revision": "08fc36c328b2a4f127b260e2186112629bdb2be7",
+  "classification": "synthetic_local_source_and_git_read_only",
+  "environment": {
+    "node": "22.16.0",
+    "git": "2.47.3",
+    "note": "Exact runtime dependency closure transferred and checked by Git blob ID; minimal local package type module; no npm installation, Lean or qualified Linux supervisor."
+  },
+  "test": {
+    "command": "HOME=<execution-user-owned-home> node --experimental-strip-types --test tests/candidate-source-v2.test.mjs",
+    "passed": 28,
+    "failed": 0,
+    "skipped": 0,
+    "log_sha256": "2cdf3ce4a3817ded70e717af69060ce44241bb5b31d3239b9adc634ce325d4a7",
+    "blobs": {
+      "src/candidate-source-v2.mjs": "9d08ff55a320efd35655d7681ec84be79fa8407e",
+      "src/candidate-checkout-v2.mjs": "47deefc8f1c0572a7f1c3181b803255c02793950",
+      "src/git-object.ts": "7b3545bdd46e104e876fb21f93eb528423687f24",
+      "src/git-input-directory.ts": "96476a6942bae75ae2449761308499b10c72c4cb",
+      "src/git-checkout-files.ts": "84746a5ec70220a38d9250ec7fd1ac1f2353cf65",
+      "src/git-checkout-layout.ts": "77831516b7ecfb74eea2f14c6aed03cc331258ff",
+      "src/source-stage.ts": "d1bd82dcf216b67004dfefbcaa64ab2afb0699c6",
+      "src/runner-contracts.ts": "b2792c90a69024d251332a4af6421994fbdff191",
+      "src/contracts.ts": "f36cb10aea75a7d1402e7774d4810a56b998162a",
+      "tests/candidate-source-v2.test.mjs": "bba40f801134da10f3df757691c383434a0a229b"
+    }
+  },
+  "retained_fixture": {
+    "method": "Separate local evidence harness derived from the exact last test and its fixture helpers, retaining state instead of test cleanup; one subsequent fresh Node process recovered and verified it without reissuing the Git read. The commit/tree are generated fixture objects, not upstream research commits.",
+    "source_receipt": {
+      "version": "spawn.slop-cash.candidate-checkout-receipt.v2",
+      "selection_sha256": "sha256:5dde4bd2486952026ac81fa9ce58d57d5aadedb4733dd77db0a5ba66268a92f9",
+      "source_evidence_sha256": "sha256:81212e7b3f959ba5d4b1a5a82ad0ed7ece03342bb7baf96ac23affc18c5d9286",
+      "base_commit": "706a62c64b9dcfbb4abd12c19ae6693cb689b009",
+      "head_commit": "3a3566cb1d0fdc6715ec05af4e46b22b2dfd44cd",
+      "head_tree": "47b18c464bf555465abb054b1902a7b6e804136f",
+      "files_sha256": "sha256:8026e71cd7998955d3a72440d90a9274ea53582a8c3e6825378833258a797ff3",
+      "object_inventory_sha256": "sha256:2130761c8d5ee0761d2d5bd51d0ed89a01c74faf7bef6b65ff9925707632609a",
+      "index_sha256": "sha256:2671e513f0f6963f551155b278931a2775e3714798b3fc64d114e4152086f071",
+      "config_sha256": "sha256:8f8127cc3e2672f6de4ab52667962307d75b2b43fd793ae4f04e14f55220d0fe",
+      "file_count": 11,
+      "object_count": 24,
+      "dependency_closure_verified": false,
+      "execution_admitted": false,
+      "source_receipt_sha256": "sha256:adc146dda5d5f1ff7ff0ef355333124d79b05cf5913c24e4213ad7cc08d98893"
+    },
+    "read_receipt": {
+      "schema": "spawn.slop-cash.local-repository-read.v1",
+      "source_receipt_sha256": "sha256:adc146dda5d5f1ff7ff0ef355333124d79b05cf5913c24e4213ad7cc08d98893",
+      "candidate_sha256": "sha256:d2a1a1b606d7d890dd015e011ce64029d7687f0ba9ef12376e3822ac1bb16cfc",
+      "head": "3a3566cb1d0fdc6715ec05af4e46b22b2dfd44cd",
+      "tree": "47b18c464bf555465abb054b1902a7b6e804136f",
+      "command": [
+        "git",
+        "--no-pager",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-C",
+        "<verified-checkout>",
+        "cat-file",
+        "blob",
+        "HEAD:ArkLib/Research/ProximityGap/Example.lean"
+      ],
+      "timeout_ms": 5000,
+      "max_output_bytes": 65536,
+      "exit_code": 0,
+      "output_sha256": "sha256:3d5507c846b4bd42dc9ddf898146d1db65db269f4d5352371ee7475f9c49521c",
+      "output_bytes": 36,
+      "proof_verdict": null,
+      "execution_admitted": false,
+      "receipt_sha256": "sha256:fafa7eb91772308b3645e084df0d2115dc699d34e77ba24269f2123e869e2813"
+    },
+    "output_utf8": "theorem candidate : True := trivial\n",
+    "recovery": {
+      "source_receipt_sha256": "sha256:adc146dda5d5f1ff7ff0ef355333124d79b05cf5913c24e4213ad7cc08d98893",
+      "receipt_sha256": "sha256:fafa7eb91772308b3645e084df0d2115dc699d34e77ba24269f2123e869e2813",
+      "output_sha256": "sha256:3d5507c846b4bd42dc9ddf898146d1db65db269f4d5352371ee7475f9c49521c",
+      "output_bytes": 36,
+      "original_input_present": false,
+      "reran_repository_command": false,
+      "recovered": true
+    },
+    "local_record_sha256": "1df33c5f4de63edcb5371ca82e323f750942e214cde608acd4d74159d26a0686",
+    "local_recovery_sha256": "3c8c2bda3b08c0740d5b4f79862b53b660807909d65299a87d79096c2b1e022c"
+  },
+  "limitations": [
+    "No Lean or mathematical verdict",
+    "No actual dependency closure or resource-enforcing Linux execution qualification",
+    "No independent controlling-owner review, production grant, spend, upstream submission or deployment",
+    "No full pinned Node package install/typecheck/test"
+  ]
+}
