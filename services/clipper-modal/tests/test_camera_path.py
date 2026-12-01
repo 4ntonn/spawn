@@ -70,6 +70,39 @@ class CameraPathTest(unittest.TestCase):
             frame_aligned_commands([100], True)
         self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], True, 320, 1280), [100, 200])
 
+    def test_huge_int_overflow_bool_dimensions_and_nonfinite_positions_are_guarded(self):
+        import math
+        from spawn_clipper.camera_path import frame_aligned_commands
+
+        valid = (500.0, 50.0, 100.0, 100.0)
+        huge_box = (10**400, 50.0, 100.0, 100.0)
+
+        # Huge integers in detection boxes must be treated as invalid (None), not raise OverflowError.
+        self.assertEqual(_interpolate_boxes([valid, huge_box, valid])[1], None)
+        self.assertEqual(
+            smooth_scene_camera([0, 0, 0], [valid, huge_box, valid], 30, 320, 1280),
+            smooth_scene_camera([0, 0, 0], [valid, None, valid], 30, 320, 1280),
+        )
+
+        # Huge-int / non-numeric fps and bool / NaN / inf dimensions must return xs unchanged instead of crashing.
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], 10**400, 320, 1280), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], "30", 320, 1280), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], 30, True, 1280), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], 30, 320, True), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], 30, math.nan, 1280), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, 200], [valid, valid], 30, 320, math.inf), [100, 200])
+        self.assertEqual(smooth_scene_camera([100, math.inf], [valid, valid], 30, 320, 1280), [100, math.inf])
+        self.assertEqual(smooth_scene_camera([100, 10**400], [valid, valid], 30, 320, 1280), [100, 10**400])
+
+        # frame_aligned_commands must raise ValueError (not OverflowError/TypeError) on bad fps or positions,
+        # and reject tiny fps whose frame timestamp overflows to inf.
+        for bad_fps in [10**400, "30", None, 1e-310]:
+            with self.assertRaises(ValueError):
+                frame_aligned_commands([100, 200], bad_fps)
+        for bad_x in [math.nan, math.inf, -math.inf, True, 10**400, "100"]:
+            with self.assertRaises(ValueError):
+                frame_aligned_commands([100, bad_x], 30)
+
 class CameraCommandRenderTest(unittest.TestCase):
     def test_commands_hit_every_intended_frame_in_real_ffmpeg(self):
         import shutil, tempfile, subprocess
