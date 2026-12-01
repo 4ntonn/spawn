@@ -170,7 +170,7 @@ def _seconds_to_ms(value: object) -> int | None:
         return None
     try:
         seconds = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(seconds):
         return None
@@ -187,7 +187,7 @@ def _coerce_ms(value: object) -> int | None:
         return None
     try:
         numeric = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     if not math.isfinite(numeric):
         return None

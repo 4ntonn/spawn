@@ -66,6 +66,46 @@ class RunnerInputValidationTest(unittest.TestCase):
         self.assertEqual(len(dialogues), 1)
         self.assertIn("valid line", dialogues[0])
 
+    def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
+        huge = 10**400
+        transcript = runner._transcript(
+            {
+                "language": "en",
+                "segments": [
+                    {"start": huge, "end": 2.0, "text": "huge segment"},
+                    {
+                        "start": 1.0,
+                        "end": 3.0,
+                        "text": "valid segment",
+                        "words": [{"word": "huge", "start": huge, "end": 2.0}],
+                    },
+                ],
+            },
+            10_000,
+        )
+        self.assertEqual(len(transcript["segments"]), 1)
+        self.assertNotIn("words", transcript["segments"][0])
+
+        clips = runner._from_shorts(
+            [{"start": huge, "end": 2.0, "title": "huge"}, {"start": 1.0, "end": 4.0, "title": "ok"}],
+            {"language": "en", "segments": []},
+            {"duration_ms": 10_000, "max_clips": 2, "aspect": "9:16"},
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual([clip["title"] for clip in clips], ["ok"])
+
+        ass = runner._ass(
+            [
+                {"text": "huge start", "from_ms": huge, "to_ms": 1000},
+                {"text": "huge end", "from_ms": 0, "to_ms": huge},
+                {"text": "valid line", "from_ms": 500, "to_ms": 1500},
+            ],
+            duration_ms=5000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("valid line", dialogues[0])
+
 
 if __name__ == "__main__":
     unittest.main()
