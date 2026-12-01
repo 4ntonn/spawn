@@ -9,9 +9,11 @@ causal filter's extra tracking lag. Never filter across a scene boundary.
 from __future__ import annotations
 
 import math
+import re
 from typing import Sequence
 
 Box = tuple[float, float, float, float] | None
+_SAFE_TARGET = re.compile(r"^[A-Za-z0-9_@.:-]+\Z")
 
 
 def _finite_number(value: object) -> float | None:
@@ -24,11 +26,13 @@ def _finite_number(value: object) -> float | None:
     return numeric if math.isfinite(numeric) else None
 
 
-def _valid_box(box: Box) -> bool:
+def _normalize_box(box: Box) -> Box:
     if not isinstance(box, (tuple, list)) or len(box) != 4:
-        return False
+        return None
     coords = [_finite_number(v) for v in box]
-    return all(v is not None for v in coords) and coords[2] > 0 and coords[3] > 0  # type: ignore[operator]
+    if any(v is None for v in coords) or coords[2] <= 0 or coords[3] <= 0:  # type: ignore[operator]
+        return None
+    return (coords[0], coords[1], coords[2], coords[3])  # type: ignore[return-value]
 
 
 def _interpolate_boxes(boxes: Sequence[Box]) -> list[Box]:
@@ -37,7 +41,7 @@ def _interpolate_boxes(boxes: Sequence[Box]) -> list[Box]:
     Keep missing-data runs missing. A new scene is supplied in a separate call.
     The final held measurement is held, not extrapolated beyond evidence.
     """
-    cleaned: list[Box] = [box if _valid_box(box) else None for box in boxes]
+    cleaned: list[Box] = [_normalize_box(box) for box in boxes]
     result = list(cleaned)
     start = 0
     while start < len(cleaned):
@@ -152,10 +156,12 @@ def frame_aligned_commands(xs: Sequence[int], fps: float, target: str = "crop@c"
     fps_val = _finite_number(fps)
     if fps_val is None or fps_val <= 0:
         raise ValueError("Invalid camera frame rate")
+    if not isinstance(target, str) or not _SAFE_TARGET.match(target):
+        raise ValueError("Invalid camera command target")
     lines, previous = [], None
     for i, x in enumerate(xs):
         x_val = _finite_number(x)
-        if x_val is None:
+        if x_val is None or x_val < 0:
             raise ValueError("Invalid camera position")
         if x != previous:
             timestamp = max(0.0, (i - .5) / fps_val)
