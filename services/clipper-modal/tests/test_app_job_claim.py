@@ -251,6 +251,29 @@ class RepeatedJobIdTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.content, {"error": "URL_INGEST_DISABLED"})
 
+    def test_cancelled_record_without_row_blocks_resubmission_and_agrees_with_cancel(self):
+        self.app.cancelled["clipjob_abc"] = True
+        for path, body, spawned in (
+            ("/v1/jobs", _job_body(), self.app.process.spawned),
+            ("/v1/renders", _render_body(), self.app.process_render.spawned),
+        ):
+            with self.subTest(path=path):
+                response = asyncio.run(self.routes[("POST", path)](_Request(path, body)))
+                self.assertEqual(response.status_code, 202)
+                self.assertTrue(response.content.get("duplicate"))
+                self.assertEqual(response.content["state"], "failed")
+                self.assertEqual(response.content["error"], "CANCELLED")
+                self.assertEqual(spawned, [])
+                self.assertNotIn("clipjob_abc", self.app.jobs)
+        cancel_resp = asyncio.run(
+            self.routes[("POST", "/v1/jobs/{job_id}/cancel")](
+                "clipjob_abc", _Request("/v1/jobs/clipjob_abc/cancel", b"")
+            )
+        )
+        self.assertEqual(cancel_resp.status_code, 200)
+        self.assertEqual(cancel_resp.content["state"], "failed")
+        self.assertEqual(cancel_resp.content["error"], "CANCELLED")
+
 
 if __name__ == "__main__":
     unittest.main()

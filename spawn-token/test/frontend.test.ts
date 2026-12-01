@@ -68,4 +68,41 @@ describe('frontend narrow WalletBridge adapter',()=>{
   expect((err2 as LaunchError).code).toBe('FULL_PREPARED_LAUNCH_REQUIRED');
   expect(f.events).toEqual([]);
  });
+ it('rejects connected wallet mismatch before review, mint signer resolution, or attempt consumption',async()=>{
+  const f=await setup();
+  const otherWallet=Keypair.fromSeed(new Uint8Array(32).fill(23));
+  f.options.wallet.public_key=otherWallet.publicKey.toBase58();
+  const bridge=api.createFrontendWalletBridge(f.options);
+  await expect(bridge.reviewAndSubmit(f.envelope)).rejects.toMatchObject({name:'LaunchError',code:'CONNECTED_WALLET_MISMATCH'});
+  expect(f.events).toEqual([]);
+  // Switching back to the expected wallet must still allow submitting the same intent.
+  f.options.wallet.public_key=f.launch.wallet_public_key;
+  const result=await bridge.reviewAndSubmit(f.envelope);
+  expect(result.outcome).toBe('submitted');
+  expect(f.events).toEqual(['review','mint','wallet','record','submit']);
+ });
+ it('rejects unsupported wallet network before review, mint signer resolution, or attempt consumption',async()=>{
+  const f=await setup();
+  f.options.wallet.supported_networks=['mainnet-beta'];
+  const bridge=api.createFrontendWalletBridge(f.options);
+  await expect(bridge.reviewAndSubmit(f.envelope)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_NETWORK'});
+  expect(f.events).toEqual([]);
+  // Switching wallet network support to include devnet must still allow submitting the same intent.
+  f.options.wallet.supported_networks=['devnet'];
+  const result=await bridge.reviewAndSubmit(f.envelope);
+  expect(result.outcome).toBe('submitted');
+  expect(f.events).toEqual(['review','mint','wallet','record','submit']);
+ });
+ it('reports unavailable instead of throwing or returning true for malformed wallet metadata',async()=>{
+  const f=await setup();
+  for(const mutate of [
+   (w:WalletAdapter)=>{w.public_key='   ';},
+   (w:WalletAdapter)=>{(w as unknown as {supported_networks:unknown}).supported_networks=undefined;},
+   (w:WalletAdapter)=>{(w as unknown as {signTransaction:unknown}).signTransaction=true;},
+  ]){
+   const copy={...f.options,wallet:{...f.options.wallet,supported_networks:[...f.options.wallet.supported_networks]}};
+   mutate(copy.wallet);
+   expect(api.createFrontendWalletBridge(copy).availability().available).toBe(false);
+  }
+ });
 });

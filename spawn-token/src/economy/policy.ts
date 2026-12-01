@@ -51,6 +51,8 @@ export function createEconomyPolicy(input:EconomyPolicyInput):Readonly<EconomyPo
  if(policy.allowed_actions.some(action=>action==='propose_fee_setup'||action==='propose_fee_claim')){
   requireCondition(policy.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');
   validateRecipients([{address:policy.platform_recipient,share_bps:policy.platform_share_bps},...policy.other_recipients],10000);
+ }else if(policy.platform_recipient!==null){
+  requireCondition(policy.platform_share_bps+policy.other_recipients.reduce((sum,recipient)=>sum+recipient.share_bps,0)<=10000,'INVALID_RECIPIENT_SHARE');
  }
  return policy;
 }

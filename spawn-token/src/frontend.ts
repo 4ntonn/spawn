@@ -25,7 +25,7 @@ export interface FrontendWalletBridge {
 export function createFrontendWalletBridge(options:FrontendWalletOptions):FrontendWalletBridge {
   const bridge=createWalletBridge(options.wallet,options.rpc,options.clock);
   const attempts=new Set<string>();
-  const availability=()=>options.wallet.signTransaction && options.wallet.public_key && options.wallet.supported_networks.length>0
+  const availability=()=>typeof options.wallet?.signTransaction==='function' && typeof options.wallet.public_key==='string' && options.wallet.public_key.trim().length>0 && Array.isArray(options.wallet.supported_networks) && options.wallet.supported_networks.length>0
     ?{available:true}:{available:false,reason:'A connected wallet with explicit transaction signing and supported network is required'};
   return {
     availability,
@@ -37,6 +37,8 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       requireCondition(envelope.prepared_launch!==null && typeof envelope.prepared_launch==='object' && !Array.isArray(envelope.prepared_launch),'FULL_PREPARED_LAUNCH_REQUIRED');
       const launch=envelope.prepared_launch as PreparedLaunch;
       requireCondition(typeof envelope.intent_id==='string' && envelope.intent_id.length>0 && envelope.intent_id===launch.intent_id && envelope.agent_id===launch.agent_id && envelope.agent_version===launch.agent_version && envelope.expected_wallet_public_key===launch.wallet_public_key && envelope.network===launch.network && envelope.parameters_hash===launch.parameters_hash,'LAUNCH_ENVELOPE_MISMATCH');
+      requireCondition(options.wallet.public_key===launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
+      requireCondition(options.wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
       requireCondition(!attempts.has(envelope.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       attempts.add(envelope.intent_id);
       await validatePreparedLaunch(launch);
