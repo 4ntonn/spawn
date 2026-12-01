@@ -14,25 +14,30 @@ from typing import Sequence
 Box = tuple[float, float, float, float] | None
 
 
+def _valid_box(box: Box) -> bool:
+    return box is not None and len(box) == 4 and all(not isinstance(v, bool) and math.isfinite(v) for v in box) and box[2] > 0
+
+
 def _interpolate_boxes(boxes: Sequence[Box]) -> list[Box]:
     """Interpolate sample-and-held accepted boxes, not rejected detections.
 
     Keep missing-data runs missing. A new scene is supplied in a separate call.
     The final held measurement is held, not extrapolated beyond evidence.
     """
-    result = list(boxes)
+    cleaned: list[Box] = [box if _valid_box(box) else None for box in boxes]
+    result = list(cleaned)
     start = 0
-    while start < len(boxes):
-        if boxes[start] is None:
+    while start < len(cleaned):
+        if cleaned[start] is None:
             start += 1
             continue
         end = start + 1
-        while end < len(boxes) and boxes[end] is not None:
+        while end < len(cleaned) and cleaned[end] is not None:
             end += 1
         anchors = [start]
-        anchors.extend(i for i in range(start + 1, end) if boxes[i] != boxes[i - 1])
+        anchors.extend(i for i in range(start + 1, end) if cleaned[i] != cleaned[i - 1])
         for left, right in zip(anchors, anchors[1:]):
-            a, b = boxes[left], boxes[right]
+            a, b = cleaned[left], cleaned[right]
             assert a is not None and b is not None
             for i in range(left + 1, right):
                 t = (i - left) / (right - left)
@@ -52,7 +57,7 @@ def smooth_scene_camera(
     for a smoothed 35%-face-width lateral margin; the raw safety bound retains
     a 10% margin when the crop can fit it. Source coordinates stay bounded.
     """
-    if len(xs) != len(boxes) or not xs or not math.isfinite(fps) or fps <= 0:
+    if len(xs) != len(boxes) or not xs or isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
         return list(xs)
     if crop_width <= 0 or video_width < crop_width:
         return list(xs)
@@ -121,7 +126,7 @@ def frame_aligned_commands(xs: Sequence[int], fps: float, target: str = "crop@c"
     safe for the engine's constant-rate per-scene crop stream and preserves
     de-duplication and the initial zero-time command.
     """
-    if not math.isfinite(fps) or fps <= 0:
+    if isinstance(fps, bool) or not math.isfinite(fps) or fps <= 0:
         raise ValueError("Invalid camera frame rate")
     lines, previous = [], None
     for i, x in enumerate(xs):
