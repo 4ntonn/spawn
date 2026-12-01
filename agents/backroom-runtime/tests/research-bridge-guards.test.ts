@@ -76,7 +76,7 @@ test('NativeResearchBridge send, read, and abort fail closed when conversation f
     resolve: async () => binding,
     prepare: async () => {},
     admitted: async () => {},
-    admission: async () => ({ submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
+    admission: async () => ({ uid: 'uid_1', submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
     stop: async () => {},
   } as unknown as NativeResearchAuthority;
 
