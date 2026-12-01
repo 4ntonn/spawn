@@ -162,23 +162,32 @@ export function interruptible<T>(
 }
 
 export function canonicalJson(input: unknown): string {
-  const encode = (value: unknown, depth: number): unknown => {
+  const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
-    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
-      return value;
+      return JSON.stringify(value);
     }
-    if (Array.isArray(value)) return value.map(item => encode(item, depth + 1));
+    if (Array.isArray(value)) {
+      const items: string[] = [];
+      for (let i = 0; i < value.length; i++) {
+        requireCondition(Object.hasOwn(value, i), 'NATIVE_JSON_OBJECT');
+        items.push(encode(value[i], depth + 1));
+      }
+      return `[${items.join(',')}]`;
+    }
     requireCondition(value && typeof value === 'object' &&
       [Object.prototype, null].includes(Object.getPrototypeOf(value)), 'NATIVE_JSON_OBJECT');
     const entries = Object.entries(Object.getOwnPropertyDescriptors(value));
     requireCondition(entries.every(([, descriptor]) => 'value' in descriptor), 'NATIVE_JSON_ACCESSOR');
-    return Object.fromEntries(entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+    return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
-      .map(([key, descriptor]) => [key, encode(descriptor.value, depth + 1)]));
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, descriptor]) => `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`)
+      .join(',')}}`;
   };
-  return JSON.stringify(encode(input, 0));
+  return encode(input, 0);
 }
 
 export async function sha256(text: string): Promise<string> {
