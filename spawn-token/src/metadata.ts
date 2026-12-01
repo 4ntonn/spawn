@@ -36,13 +36,42 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   };
   return Object.freeze(normalized) as unknown as PublicMetadata;
 }
-export function canonicalJson(value: unknown): string {
+function serializeCanonical(value: unknown, seen: Set<object>): string {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
-  if (typeof value === 'number') { requireCondition(Number.isSafeInteger(value), 'NON_CANONICAL_NUMBER'); return JSON.stringify(value); }
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  requireCondition(typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype, 'NON_CANONICAL_VALUE');
-  const object = value as Record<string,unknown>;
-  return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(object[key])}`).join(',')}}`;
+  if (typeof value === 'number') {
+    requireCondition(Number.isSafeInteger(value) && !Object.is(value, -0), 'NON_CANONICAL_NUMBER');
+    return JSON.stringify(value);
+  }
+  requireCondition(typeof value === 'object' && !seen.has(value), 'NON_CANONICAL_VALUE');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      requireCondition(Reflect.ownKeys(value).length === value.length + 1, 'NON_CANONICAL_VALUE');
+      const items: string[] = [];
+      for (let i = 0; i < value.length; i++) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+        requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
+        items.push(serializeCanonical(descriptor.value, seen));
+      }
+      return `[${items.join(',')}]`;
+    }
+    requireCondition(Object.getPrototypeOf(value) === Object.prototype, 'NON_CANONICAL_VALUE');
+    const ownKeys = Reflect.ownKeys(value);
+    const keys: string[] = [];
+    for (const key of ownKeys) {
+      requireCondition(typeof key === 'string', 'NON_CANONICAL_VALUE');
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
+      keys.push(key);
+    }
+    keys.sort();
+    return `{${keys.map(key => `${JSON.stringify(key)}:${serializeCanonical(Object.getOwnPropertyDescriptor(value, key)!.value, seen)}`).join(',')}}`;
+  } finally {
+    seen.delete(value);
+  }
+}
+export function canonicalJson(value: unknown): string {
+  return serializeCanonical(value, new Set<object>());
 }
 export async function sha256(value: string | Uint8Array): Promise<string> {
   const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : Uint8Array.from(value);
