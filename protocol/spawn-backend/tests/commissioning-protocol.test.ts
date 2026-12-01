@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { hash } from "../src/common";
+import { DomainError, hash } from "../src/common";
 import {
   cancellationStatus,
   commissionOperationDigest,
   createServiceCard,
+  validateCommissionAcceptance,
   validateCommissionQuote,
   validateCommissionTerms,
 } from "../src/commissioning/protocol";
@@ -166,5 +167,52 @@ describe("cancellation", () => {
   it("waits for settlement after dispatch, and never cancels a delivered order", () => {
     expect(cancellationStatus(status("running", "reserved"), true)).toMatchObject({ phase: "cancel_pending", budget: "reserved" });
     expect(() => cancellationStatus(status("delivered", "settled"), false)).toThrow();
+  });
+});
+
+describe("acceptance validation", () => {
+  it("rejects non-array receipts with DomainError APPROVAL_REQUIRED instead of TypeError", () => {
+    const c = card();
+    const accepted = validateCommissionTerms(terms(), c, now);
+    const checkedQuote = validateCommissionQuote(
+      {
+        schema_version: "commission_quote.v1",
+        quote_id: "quote_1",
+        version: 1,
+        order_id: "order_1",
+        terms_hash: hash(accepted),
+        price_revision: "price_1",
+        charge_max_micro_usd: "300000",
+        cost_max_micro_usd: "250000",
+        issued_at: now - 1,
+        expires_at: now + 60_000,
+      },
+      accepted,
+      now,
+    );
+    const current = {
+      card: c,
+      terms_hash: hash(accepted),
+      grant_epoch: 1,
+      requester_approver_id: "approver_req",
+      recipient_approver_id: "approver_rec",
+      requester_authority_revision: 1,
+      recipient_authority_revision: 1,
+      revoked: false,
+      inputs_authorized: true,
+      tools_and_routes_authorized: true,
+      payer_authorized: true,
+    };
+    for (const badReceipts of [null, undefined, { length: 2 }, "ab"]) {
+      let caught: unknown;
+      try {
+        validateCommissionAcceptance(accepted, checkedQuote, badReceipts as never, current, now);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DomainError);
+      expect((caught as DomainError).code).toBe("APPROVAL_REQUIRED");
+      expect((caught as DomainError).status).toBe(403);
+    }
   });
 });

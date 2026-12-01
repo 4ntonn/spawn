@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonical, hash } from "../src/common";
+import { canonical, hash, remoteDomainError } from "../src/common";
 
 // Canonical JSON is used for commission operation and acceptance digests.
 // An optional field explicitly set to undefined must not change the digest.
@@ -14,5 +14,28 @@ describe("canonical digests ignore undefined optional fields", () => {
 
   it("serializes undefined array holes as null like JSON.stringify", () => {
     expect(canonical([1, undefined, 3])).toBe("[1,null,3]");
+  });
+});
+
+describe("remoteDomainError field normalization", () => {
+  it("falls back when code is blank or non-string and sanitizes non-string message and non-boolean retryable", () => {
+    const err = remoteDomainError(
+      502,
+      { code: "   ", message: 123 as never, retryable: "yes" as never, details: { ok: true } },
+      "UPSTREAM_ERROR",
+    );
+    expect(err.code).toBe("UPSTREAM_ERROR");
+    expect(err.message).toBe("UPSTREAM_ERROR");
+    expect(err.retryable).toBe(false);
+    expect(err.envelope).toEqual({ retryable: undefined, details: { ok: true } });
+
+    const nonStringCode = remoteDomainError(
+      500,
+      { code: 42 as never, message: "", retryable: 1 as never },
+      "FALLBACK_CODE",
+    );
+    expect(nonStringCode.code).toBe("FALLBACK_CODE");
+    expect(nonStringCode.message).toBe("FALLBACK_CODE");
+    expect(nonStringCode.retryable).toBe(false);
   });
 });
