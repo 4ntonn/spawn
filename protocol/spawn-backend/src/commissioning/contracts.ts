@@ -19,9 +19,8 @@ const uniqueIds = (max: number) =>
     .array(identifier)
     .max(max)
     .refine((v) => new Set(v).size === v.length);
-const positiveMicro = microUsd.refine(
-  (v) => v.length <= 30 && /^[1-9][0-9]*$/.test(v),
-);
+const POSITIVE_MICRO_PATTERN = /^[1-9][0-9]{0,29}$/;
+const positiveMicro = microUsd.refine((v) => POSITIVE_MICRO_PATTERN.test(v));
 
 /** Owner-approved public data only; private roster, context and principals are absent. */
 export const serviceCardSchema = z
@@ -160,8 +159,15 @@ export const termsSchema = z
         code: "custom",
         message: "A required deliverable is necessary",
       });
-    if (new Set(v.acceptance_tests).size !== v.acceptance_tests.length)
-      ctx.addIssue({ code: "custom", message: "Duplicate acceptance test" });
+    if (
+      new Set(v.acceptance_tests.map((x) => x.trim())).size !==
+      v.acceptance_tests.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["acceptance_tests"],
+        message: "Duplicate acceptance test",
+      });
   });
 
 export const quoteSchema = z
@@ -178,7 +184,26 @@ export const quoteSchema = z
     expires_at: time,
   })
   .strict()
-  .refine((v) => v.expires_at > v.issued_at);
+  .superRefine((v, ctx) => {
+    if (v.expires_at <= v.issued_at) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expires_at"],
+        message: "Quote expiration must be after issue time",
+      });
+    }
+    if (
+      POSITIVE_MICRO_PATTERN.test(v.cost_max_micro_usd) &&
+      POSITIVE_MICRO_PATTERN.test(v.charge_max_micro_usd) &&
+      BigInt(v.cost_max_micro_usd) > BigInt(v.charge_max_micro_usd)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["cost_max_micro_usd"],
+        message: "Quote cost_max_micro_usd cannot exceed charge_max_micro_usd",
+      });
+    }
+  });
 
 /** Internal authority receipts, never accepted directly from browser bodies. */
 export const acceptanceSchema = z
@@ -240,7 +265,42 @@ export const artifactManifestSchema = z
       .min(1)
       .max(32),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    const deliverableNames = new Set<string>();
+    const artifactIds = new Set<string>();
+    for (let i = 0; i < v.items.length; i++) {
+      const item = v.items[i]!;
+      if (deliverableNames.has(item.deliverable_name)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items", i, "deliverable_name"],
+          message: "Duplicate deliverable_name in manifest items",
+        });
+      }
+      deliverableNames.add(item.deliverable_name);
+      if (artifactIds.has(item.artifact_id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["items", i, "artifact_id"],
+          message: "Duplicate artifact_id in manifest items",
+        });
+      }
+      artifactIds.add(item.artifact_id);
+    }
+    const tests = new Set<string>();
+    for (let i = 0; i < v.checks.length; i++) {
+      const normalized = v.checks[i]!.acceptance_test.trim();
+      if (tests.has(normalized)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["checks", i, "acceptance_test"],
+          message: "Duplicate acceptance_test in manifest checks",
+        });
+      }
+      tests.add(normalized);
+    }
+  });
 
 export const reviewSchema = z
   .object({
