@@ -194,8 +194,7 @@ export const creatorContractCapabilities = z
   .strict();
 export function creatorDefinitionRequiresV2(definition: CreatorDefinition) {
   return definition.nodes.some(
-    (node) =>
-      node.kind === "generate_video" && Object.hasOwn(node, "input_mode"),
+    (node) => node.kind === "generate_video" && node.input_mode !== undefined,
   );
 }
 export type CreatorClipNode = z.infer<typeof creatorClipNode>;
@@ -240,7 +239,11 @@ export const creatorReview = z
           })
           .strict(),
       )
-      .max(4),
+      .max(4)
+      .refine(
+        (items) => new Set(items.map((item) => item.node_id)).size === items.length,
+        "Duplicate generation node ID",
+      ),
   })
   .strict();
 export type CreatorReview = z.infer<typeof creatorReview>;
@@ -316,7 +319,13 @@ export const creatorRun = z
       .strict()
       .default({ state: "finished", next_attempt_at: null }),
     archived_at: z.string().nullable().default(null),
-    nodes: z.array(creatorNodeState).max(8),
+    nodes: z
+      .array(creatorNodeState)
+      .max(8)
+      .refine(
+        (items) => new Set(items.map((item) => item.node_id)).size === items.length,
+        "Duplicate run node ID",
+      ),
     created_at: z.string(),
     updated_at: z.string(),
   })
@@ -346,7 +355,7 @@ export const creatorProposal = z
       .object({
         max_budget_micro_usd: amount,
         per_call_maximum_micro_usd: amount,
-        expires_at: z.number(),
+        expires_at: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         model_route_id: z.string(),
         pricing_revision: z.string().nullable(),
       })
