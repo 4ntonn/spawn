@@ -70,7 +70,7 @@ const original = {
   request_key: digest,
   wire_sha256: digest,
   operation_id: identifier,
-  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
   hold_ref: identifier,
 };
 export const modelResultSchema = v.variant('state', [
