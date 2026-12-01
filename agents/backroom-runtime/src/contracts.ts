@@ -139,6 +139,10 @@ export function interruptible<T>(
     void pending.catch(() => {});
     return Promise.reject(new Error(codes.aborted));
   }
+  if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error(codes.deadlineExceeded));
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (complete: () => void) => {
