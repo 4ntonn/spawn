@@ -173,8 +173,11 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
     if info.get("is_live") or info.get("live_status") in ("is_live", "is_upcoming", "post_live"):
         raise PolicyError("IMPORT_LIVE_UNSUPPORTED")
     duration = info.get("duration")
-    if isinstance(duration, (int, float)) and duration * 1000 > max_duration_ms:
-        raise PolicyError("IMPORT_TOO_LONG")
+    if duration is not None:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if duration * 1000 > max_duration_ms:
+            raise PolicyError("IMPORT_TOO_LONG")
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
@@ -258,8 +261,16 @@ def _probe(path: Path) -> dict:
 
 
 def _duration_ms(probe: dict) -> int:
+    if not isinstance(probe, dict):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    fmt = probe.get("format")
+    if not isinstance(fmt, dict):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    raw = fmt.get("duration")
+    if isinstance(raw, bool):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
     try:
-        seconds = float((probe.get("format") or {}).get("duration"))
+        seconds = float(raw)
     except (TypeError, ValueError) as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if not math.isfinite(seconds) or seconds <= 0:
@@ -273,8 +284,22 @@ def _duration_ms(probe: dict) -> int:
 
 
 def _streams(probe: dict) -> tuple[dict | None, dict | None]:
-    video = next((s for s in probe.get("streams") or [] if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
-    audio = next((s for s in probe.get("streams") or [] if s.get("codec_type") == "audio"), None)
+    if not isinstance(probe, dict):
+        return None, None
+    raw_streams = probe.get("streams")
+    if not isinstance(raw_streams, list):
+        return None, None
+    streams = [s for s in raw_streams if isinstance(s, dict)]
+    video = next(
+        (
+            s
+            for s in streams
+            if s.get("codec_type") == "video"
+            and not (isinstance(s.get("disposition"), dict) and s["disposition"].get("attached_pic"))
+        ),
+        None,
+    )
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return video, audio
 
 

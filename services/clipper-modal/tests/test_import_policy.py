@@ -232,6 +232,29 @@ class ImporterHelpersTest(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), b"video-bytes")
             ok_response.close.assert_called_once()
 
+    def test_importer_probe_and_platform_duration_reject_bool_nan_and_non_dict(self):
+        import math
+
+        from spawn_clipper.importer import _duration_ms, _streams, check_platform_info
+
+        for bad_duration in (True, False, math.nan, math.inf, -1, "120"):
+            with self.subTest(duration=bad_duration):
+                with self.assertRaises(PolicyError) as caught:
+                    check_platform_info({"duration": bad_duration}, MAX_DURATION_MS)
+                self.assertEqual(caught.exception.code, "IMPORT_FORMAT_UNSUPPORTED")
+
+        for bad_probe in (None, [], {"format": "bad"}, {"format": {"duration": True}}, {"format": {"duration": False}}):
+            with self.subTest(probe=bad_probe):
+                with self.assertRaises(PolicyError) as caught:
+                    _duration_ms(bad_probe)
+                self.assertEqual(caught.exception.code, "IMPORT_FORMAT_UNSUPPORTED")
+
+        self.assertEqual(_streams(None), (None, None))
+        self.assertEqual(_streams({"streams": "bad"}), (None, None))
+        video, audio = _streams({"streams": ["bad", {"codec_type": "video", "disposition": "bad"}, {"codec_type": "audio"}]})
+        self.assertEqual(video, {"codec_type": "video", "disposition": "bad"})
+        self.assertEqual(audio, {"codec_type": "audio"})
+
 
 if __name__ == "__main__":
     unittest.main()
