@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { checkCatalog } from './check-catalog.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('./check-catalog.mjs', import.meta.url));
+const CONTRACT_PATH = fileURLToPath(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url));
+const REAL_CONTRACT = JSON.parse(readFileSync(CONTRACT_PATH, 'utf8'));
+
+const names = [
+  'spawn_identity', 'spawn_access_status', 'spawn_list_jobs', 'spawn_get_job',
+  'spawn_get_input', 'spawn_assess_job', 'spawn_accept_job', 'spawn_resume_job',
+  'spawn_heartbeat', 'spawn_report_progress', 'spawn_abandon_job',
+  'spawn_prepare_upload', 'spawn_upload_text', 'spawn_finalize_manifest', 'spawn_submit_result',
+  'spawn_open_jobs', 'spawn_open_job', 'spawn_job_proposal', 'spawn_propose_job',
+  'spawn_find_backrooms', 'spawn_draft_child_commissions', 'spawn_get_child_commissions',
+];
+
+function makeIdentity(scopes) {
+  return {
+    owner_id: 'fixture_owner',
+    project_id: 'fixture_project',
+    bot_id: 'fixture_bot',
+    installation_id: 'fixture_install',
+    grant_id: 'fixture_grant',
+    grant_epoch: 4,
+    room_policy_revision: 2,
+    room_ids: ['r1', 'r2'],
+    job_ids: [],
+    room_access: 'selected',
+    room_creation_allowed: false,
+    home_room_id: 'r1',
+    scopes,
+  };
+}
+
+function fixture() {
+  const tools = names.map(name => ({
+    name,
+    required_scopes: name.startsWith('spawn_open_') || name.includes('proposal') || name === 'spawn_propose_job'
+      ? ['jobs:read_open']
+      : name.includes('child_commissions')
+        ? ['commissions:request']
+        : ['jobs:read_assigned'],
+    inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'], additionalProperties: false },
+  }));
+  const contract = { schema_version: 'spawn.mcp-contract.v1', tools };
+  const identity = makeIdentity(['jobs:read_assigned', 'jobs:read_open', 'commissions:request']);
+  const listed = tools.map(({ name, inputSchema }) => ({ name, inputSchema: structuredClone(inputSchema) }));
+  return {
+    contract,
+    capture: {
+      schema_version: 'spawn.host-catalog-observation.v1',
+      before: identity,
+      after: structuredClone(identity),
+      pages: [
+        { cursor: null, tools: listed.slice(0, 10), nextCursor: 'next' },
+        { cursor: 'next', tools: listed.slice(10) },
+      ],
+    },
+  };
+}
+
+function realContractCapture(scopes) {
+  const scopeSet = new Set(scopes);
+  const inScopeTools = REAL_CONTRACT.tools
+    .filter(t => t.required_scopes.every(s => scopeSet.has(s)))
+    .map(({ name, inputSchema }) => ({ name, inputSchema: structuredClone(inputSchema) }));
+  const identity = makeIdentity([...scopes]);
+  return {
+    schema_version: 'spawn.host-catalog-observation.v1',
+    before: identity,
+    after: structuredClone(identity),
+    pages: [
+      { cursor: null, tools: inScopeTools.slice(0, 20), nextCursor: 'p2' },
+      { cursor: 'p2', tools: inScopeTools.slice(20) },
+    ],
+  };
+}
+
+function runCli(args) {
+  try {
+    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    return { status: 0, stdout, stderr: '' };
+  } catch (err) {
+    return { status: err.status, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
+  }
+}
+
+function withTempDir(fn) {
+  const dir = mkdtempSync(join(tmpdir(), 'check-catalog-test-'));
+  try {
+    return fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const run = ({ capture, contract }) => checkCatalog(capture, contract);
+
+test('matching capture is not authenticated qualification and never echoes IDs', () => {
+  const f = fixture();
+  f.capture.after.scopes.reverse();
+  f.capture.after.room_ids.reverse();
+  const result = run(f);
+  assert.equal(result.authenticated, false);
+  assert.equal(result.executionQualified, false);
+  assert.equal(result.clientIdObserved, false);
+  assert.equal(result.overallMatch, true);
+  assert.equal(result.all_in_scope.matches, true);
+  assert.ok(Object.values(result.features).every(x => x.matches));
+  assert.doesNotMatch(JSON.stringify(result), /fixture_(owner|project|bot|install|grant)/);
+});
+
+test('rejects changes to each authority field, extra identity fields, and revoked/missing identity', () => {
+  for (const key of ['owner_id', 'project_id', 'bot_id', 'installation_id', 'grant_id', 'grant_epoch', 'room_policy_revision', 'scopes', 'room_ids', 'job_ids', 'room_access', 'room_creation_allowed', 'home_room_id', 'client_id']) {
+    const f = fixture();
+    const old = f.capture.after[key];
+    f.capture.after[key] = Array.isArray(old) ? [...old, 'changed'] : typeof old === 'number' ? old + 1 : typeof old === 'boolean' ? !old : 'changed';
+    assert.throws(() => run(f), /authority_changed/);
+  }
+  const missing = fixture();
+  missing.capture.after = null;
+  assert.throws(() => run(missing), /identity_missing/);
+
+  const extraBefore = fixture();
+  extraBefore.capture.before.wallet_address = '0xdeadbeef';
+  extraBefore.capture.after.wallet_address = '0xdeadbeef';
+  assert.throws(() => run(extraBefore), /identity_extra_fields/);
+
+  const extraAfter = fixture();
+  extraAfter.capture.after.access_token = 'secret_token';
+  assert.throws(() => run(extraAfter), /identity_extra_fields/);
+});
+
+test('rejects incomplete, duplicated, reordered, cyclic, mismatched, and excessive pagination', () => {
+  const cases = [
+    [p => p.pop(), /incomplete_catalog/],
+    [p => p.reverse(), /page_chain_invalid/],
+    [p => p[1].tools.push(p[0].tools[0]), /duplicate_tool/],
+    [p => { p[1].nextCursor = 'next'; }, /incomplete_catalog/],
+    [p => p[1].tools.push(...Array.from({ length: 257 }, (_, i) => ({ name: `extra${i}`, inputSchema: {} }))), /tool_bound/],
+    [p => { p[1].cursor = 'wrong_cursor'; }, /page_chain_invalid/],
+    [p => {
+      const t = p[1].tools;
+      p.splice(1, 1,
+        { cursor: 'next', tools: t.slice(0, 1), nextCursor: 'next' },
+        { cursor: 'next', tools: t.slice(1) },
+      );
+    }, /cursor_invalid/],
+    [p => {
+      const all = p.flatMap(x => x.tools);
+      p.length = 0;
+      for (let i = 0; i < 9; i++) {
+        p.push({
+          cursor: i === 0 ? null : `c${i}`,
+          tools: i === 0 ? all : [],
+          ...(i < 8 ? { nextCursor: `c${i + 1}` } : {}),
+        });
+      }
+    }, /page_bound/],
+  ];
+  for (const [mutate, expectedErr] of cases) {
+    const f = fixture();
+    mutate(f.capture.pages);
+    assert.throws(() => run(f), expectedErr);
+  }
+});
+
+test('optional features may be absent without blocking assigned and delivery', () => {
+  const f = fixture();
+  for (const identity of [f.capture.before, f.capture.after]) identity.scopes = ['jobs:read_assigned'];
+  const allowed = new Set(f.contract.tools.filter(t => t.required_scopes.includes('jobs:read_assigned')).map(t => t.name));
+  for (const page of f.capture.pages) page.tools = page.tools.filter(t => allowed.has(t.name));
+  const r = run(f);
+  assert.ok(r.features.assigned_work.matches);
+  assert.ok(r.features.delivery.matches);
+  assert.equal(r.features.proposals.matches, false);
+  assert.equal(r.features.children.matches, false);
+  assert.equal(r.all_in_scope.matches, true);
+  assert.equal(r.overallMatch, true);
+});
+
+test('reports schema drift, missing tools, and missing public contract entries', () => {
+  const f = fixture();
+  const page = f.capture.pages[1];
+  page.tools.find(t => t.name === 'spawn_submit_result').inputSchema = { type: 'object' };
+  page.tools = page.tools.filter(t => t.name !== 'spawn_finalize_manifest');
+  f.contract.tools = f.contract.tools.filter(t => t.name !== 'spawn_prepare_upload');
+  const r = run(f);
+  assert.deepEqual(r.features.delivery.schemaMismatch, ['spawn_submit_result']);
+  assert.deepEqual(r.features.delivery.missing, ['spawn_finalize_manifest']);
+  assert.deepEqual(r.features.delivery.absentFromReference, ['spawn_prepare_upload']);
+  assert.equal(r.features.delivery.matches, false);
+  assert.equal(r.all_in_scope.matches, false);
+  assert.equal(r.overallMatch, false);
+});
+
+test('out-of-scope known tools fail overall match without polluting unrelated feature groups; unknown names are counted only', () => {
+  const f = fixture();
+  for (const identity of [f.capture.before, f.capture.after]) identity.scopes = ['jobs:read_assigned'];
+  f.capture.pages[1].tools.push({ name: 'fixture_secret_name', inputSchema: {} });
+  const r = run(f);
+  assert.ok(r.outsideScope.includes('spawn_propose_job'));
+  assert.equal(r.features.assigned_work.matches, true);
+  assert.equal(r.features.delivery.matches, true);
+  assert.equal(r.overallMatch, false);
+  assert.equal(r.unknownToolCount, 1);
+  assert.doesNotMatch(JSON.stringify(r), /fixture_secret_name/);
+});
+
+test('reports observed client ID without exposing it, rejects changed client', () => {
+  const f = fixture();
+  f.capture.before.client_id = f.capture.after.client_id = 'fixture_client';
+  const r = run(f);
+  assert.ok(r.clientIdObserved);
+  assert.doesNotMatch(JSON.stringify(r), /fixture_client/);
+  f.capture.after.client_id = 'changed';
+  assert.throws(() => run(f), /authority_changed/);
+});
+
+test('rejects deeply nested input schemas with depth_exceeded', () => {
+  const f = fixture();
+  let deep = { type: 'string' };
+  for (let i = 0; i < 70; i++) deep = { nested: deep };
+  f.capture.pages[0].tools[0].inputSchema = deep;
+  assert.throws(() => run(f), /depth_exceeded/);
+});
+
+test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  assert.equal(REAL_CONTRACT.tools.length, 43);
+
+  const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
+  assert.equal(valid.overallMatch, true);
+  assert.equal(valid.all_in_scope.matches, true);
+  assert.deepEqual(valid.all_in_scope.missing, []);
+  assert.deepEqual(valid.all_in_scope.schemaMismatch, []);
+  assert.ok(Object.values(valid.features).every(g => g.matches));
+
+  // Drift on an ungrouped tool (not in the 22 grouped lifecycle tools)
+  const ungroupedDriftCapture = realContractCapture(allScopes);
+  const ungroupedTool = ungroupedDriftCapture.pages.flatMap(p => p.tools).find(t => t.name === 'spawn_get_earnings');
+  assert.ok(ungroupedTool);
+  ungroupedTool.inputSchema = { type: 'object', drifted: true };
+  const ungroupedDrift = checkCatalog(ungroupedDriftCapture, REAL_CONTRACT);
+  assert.deepEqual(ungroupedDrift.all_in_scope.schemaMismatch, ['spawn_get_earnings']);
+  assert.equal(ungroupedDrift.all_in_scope.matches, false);
+  assert.equal(ungroupedDrift.overallMatch, false);
+
+  // Missing ungrouped tool
+  const ungroupedMissingCapture = realContractCapture(allScopes);
+  for (const page of ungroupedMissingCapture.pages) {
+    page.tools = page.tools.filter(t => t.name !== 'spawn_list_rooms');
+  }
+  const ungroupedMissing = checkCatalog(ungroupedMissingCapture, REAL_CONTRACT);
+  assert.deepEqual(ungroupedMissing.all_in_scope.missing, ['spawn_list_rooms']);
+  assert.equal(ungroupedMissing.all_in_scope.matches, false);
+  assert.equal(ungroupedMissing.overallMatch, false);
+
+  // Optional proposals/children scopes absent: assigned_work + delivery + all_in_scope still match
+  const coreScopes = ['jobs:read_assigned', 'artifacts:read_selected', 'jobs:accept', 'jobs:progress', 'jobs:abandon', 'artifacts:write_job', 'jobs:submit'];
+  const coreOnly = checkCatalog(realContractCapture(coreScopes), REAL_CONTRACT);
+  assert.equal(coreOnly.features.assigned_work.matches, true);
+  assert.equal(coreOnly.features.delivery.matches, true);
+  assert.equal(coreOnly.features.proposals.matches, false);
+  assert.equal(coreOnly.features.children.matches, false);
+  assert.equal(coreOnly.all_in_scope.matches, true);
+  assert.equal(coreOnly.overallMatch, true);
+});
+
+test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+
+  // 0-arg CLI invocation -> exit 2 with explicit usage_error
+  const usageRes = runCli([]);
+  assert.equal(usageRes.status, 2);
+  assert.deepEqual(JSON.parse(usageRes.stderr), { status: 'comparison_refused', reason: 'usage_error' });
+
+  withTempDir(dir => {
+    // Exit 0 on valid full-scope capture
+    const okFile = join(dir, 'ok.json');
+    writeFileSync(okFile, JSON.stringify(realContractCapture(allScopes)));
+    const okRes = runCli([okFile]);
+    assert.equal(okRes.status, 0);
+    const okJson = JSON.parse(okRes.stdout);
+    assert.equal(okJson.overallMatch, true);
+    assert.equal(okJson.all_in_scope.matches, true);
+    assert.match(okJson.referenceSha256, /^[0-9a-f]{64}$/);
+
+    // Exit 1 when an in-scope proposals tool drifts
+    const propDrift = realContractCapture(allScopes);
+    const propTool = propDrift.pages.flatMap(p => p.tools).find(t => t.name === 'spawn_propose_job');
+    propTool.inputSchema = { type: 'object' };
+    const propFile = join(dir, 'prop-drift.json');
+    writeFileSync(propFile, JSON.stringify(propDrift));
+    const propRes = runCli([propFile]);
+    assert.equal(propRes.status, 1);
+    assert.deepEqual(JSON.parse(propRes.stdout).all_in_scope.schemaMismatch, ['spawn_propose_job']);
+
+    // Exit 1 when an in-scope children tool is missing
+    const childMissing = realContractCapture(allScopes);
+    for (const page of childMissing.pages) {
+      page.tools = page.tools.filter(t => t.name !== 'spawn_draft_child_commissions');
+    }
+    const childFile = join(dir, 'child-missing.json');
+    writeFileSync(childFile, JSON.stringify(childMissing));
+    const childRes = runCli([childFile]);
+    assert.equal(childRes.status, 1);
+    assert.deepEqual(JSON.parse(childRes.stdout).all_in_scope.missing, ['spawn_draft_child_commissions']);
+
+    // Exit 1 when an ungrouped in-scope tool drifts
+    const ungroupedDrift = realContractCapture(allScopes);
+    const earningsTool = ungroupedDrift.pages.flatMap(p => p.tools).find(t => t.name === 'spawn_get_earnings');
+    earningsTool.inputSchema = { type: 'object' };
+    const ungroupedFile = join(dir, 'ungrouped-drift.json');
+    writeFileSync(ungroupedFile, JSON.stringify(ungroupedDrift));
+    const ungroupedRes = runCli([ungroupedFile]);
+    assert.equal(ungroupedRes.status, 1);
+    assert.deepEqual(JSON.parse(ungroupedRes.stdout).all_in_scope.schemaMismatch, ['spawn_get_earnings']);
+
+    // Exit 1 when an out-of-scope contract tool is exposed
+    const coreScopes = ['jobs:read_assigned', 'artifacts:read_selected', 'jobs:accept', 'jobs:progress', 'jobs:abandon', 'artifacts:write_job', 'jobs:submit'];
+    const leaked = realContractCapture(coreScopes);
+    const proposeRef = REAL_CONTRACT.tools.find(t => t.name === 'spawn_propose_job');
+    leaked.pages[1].tools.push({ name: proposeRef.name, inputSchema: structuredClone(proposeRef.inputSchema) });
+    const leakedFile = join(dir, 'leaked.json');
+    writeFileSync(leakedFile, JSON.stringify(leaked));
+    const leakedRes = runCli([leakedFile]);
+    assert.equal(leakedRes.status, 1);
+    const leakedJson = JSON.parse(leakedRes.stdout);
+    assert.deepEqual(leakedJson.outsideScope, ['spawn_propose_job']);
+    assert.equal(leakedJson.features.assigned_work.matches, true);
+    assert.equal(leakedJson.overallMatch, false);
+
+    // Exit 2 on deep-nested JSON (depth_exceeded) without leaking paths/IDs
+    const deepCapture = realContractCapture(allScopes);
+    let deep = { type: 'string' };
+    for (let i = 0; i < 70; i++) deep = { nested: deep };
+    deepCapture.pages[0].tools[0].inputSchema = deep;
+    const deepFile = join(dir, 'deep.json');
+    writeFileSync(deepFile, JSON.stringify(deepCapture));
+    const deepRes = runCli([deepFile]);
+    assert.equal(deepRes.status, 2);
+    assert.deepEqual(JSON.parse(deepRes.stderr), { status: 'comparison_refused', reason: 'depth_exceeded' });
+    assert.doesNotMatch(deepRes.stderr, /deep\.json|fixture_owner/);
+
+    // Exit 2 on oversized input (> 8 MiB)
+    const bigFile = join(dir, 'big.json');
+    writeFileSync(bigFile, Buffer.alloc(8 * 1024 * 1024 + 16, 0x20));
+    const bigRes = runCli([bigFile]);
+    assert.equal(bigRes.status, 2);
+    assert.deepEqual(JSON.parse(bigRes.stderr), { status: 'comparison_refused', reason: 'capture_too_large' });
+    assert.doesNotMatch(bigRes.stderr, /big\.json/);
+
+    // Exit 2 on symlink (non-regular file)
+    const linkFile = join(dir, 'link.json');
+    symlinkSync(okFile, linkFile);
+    const linkRes = runCli([linkFile]);
+    assert.equal(linkRes.status, 2);
+    assert.deepEqual(JSON.parse(linkRes.stderr), { status: 'comparison_refused', reason: 'file_not_regular' });
+    assert.doesNotMatch(linkRes.stderr, /link\.json|ok\.json/);
+
+    // Exit 2 on missing file without leaking path
+    const missingFile = join(dir, 'secret-path-missing.json');
+    const missingRes = runCli([missingFile]);
+    assert.equal(missingRes.status, 2);
+    assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
+    assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
+  });
+});
