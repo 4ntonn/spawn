@@ -43,7 +43,8 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const genesis=await read(()=>rpc.getGenesisHash());requireCondition(genesis===launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const status=await read(()=>rpc.getSignatureStatus(signature));
     if(!status) return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
-    requireCondition(Number.isSafeInteger(status.slot) && status.slot>=0,'INVALID_STATUS_SLOT');
+    requireCondition(typeof status==='object'&&!Array.isArray(status)&&Number.isSafeInteger(status.slot)&&status.slot>=0,'INVALID_STATUS_SLOT');
+    requireCondition(Object.hasOwn(status,'err')&&status.err!==undefined,'INVALID_SIGNATURE_STATUS');
     if(status.confirmation_status!=='finalized'){
       if(status.err!==null) return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
       return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
@@ -51,8 +52,9 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     if(status.err!==null) return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
     const observation=await read(()=>rpc.getTransaction(signature));
     if(!observation) return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
+    requireCondition(typeof observation==='object'&&!Array.isArray(observation)&&observation.slot===status.slot,'FINALITY_SLOT_MISMATCH');
+    requireCondition(Object.hasOwn(observation,'meta_err')&&observation.meta_err!==undefined,'INVALID_TRANSACTION_META_ERROR');
     if(observation.meta_err!==null) return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
-    requireCondition(observation.slot===status.slot,'FINALITY_SLOT_MISMATCH');
     requireCondition(observation.message_base64===launch.unsigned_message_base64,'INTENT_MESSAGE_MISMATCH');
     requireCondition(observation.signatures.length===2 && observation.signatures[0]===signature,'SUBMISSION_SIGNATURE_MISMATCH');
     const tx=Transaction.populate(Message.from(Buffer.from(observation.message_base64,'base64')),observation.signatures);

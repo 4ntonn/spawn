@@ -53,6 +53,23 @@ describe('independent finalized receipt verification, fake RPC only',()=>{
  it('rejects bonding curve foreign program owner',async()=>{const f=await fixture();f.provider.getAccount=async address=>address===f.launch.mint_address?account(f.mintData,TOKEN_2022_PROGRAM_ID):account(f.curveData,TOKEN_PROGRAM_ID);expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('rejected');});
  it('treats unavailable finalized accounts as inconclusive',async()=>{const f=await fixture({getAccount:async()=>null});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('inconclusive');});
  it('rejects slot inconsistency',async()=>{const f=await fixture();const tx=(await f.provider.getTransaction(f.signature))!;f.provider.getTransaction=async()=>({...tx,slot:124});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('rejected');});
+ it('rejects mismatched transaction slot even when meta_err is non-null',async()=>{
+  const f=await fixture();const tx=(await f.provider.getTransaction(f.signature))!;
+  f.provider.getTransaction=async()=>({...tx,slot:124,meta_err:{InstructionError:[1,'failed']}});
+  expect(await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+ });
+ it('rejects malformed signature status missing err instead of reporting terminal chain failure',async()=>{
+  const finalizedMissing=await fixture({getSignatureStatus:async()=>({confirmation_status:'finalized',slot:123} as unknown as Awaited<ReturnType<ReceiptRpc['getSignatureStatus']>>)});
+  expect(await api.verifyLaunchReceipt(finalizedMissing.launch,finalizedMissing.signature,finalizedMissing.provider,clock)).toEqual({status:'rejected',reason:'INVALID_SIGNATURE_STATUS'});
+  const confirmedMissing=await fixture({getSignatureStatus:async()=>({confirmation_status:'confirmed',slot:123} as unknown as Awaited<ReturnType<ReceiptRpc['getSignatureStatus']>>)});
+  expect(await api.verifyLaunchReceipt(confirmedMissing.launch,confirmedMissing.signature,confirmedMissing.provider,clock)).toEqual({status:'rejected',reason:'INVALID_SIGNATURE_STATUS'});
+ });
+ it('rejects malformed transaction observation missing meta_err instead of reporting terminal transaction failure',async()=>{
+  const f=await fixture();const tx=(await f.provider.getTransaction(f.signature))!;
+  const {meta_err:_omitted,...withoutMetaErr}=tx;
+  f.provider.getTransaction=async()=>withoutMetaErr as unknown as Awaited<ReturnType<ReceiptRpc['getTransaction']>>;
+  expect(await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).toEqual({status:'rejected',reason:'INVALID_TRANSACTION_META_ERROR'});
+ });
  it('is idempotent for same verified link and rejects duplicate conflicting mint',async()=>{
   const f=await fixture();const r=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);if(r.status!=='finalized')throw new Error('missing verified');
   expect(api.receiptLinkDecision(r.receipt)).toBe('new');expect(api.receiptLinkDecision(r.receipt,{...r.receipt,verified_at:'2026-10-03T22:00:00.000Z'})).toBe('duplicate');
