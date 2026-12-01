@@ -365,7 +365,9 @@ export const publishedMetaTemplate = z.object({
 export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
   value.export_snapshot.template_version === value.template_version &&
   value.export_snapshot.launch_profile === value.launch_profile &&
-  value.export_snapshot.export_hash === value.export_hash);
+  value.export_snapshot.export_hash === value.export_hash &&
+  value.export_snapshot.source_identity.name === value.source_identity.name &&
+  value.export_snapshot.source_identity.symbol === value.source_identity.symbol);
 /** Public offer for a visitor fork. Never carries the brief or configuration. */
 export const publicForkSource = z
   .object({
