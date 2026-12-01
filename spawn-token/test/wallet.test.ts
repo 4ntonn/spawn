@@ -156,5 +156,51 @@ describe('fresh wallet message costs',()=>{
   const f2=await setup({signTransaction:async()=>({} as never)});
   await expect(f2.bridge.executeReviewedLaunch(f2.execution)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_WALLET_SIGNATURE'});
   expect(f2.events).toEqual(['mint_signature']);
+
+  // Foreign-copy Transaction (different @solana/web3.js instance, so instanceof Transaction is false) must succeed.
+  const wrapForeign=(inner:Transaction):Transaction=>{
+   const foreign={
+    signatures:inner.signatures,
+    get signature(){return inner.signature;},
+    serializeMessage:()=>inner.serializeMessage(),
+    verifySignatures:(requireAll?:boolean)=>inner.verifySignatures(requireAll),
+    serialize:(cfg?:{requireAllSignatures?:boolean;verifySignatures?:boolean})=>inner.serialize(cfg),
+   };
+   expect(foreign instanceof Transaction).toBe(false);
+   return foreign as unknown as Transaction;
+  };
+  const f3=await setup({
+   signTransaction:async tx=>{
+    f3.events.push('wallet_signature');
+    tx.partialSign(fixtureWallet);
+    return wrapForeign(tx);
+   },
+  });
+  const ok=await f3.bridge.executeReviewedLaunch({
+   ...f3.execution,
+   mint_signer:{
+    public_key:f3.launch.mint_address,
+    partialSign:async tx=>{
+     f3.events.push('mint_signature');
+     tx.partialSign(fixtureMint);
+     return wrapForeign(tx);
+    },
+   },
+  });
+  expect(ok.status).toBe('submitted');
+  expect(f3.events).toEqual(['mint_signature','wallet_signature','record','submit']);
+  const verified=Transaction.from(Buffer.from(ok.submission.signed_transaction_base64,'base64'));
+  expect(verified.verifySignatures(true)).toBe(true);
+
+  // Structural look-alike whose serialize() fails or returns invalid bytes must still fail with LaunchError.
+  const f4=await setup({
+   signTransaction:async tx=>({
+    signatures:tx.signatures,
+    serializeMessage:()=>tx.serializeMessage(),
+    verifySignatures:()=>true,
+    serialize:()=>{throw new Error('corrupt');},
+   } as unknown as Transaction),
+  });
+  await expect(f4.bridge.executeReviewedLaunch(f4.execution)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_WALLET_SIGNATURE'});
  });
 });

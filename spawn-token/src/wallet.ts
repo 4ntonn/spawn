@@ -1,8 +1,24 @@
 import { Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { validatePreparedLaunch,lamports } from './launch.js';
-import { requireCondition, sha256 } from './metadata.js';
+import { LaunchError, requireCondition, sha256 } from './metadata.js';
 import type { WalletAdapter, WalletBridge, LaunchRpc, Clock, PreparedLaunch, WalletSubmission } from './types.js';
+function normalizeTransaction(value:unknown,code:string):Transaction {
+  requireCondition(
+    value !== null && typeof value === 'object'
+    && typeof (value as Transaction).serializeMessage === 'function'
+    && typeof (value as Transaction).verifySignatures === 'function'
+    && typeof (value as Transaction).serialize === 'function'
+    && Array.isArray((value as Transaction).signatures),
+    code
+  );
+  if (value instanceof Transaction) return value;
+  try {
+    return Transaction.from((value as Transaction).serialize({requireAllSignatures:false,verifySignatures:false}));
+  } catch {
+    throw new LaunchError(code);
+  }
+}
 /** Browser-only bridge. Inject user-owned signers and transport; never give this object to an agent/tool runtime. */
 export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Clock={now:()=>new Date()}):WalletBridge {
   const attempted = new Set<string>();
@@ -45,13 +61,11 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       attempted.add(launch.intent_id);
       await validatePreparedLaunch(launch); await freshness(launch,options.signal);
       let tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
-      tx=await options.mint_signer.partialSign(tx);
-      requireCondition(tx instanceof Transaction,'INVALID_CLIENT_MINT_SIGNATURE');
+      tx=normalizeTransaction(await options.mint_signer.partialSign(tx),'INVALID_CLIENT_MINT_SIGNATURE');
       await checkMessage(tx,launch);
       requireCondition(tx.signatures.find(s=>s.publicKey.toBase58()===launch.mint_address)?.signature && tx.verifySignatures(false),'INVALID_CLIENT_MINT_SIGNATURE');
       await freshness(launch,options.signal);
-      tx=await wallet.signTransaction(tx);
-      requireCondition(tx instanceof Transaction,'INVALID_WALLET_SIGNATURE');
+      tx=normalizeTransaction(await wallet.signTransaction(tx),'INVALID_WALLET_SIGNATURE');
       await checkMessage(tx,launch); await freshness(launch,options.signal);
       requireCondition(tx.verifySignatures(true) && tx.signature !== null,'INVALID_WALLET_SIGNATURE');
       const submission:WalletSubmission={signature:bs58.encode(tx.signature),signed_transaction_base64:tx.serialize().toString('base64'),message_hash:launch.message_hash};
