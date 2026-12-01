@@ -41,15 +41,16 @@ node --test connectors/check-catalog.test.mjs
 ```
 
 The comparator checks the identity binding and complete bounded page chain, compares
-22 lifecycle tool schemas against the **existing generated** public contract, and
-reports missing scopes, tools, reference entries and exact schema mismatches
-separately. Object key order is ignored; array order and schema metadata are not.
-Different representations can have equivalent validation behavior; a mismatch is a
-review request, not automatically a server defect. Known tools exposed outside
-their reference scopes are flagged. Unknown tools are counted but not printed.
-The report includes the reference file SHA-256, not a serving build identifier.
-Exit 0 means assigned-work and delivery comparison match; optional feature groups
-can still be missing. Exit 1 means a narrow comparison did not match or a known
+all in-scope tool schemas across the 43-tool **existing generated** public contract
+(plus the four lifecycle feature groups), and reports missing scopes, tools, reference
+entries and exact schema mismatches separately. Object key order is ignored; array order
+and schema metadata are not. Different representations can have equivalent validation
+behavior; a mismatch is a review request, not automatically a server defect. Known tools
+exposed outside their reference scopes are flagged. Unknown tools are counted but not
+printed. The report includes the reference file SHA-256, not a serving build identifier.
+Exit 0 means assigned-work, delivery, and all in-scope contract tools match with no
+out-of-scope known tools; optional feature groups (`proposals`, `children`) may be absent
+only when their scopes are not granted. Exit 1 means a comparison did not match or a known
 scope discrepancy exists. Exit 2 means the observation could not be compared.
 
 The report cannot authenticate a capture or determine feature gates, provider

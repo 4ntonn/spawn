@@ -1,4 +1,5 @@
 /** Offline comparison of host-captured tool lists with the published contract. */
+import { constants } from 'node:fs';
 import { lstat, open, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -136,8 +137,12 @@ async function readRegularFileBounded(filePath, maxBytes) {
   const info = await lstat(filePath);
   requireCondition(info.isFile(), 'file_not_regular');
   requireCondition(info.size <= maxBytes, 'capture_too_large');
-  const handle = await open(filePath, 'r');
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
+  const handle = await open(filePath, flags);
   try {
+    const fdInfo = await handle.stat();
+    requireCondition(fdInfo.isFile(), 'file_not_regular');
+    requireCondition(fdInfo.size <= maxBytes, 'capture_too_large');
     const buf = Buffer.allocUnsafe(maxBytes + 1);
     let offset = 0;
     while (offset < buf.length) {
