@@ -6,20 +6,33 @@ from spawn_clipper.framing import _face_safe_camera
 
 
 class _StubCamera:
-    def __init__(self, crop_width=600, video_width=1920, center_x=700):
+    """Strict fixture modeling SmoothedCameraman unpacking and scene-snap state."""
+
+    def __init__(self, crop_width=600, video_width=1920, center_x=960):
         self.crop_width = crop_width
         self.video_width = video_width
         self.current_center_x = center_x
         self.target_center_x = center_x
+        self._pending_snap = False
+        self.forwarded_boxes = []
 
     def begin_scene(self):
-        pass
+        self._pending_snap = True
 
     def update_target(self, box):
-        if box and len(box) >= 3:
-            self.target_center_x = box[0] + box[2] / 2
+        self.forwarded_boxes.append(box)
+        if box is None:
+            return
+        x, _y, w, _h = box
+        center = x + w / 2
+        self.target_center_x = center
+        if self._pending_snap:
+            self.current_center_x = center
+            self._pending_snap = False
 
     def get_crop_box(self, force_snap=False):
+        if force_snap:
+            self.current_center_x = self.target_center_x
         x1 = int(max(0, self.current_center_x - self.crop_width / 2))
         return x1, 0, x1 + self.crop_width, 1080
 
@@ -36,20 +49,48 @@ class FaceSafeCameraTests(unittest.TestCase):
         for bad_box in ((700, 100, -100, 200), (700, 100, 0, 200), (700, 100, 200, 0), (700, 100, 200, -50)):
             camera = _face_safe_camera(_StubCamera)()
             camera.update_target(bad_box)
+            self.assertEqual(camera.forwarded_boxes, [None])
+            self.assertEqual(camera.current_center_x, 960)
+            self.assertEqual(camera.target_center_x, 960)
             self.assertIsNone(camera._safe_face, f"accepted invalid box {bad_box}")
             camera.get_crop_box()
             self.assertEqual(camera._spawn_faces, [None])
 
-    def test_ignores_non_finite_and_bool_face_box_components(self):
+    def test_ignores_non_finite_bool_overflow_and_short_face_boxes(self):
         for bad_box in (
             (700, math.nan, 200, 200),
             (700, 100, 200, math.inf),
             (700, 100, True, 200),
             (700, 100, 200),
+            (10**400, 100, 200, 200),
         ):
             camera = _face_safe_camera(_StubCamera)()
             camera.update_target(bad_box)
+            self.assertEqual(camera.forwarded_boxes, [None])
             self.assertIsNone(camera._safe_face, f"accepted invalid box {bad_box}")
+
+    def test_invalid_detection_after_begin_scene_preserves_pending_snap_for_first_valid_box(self):
+        camera = _face_safe_camera(_StubCamera)(crop_width=600, video_width=1920, center_x=960)
+        camera.begin_scene()
+
+        camera.update_target((100, 100, 200, 0))
+        self.assertEqual(camera.current_center_x, 960)
+        self.assertEqual(camera.target_center_x, 960)
+        self.assertTrue(camera._pending_snap)
+        self.assertIsNone(camera._safe_face)
+
+        camera.update_target((700, 100, 200))
+        self.assertEqual(camera.current_center_x, 960)
+        self.assertEqual(camera.target_center_x, 960)
+        self.assertTrue(camera._pending_snap)
+        self.assertIsNone(camera._safe_face)
+
+        camera.update_target((1200, 100, 200, 200))
+        self.assertEqual(camera.current_center_x, 1300)
+        self.assertEqual(camera.target_center_x, 1300)
+        self.assertFalse(camera._pending_snap)
+        self.assertEqual(camera._safe_face, (1200.0, 100.0, 200.0, 200.0))
+        self.assertEqual(camera.forwarded_boxes, [None, None, (1200.0, 100.0, 200.0, 200.0)])
 
 
 if __name__ == "__main__":

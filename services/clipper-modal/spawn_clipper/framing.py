@@ -34,14 +34,18 @@ def _whole_frame(source: Path, output: Path) -> None:
 def _valid_face_box(face_box) -> tuple[float, float, float, float] | None:
     if not isinstance(face_box, (tuple, list)) or len(face_box) != 4:
         return None
-    if any(
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not math.isfinite(value)
-        for value in face_box
-    ):
-        return None
-    fx, fy, fw, fh = (float(value) for value in face_box)
+    coords: list[float] = []
+    for value in face_box:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            coord = float(value)
+        except OverflowError:
+            return None
+        if not math.isfinite(coord):
+            return None
+        coords.append(coord)
+    fx, fy, fw, fh = coords
     if fw <= 0 or fh <= 0:
         return None
     return (fx, fy, fw, fh)
@@ -66,8 +70,8 @@ def _face_safe_camera(base):
             self._safe_face = None
 
         def update_target(self, face_box):
-            super().update_target(face_box)
             valid = _valid_face_box(face_box)
+            super().update_target(valid)
             if valid and abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
                 self._safe_face = valid
 
