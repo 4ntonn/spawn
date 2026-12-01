@@ -239,7 +239,26 @@ export const contentWorkflowCatalog = z
             sources: z
               .array(
                 z
-                  .object({ label: z.string().max(100), url: z.url().max(500) })
+                  .object({
+                    label: z.string().max(100),
+                    url: z
+                      .url({ protocol: /^https$/ })
+                      .max(500)
+                      .refine(
+                        (value) => {
+                          const parsed = new URL(value);
+                          return (
+                            parsed.protocol === "https:" &&
+                            parsed.username === "" &&
+                            parsed.password === ""
+                          );
+                        },
+                        {
+                          message:
+                            "Source URL must be an HTTPS URL without credentials",
+                        },
+                      ),
+                  })
                   .strict(),
               )
               .min(1)
