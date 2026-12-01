@@ -11,6 +11,7 @@ export const marketFiles = Object.freeze([
   "trading/fixtures.ts",
   "trading/historical-evaluation-contracts.ts",
   "trading/historical-evaluation-kernel.ts",
+  "trading/historical-clock.mjs",
   "trading/paper.ts",
   "trading/paper-input-boundary.mjs",
   "trading/policy.ts",

@@ -366,8 +366,9 @@ export function admissionFailure(
   }
   return null;
 }
-export function portfolioView(state: PaperPortfolio, at = state.as_of_ms) {
+export function portfolioView(state: PaperPortfolio, at?: number) {
   assertPaperPortfolioBoundary(state);
+  at ??= state.as_of_ms;
   const s = state.strategy.definition;
   const qualified =
     state.stock_raw_units === "0" || markIsFresh(state.last_mark, at, s);

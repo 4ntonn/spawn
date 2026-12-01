@@ -1,6 +1,6 @@
 // Public offline paper boundary. Only plain data is accepted; this is not a JS sandbox.
 const SOURCE = "fixture:spyx-v1";
-const ACCOUNTING = "risk-accounting.v1";
+const ACCOUNTING = "risk-accounting.v2";
 const VERSION = "spawn.paper-trading.v1";
 const MAX_NODES = 100000;
 const MAX_DEPTH = 32;

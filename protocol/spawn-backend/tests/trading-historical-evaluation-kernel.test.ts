@@ -112,6 +112,7 @@ describe("pure historical accounting over explicit synthetic records", () => {
     expect(validateRegistration(registration, fixture.dataset)).toEqual(registration);
     expect(() => validateRegistration({ ...registration, activation: true }, fixture.dataset)).toThrow();
     expect(() => validateRegistration({ ...registration, implementation_version: "historical-evaluation-kernel.v1" }, fixture.dataset)).toThrow();
+    expect(() => validateRegistration({ ...registration, implementation_version: "historical-evaluation-kernel.v2" }, fixture.dataset)).toThrow();
     expect(() => validateRegistration({ ...registration, risk_day_rule: "post-attempt-equity" }, fixture.dataset)).toThrow();
     expect(() => validateRegistration({ ...registration, risk: { ...registration.risk, target_weight_bps: 6000 } }, fixture.dataset)).toThrow();
     expect(() => validateRegistration({ ...registration, inference: { ...registration.inference, family: registration.inference.family.slice(1) } }, fixture.dataset)).toThrow();
@@ -176,6 +177,21 @@ describe("pure historical accounting over explicit synthetic records", () => {
     expect(b.attempts[2].outcome).toBe("no_fill");
     expect(a.attempts.every(attempt => attempt.actual_delay_ms === 2000)).toBe(true);
     expect(b.attempts[2].charges.some(charge => charge.kind === "native")).toBe(false);
+  });
+
+  it("does not retroactively change earlier fills when a future fee-asset identity changes", () => {
+    const baseline = training(pureFixture()).canonical;
+    const changed = training(pureFixture(part => {
+      const later = part.records.find(record => record.id.endsWith("-execution-3"));
+      if (later?.payload.kind === "execution") later.payload.native_decimals = 8;
+    })).canonical;
+    const behavior = (cell: HistoricalCell) => cell.attempts.slice(0,3).map(a => ({
+      action:a.action,target:a.target_weight_bps,outcome:a.outcome,fill_at_ms:a.fill_at_ms,
+      charges:a.charges,balances:a.balances,comparable:a.comparable,
+    }));
+    expect(baseline.attempts[2].outcome).toBe("filled");
+    expect(behavior(changed)).toEqual(behavior(baseline));
+    expect(changed.attempts[3].costs_complete).toBe(false);
   });
 
   it("checks quote-leg eligibility again at fill and does not reuse its earlier permission", () => {

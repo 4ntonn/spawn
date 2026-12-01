@@ -7,10 +7,10 @@ import {
   selectPaperFillObservation,
 } from "../src/trading/paper-input-boundary.mjs";
 const source = "fixture:spyx-v1";
-const strategy = () => ({definition:{mode:"paper",accounting_version:"risk-accounting.v1",data_budget:{source_id:source,endpoint:"local/replay"}}});
+const strategy = () => ({definition:{mode:"paper",accounting_version:"risk-accounting.v2",data_budget:{source_id:source,endpoint:"local/replay"}}});
 const quote = (id, available = 100, observed = available) => ({quote_id:id,source_id:source,evidence_mode:"fixture",snapshot_id:"s",side:"buy",stock_raw_units:"5",available_at_ms:available,observed_at_ms:observed});
 const input = () => ({decision_at_ms:100,snapshot:{snapshot_id:"s",source_id:source,evidence_mode:"fixture",endpoint:"local/replay",mark:{source_id:source}},quote_observations:[quote("a"),quote("fill",600)]});
-const portfolio = () => ({mode:"paper",version:"spawn.paper-trading.v1",accounting_version:"risk-accounting.v1",strategy:strategy(),last_mark:null,reservations:{}});
+const portfolio = () => ({mode:"paper",version:"spawn.paper-trading.v1",accounting_version:"risk-accounting.v2",strategy:strategy(),last_mark:null,reservations:{}});
 const attempt = () => ({attempt_id:"attempt_1",mode:"paper",source:"fixture",strategy:strategy(),input:input(),accepted_quote:quote("a"),reservation:{attempt_id:"attempt_1"}});
 const decision = {action:"buy",stock_raw_units:"5"};
 const fails = (fn, code) => assert.throws(fn,new RegExp("PAPER_OFFLINE_"+code));

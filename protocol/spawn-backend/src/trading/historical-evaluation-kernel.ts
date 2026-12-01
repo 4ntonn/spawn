@@ -2,6 +2,7 @@ import { assert, bytes, hash } from "../common";
 import { add, div, mul, rational, type Rational } from "./causal/domain";
 import { FIXED_REGISTER } from "./causal/controls-domain";
 import { resolveResearchRecords, type ResearchResolution } from "./research-resolution";
+import { historicalFactKnownAt, historicalExecutionKnownAt, historicalNativeIdentityAgrees } from "./historical-clock.mjs";
 import { researchDatasetSchema, trustedResearchRecordSchema,
   type ResearchDataset, type ResearchPartition, type ResearchPayload, type TrustedResearchRecord } from "./trusted-research-contracts";
 import {
@@ -217,10 +218,7 @@ function valuationPair(registration: HistoricalRegistration, resolution: Researc
 }
 
 function knownAt(record: TrustedResearchRecord, dataset: ResearchDataset, at: number): boolean {
-  const clock = record.clocks;
-  return clock.event_at_ms <= at && clock.historical_first_available_at_ms !== null && clock.historical_first_available_at_ms <= at &&
-    clock.available_at_ms !== null && clock.available_at_ms <= at && clock.effective_from_ms <= at && clock.expires_at_ms > at &&
-    clock.recorded_at_ms <= dataset.seal_at_ms! && clock.locally_usable_at_ms <= dataset.seal_at_ms!;
+  return historicalFactKnownAt(record.clocks, dataset.seal_at_ms!, at);
 }
 
 function semantic(records: readonly TrustedResearchRecord[], assetId: string) {
@@ -351,7 +349,7 @@ function exposureWeight(registration: HistoricalRegistration, dataset: ResearchD
 function executionAt(registration: HistoricalRegistration, dataset: ResearchDataset, records: readonly TrustedResearchRecord[], at: number): ExecutionRecord {
   const score = at + registration.label_horizon_ms;
   const candidates = records.filter((record): record is ExecutionRecord => record.payload.kind === "execution" &&
-    record.payload.decision_at_ms === at && knownAt(record, dataset, score));
+    historicalExecutionKnownAt(record, dataset.seal_at_ms!, at, score));
   requireFact(candidates.length === 1, "HISTORICAL_EXECUTION_FACT_UNAVAILABLE");
   const selected = candidates[0], payload = selected.payload;
   requireFact(payload.currency === registration.valuation_currency && payload.fill_at_ms > at && payload.fill_at_ms <= score &&
@@ -495,9 +493,7 @@ export function advanceCell(registration: HistoricalRegistration, dataset: Resea
     execution = executionAt(registration, dataset, records, at);
     requireFact(execution.payload.native_asset_id !== registration.assets[0].asset_id &&
       execution.payload.native_asset_id !== registration.assets[1].asset_id, "HISTORICAL_NATIVE_ASSET_AMBIGUOUS");
-    const nativeIdentities = records.filter((record): record is ExecutionRecord => record.payload.kind === "execution")
-      .map(record => ({ asset_id: record.payload.native_asset_id, decimals: record.payload.native_decimals }));
-    requireFact(new Set(nativeIdentities.map(identity => hash(identity))).size === 1, "HISTORICAL_NATIVE_ASSET_AMBIGUOUS");
+    requireFact(historicalNativeIdentityAgrees(records, execution, dataset.seal_at_ms!), "HISTORICAL_NATIVE_ASSET_AMBIGUOUS");
     if (choice.action === "target" || choice.action === "reduce") {
       try {
         requireFact(before, "HISTORICAL_MARK_UNAVAILABLE");

@@ -6,7 +6,7 @@ import {
   researchQualificationSchema, type ResearchDataset,
 } from "./trusted-research-contracts";
 
-export const HISTORICAL_IMPLEMENTATION = "historical-evaluation-kernel.v2";
+export const HISTORICAL_IMPLEMENTATION = "historical-evaluation-kernel.v3";
 export const HISTORICAL_ARMS = ["sentiment-flow", "price-flow-only", "quote-residual",
   "delayed-residual", "earlier-semantic-donor", "training-average-exposure"] as const;
 export type HistoricalArm = typeof HISTORICAL_ARMS[number];

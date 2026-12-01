@@ -4,7 +4,7 @@ import type { ExactRatio, StockAmountContext } from "../stock-assets/contracts";
 import { stockRawAmountSchema } from "../stock-assets/contracts";
 
 export const PAPER_VERSION = "spawn.paper-trading.v1" as const;
-export const ACCOUNTING_VERSION = "risk-accounting.v1" as const;
+export const ACCOUNTING_VERSION = "risk-accounting.v2" as const;
 export const FIXTURE_SOURCE = "fixture:spyx-v1" as const;
 export const USDC_DECIMALS = 6;
 const raw = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
