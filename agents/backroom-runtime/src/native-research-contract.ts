@@ -121,26 +121,45 @@ export interface NativeResearchRuntimePort {
   abort(selector: NativeResearchSelector): Promise<void>;
 }
 
+const SCOPE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+
+function isScopeComponent(value: unknown): value is string {
+  return typeof value === "string" && SCOPE_COMPONENT.test(value);
+}
+
 export function nativeResearchDate(timestamp: number): string {
-  return new Date(timestamp).toLocaleDateString("en-US", {
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp))
+    throw new Error("NATIVE_RESEARCH_DATE_INVALID");
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime()))
+    throw new Error("NATIVE_RESEARCH_DATE_INVALID");
+  return date.toLocaleDateString("en-US", {
     weekday: "short", year: "numeric", month: "short", day: "numeric", timeZone: "UTC",
   });
 }
 
 export function nativeResearchSystem(instructions: string, date: string): string {
+  if (typeof instructions !== "string" || typeof date !== "string" ||
+    date.trim().length === 0 || date === "Invalid Date" || /[\r\n]/.test(date))
+    throw new Error("NATIVE_RESEARCH_SYSTEM_INVALID");
   return instructions + "\n\n" + NATIVE_RESEARCH_EMPTY_ROSTER + "\n\nDate: " + date;
 }
 
 /** Scope components exclude '~'; this name is also the closed reverse-RPC routing key. */
 export function nativeResearchConversation(selector: NativeResearchSelector): string {
+  if (selector === null || typeof selector !== "object" || Array.isArray(selector) ||
+    !isScopeComponent(selector.owner_id) || !isScopeComponent(selector.project_id) ||
+    !isScopeComponent(selector.run_id))
+    throw new Error("NATIVE_RESEARCH_CONVERSATION_INVALID");
   return ["spawn-research-v2", selector.owner_id, selector.project_id, selector.run_id].join("~");
 }
 
 export function nativeResearchConversationSelector(conversationId: string): NativeResearchSelector {
+  if (typeof conversationId !== "string")
+    throw new Error("NATIVE_RESEARCH_CONVERSATION_INVALID");
   const [version, owner_id, project_id, run_id, extra] = conversationId.split("~");
   if (version !== "spawn-research-v2" || extra !== undefined ||
-    ![owner_id, project_id, run_id].every(value => typeof value === "string" &&
-      /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value)))
+    !isScopeComponent(owner_id) || !isScopeComponent(project_id) || !isScopeComponent(run_id))
     throw new Error("NATIVE_RESEARCH_CONVERSATION_INVALID");
   return { owner_id, project_id, run_id };
 }
