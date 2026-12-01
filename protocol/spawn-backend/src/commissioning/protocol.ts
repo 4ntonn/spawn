@@ -48,13 +48,20 @@ export function createServiceCard(
   offer: PublicServiceOffer,
   capability: RoomCapability,
 ): RoomServiceCard {
+  // A missing publication or offer row is a contract problem, not a crash.
+  assert(
+    isPlainRecord(publication) && isPlainRecord(offer),
+    "COMMISSION_CONTRACT_INVALID",
+    422,
+  );
   assert(
     publication.contact_public_agent_id === offer.agent_id,
     "CONTACT_OFFER_MISMATCH",
     409,
   );
+  // A room without the published capability is the documented mismatch.
   assert(
-    publication.capability === capability.name,
+    isPlainRecord(capability) && publication.capability === capability.name,
     "CAPABILITY_MISMATCH",
     409,
   );
