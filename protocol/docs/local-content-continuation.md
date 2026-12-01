@@ -42,3 +42,32 @@ outcomes. Do not emulate production release authority in the public package.
 The native Creator host still owns run creation, node dispatch, late-result
 fences, cancellation, source rights and approval; its mounted and installed
 provider evidence remain separate.
+
+## Cross-repository held-media fixture
+
+The existing central lifecycle wrapper is now separately reusable, with the
+same distinct service issuer, audience and subject. Ordinary owner-scope
+tokens do not authenticate lifecycle calls. The wrapper also rejects URL
+normalization that would change the requested lifecycle path.
+
+After installing the locked Core dependencies, with Node >=24, FFmpeg and
+FFprobe, set an explicit local Publisher checkout:
+
+```sh
+SPAWN_LOCAL_PUBLISHER_ROOT=/absolute/path/to/social-publisher \
+  node --experimental-transform-types --test verification/held-content-local.test.mjs
+```
+
+The fixture verifies the four Publisher source blob pins, uses real local
+FFmpeg-generated input/output bytes, the actual portable Creator records,
+media validation, lifecycle wrapper, generic client and native Publisher
+SQLite handlers. It reopens both databases, rejects a cancelled selected
+run, retains a reviewed definition and exact output descriptor, loses the
+committed draft acknowledgement, then recovers the original draft. The
+source digest commits to the selected run revision, review and output.
+No release transport is called and no delivery target is created.
+The injected host constructs fixture review and projection records; it
+does not execute the native Creator workflow, actual owner review, Go API,
+Cloudflare controller or production policy service. The pinned Go sender
+bridge remains a separate integration gate. No media bytes or runtime
+journals are committed.
