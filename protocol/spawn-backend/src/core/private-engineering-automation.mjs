@@ -25,11 +25,22 @@ export function isReviewAutomation(p,t){
     name(p.candidate_name)&&p.candidate_schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&name(p.verdict_name)&&nat(p.delivery_ms)&&p.delivery_ms>=60000&&p.delivery_ms<=604800000&&
     typeof p.release_verdict==='boolean'&&t?.review_verification?.entry_point&&t?.review_verification?.node_version);
 }
+function denseArtifacts(artifacts){
+  if(!Array.isArray(artifacts)||artifacts.length===0||artifacts.length>10)return false;
+  const seen=new Set();
+  for(let i=0;i<artifacts.length;i++){
+    if(!Object.hasOwn(artifacts,i))return false;
+    const item=artifacts[i];
+    if(!item||typeof item!=='object'||Array.isArray(item)||!id(item.upload_id)||seen.has(item.upload_id))return false;
+    seen.add(item.upload_id);
+  }
+  return true;
+}
 function selectedPin(a,filename,hash,canonicalJson){
   const sub=a?.submission,m=sub?.manifest;
   need(submitted.includes(a?.state)&&raw(sub?.manifest_hash)&&m?.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
     m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&m.lease_generation===a.lease_generation&&hash(canonicalJson(m)).slice(7)===sub.manifest_hash&&
-    Array.isArray(m.artifacts)&&m.artifacts.length>0&&m.artifacts.length<=10&&m.artifacts.every(x=>id(x?.upload_id))&&new Set(m.artifacts.map(x=>x.upload_id)).size===m.artifacts.length,'FILE');
+    denseArtifacts(m.artifacts),'FILE');
   const choices=m.artifacts.filter(x=>x.descriptor?.name===filename);
   need(choices.length===1,'FILE');const {upload_id,descriptor:d}=choices[0];
   need(d.media_type==='text/plain'&&raw(d.sha256)&&nat(d.size_bytes)&&d.size_bytes>0&&d.size_bytes<=8192,'FILE');
@@ -39,7 +50,8 @@ function matches(a,original,seat){return a&&original&&seat&&a.assignment_id===or
 export function planAutomaticReview({root,source,selection,reviewAssignment,now,hash,canonicalJson}){
   const t=root?.terms,p=t?.review_automation;
   if(!p)return {state:'manual'};
-  need(isReviewAutomation(p,t)&&dig(root.id)&&hash(canonicalJson(t))===root.id,'TERMS');
+  need(nat(now),'CLOCK');
+  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id)&&hash(canonicalJson(t))===root.id,'TERMS');
   if(root.state==='revoked'||now>=t.expires_at_ms)return {state:'stopped'};
   if(root.state!=='dispatched')return {state:'waiting'};
   need(matches(source,root.original,t.executor),'ORIGINAL');
@@ -62,8 +74,12 @@ export function planAutomaticReview({root,source,selection,reviewAssignment,now,
 /** Check the exact proof pointer that may cross into the independent reviewer room.
  * Fixed JSON serialization also rejects duplicate keys and ignored bytes. */
 export function verifyAutomaticCandidate(text,t,source){
+  need(typeof text==='string','EVIDENCE');
   let e;try{e=JSON.parse(text)}catch{throw Error('ENGINEERING_REVIEW_AUTOMATION_EVIDENCE');}
-  need(keys(e,evidenceKeys)&&text===JSON.stringify(e,evidenceKeys)&&e.schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&e.schema===t.review_automation.candidate_schema&&e.repository===t.repository&&e.base_commit===t.commit&&
+  need(t&&typeof t==='object'&&source&&typeof source==='object'&&
+    typeof t.repository==='string'&&git(t.commit)&&id(source.assignment_id)&&raw(source.assignment_hash)&&
+    typeof t.review_verification?.entry_point==='string'&&typeof t.review_verification?.node_version==='string'&&
+    keys(e,evidenceKeys)&&text===JSON.stringify(e,evidenceKeys)&&e.schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&e.schema===t.review_automation?.candidate_schema&&e.repository===t.repository&&e.base_commit===t.commit&&
     git(e.candidate_commit)&&git(e.candidate_tree)&&e.assignment_id===source.assignment_id&&e.assignment_sha256==='sha256:'+source.assignment_hash&&
     e.entry_point===t.review_verification.entry_point&&e.node_version===t.review_verification.node_version,'EVIDENCE');
 }
