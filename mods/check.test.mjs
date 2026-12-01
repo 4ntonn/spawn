@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkManifest } from "./check.mjs";
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -192,4 +192,47 @@ test("CLI does not report bogus undefined folder or duplicate-id errors when id 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("CLI runs when invoked through a symlinked directory path", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-symlink-"));
+  try {
+    const linkDir = join(dir, "mods-link");
+    symlinkSync(here, linkDir);
+    const result = spawnSync(process.execPath, [join(linkDir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\d+ mod\(s\) are valid\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI default scan ignores broken symlinks and symlinked directories", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-scan-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    symlinkSync(join(dir, "does-not-exist"), join(dir, "broken-link"));
+    symlinkSync(modDir, join(dir, "dir-symlink"));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1 mod\(s\) are valid\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects whitespace-padded name or description exceeding raw max length", () => {
+  const m = structuredClone(validStyle);
+  m.name = " ".repeat(60) + "ok";
+  m.description = " ".repeat(200) + "ok";
+  const errors = checkManifest(m);
+  assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
 });
