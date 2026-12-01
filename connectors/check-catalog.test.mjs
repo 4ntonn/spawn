@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkCatalog } from './check-catalog.mjs';
@@ -82,9 +82,9 @@ function realContractCapture(scopes) {
   };
 }
 
-function runCli(args) {
+function runCli(args, scriptPath = CLI_PATH) {
   try {
-    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = execFileSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: 0, stdout, stderr: '' };
   } catch (err) {
     return { status: err.status, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
@@ -271,6 +271,35 @@ test('real contract: full-scope capture matches all 43 tools; drift on ungrouped
   assert.equal(coreOnly.features.children.matches, false);
   assert.equal(coreOnly.all_in_scope.matches, true);
   assert.equal(coreOnly.overallMatch, true);
+});
+
+test('CLI still compares when it is reached through a symlinked directory', () => {
+  // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+  // entry comparison skipped run() and exited 0 with no output, which qualification.md defines as
+  // "everything matched". macOS TMPDIR and linked checkouts reach the script this way.
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  withTempDir(dir => {
+    const aliasDir = join(dir, 'linked-connectors');
+    symlinkSync(dirname(CLI_PATH), aliasDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const aliasCli = join(aliasDir, 'check-catalog.mjs');
+    assert.equal(realpathSync(aliasCli), realpathSync(CLI_PATH));
+    assert.notEqual(aliasCli, CLI_PATH);
+
+    const usageRes = runCli([], aliasCli);
+    assert.equal(usageRes.status, 2);
+    assert.deepEqual(JSON.parse(usageRes.stderr), { status: 'comparison_refused', reason: 'usage_error' });
+
+    const okFile = join(dir, 'ok.json');
+    writeFileSync(okFile, JSON.stringify(realContractCapture(allScopes)));
+    const okRes = runCli([okFile], aliasCli);
+    assert.equal(okRes.status, 0);
+    assert.equal(JSON.parse(okRes.stdout).overallMatch, true);
+
+    const missingRes = runCli([join(dir, 'secret-path-missing.json')], aliasCli);
+    assert.equal(missingRes.status, 2);
+    assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
+    assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
+  });
 });
 
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {

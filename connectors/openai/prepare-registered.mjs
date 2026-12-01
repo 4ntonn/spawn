@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, writeFile, realpath } from "node:fs/promises";
+import { realpathSync } from "node:fs";
 import { dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const template = resolve(dirname(fileURLToPath(import.meta.url)), "spawn");
 export function registeredAppMapping(appId) {
@@ -79,10 +80,16 @@ export async function prepareRegistered(appId, outputDirectory) {
   };
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+/** Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+ * comparison skipped the CLI body for a checkout reached through a symlinked directory (macOS
+ * TMPDIR, a linked worktree) and exited 0 without packaging anything or printing its usage. */
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try {
     if (process.argv.length !== 4)
       throw new Error(

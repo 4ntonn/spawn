@@ -1,8 +1,9 @@
 /** Offline comparison of host-captured tool lists with the published contract. */
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const groups = {
   assigned_work: ['spawn_identity', 'spawn_access_status', 'spawn_list_jobs', 'spawn_get_job', 'spawn_get_input', 'spawn_assess_job', 'spawn_accept_job', 'spawn_resume_job', 'spawn_heartbeat', 'spawn_report_progress', 'spawn_abandon_job'],
@@ -169,7 +170,16 @@ async function run() {
   if (!result.overallMatch) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+ * comparison skipped run() for a checkout reached through a symlinked directory (macOS TMPDIR, a
+ * linked worktree) and exited 0, which qualification.md defines as "everything matched". */
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try { await run(); } catch (error) {
     // Never echo paths, captured identities, credentials or arbitrary exception text.
     const reason = ['ENOENT', 'EACCES', 'EISDIR', 'ELOOP', 'ENOTDIR'].includes(error?.code)

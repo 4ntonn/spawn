@@ -6,14 +6,18 @@
 // reference plugins (openai/plugins canva/hubspot/notion/linear).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   isOutsideTemplate,
   prepareRegistered,
   registeredAppMapping,
 } from "./prepare-registered.mjs";
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url).replace(/\.test\.mjs$/, ".mjs");
 
 const HEX32 = "a".repeat(32);
 const BARE = `asdk_app_${HEX32}`;
@@ -82,4 +86,25 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/nested", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/..nested", posix), false);
+});
+
+test("CLI still reports its usage when it is reached through a symlinked directory", async () => {
+  // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts).
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
+  try {
+    const aliasDir = join(dir, "linked-connectors");
+    await symlink(
+      dirname(SCRIPT_PATH),
+      aliasDir,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const result = spawnSync(process.execPath, [join(aliasDir, "prepare-registered.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Usage: node connectors\/openai\/prepare-registered\.mjs /);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
