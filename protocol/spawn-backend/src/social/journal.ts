@@ -1,0 +1,467 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { hash, rows, type SqlLike } from "../common";
+import type { PublisherPost, SocialScope } from "./publisher-client";
+import { SocialExportLedger } from "./export-cleanup";
+export interface SocialReview {
+  id: string;
+  scope: SocialScope;
+  body: Record<string, unknown>;
+  request_hash: string;
+  idempotency_key: string;
+  expires_at_ms: number;
+  export_expires_at_ms: number;
+  approved: boolean;
+  post_id?: string;
+  preview: Record<string, unknown>;
+  artifact: Record<string, unknown>;
+  targets: Record<string, unknown>[];
+}
+export interface SocialJournalPort {
+  create(review: SocialReview): void;
+  get(scope: SocialScope, id: string): SocialReview | null;
+  approve(scope: SocialScope, id: string, hash: string): SocialReview;
+  link(scope: SocialScope, id: string, postId: string): void;
+  post(scope: SocialScope, postId: string): SocialReview | null;
+  beginObservation(scope: SocialScope, reviewId: string): number;
+  observe(
+    scope: SocialScope,
+    reviewId: string,
+    revision: number,
+    post: PublisherPost,
+  ): void;
+}
+export interface SocialExportReferencePointer {
+  owner_id: string;
+  project_id: string;
+  key: string;
+  etag: string;
+  expires_at_ms: number;
+  artifact_id: string;
+  content_sha256: string;
+}
+export type SocialExportReferenceState = "active" | "inactive" | "unknown";
+interface PostObservation {
+  revision: number;
+  request_hash: string;
+  post_id: string | null;
+  version: number | null;
+  status: string | null;
+  targets: PublisherPost["targets"] | null;
+  state: "active" | "terminal" | "unknown";
+}
+const label = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^[A-Za-z0-9_-]{1,160}$/.test(value) &&
+  value.trim() === value;
+const checksum = (value: unknown): string | null =>
+  typeof value === "string" &&
+  /^(?:sha256:)?[a-f0-9]{64}$/.test(value) &&
+  value.trim() === value
+    ? value.replace(/^sha256:/, "")
+    : null;
+const expiration = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isSafeInteger(value) &&
+  value > 0 &&
+  value <= 8.64e15;
+function exportKey(value: unknown): string | null {
+  if (typeof value !== "string" || value.length > 1024) return null;
+  try {
+    const url = new URL(value);
+    const match = /^\/_social\/media\/([a-f0-9]{64})$/.exec(url.pathname);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      url.href !== value ||
+      !match ||
+      match[0] !== url.pathname
+    )
+      return null;
+    const digest = sha256(new TextEncoder().encode(match[1]));
+    return (
+      "social-exports/v1/" +
+      Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("")
+    );
+  } catch {
+    return null;
+  }
+}
+function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    value.id !== review.post_id ||
+    !label(value.id) ||
+    !Number.isSafeInteger(value.version) ||
+    value.version < 1 ||
+    !label(value.status) ||
+    !Array.isArray(value.targets) ||
+    !Array.isArray(review.targets) ||
+    review.targets.length < 1 ||
+    review.targets.length > 3 ||
+    value.targets.length !== review.targets.length ||
+    hash(review.body.targets) !== hash(review.targets)
+  )
+    return false;
+  const accounts = review.targets.map((target) => target.account_id);
+  return (
+    accounts.every(label) &&
+    new Set(accounts).size === accounts.length &&
+    new Set(value.targets.map((target) => target?.id)).size ===
+      accounts.length &&
+    new Set(value.targets.map((target) => target?.account_id)).size ===
+      accounts.length &&
+    new Set(value.targets.map((target) => target?.platform)).size ===
+      accounts.length &&
+    value.targets.every(
+      (target) =>
+        target &&
+        label(target.id) &&
+        accounts.includes(target.account_id) &&
+        ["x", "instagram", "tiktok"].includes(target.platform) &&
+        label(target.status),
+    )
+  );
+}
+function terminalPost(
+  status: string | null,
+  targets: PublisherPost["targets"] | null,
+): boolean {
+  if (
+    !targets?.length ||
+    !targets.every(
+      (target) => target.status === "published" || target.status === "failed",
+    )
+  )
+    return false;
+  const published = targets.filter(
+    (target) => target.status === "published",
+  ).length;
+  return status === "published"
+    ? published === targets.length
+    : status === "failed"
+      ? published === 0
+      : status === "partially_published" &&
+        published > 0 &&
+        published < targets.length;
+}
+const identities = (targets: PublisherPost["targets"]) =>
+  targets
+    .map(({ id, account_id, platform }) => ({ id, account_id, platform }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+export class SocialJournalError extends Error {
+  constructor(
+    public code: string,
+    public status: number,
+  ) {
+    super(code);
+  }
+}
+/** Workspace SQLite transaction journal. Review survives reloads and uncertain API results. */
+export class SocialJournal implements SocialJournalPort {
+  readonly exports: SocialExportLedger;
+  constructor(
+    private sql: SqlLike,
+    private transaction: <T>(fn: () => T) => T,
+    private now = Date.now,
+    readOnly = false,
+  ) {
+    this.exports = new SocialExportLedger(sql, transaction, readOnly);
+    if (readOnly) return;
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS social_publish_reviews(id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,project_id TEXT NOT NULL,post_id TEXT,body TEXT NOT NULL)",
+    );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS social_publish_post_owner ON social_publish_reviews(owner_id,project_id,post_id)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS social_publish_observations(review_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,project_id TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL)",
+    );
+  }
+  create(review: SocialReview): void {
+    this.transaction(() => {
+      this.sql.exec(
+        "INSERT INTO social_publish_reviews(id,owner_id,project_id,body) VALUES(?,?,?,?)",
+        review.id,
+        review.scope.owner_id,
+        review.scope.project_id,
+        JSON.stringify(review),
+      );
+      this.exports.attach(review);
+    });
+  }
+  get(scope: SocialScope, id: string): SocialReview | null {
+    const found = rows<{ body: string }>(
+      this.sql,
+      "SELECT body FROM social_publish_reviews WHERE id=? AND owner_id=? AND project_id=?",
+      id,
+      scope.owner_id,
+      scope.project_id,
+    );
+    return found.length ? (JSON.parse(found[0].body) as SocialReview) : null;
+  }
+  approve(scope: SocialScope, id: string, hash: string): SocialReview {
+    return this.transaction(() => {
+      const review = this.get(scope, id);
+      if (!review) throw new SocialJournalError("SOCIAL_REVIEW_NOT_FOUND", 404);
+      if (review.request_hash !== hash)
+        throw new SocialJournalError("SOCIAL_REVIEW_CHANGED", 409);
+      if (!review.approved && review.expires_at_ms <= this.now())
+        throw new SocialJournalError("SOCIAL_REVIEW_EXPIRED", 409);
+      if (!review.approved) {
+        review.approved = true;
+        this.sql.exec(
+          "UPDATE social_publish_reviews SET body=? WHERE id=?",
+          JSON.stringify(review),
+          id,
+        );
+      }
+      return review;
+    });
+  }
+  link(scope: SocialScope, id: string, postId: string): void {
+    this.transaction(() => {
+      const review = this.get(scope, id);
+      if (!review?.approved || (review.post_id && review.post_id !== postId))
+        throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
+      review.post_id = postId;
+      this.sql.exec(
+        "UPDATE social_publish_reviews SET post_id=?,body=? WHERE id=?",
+        postId,
+        JSON.stringify(review),
+        id,
+      );
+    });
+  }
+  post(scope: SocialScope, postId: string): SocialReview | null {
+    const found = rows<{ body: string }>(
+      this.sql,
+      "SELECT body FROM social_publish_reviews WHERE post_id=? AND owner_id=? AND project_id=?",
+      postId,
+      scope.owner_id,
+      scope.project_id,
+    );
+    return found.length ? (JSON.parse(found[0].body) as SocialReview) : null;
+  }
+  private observation(
+    scope: SocialScope,
+    reviewId: string,
+  ): PostObservation | null {
+    const found = rows<{ body: string; body_hash: string }>(
+      this.sql,
+      "SELECT body,body_hash FROM social_publish_observations WHERE review_id=? AND owner_id=? AND project_id=?",
+      reviewId,
+      scope.owner_id,
+      scope.project_id,
+    );
+    if (!found.length) return null;
+    const value = JSON.parse(found[0].body) as PostObservation;
+    if (
+      !value ||
+      hash(value) !== found[0].body_hash ||
+      !Number.isSafeInteger(value.revision) ||
+      value.revision < 1
+    )
+      throw new SocialJournalError("SOCIAL_OBSERVATION_INTEGRITY_FAILED", 503);
+    return value;
+  }
+  private saveObservation(
+    scope: SocialScope,
+    reviewId: string,
+    observation: PostObservation,
+  ): void {
+    this.sql.exec(
+      "INSERT INTO social_publish_observations VALUES(?,?,?,?,?) ON CONFLICT(review_id) DO UPDATE SET body=excluded.body,body_hash=excluded.body_hash WHERE owner_id=excluded.owner_id AND project_id=excluded.project_id",
+      reviewId,
+      scope.owner_id,
+      scope.project_id,
+      JSON.stringify(observation),
+      hash(observation),
+    );
+  }
+  /** Existing outbound post calls receive a durable observation revision first.
+   * A lost response or an older GET cannot turn a newer retry into terminal. */
+  beginObservation(scope: SocialScope, reviewId: string): number {
+    return this.transaction(() => {
+      const review = this.get(scope, reviewId);
+      if (!review?.approved)
+        throw new SocialJournalError("SOCIAL_REVIEW_NOT_FOUND", 404);
+      const prior = this.observation(scope, reviewId);
+      const revision = (prior?.revision ?? 0) + 1;
+      if (!Number.isSafeInteger(revision))
+        throw new SocialJournalError("SOCIAL_OBSERVATION_LIMIT_REACHED", 409);
+      if (prior && prior.request_hash !== review.request_hash)
+        throw new SocialJournalError("SOCIAL_REVIEW_CHANGED", 409);
+      this.saveObservation(scope, reviewId, {
+        revision,
+        request_hash: review.request_hash,
+        post_id: review.post_id ?? null,
+        version: prior?.version ?? null,
+        status: prior?.status ?? null,
+        targets: prior?.targets ?? null,
+        state: "unknown",
+      });
+      return revision;
+    });
+  }
+  /** Only the mounted adapter supplies guarded PublisherClient responses here;
+   * hashes provide integrity, never publisher authentication. */
+  observe(
+    scope: SocialScope,
+    reviewId: string,
+    revision: number,
+    post: PublisherPost,
+  ): void {
+    this.transaction(() => {
+      const review = this.get(scope, reviewId),
+        prior = this.observation(scope, reviewId);
+      if (
+        !review?.approved ||
+        !prior ||
+        prior.revision !== revision ||
+        prior.request_hash !== review.request_hash
+      )
+        return;
+      const observation: PostObservation = { ...prior, state: "unknown" };
+      if (
+        qualifiedPost(review, post) &&
+        (!prior.version || post.version >= prior.version) &&
+        (!prior.targets ||
+          hash(identities(prior.targets)) === hash(identities(post.targets)))
+      ) {
+        observation.post_id = post.id;
+        observation.version = post.version;
+        observation.status = post.status;
+        observation.targets = post.targets.map(
+          ({ id, account_id, platform, status }) => ({
+            id,
+            account_id,
+            platform,
+            status,
+          }),
+        );
+        observation.state = terminalPost(post.status, observation.targets)
+          ? "terminal"
+          : ["queued", "publishing"].includes(post.status) ||
+              post.targets.some((target) =>
+                ["queued", "publishing"].includes(target.status),
+              )
+            ? "active"
+            : "unknown";
+      }
+      this.saveObservation(scope, reviewId, observation);
+    });
+  }
+  /** Read-only cleanup decision. The caller separately fences the immutable R2
+   * key/etag/metadata; this journal never authorizes a replacement object. */
+  referenceState(
+    pointer: Readonly<SocialExportReferencePointer>,
+  ): SocialExportReferenceState {
+    if (
+      !pointer ||
+      !label(pointer.owner_id) ||
+      !label(pointer.project_id) ||
+      !label(pointer.artifact_id) ||
+      typeof pointer.key !== "string" ||
+      !/^social-exports\/v1\/[a-f0-9]{64}$/.test(pointer.key) ||
+      pointer.key.trim() !== pointer.key ||
+      typeof pointer.etag !== "string" ||
+      pointer.etag.length < 1 ||
+      pointer.etag.length > 256 ||
+      /[\u0000-\u0020\u007f]/.test(pointer.etag) ||
+      !expiration(pointer.expires_at_ms) ||
+      checksum(pointer.content_sha256) !== pointer.content_sha256
+    )
+      return "unknown";
+    const now = this.now();
+    if (!expiration(now)) return "unknown";
+    if (pointer.expires_at_ms > now) return "active";
+    try {
+      // Older reviews contain the raw lease URL, not an indexed export key.
+      // Bound compatibility lookup and retain if the whole owned set is unclear.
+      const found = rows<{ id: string; post_id: string | null; body: string }>(
+        this.sql,
+        "SELECT id,post_id,body FROM social_publish_reviews WHERE owner_id=? AND project_id=? LIMIT 257",
+        pointer.owner_id,
+        pointer.project_id,
+      );
+      if (found.length > 256) return "unknown";
+      let state: SocialExportReferenceState = "inactive";
+      for (const row of found) {
+        const review = JSON.parse(row.body) as SocialReview;
+        if (
+          !review ||
+          typeof review !== "object" ||
+          !review.body ||
+          !review.preview
+        )
+          return "unknown";
+        const media = review.body.media;
+        const bodyKey =
+          Array.isArray(media) && media.length === 1
+            ? exportKey(media[0]?.url)
+            : null;
+        const previewKey = exportKey(review.preview.url);
+        if (!bodyKey || !previewKey) return "unknown";
+        if (bodyKey !== pointer.key && previewKey !== pointer.key) continue;
+        if (
+          bodyKey !== pointer.key ||
+          previewKey !== pointer.key ||
+          review.id !== row.id ||
+          review.scope?.owner_id !== pointer.owner_id ||
+          review.scope?.project_id !== pointer.project_id ||
+          review.post_id !== (row.post_id ?? undefined) ||
+          review.artifact?.artifact_id !== pointer.artifact_id ||
+          checksum(review.artifact?.content_sha256) !==
+            pointer.content_sha256 ||
+          checksum(review.preview.content_sha256) !== pointer.content_sha256 ||
+          review.export_expires_at_ms !== pointer.expires_at_ms ||
+          Date.parse(String(review.preview.expires_at)) !==
+            pointer.expires_at_ms ||
+          !expiration(review.expires_at_ms) ||
+          typeof review.approved !== "boolean"
+        )
+          return "unknown";
+        if (!review.approved && !review.post_id) {
+          if (review.expires_at_ms > now) state = "active";
+          continue;
+        }
+        if (!review.approved || !review.post_id) {
+          if (state !== "active") state = "unknown";
+          continue;
+        }
+        const observation = this.observation(review.scope, review.id);
+        if (
+          !observation ||
+          observation.request_hash !== review.request_hash ||
+          observation.post_id !== review.post_id ||
+          !observation.version ||
+          !observation.targets ||
+          !qualifiedPost(review, {
+            id: observation.post_id,
+            version: observation.version,
+            status: observation.status ?? "",
+            targets: observation.targets,
+            publish_at: "",
+          })
+        ) {
+          if (state !== "active") state = "unknown";
+          continue;
+        }
+        if (observation.state === "active") state = "active";
+        else if (
+          observation.state !== "terminal" ||
+          !terminalPost(observation.status, observation.targets)
+        ) {
+          if (state !== "active") state = "unknown";
+        }
+      }
+      return state;
+    } catch {
+      return "unknown";
+    }
+  }
+}

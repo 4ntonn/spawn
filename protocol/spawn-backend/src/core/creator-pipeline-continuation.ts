@@ -1,0 +1,191 @@
+import { assert, hash, rows, type SqlLike } from "../common";
+import { sessionBinding, type CoreSessionBinding } from "../session-fence";
+import type { CreatorRun } from "../../../src/api/creatorPipelineSchemas";
+
+type Scope = { owner_id: string; project_id: string };
+export type CreatorContinuation = {
+  run_id: string;
+  room_id: string;
+  session: CoreSessionBinding;
+  next_at: number;
+};
+
+const exists = (sql: SqlLike) =>
+  rows(
+    sql,
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='creator_run_continuations'",
+  ).length > 0;
+
+export function creatorContinuationNextAt(
+  sql: SqlLike,
+  scope: Scope,
+): number | null {
+  if (!exists(sql)) return null;
+  const found = rows<{ due: number | null }>(
+    sql,
+    "SELECT MIN(MAX(due_at,lease_until)) AS due FROM creator_run_continuations WHERE owner=? AND project=?",
+    scope.owner_id,
+    scope.project_id,
+  )[0];
+  return found?.due ?? null;
+}
+
+export function creatorContinuations(
+  sql: SqlLike,
+  scope: Scope,
+  now: number,
+  limit = 8,
+): CreatorContinuation[] {
+  if (!exists(sql)) return [];
+  assert(
+    Number.isSafeInteger(limit) && limit > 0 && limit <= 16,
+    "CREATOR_CONTINUATION_LIMIT",
+    500,
+  );
+  return rows<{ body: string; body_hash: string; due_at: number }>(
+    sql,
+    "SELECT r.body,r.body_hash,c.due_at FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
+    scope.owner_id,
+    scope.project_id,
+    now,
+    now,
+    limit,
+  ).map((row) => {
+    const stored = JSON.parse(row.body) as {
+      run: CreatorRun;
+      continuation_session: CoreSessionBinding;
+    };
+    assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+    const session = sessionBinding(stored.continuation_session);
+    assert(
+      session.scope.owner_id === scope.owner_id &&
+        session.scope.project_id === scope.project_id,
+      "CREATOR_CONTINUATION_SCOPE",
+      500,
+    );
+    return {
+      run_id: stored.run.run_id,
+      room_id: stored.run.room_id,
+      session,
+      next_at: row.due_at,
+    };
+  });
+}
+
+export function recordCreatorContinuationFailure(
+  sql: SqlLike,
+  scope: Scope,
+  original: CreatorContinuation,
+  error: unknown,
+  now: number,
+) {
+  const row = rows<{ body: string; body_hash: string }>(
+    sql,
+    "SELECT body,body_hash FROM creator_records WHERE kind='run' AND id=? AND owner=? AND project=? AND room=?",
+    original.run_id,
+    scope.owner_id,
+    scope.project_id,
+    original.room_id,
+  )[0];
+  if (!row) return;
+  const stored = JSON.parse(row.body) as {
+    run: CreatorRun;
+    continuation_session?: CoreSessionBinding;
+  };
+  assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+  if (
+    hash(stored.continuation_session ?? null) !== hash(original.session) ||
+    (stored.run.progression !== "automatic" &&
+      !stored.run.cancellation_pending) ||
+    (stored.run.state !== "running" &&
+      !stored.run.cancellation_pending &&
+      !stored.run.nodes.some(
+        (node) =>
+          node.state === "outcome_unknown" ||
+          node.state === "running" ||
+          node.state === "created",
+      ))
+  )
+    return;
+  const failure = error as {
+    code?: string;
+    status?: number;
+    retryable?: boolean;
+  };
+  const code = failure?.code ?? "CREATOR_CONTINUATION_PENDING";
+  const authority =
+    [
+      "UNAUTHENTICATED",
+      "SESSION_REVOKED",
+      "SESSION_EXPIRED",
+      "SESSION_NOT_ACTIVE",
+    ].includes(code) &&
+    failure.retryable !== true &&
+    (failure.status === undefined ||
+      failure.status === 401 ||
+      failure.status === 403);
+  const review = [
+    "CREATOR_REVIEW_CHANGED",
+    "CREATOR_RECIPE_UNAVAILABLE",
+    "CHARACTER_AUTHORITY_PROFILE_STALE",
+    "CREATOR_DIRECTOR_REQUIRED",
+    "CHARACTER_AUTHORITY_INPUT_NOT_ACCEPTED",
+    // An immutable affiliate review cannot be repaired by another alarm.
+    "AFFILIATE_CAMPAIGN_NOT_REVIEWED",
+    "AFFILIATE_CAMPAIGN_STALE",
+    "AFFILIATE_OFFER_EXPIRED",
+    "AFFILIATE_REVIEW_INVALID",
+    "AFFILIATE_CREATIVE_IMMUTABLE",
+    "AFFILIATE_CHILD_MISMATCH",
+    "AFFILIATE_OPENROUTER_REQUIRED",
+  ].includes(code);
+  const attempts =
+    Number(
+      rows<{ attempts: number }>(
+        sql,
+        "SELECT attempts FROM creator_run_continuations WHERE run_id=?",
+        original.run_id,
+      )[0]?.attempts ?? 0,
+    ) + 1;
+  const next =
+    authority ||
+    review ||
+    stored.run.nodes.some((node) => node.state === "outcome_unknown")
+      ? null
+      : now + Math.min(300_000, 30_000 * 2 ** Math.min(attempts - 1, 4));
+  stored.run.automation = {
+    state: authority
+      ? "blocked_authority"
+      : review
+        ? "blocked_review"
+        : stored.run.nodes.some((node) => node.state === "outcome_unknown")
+          ? "outcome_unknown"
+          : "ready",
+    next_attempt_at: next,
+  };
+  stored.run.revision++;
+  stored.run.updated_at = new Date(now).toISOString();
+  sql.exec(
+    "UPDATE creator_records SET body=?,body_hash=? WHERE kind='run' AND id=? AND body_hash=?",
+    JSON.stringify(stored),
+    hash(stored),
+    original.run_id,
+    row.body_hash,
+  );
+  if (next === null)
+    sql.exec(
+      "DELETE FROM creator_run_continuations WHERE run_id=? AND owner=? AND project=?",
+      original.run_id,
+      scope.owner_id,
+      scope.project_id,
+    );
+  else
+    sql.exec(
+      "UPDATE creator_run_continuations SET due_at=?,lease_until=0,attempts=? WHERE run_id=? AND owner=? AND project=?",
+      next,
+      attempts,
+      original.run_id,
+      scope.owner_id,
+      scope.project_id,
+    );
+}

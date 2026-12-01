@@ -1,0 +1,201 @@
+import { z } from "zod";
+import {
+  CONTENT_WORKFLOW_LIMITS,
+  contentWorkflowEntry,
+  contentWorkflowEvaluation,
+  type ContentWorkflowEntry,
+  type ContentWorkflowEvaluation,
+} from "../../../src/api/contentWorkflowSchemas";
+import { assert, bytes, hash, rows, type SqlLike } from "../common";
+
+type Scope = { owner_id: string; project_id: string };
+type RecordRow = {
+  id: string;
+  room: string;
+  workflow: string;
+  body: string;
+  body_hash: string;
+};
+
+/** Immutable, bounded procedural knowledge. The caller owns the same-SQL
+ * session transaction; this store never schedules work or admits inference. */
+export class ContentWorkflowRecords {
+  constructor(
+    private readonly sql: SqlLike,
+    private readonly scope: Scope,
+  ) {
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS content_workflow_records(kind TEXT NOT NULL,id TEXT NOT NULL,owner TEXT NOT NULL,project TEXT NOT NULL,room TEXT NOT NULL,workflow TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,PRIMARY KEY(owner,project,room,kind,id))",
+    );
+    sql.exec(
+      "CREATE INDEX IF NOT EXISTS content_workflow_scope ON content_workflow_records(owner,project,room,kind,workflow)",
+    );
+  }
+
+  private decode<T>(schema: z.ZodType<T>, row: RecordRow): T {
+    assert(
+      bytes(row.body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
+      "CONTENT_WORKFLOW_RECORD_CORRUPT",
+      500,
+    );
+    let value: unknown;
+    try {
+      value = JSON.parse(row.body);
+    } catch {
+      assert(false, "CONTENT_WORKFLOW_RECORD_CORRUPT", 500);
+    }
+    assert(
+      hash(value) === row.body_hash,
+      "CONTENT_WORKFLOW_RECORD_CORRUPT",
+      500,
+    );
+    const parsed = schema.safeParse(value);
+    assert(parsed.success, "CONTENT_WORKFLOW_RECORD_CORRUPT", 500);
+    return parsed.data;
+  }
+
+  private entry(row: RecordRow): ContentWorkflowEntry {
+    const value = this.decode(contentWorkflowEntry, row);
+    assert(
+      value.workflow_id === row.id &&
+        value.workflow_id === row.workflow &&
+        value.room_id === row.room &&
+        hash(value.definition) === value.definition_hash,
+      "CONTENT_WORKFLOW_RECORD_CORRUPT",
+      500,
+    );
+    return value;
+  }
+
+  private evaluation(row: RecordRow): ContentWorkflowEvaluation {
+    const value = this.decode(contentWorkflowEvaluation, row);
+    assert(
+      value.evaluation_id === row.id &&
+        value.workflow_id === row.workflow &&
+        value.room_id === row.room &&
+        value.run_id === value.source.run_id &&
+        value.run_revision === value.source.run_revision &&
+        value.reviewer.owner_id === this.scope.owner_id &&
+        value.result ===
+          (Object.values(value.scores).every((score) => score >= 3)
+            ? "manual_pass"
+            : "needs_revision"),
+      "CONTENT_WORKFLOW_RECORD_CORRUPT",
+      500,
+    );
+    return value;
+  }
+
+  get(room: string, workflow: string): ContentWorkflowEntry {
+    const row = rows<RecordRow>(
+      this.sql,
+      "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind='workflow' AND id=?",
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      workflow,
+    )[0];
+    assert(row, "NOT_FOUND", 404);
+    return this.entry(row);
+  }
+
+  list(room: string): ContentWorkflowEntry[] {
+    return rows<RecordRow>(
+      this.sql,
+      "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind='workflow' ORDER BY rowid DESC LIMIT ?",
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      CONTENT_WORKFLOW_LIMITS.workflowsPerRoom,
+    ).map((row) => this.entry(row));
+  }
+
+  evaluations(room: string, workflow: string): ContentWorkflowEvaluation[] {
+    this.get(room, workflow);
+    return rows<RecordRow>(
+      this.sql,
+      "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind='evaluation' AND workflow=? ORDER BY rowid DESC LIMIT ?",
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      workflow,
+      CONTENT_WORKFLOW_LIMITS.evaluationsPerWorkflow,
+    ).map((row) => this.evaluation(row));
+  }
+
+  private count(room: string, kind: string, workflow?: string): number {
+    return rows<{ n: number }>(
+      this.sql,
+      "SELECT COUNT(*) AS n FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind=?" +
+        (workflow ? " AND workflow=?" : ""),
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      kind,
+      ...(workflow ? [workflow] : []),
+    )[0].n;
+  }
+
+  private insert(
+    kind: "workflow" | "evaluation",
+    id: string,
+    room: string,
+    workflow: string,
+    value: unknown,
+  ) {
+    const body = JSON.stringify(value);
+    assert(
+      bytes(body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
+      "CONTENT_WORKFLOW_RECORD_TOO_LARGE",
+      422,
+    );
+    // No UPDATE or replacement path: source evidence and reviews remain exact.
+    this.sql.exec(
+      "INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)",
+      kind,
+      id,
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      workflow,
+      body,
+      hash(value),
+    );
+  }
+
+  add(entry: ContentWorkflowEntry): void {
+    assert(
+      this.count(entry.room_id, "workflow") <
+        CONTENT_WORKFLOW_LIMITS.workflowsPerRoom,
+      "CONTENT_WORKFLOW_LIBRARY_FULL",
+      409,
+    );
+    this.insert(
+      "workflow",
+      entry.workflow_id,
+      entry.room_id,
+      entry.workflow_id,
+      entry,
+    );
+  }
+
+  addEvaluation(evaluation: ContentWorkflowEvaluation): void {
+    const room = evaluation.room_id;
+    this.get(room, evaluation.workflow_id);
+    assert(
+      this.count(room, "evaluation") <
+        CONTENT_WORKFLOW_LIMITS.evaluationsPerRoom &&
+        this.count(room, "evaluation", evaluation.workflow_id) <
+          CONTENT_WORKFLOW_LIMITS.evaluationsPerWorkflow,
+      "CONTENT_WORKFLOW_EVALUATION_LIMIT",
+      409,
+    );
+    this.insert(
+      "evaluation",
+      evaluation.evaluation_id,
+      room,
+      evaluation.workflow_id,
+      evaluation,
+    );
+  }
+}
