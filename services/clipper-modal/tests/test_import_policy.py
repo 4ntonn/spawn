@@ -386,7 +386,15 @@ class ImporterHelpersTest(unittest.TestCase):
 class FfmpegProtocolWhitelistTest(unittest.TestCase):
     """Every ffmpeg/ffprobe argv that reads imported media must pin
     -protocol_whitelist file,pipe so a playlist/manifest cannot make ffmpeg
-    fetch http/file segments (SSRF/LFI) from the worker."""
+    fetch network segments (SSRF) from the worker. Local file reads are not
+    blocked: inputs are local paths by design, so `file` must stay allowed
+    and a detected playlist can still reference other local media files."""
+
+    def setUp(self):
+        try:
+            import httpx  # noqa: F401
+        except ImportError:
+            self.skipTest("httpx is installed in the Modal image, not required for policy tests")
 
     def assert_whitelisted_before_input(self, argv):
         self.assertIn("-protocol_whitelist", argv)

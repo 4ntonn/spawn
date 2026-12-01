@@ -331,7 +331,10 @@ def video_bitrate_kbps(max_bytes: int, duration_ms: int, has_audio: bool) -> int
 
 def _ffmpeg(args: list[str]) -> None:
     # Inputs are downloaded files, never URLs. Restrict nested protocols so a
-    # playlist/manifest cannot make ffmpeg fetch http/file segments (SSRF/LFI).
+    # playlist/manifest cannot make ffmpeg fetch network segments (SSRF).
+    # Local file reads stay allowed (`file` is required for the local input
+    # paths themselves), so a detected playlist can still reference other
+    # local media files; that residual is accepted, not blocked here.
     guarded = list(args)
     at = guarded.index("-i") if "-i" in guarded else 0
     guarded[at:at] = ["-protocol_whitelist", "file,pipe"]
