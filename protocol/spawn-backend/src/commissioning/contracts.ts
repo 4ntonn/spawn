@@ -184,26 +184,7 @@ export const quoteSchema = z
     expires_at: time,
   })
   .strict()
-  .superRefine((v, ctx) => {
-    if (v.expires_at <= v.issued_at) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["expires_at"],
-        message: "Quote expiration must be after issue time",
-      });
-    }
-    if (
-      POSITIVE_MICRO_PATTERN.test(v.cost_max_micro_usd) &&
-      POSITIVE_MICRO_PATTERN.test(v.charge_max_micro_usd) &&
-      BigInt(v.cost_max_micro_usd) > BigInt(v.charge_max_micro_usd)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["cost_max_micro_usd"],
-        message: "Quote cost_max_micro_usd cannot exceed charge_max_micro_usd",
-      });
-    }
-  });
+  .refine((v) => v.expires_at > v.issued_at);
 
 /** Internal authority receipts, never accepted directly from browser bodies. */
 export const acceptanceSchema = z
@@ -265,42 +246,7 @@ export const artifactManifestSchema = z
       .min(1)
       .max(32),
   })
-  .strict()
-  .superRefine((v, ctx) => {
-    const deliverableNames = new Set<string>();
-    const artifactIds = new Set<string>();
-    for (let i = 0; i < v.items.length; i++) {
-      const item = v.items[i]!;
-      if (deliverableNames.has(item.deliverable_name)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["items", i, "deliverable_name"],
-          message: "Duplicate deliverable_name in manifest items",
-        });
-      }
-      deliverableNames.add(item.deliverable_name);
-      if (artifactIds.has(item.artifact_id)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["items", i, "artifact_id"],
-          message: "Duplicate artifact_id in manifest items",
-        });
-      }
-      artifactIds.add(item.artifact_id);
-    }
-    const tests = new Set<string>();
-    for (let i = 0; i < v.checks.length; i++) {
-      const normalized = v.checks[i]!.acceptance_test.trim();
-      if (tests.has(normalized)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["checks", i, "acceptance_test"],
-          message: "Duplicate acceptance_test in manifest checks",
-        });
-      }
-      tests.add(normalized);
-    }
-  });
+  .strict();
 
 export const reviewSchema = z
   .object({
