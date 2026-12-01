@@ -121,7 +121,8 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition((choice.finish_reason === 'tool_calls') === content.some(part => part.type === 'toolCall'),
     'NATIVE_FINISH_REASON_MISMATCH');
   requireCondition(raw.usage && ['prompt_tokens', 'completion_tokens'].every(key =>
-    Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0), 'NATIVE_USAGE_REQUIRED');
+    Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
+    Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens), 'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
     responseId: raw.id, stopReason: choice.finish_reason === 'tool_calls' ? 'toolUse' : choice.finish_reason,
