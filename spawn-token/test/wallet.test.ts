@@ -1,6 +1,7 @@
 import { describe,expect,it } from 'vitest';
 import { Keypair, Transaction } from '@solana/web3.js';
 import { prepareLaunch } from '../src/launch.js';
+import { LaunchError } from '../src/metadata.js';
 import * as candidate from '../src/wallet.js';
 import type { WalletAdapter, WalletBridge, Clock, LaunchRpc, ClientMintSigner, WalletSubmission } from '../src/types.js';
 import { input,clock,rpc } from './fixtures.js';
@@ -62,5 +63,59 @@ describe('fresh wallet message costs',()=>{
  it('fences concurrent clicks so the wallet is prompted once',async()=>{
   const f=await setup();const results=await Promise.allSettled([f.bridge.executeReviewedLaunch(f.execution),f.bridge.executeReviewedLaunch(f.execution)]);
   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(f.events.filter(e=>e==='wallet_signature')).toHaveLength(1);
+ });
+ it('isolates WalletSubmission from mutations in recordSigned and submitSigned',async()=>{
+  const f=await setup();
+  let originalSig='';
+  let originalTx='';
+  let submittedTx='';
+  let submittedSig='';
+  const result=await f.bridge.executeReviewedLaunch({
+   ...f.execution,
+   recordSigned:async s=>{
+    originalSig=s.signature;
+    originalTx=s.signed_transaction_base64;
+    s.signed_transaction_base64='TAMPERED_BYTES';
+    s.signature='tampered-record-sig';
+    s.message_hash='0'.repeat(64);
+    f.events.push('record');
+   },
+   submitSigned:async s=>{
+    submittedTx=s.signed_transaction_base64;
+    submittedSig=s.signature;
+    // Mutating s.signature to match a spoofed return value must not bypass mismatch detection.
+    s.signature='spoofed-return-sig';
+    f.events.push('submit');
+    return 'spoofed-return-sig';
+   },
+  });
+  expect(submittedTx).toBe(originalTx);
+  expect(submittedSig).toBe(originalSig);
+  expect(result.status).toBe('unknown');
+  expect(result.submission.signature).toBe(originalSig);
+  expect(result.submission.signed_transaction_base64).toBe(originalTx);
+  expect(result.submission.message_hash).toBe(f.launch.message_hash);
+ });
+ it.each([-Infinity,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1])('rejects invalid RPC block height %s with EXPIRED_TRANSACTION',async badHeight=>{
+  const f=await setup();
+  const wallet:WalletAdapter={public_key:f.launch.wallet_public_key,supported_networks:['devnet'],signTransaction:async tx=>{f.events.push('wallet_signature');tx.partialSign(fixtureWallet);return tx;}};
+  const bridge=(candidate as unknown as {createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock?:Clock):WalletBridge}).createWalletBridge(wallet,rpc({getBlockHeight:async()=>badHeight}),clock);
+  await expect(bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'EXPIRED_TRANSACTION'});
+  expect(f.events).toEqual([]);
+ });
+ it('rejects non-object options, launch, or mint_signer with LaunchError instead of TypeError',async()=>{
+  const f=await setup();
+  for(const badOptions of [null,undefined,[]]){
+   const err=await f.bridge.executeReviewedLaunch(badOptions as never).catch(e=>e);
+   expect(err).toBeInstanceOf(LaunchError);
+  }
+  for(const badLaunch of [null,undefined,[]]){
+   const err=await f.bridge.executeReviewedLaunch({...f.execution,launch:badLaunch as never}).catch(e=>e);
+   expect(err).toBeInstanceOf(LaunchError);
+  }
+  const missingSignerErr=await f.bridge.executeReviewedLaunch({...f.execution,mint_signer:null as never}).catch(e=>e);
+  expect(missingSignerErr).toBeInstanceOf(LaunchError);
+  expect((missingSignerErr as LaunchError).code).toBe('CLIENT_MINT_SIGNER_MISMATCH');
+  expect(f.events).toEqual([]);
  });
 });
