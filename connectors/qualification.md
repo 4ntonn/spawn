@@ -41,7 +41,7 @@ node --test connectors/check-catalog.test.mjs
 ```
 
 The comparator checks the identity binding and complete bounded page chain, compares
-all in-scope tool schemas across the 43-tool **existing generated** public contract
+all in-scope tool schemas across the 50-tool **existing generated** public contract
 (plus the four lifecycle feature groups), and reports missing scopes, tools, reference
 entries and exact schema mismatches separately. Object key order is ignored; array order
 and schema metadata are not. Different representations can have equivalent validation
