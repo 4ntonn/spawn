@@ -84,16 +84,20 @@ export function checkManifest(m, at = "mod.json") {
   return errors;
 }
 
-async function manifests() {
+async function manifests(errors) {
   const out = [];
   for (const entry of await readdir(here, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      errors.push(`${entry.name}: symlinks are not allowed in mods/`);
+      continue;
+    }
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
   }
   return out.sort();
 }
 async function main() {
-  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests();
   const errors = [];
+  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests(errors);
   const ids = new Set();
   for (const file of files) {
     const fullPath = resolve(file);

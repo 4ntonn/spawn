@@ -209,30 +209,43 @@ test("CLI runs when invoked through a symlinked directory path", () => {
   }
 });
 
-test("CLI default scan ignores broken symlinks and symlinked directories", () => {
+test("CLI default scan rejects broken symlinks and symlinked directories instead of crashing or skipping", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-scan-"));
   try {
     copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
-    const modDir = join(dir, validStyle.id);
-    mkdirSync(modDir);
-    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
-    symlinkSync(join(dir, "does-not-exist"), join(dir, "broken-link"));
-    symlinkSync(modDir, join(dir, "dir-symlink"));
-    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /1 mod\(s\) are valid\./);
+    const outsideDir = mkdtempSync(join(tmpdir(), "mods-check-outside-"));
+    try {
+      writeFileSync(join(outsideDir, "mod.json"), JSON.stringify({ bad: 1 }));
+      const modDir = join(dir, validStyle.id);
+      mkdirSync(modDir);
+      writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+      symlinkSync(join(dir, "does-not-exist"), join(dir, "broken-link"));
+      symlinkSync(outsideDir, join(dir, "dir-symlink"));
+      const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /broken-link: symlinks are not allowed in mods\//);
+      assert.match(result.stderr, /dir-symlink: symlinks are not allowed in mods\//);
+      assert.doesNotMatch(result.stderr, /ENOENT/);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("rejects whitespace-padded name or description exceeding raw max length", () => {
-  const m = structuredClone(validStyle);
-  m.name = " ".repeat(60) + "ok";
-  m.description = " ".repeat(200) + "ok";
-  const errors = checkManifest(m);
+test("enforces raw max length on name (60) and description (200) including exact boundary", () => {
+  const exact = structuredClone(validStyle);
+  exact.name = "a".repeat(60);
+  exact.description = "b".repeat(200);
+  assert.deepEqual(checkManifest(exact), []);
+
+  const padded = structuredClone(validStyle);
+  padded.name = " ".repeat(60) + "ok";
+  padded.description = " ".repeat(200) + "ok";
+  const errors = checkManifest(padded);
   assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
   assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
 });
