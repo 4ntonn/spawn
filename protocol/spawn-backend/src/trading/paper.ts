@@ -2,11 +2,18 @@ import { assert, hash } from "../common";
 import {
   ACCOUNTING_VERSION,
   PAPER_VERSION,
+  paperStrategyDefinition,
+  paperReplayCommand,
+  paperQuoteObservation,
+  paperCashFlowCommand,
+  parsePaper,
   type PaperAttempt,
   type PaperCashFlowCommand,
   type PaperLedgerEvent,
   type PaperPortfolio,
   type PaperReceipt,
+  type PaperReservation,
+  type PaperQuoteObservation,
   type PaperReplayCommand,
   type PaperStrategy,
 } from "./contracts";
@@ -27,6 +34,11 @@ import {
   riskDay,
   MAX_STOCK_RAW_UNITS,
 } from "./policy";
+import {
+  assertPaperStrategyBoundary, assertPaperPortfolioBoundary, assertPaperReplayBoundary,
+  assertPaperAttemptBoundary, assertPaperAttemptId, assertPaperData,
+  selectPaperAdmissionQuote, selectPaperFillObservation,
+} from "./paper-input-boundary.mjs";
 
 export const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function ledgerEvent(
@@ -52,6 +64,8 @@ export function createPortfolio(strategy: PaperStrategy): {
   state: PaperPortfolio;
   event: PaperLedgerEvent;
 } {
+  assertPaperStrategyBoundary(strategy);
+  parsePaper(paperStrategyDefinition, strategy.definition);
   const state: PaperPortfolio = {
     version: PAPER_VERSION,
     accounting_version: ACCOUNTING_VERSION,
@@ -96,11 +110,35 @@ export function createPortfolio(strategy: PaperStrategy): {
     }),
   };
 }
+function reservationFor(
+  attemptId: string,
+  strategy: PaperStrategy,
+  input: PaperReplayCommand,
+  quote: PaperQuoteObservation,
+): PaperReservation {
+  const reserveCash =
+    quote.side === "buy"
+      ? (quoteCash(quote) * BigInt(10000 + strategy.definition.max_slippage_bps) + 9999n) / 10000n
+      : 0n;
+  return {
+    attempt_id: attemptId,
+    risk_day: riskDay(input.decision_at_ms),
+    cash_usdc_micros: reserveCash.toString(),
+    stock_raw_units: quote.side === "sell" ? quote.stock_raw_units : "0",
+    turnover_usdc_micros: ceilRatio(markedValue(quote.stock_raw_units, input.snapshot.mark!)).toString(),
+  };
+}
 export function prepareDecision(
   original: PaperPortfolio,
   attemptId: string,
   input: PaperReplayCommand,
 ) {
+  assertPaperPortfolioBoundary(original);
+  assertPaperAttemptId(attemptId);
+  assertPaperReplayBoundary(input);
+  parsePaper(paperStrategyDefinition, original.strategy.definition);
+  parsePaper(paperReplayCommand, input);
+  assert(!Object.hasOwn(original.reservations, attemptId), "TRADING_ATTEMPT_ALREADY_RESERVED", 409);
   const state = copy(original),
     at = input.decision_at_ms;
   assert(
@@ -192,19 +230,7 @@ export function prepareDecision(
     receipt_id: null,
   };
   if (decision.action === "buy" || decision.action === "sell") {
-    const quote = input.quote_observations
-      .filter(
-        (q) =>
-          q.available_at_ms <= at &&
-          q.snapshot_id === input.snapshot.snapshot_id &&
-          q.side === decision.action &&
-          q.stock_raw_units === decision.stock_raw_units,
-      )
-      .sort(
-        (a, b) =>
-          b.available_at_ms - a.available_at_ms ||
-          a.quote_id.localeCompare(b.quote_id),
-      )[0];
+    const quote = selectPaperAdmissionQuote(input, decision);
     const failure = quote
       ? admissionFailure(state, input, decision, quote)
       : "SIZED_QUOTE_UNAVAILABLE";
@@ -212,22 +238,7 @@ export function prepareDecision(
       attempt.decision = { ...decision, action: "refuse", reason: failure };
     else {
       attempt.accepted_quote = copy(quote);
-      const reserveCash =
-        quote.side === "buy"
-          ? (quoteCash(quote) *
-              BigInt(10000 + state.strategy.definition.max_slippage_bps) +
-              9999n) /
-            10000n
-          : 0n;
-      attempt.reservation = {
-        attempt_id: attemptId,
-        risk_day: riskDay(at),
-        cash_usdc_micros: reserveCash.toString(),
-        stock_raw_units: quote.side === "sell" ? quote.stock_raw_units : "0",
-        turnover_usdc_micros: ceilRatio(
-          markedValue(quote.stock_raw_units, input.snapshot.mark!),
-        ).toString(),
-      };
+      attempt.reservation = reservationFor(attemptId, state.strategy, input, quote);
       state.reservations[attemptId] = copy(attempt.reservation);
     }
   }
@@ -251,6 +262,13 @@ export function settleDecision(
   original: PaperPortfolio,
   originalAttempt: PaperAttempt,
 ) {
+  assertPaperPortfolioBoundary(original);
+  assertPaperAttemptBoundary(originalAttempt);
+  parsePaper(paperStrategyDefinition, original.strategy.definition);
+  parsePaper(paperStrategyDefinition, originalAttempt.strategy.definition);
+  parsePaper(paperReplayCommand, originalAttempt.input);
+  assert(originalAttempt.input.expected_strategy_version === originalAttempt.strategy.version,
+    "TRADING_ATTEMPT_STRATEGY_MISMATCH", 409);
   assert(
     originalAttempt.status === "pending",
     "TRADING_ATTEMPT_ALREADY_TERMINAL",
@@ -271,6 +289,13 @@ export function settleDecision(
     settledAt = input.decision_at_ms;
   let fill: PaperReceipt["fill_observation"] = null;
   if (attempt.accepted_quote && attempt.reservation) {
+    parsePaper(paperQuoteObservation, attempt.accepted_quote);
+    const originalQuote = selectPaperAdmissionQuote(input, decision);
+    assert(originalQuote && input.snapshot.mark &&
+      hash(originalQuote) === hash(attempt.accepted_quote),
+      "TRADING_ACCEPTED_QUOTE_MISMATCH", 409);
+    assert(hash(reservationFor(attempt.attempt_id, attempt.strategy, input, originalQuote)) === hash(attempt.reservation),
+      "TRADING_RESERVATION_MISMATCH", 409);
     assert(
       hash(state.reservations[attempt.attempt_id]) ===
         hash(attempt.reservation),
@@ -279,19 +304,7 @@ export function settleDecision(
     );
     const accepted = attempt.accepted_quote;
     // The first observation after latency is the only candidate. Never hunt later for a profitable price.
-    const observation = input.quote_observations
-      .filter(
-        (q) =>
-          q.available_at_ms >= input.decision_at_ms + s.simulation_latency_ms &&
-          q.side === accepted.side &&
-          q.stock_raw_units === accepted.stock_raw_units &&
-          q.snapshot_id === input.snapshot.snapshot_id,
-      )
-      .sort(
-        (a, b) =>
-          a.available_at_ms - b.available_at_ms ||
-          a.quote_id.localeCompare(b.quote_id),
-      )[0];
+    const observation = selectPaperFillObservation(input, accepted, s.simulation_latency_ms);
     status = "no_fill";
     reason = "NO_OBSERVATION_AFTER_LATENCY";
     if (observation) {
@@ -380,6 +393,8 @@ export function settleDecision(
       }
     }
     delete state.reservations[attempt.attempt_id];
+  } else {
+    assert(!Object.hasOwn(state.reservations, attempt.attempt_id), "TRADING_RESERVATION_MISMATCH", 409);
   }
   // Another later replay may have rolled the day while this original attempt was pending.
   state.as_of_ms = Math.max(state.as_of_ms, settledAt);
@@ -435,6 +450,10 @@ export function cashFlow(
   original: PaperPortfolio,
   input: PaperCashFlowCommand,
 ) {
+  assertPaperPortfolioBoundary(original);
+  assertPaperData(input);
+  parsePaper(paperStrategyDefinition, original.strategy.definition);
+  parsePaper(paperCashFlowCommand, input);
   const state = copy(original),
     amount = BigInt(input.amount_usdc_micros);
   assert(input.at_ms >= state.as_of_ms, "TRADING_REPLAY_TIME_REVERSED", 409);

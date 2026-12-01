@@ -531,3 +531,39 @@ describe("bounded observations and conservative fills", () => {
   });
 });
 
+
+describe("runtime offline paper admission and retained quote integrity", () => {
+  it("does not trust live labels on typed objects or accept malformed commands", () => {
+    const state = initial(), input = inputFor(state);
+    expect(() => createPortfolio({...state.strategy, definition: {...state.strategy.definition, mode:"live"}} as never)).toThrow("PAPER_OFFLINE_STRATEGY");
+    expect(() => prepareDecision({...state, mode:"live"} as never, "live", input)).toThrow("PAPER_OFFLINE_PORTFOLIO");
+    const liveQuote = copy(input);
+    liveQuote.quote_observations[0].evidence_mode = "live" as never;
+    expect(() => prepareDecision(state, "live", liveQuote)).toThrow("PAPER_OFFLINE_QUOTE");
+    expect(() => cashFlow(state,{at_ms:OPEN,kind:"withdrawal",amount_usdc_micros:"-1"})).toThrow("TRADING_COMMAND_INVALID");
+    expect(() => prepareDecision(state, "__proto__", input)).toThrow("PAPER_OFFLINE_ATTEMPT_ID");
+  });
+  it("rejects a changed accepted quote even if the original input hash is unchanged", () => {
+    const state = initial(), p = prepareDecision(state,"bound",inputFor(state));
+    expect(p.attempt.accepted_quote).not.toBeNull();
+    const altered = copy(p.attempt);
+    altered.accepted_quote!.quote_id += "_changed";
+    expect(() => settleDecision(p.state,altered)).toThrow("TRADING_ACCEPTED_QUOTE_MISMATCH");
+  });
+  it("rejects a changed reservation even if both retained copies are changed together", () => {
+    const state = initial(), p = prepareDecision(state,"bound",inputFor(state));
+    const changed = copy(p.attempt), next = copy(p.state);
+    changed.reservation!.cash_usdc_micros = (BigInt(changed.reservation!.cash_usdc_micros)+1n).toString();
+    next.reservations.bound = copy(changed.reservation!);
+    expect(() => settleDecision(next,changed)).toThrow("TRADING_RESERVATION_MISMATCH");
+  });
+  it("refuses a dropped or duplicate pending reservation and preserves an unmodified original", () => {
+    const state = initial(), p = prepareDecision(state,"bound",inputFor(state));
+    const dropped = {...copy(p.attempt), accepted_quote:null,reservation:null};
+    expect(() => settleDecision(p.state,dropped)).toThrow("TRADING_RESERVATION_MISMATCH");
+    expect(() => prepareDecision(p.state,"bound",inputFor(state))).toThrow("TRADING_ATTEMPT_ALREADY_RESERVED");
+    const original = settleDecision(p.state,p.attempt);
+    expect(original.receipt.status).toBe("filled");
+    expect(original.receipt.simulated).toBe(true);
+  });
+});

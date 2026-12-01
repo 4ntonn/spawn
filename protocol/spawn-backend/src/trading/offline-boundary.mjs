@@ -12,6 +12,7 @@ export const marketFiles = Object.freeze([
   "trading/historical-evaluation-contracts.ts",
   "trading/historical-evaluation-kernel.ts",
   "trading/paper.ts",
+  "trading/paper-input-boundary.mjs",
   "trading/policy.ts",
   "trading/research-resolution.ts",
   "trading/trusted-research-contracts.ts",
@@ -27,7 +28,7 @@ function resolve(from, specifier) {
     else parts.push(part);
   }
   const path = parts.join("/").replace(/\.js$/, ".ts");
-  return path.endsWith(".ts") ? path : path + ".ts";
+  return /\.(?:ts|mjs)$/.test(path) ? path : path + ".ts";
 }
 export function checkMarketsBoundary(sources) {
   const edges = [];

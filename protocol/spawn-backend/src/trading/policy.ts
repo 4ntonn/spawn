@@ -11,6 +11,10 @@ import type {
   PaperStrategyDefinition,
   RiskDay,
 } from "./contracts";
+import {
+  assertPaperPortfolioBoundary, assertPaperReplayBoundary, assertPaperQuoteBoundary,
+  assertPaperSnapshotBoundary,
+} from "./paper-input-boundary.mjs";
 
 const BPS = 10000n;
 export const MAX_STOCK_RAW_UNITS = (1n << 64n) - 1n;
@@ -122,6 +126,8 @@ export function dataAdmission(
   snapshot: PaperSnapshot,
   at: number,
 ): string | null {
+  assertPaperPortfolioBoundary(state);
+  assertPaperSnapshotBoundary(snapshot);
   const budget = state.strategy.definition.data_budget;
   if (
     snapshot.source_id !== budget.source_id ||
@@ -149,6 +155,8 @@ export function decide(
   state: PaperPortfolio,
   input: PaperReplayCommand,
 ): PaperDecision {
+  assertPaperPortfolioBoundary(state);
+  assertPaperReplayBoundary(input);
   const { snapshot, decision_at_ms: at } = input;
   const s = state.strategy.definition;
   if (hash(snapshot.instrument) !== hash(state.instrument))
@@ -268,6 +276,9 @@ export function quoteFailure(
   q: PaperQuoteObservation,
   at: number,
 ): string | null {
+  assertPaperPortfolioBoundary(state);
+  assertPaperReplayBoundary(input);
+  assertPaperQuoteBoundary(q);
   const s = state.strategy.definition,
     mark = input.snapshot.mark;
   const snapshot = input.snapshot,
@@ -356,6 +367,7 @@ export function admissionFailure(
   return null;
 }
 export function portfolioView(state: PaperPortfolio, at = state.as_of_ms) {
+  assertPaperPortfolioBoundary(state);
   const s = state.strategy.definition;
   const qualified =
     state.stock_raw_units === "0" || markIsFresh(state.last_mark, at, s);

@@ -8,7 +8,7 @@ const own = (value, key) => {
   const descriptor = value && typeof value === "object" && Object.getOwnPropertyDescriptor(value, key);
   return descriptor && "value" in descriptor ? descriptor.value : undefined;
 };
-function require(condition, code) {
+function check(condition, code) {
   if (!condition) throw new Error("PAPER_OFFLINE_" + code);
 }
 
@@ -18,22 +18,22 @@ export function assertPaperData(value) {
   let count = 0;
   const ancestors = new Set();
   function visit(v, depth) {
-    require(++count <= MAX_NODES && depth <= MAX_DEPTH, "DATA_LIMIT");
+    check(++count <= MAX_NODES && depth <= MAX_DEPTH, "DATA_LIMIT");
     if (v === null || typeof v === "string" || typeof v === "boolean" ||
         (typeof v === "number" && Number.isFinite(v))) return;
-    require(v && typeof v === "object" && !ancestors.has(v), "DATA_ONLY");
+    check(v && typeof v === "object" && !ancestors.has(v), "DATA_ONLY");
     const array = Array.isArray(v), proto = Object.getPrototypeOf(v);
-    require(array ? proto === Array.prototype : proto === Object.prototype || proto === null, "DATA_ONLY");
+    check(array ? proto === Array.prototype : proto === Object.prototype || proto === null, "DATA_ONLY");
     ancestors.add(v);
     const keys = Reflect.ownKeys(v);
-    require(keys.length <= MAX_NODES - count + (array ? 1 : 0), "DATA_LIMIT");
-    if (array) require(keys.length === v.length + 1 && v.length <= MAX_NODES, "DATA_ONLY");
+    check(keys.length <= MAX_NODES - count + (array ? 1 : 0), "DATA_LIMIT");
+    if (array) check(keys.length === v.length + 1 && v.length <= MAX_NODES, "DATA_ONLY");
     for (const key of keys) {
       if (array && key === "length") continue;
-      require(typeof key === "string" && !["__proto__", "constructor", "prototype"].includes(key), "DATA_ONLY");
-      if (array) require(/^(0|[1-9][0-9]*)$/.test(key) && Number(key) < v.length, "DATA_ONLY");
+      check(typeof key === "string" && !["__proto__", "constructor", "prototype"].includes(key), "DATA_ONLY");
+      if (array) check(/^(0|[1-9][0-9]*)$/.test(key) && Number(key) < v.length, "DATA_ONLY");
       const descriptor = Object.getOwnPropertyDescriptor(v, key);
-      require(descriptor && descriptor.enumerable && "value" in descriptor, "DATA_ONLY");
+      check(descriptor && descriptor.enumerable && "value" in descriptor, "DATA_ONLY");
       visit(descriptor.value, depth + 1);
     }
     ancestors.delete(v);
@@ -42,47 +42,47 @@ export function assertPaperData(value) {
 }
 function strategy(value) {
   const d = own(value, "definition"), budget = own(d, "data_budget");
-  require(d && own(d, "mode") === "paper" && own(d, "accounting_version") === ACCOUNTING &&
+  check(d && own(d, "mode") === "paper" && own(d, "accounting_version") === ACCOUNTING &&
     budget && own(budget, "source_id") === SOURCE && own(budget, "endpoint") === "local/replay", "STRATEGY");
 }
 function mark(value) {
-  require(value === null || (value && own(value, "source_id") === SOURCE), "MARK");
+  check(value === null || (value && own(value, "source_id") === SOURCE), "MARK");
 }
 function quote(value) {
-  require(value && own(value, "evidence_mode") === "fixture" && own(value, "source_id") === SOURCE, "QUOTE");
+  check(value && own(value, "evidence_mode") === "fixture" && own(value, "source_id") === SOURCE, "QUOTE");
 }
 function snapshot(value) {
-  require(value && own(value, "evidence_mode") === "fixture" && own(value, "source_id") === SOURCE &&
+  check(value && own(value, "evidence_mode") === "fixture" && own(value, "source_id") === SOURCE &&
     own(value, "endpoint") === "local/replay", "SNAPSHOT");
   mark(own(value, "mark"));
 }
 function replay(value) {
-  require(value && Array.isArray(value.quote_observations) && value.quote_observations.length <= 16, "REPLAY");
+  check(value && Array.isArray(value.quote_observations) && value.quote_observations.length <= 16, "REPLAY");
   snapshot(value.snapshot);
   for (const q of value.quote_observations) quote(q);
 }
 export function assertPaperStrategyBoundary(value) { assertPaperData(value); strategy(value); }
 export function assertPaperPortfolioBoundary(value) {
   assertPaperData(value);
-  require(value && own(value, "mode") === "paper" && own(value, "version") === VERSION && own(value, "accounting_version") === ACCOUNTING, "PORTFOLIO");
+  check(value && own(value, "mode") === "paper" && own(value, "version") === VERSION && own(value, "accounting_version") === ACCOUNTING, "PORTFOLIO");
   strategy(own(value, "strategy"));
   mark(own(value, "last_mark"));
-  require(value.reservations && !Array.isArray(value.reservations) && typeof value.reservations === "object", "RESERVATIONS");
+  check(value.reservations && !Array.isArray(value.reservations) && typeof value.reservations === "object", "RESERVATIONS");
 }
 export function assertPaperReplayBoundary(value) { assertPaperData(value); replay(value); }
 export function assertPaperQuoteBoundary(value) { assertPaperData(value); quote(value); }
 export function assertPaperSnapshotBoundary(value) { assertPaperData(value); snapshot(value); }
 export function assertPaperAttemptId(value) {
-  require(typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(value) &&
+  check(typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(value) &&
     !["constructor", "prototype"].includes(value) && !/\s/.test(value), "ATTEMPT_ID");
 }
 export function assertPaperAttemptBoundary(value) {
   assertPaperData(value);
-  require(value && own(value, "mode") === "paper" && own(value, "source") === "fixture", "ATTEMPT");
+  check(value && own(value, "mode") === "paper" && own(value, "source") === "fixture", "ATTEMPT");
   assertPaperAttemptId(value.attempt_id);
   strategy(own(value, "strategy"));
   replay(value.input);
-  require((value.accepted_quote === null) === (value.reservation === null), "RESERVATION_PAIR");
+  check((value.accepted_quote === null) === (value.reservation === null), "RESERVATION_PAIR");
   if (value.accepted_quote !== null) quote(value.accepted_quote);
 }
 
