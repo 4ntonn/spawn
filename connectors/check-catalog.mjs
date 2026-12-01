@@ -1,8 +1,9 @@
 /** Offline comparison of host-captured tool lists with the published contract. */
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const groups = {
   assigned_work: ['spawn_identity', 'spawn_access_status', 'spawn_list_jobs', 'spawn_get_job', 'spawn_get_input', 'spawn_assess_job', 'spawn_accept_job', 'spawn_resume_job', 'spawn_heartbeat', 'spawn_report_progress', 'spawn_abandon_job'],
@@ -55,31 +56,33 @@ function readStrings(v, reason) {
   return items;
 }
 
-function canonical(v, depth = 0) {
+// Preserve the existing schema_value_invalid refusal contract and outer descriptor checks.
+// Schema comparison intentionally distinguishes -0 from 0; do not serialize via JSON.stringify
+// after canonicalization, since that would erase the distinction.
+function canonical(v, depth = 0, seen = new Set()) {
   requireCondition(depth <= MAX_DEPTH, 'depth_exceeded');
-  if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;
+  if (v === null || typeof v === 'boolean' || typeof v === 'string') return JSON.stringify(v);
   if (typeof v === 'number') {
     requireCondition(Number.isFinite(v), 'schema_value_invalid');
-    return Object.is(v, -0) ? 0 : v;
+    return Object.is(v, -0) ? '-0' : JSON.stringify(v);
   }
-  if (Array.isArray(v)) {
-    const items = readDenseArray(v, 'schema_value_invalid');
-    return items.map(item => canonical(item, depth + 1));
-  }
-  if (object(v)) {
+  requireCondition((plainArray(v) || object(v)) && !seen.has(v), 'schema_value_invalid');
+  seen.add(v);
+  try {
+    if (Array.isArray(v)) {
+      const items = readDenseArray(v, 'schema_value_invalid');
+      return '[' + items.map(item => canonical(item, depth + 1, seen)).join(',') + ']';
+    }
     const keys = Reflect.ownKeys(v);
     requireCondition(keys.every(k => typeof k === 'string'), 'schema_value_invalid');
-    const out = Object.create(null);
-    for (const k of keys.sort()) {
+    return '{' + keys.sort().map(k => {
       const desc = Object.getOwnPropertyDescriptor(v, k);
       requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, 'schema_value_invalid');
-      out[k] = canonical(desc.value, depth + 1);
-    }
-    return out;
-  }
-  throw new Error('schema_value_invalid');
+      return JSON.stringify(k) + ':' + canonical(desc.value, depth + 1, seen);
+    }).join(',') + '}';
+  } finally { seen.delete(v); }
 }
-const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+const equal = (a, b) => canonical(a) === canonical(b);
 
 function binding(identity) {
   requireCondition(object(identity), 'identity_missing');
@@ -109,7 +112,9 @@ function binding(identity) {
   requireCondition(clientId === undefined || string(clientId), 'client_id_invalid');
   return {
     ...fieldValues,
-    grant_epoch: grantEpoch, room_policy_revision: roomPolicyRevision,
+    // Identity counters are numeric, not schema literals; preserve their prior zero equivalence.
+    grant_epoch: grantEpoch === 0 ? 0 : grantEpoch,
+    room_policy_revision: roomPolicyRevision === 0 ? 0 : roomPolicyRevision,
     room_creation_allowed: roomCreationAllowed, home_room_id: homeRoomId,
     client_id: clientId ?? null,
     ...idValues,
@@ -177,7 +182,7 @@ export function checkCatalog(capture, contract) {
   for (const [name, ref] of expected) {
     if (ref.required_scopes.some(s => !scopes.has(s))) continue;
     if (!tools.has(name)) allInScopeMissing.push(name);
-    else if (!equal(ref.inputSchema, tools.get(name))) allInScopeSchemaMismatch.push(name);
+    else if (ref.inputSchema !== tools.get(name)) allInScopeSchemaMismatch.push(name);
   }
   allInScopeMissing.sort();
   allInScopeSchemaMismatch.sort();
@@ -194,7 +199,7 @@ export function checkCatalog(capture, contract) {
       if (!ref) { absentFromReference.push(name); continue; }
       if (ref.required_scopes.some(s => !scopes.has(s))) missingScope.push(name);
       if (!tools.has(name)) missing.push(name);
-      else if (!equal(ref.inputSchema, tools.get(name))) schemaMismatch.push(name);
+      else if (ref.inputSchema !== tools.get(name)) schemaMismatch.push(name);
     }
     features[group] = {
       matches: [missing, schemaMismatch, absentFromReference, missingScope].every(a => !a.length),
@@ -248,7 +253,14 @@ async function run() {
   if (!result.overallMatch) process.exitCode = 1;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Preserve CLI execution through linked checkouts and symlinked directory aliases. */
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try { await run(); } catch (error) {
     // Never echo paths, captured identities, credentials or arbitrary exception text.
     const reason = ['ENOENT', 'EACCES', 'EISDIR', 'ELOOP', 'ENOTDIR'].includes(error?.code)
