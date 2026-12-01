@@ -64,26 +64,30 @@ export function assert(
 ): asserts condition {
   if (!condition) throw new DomainError(code, status);
 }
+function isOmittedJsonValue(v: unknown): boolean {
+  return v === undefined || typeof v === "function" || typeof v === "symbol";
+}
 export function canonical(v: unknown): string {
-  if (v === undefined) return "undefined";
+  if (isOmittedJsonValue(v)) return "undefined";
   if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
-  if (Array.isArray(v)) return "[" + v.map((item) => item === undefined ? "null" : canonical(item)).join(",") + "]";
-  return (
-    "{" +
-    Object.keys(v as object)
-      .sort()
-      // Match JSON.stringify: an optional field explicitly set to undefined
-      // is not serialized, so digests do not depend on how the caller built it.
-      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
-      .map(
-        (k) =>
-          JSON.stringify(k) +
-          ":" +
-          canonical((v as Record<string, unknown>)[k]),
-      )
-      .join(",") +
-    "}"
-  );
+  if (Array.isArray(v)) {
+    const len = v.length;
+    const items: string[] = [];
+    for (let i = 0; i < len; i++) {
+      const item = v[i];
+      items.push(isOmittedJsonValue(item) ? "null" : canonical(item));
+    }
+    return "[" + items.join(",") + "]";
+  }
+  const rec = v as Record<string, unknown>;
+  const entries: string[] = [];
+  for (const k of Object.keys(rec).sort()) {
+    const val = rec[k];
+    if (!isOmittedJsonValue(val)) {
+      entries.push(JSON.stringify(k) + ":" + canonical(val));
+    }
+  }
+  return "{" + entries.join(",") + "}";
 }
 export function hash(v: unknown): string {
   return (

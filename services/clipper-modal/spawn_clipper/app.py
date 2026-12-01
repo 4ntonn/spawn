@@ -180,9 +180,13 @@ def _record_render(job_id: str, record: dict) -> None:
 
     The status view is the only progress channel SPAWN polls, so the row
     must grow while the render runs -- not only when every clip finishes.
-    The row's state is left untouched: a cancelled row stays cancelled.
+    The row's state is left untouched: a cancelled or terminal row is never overwritten.
     """
+    if _cancelled(jobs, job_id):
+        return
     current = jobs.get(job_id) or {}
+    if current.get("state") in ("succeeded", "failed"):
+        return
     renders = list(current.get("renders") or [])
     renders.append(record)
     jobs[job_id] = {**current, "renders": renders}
@@ -513,6 +517,8 @@ def api():
         body = await request.body()
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if not job_id or len(job_id) > 160:
+            return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
         view = _cancel_job(job_id)
         if view is None:
             return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
