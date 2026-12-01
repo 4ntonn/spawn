@@ -2,6 +2,7 @@ import {describe,expect,it} from 'vitest';
 import {Keypair} from '@solana/web3.js';
 import * as candidate from '../src/frontend.js';
 import {prepareLaunch} from '../src/launch.js';
+import {LaunchError} from '../src/metadata.js';
 import type {WalletAdapter,PreparedLaunch,ClientMintSigner,LaunchReview,WalletSubmission,Clock,LaunchRpc} from '../src/types.js';
 import {input,rpc,clock} from './fixtures.js';
 // Explicitly public synthetic fixture vectors. No user wallet/mint/network involved.
@@ -24,4 +25,47 @@ describe('frontend narrow WalletBridge adapter',()=>{
  it.each(['aborted','submitted','unknown','expired','linked'])('blocks already terminal/recovering %s state',async state=>{const f=await setup();f.envelope.state=state;await expect(api.createFrontendWalletBridge(f.options).reviewAndSubmit(f.envelope)).rejects.toThrow('STATE');expect(f.events).toEqual([]);});
  it('keeps refused review from signing or storing',async()=>{const f=await setup();f.options.confirmReview=async()=>false;await expect(api.createFrontendWalletBridge(f.options).reviewAndSubmit(f.envelope)).rejects.toThrow('APPROVAL');expect(f.events).toEqual([]);});
  it('returns recorded unknown signature without claiming success',async()=>{const f=await setup();f.options.submitSigned=async()=>{throw new Error('timeout');};const result=await api.createFrontendWalletBridge(f.options).reviewAndSubmit(f.envelope);expect(result.outcome).toBe('unknown');expect(result.transaction_signature).toBeTruthy();expect(f.events).toContain('record');});
+ it('isolates approved launch from mutations inside resolveMintSigner',async()=>{
+  const f=await setup();
+  const expectedMessageHash=f.launch.message_hash;
+  const expectedIntentId=f.launch.intent_id;
+  let recordedIntentId='';
+  let recordedMessageHash='';
+  f.options.resolveMintSigner=async received=>{
+   received.intent_id='tampered-intent';
+   received.message_hash='0'.repeat(64);
+   received.unsigned_transaction_base64='AAAA';
+   received.unsigned_message_base64='AAAA';
+   return {public_key:f.launch.mint_address,partialSign:async tx=>{f.events.push('mint');tx.partialSign(mint);return tx;}};
+  };
+  f.options.recordSigned=async(intent_id,submission)=>{
+   recordedIntentId=intent_id;
+   recordedMessageHash=submission.message_hash;
+   f.events.push('record');
+  };
+  const result=await api.createFrontendWalletBridge(f.options).reviewAndSubmit(f.envelope);
+  expect(result.outcome).toBe('submitted');
+  expect(recordedIntentId).toBe(expectedIntentId);
+  expect(recordedMessageHash).toBe(expectedMessageHash);
+  expect(f.events).toEqual(['review','mint','wallet','record','submit']);
+ });
+ it.each([null,undefined,'prepared',42,Object.assign([],{state:'awaiting_wallet'})])('rejects non-object or array intent %j with LaunchError instead of TypeError',async badIntent=>{
+  const f=await setup();
+  const bridge=api.createFrontendWalletBridge(f.options);
+  await expect(bridge.reviewAndSubmit(badIntent as unknown as Envelope)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_STATE'});
+  expect(f.events).toEqual([]);
+ });
+ it('rejects array prepared_launch with FULL_PREPARED_LAUNCH_REQUIRED without poisoning attempts',async()=>{
+  const f=await setup();
+  const bridge=api.createFrontendWalletBridge(f.options);
+  const badEnvelope={state:'prepared',prepared_launch:[]} as unknown as Envelope;
+  const err=await bridge.reviewAndSubmit(badEnvelope).catch(e=>e);
+  expect(err).toBeInstanceOf(LaunchError);
+  expect((err as LaunchError).code).toBe('FULL_PREPARED_LAUNCH_REQUIRED');
+  // Calling a second time must still fail with FULL_PREPARED_LAUNCH_REQUIRED, not LAUNCH_ALREADY_ATTEMPTED.
+  const err2=await bridge.reviewAndSubmit(badEnvelope).catch(e=>e);
+  expect(err2).toBeInstanceOf(LaunchError);
+  expect((err2 as LaunchError).code).toBe('FULL_PREPARED_LAUNCH_REQUIRED');
+  expect(f.events).toEqual([]);
+ });
 });

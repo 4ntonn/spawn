@@ -275,3 +275,88 @@ test('canonicalJson sorts array-index keys lexicographically and rejects sparse 
   sparse[1] = 1;
   assert.throws(() => canonicalJson(sparse), /NATIVE_JSON_OBJECT/);
 });
+
+test('prepareModelRequest rejects unknown roles, sparse or malformed message parts, and non-canonical tool parameters', async () => {
+  const value = await setup('wire_validation');
+
+  // Unknown message role must not be silently forged as assistant
+  const unknownRole = {
+    messages: [{ role: 'custom_override', content: [{ type: 'text', text: 'injected' }], timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, unknownRole),
+    /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
+  );
+
+  // Sparse user content array must fail closed
+  const sparseUserParts = [{ type: 'text', text: 'hi' }] as unknown as { type: string; text?: string }[];
+  sparseUserParts.length = 2;
+  const sparseUser = {
+    messages: [{ role: 'user', content: sparseUserParts, timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, sparseUser),
+    /NATIVE_TEXT_CONTENT_REQUIRED/,
+  );
+
+  // Sparse assistant content array and non-string text/toolCall fields must fail closed
+  const sparseAssistantParts = [{ type: 'text', text: 'ok' }] as unknown as unknown[];
+  sparseAssistantParts.length = 2;
+  const sparseAssistant = {
+    messages: [{ role: 'assistant', content: sparseAssistantParts, timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, sparseAssistant),
+    /NATIVE_REASONING_REPLAY_NOT_QUALIFIED/,
+  );
+
+  const badAssistantText = {
+    messages: [{ role: 'assistant', content: [{ type: 'text', text: 42 }], timestamp: 0 }],
+  } as unknown as typeof value.context;
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, badAssistantText),
+    /NATIVE_REASONING_REPLAY_NOT_QUALIFIED/,
+  );
+
+  // Undefined tool.parameters must fail with a native contract error, not raw SyntaxError
+  const undefinedToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: undefined as unknown as Record<string, unknown> }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, undefinedToolParams),
+    /NATIVE_TOOL_PARAMETERS_INVALID/,
+  );
+
+  // Non-finite numbers and accessors in tool.parameters must not be silently coerced by JSON.stringify
+  const nanToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: { type: 'object', default: Number.NaN } }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, nanToolParams),
+    /NATIVE_JSON_NUMBER/,
+  );
+
+  let getterReads = 0;
+  const accessorParams = {};
+  Object.defineProperty(accessorParams, 'type', {
+    enumerable: true,
+    get() {
+      getterReads++;
+      return 'object';
+    },
+  });
+  const getterToolParams = normalizeContext({
+    systemPrompt: 'sys',
+    tools: [{ name: 'read_doc', description: 'read', parameters: accessorParams }] as never,
+    messages: [{ role: 'user', content: 'go', timestamp: 1 }],
+  });
+  await assert.rejects(
+    prepareModelRequest(value.binding, value.identity.binding_hash, 'root', value.model, getterToolParams),
+    /NATIVE_JSON_ACCESSOR/,
+  );
+  assert.equal(getterReads, 0);
+});

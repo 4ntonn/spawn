@@ -120,8 +120,10 @@ def _fetch_direct(url: str, dest: Path) -> Path:
                 if response.status_code != 200:
                     raise PolicyError("IMPORT_FETCH_FAILED")
                 declared = response.headers.get("content-length")
-                if declared and declared.isascii() and declared.isdigit() and int(declared) > MAX_IMPORT_DOWNLOAD_BYTES:
-                    raise PolicyError("IMPORT_TOO_LARGE")
+                if declared and declared.isascii() and declared.isdigit():
+                    stripped = declared.lstrip("0") or "0"
+                    if len(stripped) > len(str(MAX_IMPORT_DOWNLOAD_BYTES)) or int(stripped) > MAX_IMPORT_DOWNLOAD_BYTES:
+                        raise PolicyError("IMPORT_TOO_LARGE")
                 count = 0
                 with dest.open("wb") as handle:
                     for chunk in response.iter_bytes():
@@ -191,9 +193,40 @@ def _validate_platform_media_url(media: object) -> str:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if parsed.scheme != "https" or parsed.username or parsed.password or "@" in parsed.netloc or port not in (None, 443):
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    host = (parsed.hostname or "").lower().rstrip(".")
+    host = (parsed.hostname or "").lower()
+    if host.endswith("."):
+        host = host[:-1]
     assert_public_import_host(host)
     return host
+
+
+def _validate_platform_format_urls(chosen: dict) -> None:
+    resolve_public(_validate_platform_media_url(chosen.get("url")))
+    for field in ("manifest_url", "fragment_base_url"):
+        value = chosen.get(field)
+        if value is not None:
+            resolve_public(_validate_platform_media_url(value))
+    fragments = chosen.get("fragments")
+    if fragments is None:
+        return
+    if not isinstance(fragments, list):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    base = chosen.get("fragment_base_url")
+    for fragment in fragments:
+        if not isinstance(fragment, dict):
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if fragment.get("url") is not None:
+            resolve_public(_validate_platform_media_url(fragment.get("url")))
+        path = fragment.get("path")
+        if path is not None:
+            if not isinstance(path, str):
+                raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            if isinstance(base, str):
+                try:
+                    joined = urljoin(base, path)
+                except ValueError as error:
+                    raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
+                resolve_public(_validate_platform_media_url(joined))
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
@@ -248,8 +281,7 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
             for chosen in raw_formats or [info]:
                 if not isinstance(chosen, dict):
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-                host = _validate_platform_media_url(chosen.get("url"))
-                resolve_public(host)
+                _validate_platform_format_urls(chosen)
             ydl.process_info(info)
     except PolicyError:
         raise
