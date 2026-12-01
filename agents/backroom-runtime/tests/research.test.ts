@@ -8,7 +8,8 @@ import {
   NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH, nativeResearchConversation, nativeResearchSystem,
   type NativeResearchAuthority, type NativeResearchBinding, type NativeResearchModelReply,
 } from '../src/native-research-contract.ts';
-import { canonicalJson, sha256 } from '../src/contracts.ts';
+import { canonicalJson, modelResultSchema, sha256 } from '../src/contracts.ts';
+import * as v from 'valibot';
 import { nativeExecutionInstrumentation } from '../src/execution-context.ts';
 import { NativeResearchBridge } from '../src/research-bridge.ts';
 import { parseResearchBinding } from '../src/research-contracts.ts';
@@ -216,4 +217,31 @@ test('research bridge read and abort refuse a resolved binding for a different s
   await assert.rejects(bridge.read(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
   await assert.rejects(bridge.abort(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
   assert.deepEqual(sideEffects, []);
+});
+
+test('research contracts and model results reject unsafe integer deadlines, ordinals, and overflowing token sums', async () => {
+  const f = await setup(1e25);
+  await assert.rejects(parseResearchBinding(f.binding));
+
+  const valid = await setup();
+  for (const tokens of [
+    { input_tokens: 1e308, output_tokens: 1e308 },
+    { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 1 },
+  ]) {
+    valid.native.executeModel = async () => ({ ...valid.reply, ...tokens });
+    const rejected = await valid.invoke();
+    assert.equal(rejected.stopReason, 'error');
+    assert.equal(rejected.errorMessage, 'NATIVE_RESEARCH_PROVIDER_FAILED');
+  }
+
+  assert.throws(() => v.parse(modelResultSchema, {
+    protocol: 'spawn.openrouter-flue-chat.v1',
+    request_key: valid.binding.binding_hash,
+    wire_sha256: valid.binding.wire_sha256,
+    operation_id: 'op_unsafe_ordinal',
+    operation_ordinal: 1e25,
+    hold_ref: 'hold_1',
+    state: 'unknown',
+    accounting: 'held',
+  }));
 });

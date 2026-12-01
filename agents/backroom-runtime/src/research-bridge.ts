@@ -12,7 +12,9 @@ export class NativeResearchBridge {
     this.conversation = conversation;
   }
   private async resolveBinding(selector: NativeResearchSelector, operation: 'dispatch' | 'read' | 'abort') {
-    const binding = await parseResearchBinding(await this.native.resolve(selector, operation));
+    const binding = await parseResearchBinding(await this.native.resolve(selector, operation), {
+      allowLegacyDateLabel: operation !== 'dispatch',
+    });
     requireCondition(canonicalJson(binding.selector) === canonicalJson(selector), 'NATIVE_RESEARCH_SCOPE_MISMATCH');
     return binding;
   }

@@ -12,7 +12,21 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream(), execution = nativeExecutionContext();
     void (async () => {
-      const native = authority(), instance = execution.flue.eventContext?.id ?? execution.flue.instanceId;
+      const native = authority();
+      requireCondition(
+        native !== null &&
+          typeof native === 'object' &&
+          typeof native.resolveConversation === 'function' &&
+          typeof native.executeModel === 'function',
+        'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE',
+      );
+      const eventId = execution.flue.eventContext?.id;
+      const runtimeInstanceId = execution.flue.instanceId;
+      requireCondition(
+        eventId === undefined || runtimeInstanceId === undefined || eventId === runtimeInstanceId,
+        'NATIVE_RESEARCH_CONTEXT_CHANGED',
+      );
+      const instance = eventId ?? runtimeInstanceId;
       requireCondition(instance, 'NATIVE_RESEARCH_CONTEXT_REQUIRED');
       const binding = await parseResearchBinding(await native.resolveConversation(instance));
       requireCondition(binding.conversation_id === instance, 'NATIVE_RESEARCH_CONTEXT_CHANGED');
@@ -46,9 +60,10 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)
         ? error.message : 'NATIVE_RESEARCH_PROVIDER_FAILED';
       const reason = code === 'NATIVE_RESEARCH_ABORTED' ? 'aborted' : 'error';
+      const modelId = model !== null && typeof model === 'object' && typeof model.id === 'string' ? model.id : '';
       const message: AssistantMessage = {
         role: 'assistant', content: [], api: NATIVE_RESEARCH_PROTOCOL,
-        provider: NATIVE_RESEARCH_PROVIDER, model: model.id,
+        provider: NATIVE_RESEARCH_PROVIDER, model: modelId,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: reason, errorMessage: code, timestamp: 0,

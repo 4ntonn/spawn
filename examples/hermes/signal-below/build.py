@@ -52,15 +52,20 @@ def receipt(path, contract):
     require(value.get('schema_version') == 'spawn.external-job-children.v1' and isinstance(value.get('children'),list), 'expected native child draft export')
     matches = [c for c in value['children'] if isinstance(c,dict) and c.get('result_contract') == contract]
     require(len(matches) == 1, 'expected one child of the requested result contract')
-    child = matches[0]; result = child.get('result',{}); review = child.get('review',{}); pins = child.get('native',{}).get('pins',{})
+    child = matches[0]; native = child.get('native',{}); result = child.get('result',{}); review = child.get('review',{})
+    require(isinstance(native,dict) and isinstance(result,dict) and isinstance(review,dict), 'native child result, review and pins container must be objects')
+    pins = native.get('pins',{})
+    require(isinstance(pins,dict), 'native child pins must be an object')
     require(pins.get('version') == 'spawn.external-native-child-pins.v1' and pins.get('pins_hash') == 'sha256:'+sha(canonical({k:v for k,v in pins.items() if k != 'pins_hash'}).encode()), 'native pins content hash mismatch')
     require(child.get('state') == 'approved' and result.get('schema_version') == 'spawn.external-native-child-result.v1' and result.get('state') == 'delivered', 'child must have an approved delivered result')
-    require(child.get('lifecycle',{}).get('is_current',True) is True, 'superseded child cannot be packaged')
+    lifecycle = child.get('lifecycle',{})
+    require(isinstance(lifecycle,dict) and lifecycle.get('is_current',True) is True, 'superseded child cannot be packaged')
     require(review.get('decision') == 'approve' and review.get('result_hash') == result.get('result_hash') and review.get('reviewer') == child.get('reviewer') and re.fullmatch(r'[a-f0-9]{64}',str(review.get('review_hash',''))), 'review does not match the delivered result')
     body = {k:v for k,v in result.items() if k != 'result_hash'}
     require(sha(canonical(body).encode()) == result.get('result_hash'), 'native result content hash mismatch')
     require(isinstance(result.get('output'),str) and result.get('output_hash') == 'sha256:'+sha(result['output'].encode()), 'native output hash mismatch')
     origin = pins.get('origin',{})
+    require(isinstance(origin,dict), 'native pins origin must be an object')
     for key in ('room_id','service_id'):
         require(isinstance(child.get(key),str) and child[key] and pins.get(key) == child[key], 'native target identity mismatch')
     for key,expected in [('job_id',value.get('job_id')),('draft_id',value.get('draft_id')),('step_id',child.get('step_id'))]:

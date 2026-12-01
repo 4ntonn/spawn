@@ -53,6 +53,9 @@ describe('official SDK creation only preparation',()=>{
  it('rejects capped spend overflow',async()=>expect(api.prepareLaunch({...input,max_user_spend_lamports:'1'},rpc(),clock)).rejects.toThrow('SPEND'));
  it('rejects insufficient funds',async()=>expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>({err:null,account_rent_lamports:'2000000',wallet_balance_lamports:'1',rent_source:'simulation_account_allocations'})}),clock)).rejects.toThrow('BALANCE'));
  it('rejects expired blockheight',async()=>expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>101}),clock)).rejects.toThrow('EXPIRED'));
+ it.each([-1,-Infinity,1.5,null,'' as unknown as number])('rejects malformed blockheight %j from rpc.getBlockHeight()',async(badHeight)=>{
+  await expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>badHeight as unknown as number}),clock)).rejects.toThrow('EXPIRED_TRANSACTION');
+ });
  it('rejects modified transaction or mismatched intent fields',async()=>{
   const launch=await api.prepareLaunch(input,rpc(),clock);
   for (const patch of [{mint_address:WALLET},{wallet_public_key:MINT},{metadata_uri:'https://assets.example.org/evil.json'},{name:'Other'},{message_hash:`sha256:${'0'.repeat(64)}`},{network:'mainnet-beta' as const}]) await expect(api.validatePreparedLaunch({...launch,...patch})).rejects.toThrow();
@@ -94,5 +97,16 @@ describe('strict monetary and hash limits',()=>{
    expect(err).toBeInstanceOf(LaunchError);
    expect((err as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
   }
+ });
+ it('rejects default zero public keys, extra prepared/quote fields, and non-canonical quoted_at',async()=>{
+  const defaultKey='11111111111111111111111111111111';
+  await expect(api.prepareLaunch({...input,wallet_public_key:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  await expect(api.prepareLaunch({...input,mint_address:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  await expect(api.validatePreparedLaunch({...launch,extra_field:'injected'} as unknown as PreparedLaunch)).rejects.toThrow('UNKNOWN_LAUNCH_FIELD');
+  const injectedQuote={...launch.quote,extra_quote:'injected'};
+  await expect(api.validatePreparedLaunch({...launch,quote:injectedQuote,review:{...launch.review,quote:injectedQuote}} as unknown as PreparedLaunch)).rejects.toThrow('QUOTE_MISMATCH');
+  const nonIsoQuote={...launch.quote,quoted_at:launch.quote.quoted_at.replace('Z','+00:00')};
+  await expect(api.validatePreparedLaunch({...launch,quote:nonIsoQuote,review:{...launch.review,quote:nonIsoQuote}})).rejects.toThrow('STALE_QUOTE');
  });
 });

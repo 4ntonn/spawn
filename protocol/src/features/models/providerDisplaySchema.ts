@@ -59,14 +59,20 @@ export const providerDisplaySchema = z
         message: "Inconsistent price dimensions",
       });
     for (const price of display.additional_prices) {
+      const expectedUnit = Object.hasOwn(units, price.dimension)
+        ? units[price.dimension]
+        : undefined;
       if (
         (price.status === "known" &&
-          (!units[price.dimension] ||
-            price.unit !== units[price.dimension] ||
+          (!expectedUnit ||
+            price.unit !== expectedUnit ||
             price.usd_per_unit === null)) ||
         (price.status === "unit_unavailable" &&
           (price.unit !== null || price.usd_per_unit === null)) ||
-        (price.status === "price_unavailable" && price.usd_per_unit !== null)
+        (price.status === "price_unavailable" &&
+          (price.usd_per_unit !== null ||
+            (price.unit !== null &&
+              (!expectedUnit || price.unit !== expectedUnit))))
       )
         context.addIssue({
           code: "custom",

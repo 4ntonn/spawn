@@ -76,7 +76,13 @@ export const contentWorkflowOutput = z.discriminatedUnion("kind", [
     .object({
       node_id: id,
       kind: z.literal("generated_artifacts"),
-      artifact_ids: z.array(id).min(1).max(32),
+      artifact_ids: z
+        .array(id)
+        .min(1)
+        .max(32)
+        .refine((ids) => new Set(ids).size === ids.length, {
+          message: "Duplicate artifact_id in generated_artifacts",
+        }),
     })
     .strict(),
   z
@@ -95,7 +101,18 @@ export const contentWorkflowSource = z
     review_id: id,
     review_hash: digest,
     run_updated_at: z.string(),
-    outputs: z.array(contentWorkflowOutput).min(1).max(8),
+    outputs: z
+      .array(contentWorkflowOutput)
+      .min(1)
+      .max(8)
+      .refine(
+        (outputs) =>
+          new Set(outputs.map((output) => output.node_id)).size ===
+          outputs.length,
+        {
+          message: "Duplicate node_id in workflow source outputs",
+        },
+      ),
   })
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
@@ -168,6 +185,14 @@ export const contentWorkflowEvaluation = z
         code: "custom",
         message: "manual_pass requires every dimension to score at least 3",
       });
+    if (
+      evaluation.run_id !== evaluation.source.run_id ||
+      evaluation.run_revision !== evaluation.source.run_revision
+    )
+      issue.addIssue({
+        code: "custom",
+        message: "Evaluation run_id and run_revision must match source",
+      });
   });
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
@@ -239,7 +264,30 @@ export const contentWorkflowCatalog = z
             sources: z
               .array(
                 z
-                  .object({ label: z.string().max(100), url: z.url().max(500) })
+                  .object({
+                    label: z.string().max(100),
+                    url: z
+                      .url({ protocol: /^https$/ })
+                      .max(500)
+                      .refine(
+                        (value) => {
+                          if (!URL.canParse(value)) return false;
+                          if (!/^https:\/\//i.test(value)) return false;
+                          if (/^https:[\\/]*[^\\/?#]*@/i.test(value))
+                            return false;
+                          const parsed = new URL(value);
+                          return (
+                            parsed.protocol === "https:" &&
+                            parsed.username === "" &&
+                            parsed.password === ""
+                          );
+                        },
+                        {
+                          message:
+                            "Source URL must be an HTTPS URL without credentials",
+                        },
+                      ),
+                  })
                   .strict(),
               )
               .min(1)
@@ -262,5 +310,31 @@ export const contentWorkflowCatalog = z
       )
       .max(12),
   })
-  .strict();
+  .strict()
+  .superRefine((catalog, issue) => {
+    if (new Set(catalog.native_presets).size !== catalog.native_presets.length)
+      issue.addIssue({
+        code: "custom",
+        path: ["native_presets"],
+        message: "Duplicate native_presets entry",
+      });
+    if (
+      new Set(catalog.providers.map((provider) => provider.id)).size !==
+      catalog.providers.length
+    )
+      issue.addIssue({
+        code: "custom",
+        path: ["providers"],
+        message: "Duplicate provider id",
+      });
+    if (
+      new Set(catalog.modules.map((module) => module.id)).size !==
+      catalog.modules.length
+    )
+      issue.addIssue({
+        code: "custom",
+        path: ["modules"],
+        message: "Duplicate module id",
+      });
+  });
 export type ContentWorkflowCatalog = z.infer<typeof contentWorkflowCatalog>;

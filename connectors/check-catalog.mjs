@@ -17,59 +17,129 @@ const IDENTITY_FIELDS = new Set([
   'room_creation_allowed', 'home_room_id', 'scopes', 'room_ids', 'job_ids',
   'client_id',
 ]);
-const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v) &&
+  (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const plainArray = v => Array.isArray(v) && Object.getPrototypeOf(v) === Array.prototype;
 const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 const uint = v => Number.isSafeInteger(v) && v >= 0;
-const strings = v => Array.isArray(v) && v.every(string) && new Set(v).size === v.length;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function requireCondition(ok, reason) { if (!ok) throw new Error(reason); }
 
+function readOwnData(obj, key, reason) {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) return undefined;
+  requireCondition('value' in desc && desc.enumerable, reason);
+  return desc.value;
+}
+
+function readDenseArray(v, reason) {
+  requireCondition(plainArray(v), reason);
+  const len = v.length;
+  requireCondition(Reflect.ownKeys(v).length === len + 1, reason);
+  const items = new Array(len);
+  for (let i = 0; i < len; i++) {
+    const desc = Object.getOwnPropertyDescriptor(v, String(i));
+    requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, reason);
+    items[i] = desc.value;
+  }
+  return items;
+}
+
+function readStrings(v, reason) {
+  const items = readDenseArray(v, reason);
+  const seen = new Set();
+  for (const item of items) {
+    requireCondition(string(item) && !seen.has(item), reason);
+    seen.add(item);
+  }
+  return items;
+}
+
 function canonical(v, depth = 0) {
   requireCondition(depth <= MAX_DEPTH, 'depth_exceeded');
-  if (Array.isArray(v)) return v.map(item => canonical(item, depth + 1));
-  if (object(v)) {
-    return Object.fromEntries(
-      Object.keys(v).sort().map(k => [k, canonical(v[k], depth + 1)])
-    );
+  if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;
+  if (typeof v === 'number') {
+    requireCondition(Number.isFinite(v), 'schema_value_invalid');
+    return Object.is(v, -0) ? 0 : v;
   }
-  return v;
+  if (Array.isArray(v)) {
+    const items = readDenseArray(v, 'schema_value_invalid');
+    return items.map(item => canonical(item, depth + 1));
+  }
+  if (object(v)) {
+    const keys = Reflect.ownKeys(v);
+    requireCondition(keys.every(k => typeof k === 'string'), 'schema_value_invalid');
+    const out = Object.create(null);
+    for (const k of keys.sort()) {
+      const desc = Object.getOwnPropertyDescriptor(v, k);
+      requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, 'schema_value_invalid');
+      out[k] = canonical(desc.value, depth + 1);
+    }
+    return out;
+  }
+  throw new Error('schema_value_invalid');
 }
 const equal = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 function binding(identity) {
   requireCondition(object(identity), 'identity_missing');
-  requireCondition(Object.keys(identity).every(k => IDENTITY_FIELDS.has(k)), 'identity_extra_fields');
+  const ownKeys = Reflect.ownKeys(identity);
+  requireCondition(ownKeys.every(k => typeof k === 'string' && IDENTITY_FIELDS.has(k)), 'identity_extra_fields');
   const fields = ['owner_id', 'project_id', 'bot_id', 'installation_id', 'grant_id', 'room_access'];
-  requireCondition(fields.every(k => string(identity[k])), 'identity_binding_missing');
-  requireCondition(uint(identity.grant_epoch) && uint(identity.room_policy_revision), 'identity_revision_missing');
-  requireCondition(typeof identity.room_creation_allowed === 'boolean' &&
-    (identity.home_room_id === null || string(identity.home_room_id)), 'room_policy_missing');
+  const fieldValues = {};
+  for (const k of fields) {
+    const value = readOwnData(identity, k, 'identity_binding_missing');
+    requireCondition(string(value), 'identity_binding_missing');
+    fieldValues[k] = value;
+  }
+  const grantEpoch = readOwnData(identity, 'grant_epoch', 'identity_revision_missing');
+  const roomPolicyRevision = readOwnData(identity, 'room_policy_revision', 'identity_revision_missing');
+  requireCondition(uint(grantEpoch) && uint(roomPolicyRevision), 'identity_revision_missing');
+  const roomCreationAllowed = readOwnData(identity, 'room_creation_allowed', 'room_policy_missing');
+  const homeRoomId = readOwnData(identity, 'home_room_id', 'room_policy_missing');
+  requireCondition(typeof roomCreationAllowed === 'boolean' &&
+    (homeRoomId === null || string(homeRoomId)), 'room_policy_missing');
   const ids = ['scopes', 'room_ids', 'job_ids'];
-  requireCondition(ids.every(k => strings(identity[k])), 'identity_sets_invalid');
-  requireCondition(identity.client_id === undefined || string(identity.client_id), 'client_id_invalid');
+  const idValues = {};
+  for (const k of ids) {
+    const value = readOwnData(identity, k, 'identity_sets_invalid');
+    idValues[k] = readStrings(value, 'identity_sets_invalid').sort();
+  }
+  const clientId = readOwnData(identity, 'client_id', 'client_id_invalid');
+  requireCondition(clientId === undefined || string(clientId), 'client_id_invalid');
   return {
-    ...Object.fromEntries(fields.map(k => [k, identity[k]])),
-    grant_epoch: identity.grant_epoch, room_policy_revision: identity.room_policy_revision,
-    room_creation_allowed: identity.room_creation_allowed, home_room_id: identity.home_room_id,
-    client_id: identity.client_id ?? null,
-    ...Object.fromEntries(ids.map(k => [k, [...identity[k]].sort()])),
+    ...fieldValues,
+    grant_epoch: grantEpoch, room_policy_revision: roomPolicyRevision,
+    room_creation_allowed: roomCreationAllowed, home_room_id: homeRoomId,
+    client_id: clientId ?? null,
+    ...idValues,
   };
 }
 
 function collect(pages) {
-  requireCondition(Array.isArray(pages) && pages.length > 0 && pages.length <= MAX_PAGES, 'page_bound');
+  requireCondition(plainArray(pages) && pages.length > 0 && pages.length <= MAX_PAGES, 'page_bound');
+  const densePages = readDenseArray(pages, 'page_chain_invalid');
   const tools = new Map(), cursors = new Set();
   let cursor = null;
-  for (const [i, page] of pages.entries()) {
-    requireCondition(object(page) && page.cursor === cursor && Array.isArray(page.tools), 'page_chain_invalid');
-    for (const tool of page.tools) {
-      requireCondition(object(tool) && string(tool.name) && object(tool.inputSchema), 'tool_invalid');
-      requireCondition(!tools.has(tool.name), 'duplicate_tool');
-      tools.set(tool.name, tool.inputSchema);
+  for (let i = 0; i < densePages.length; i++) {
+    const page = densePages[i];
+    requireCondition(object(page), 'page_chain_invalid');
+    const pageCursor = readOwnData(page, 'cursor', 'page_chain_invalid');
+    const rawPageTools = readOwnData(page, 'tools', 'page_chain_invalid');
+    requireCondition(pageCursor === cursor && plainArray(rawPageTools), 'page_chain_invalid');
+    const pageTools = readDenseArray(rawPageTools, 'tool_invalid');
+    for (const tool of pageTools) {
+      requireCondition(object(tool), 'tool_invalid');
+      const name = readOwnData(tool, 'name', 'tool_invalid');
+      const inputSchema = readOwnData(tool, 'inputSchema', 'tool_invalid');
+      requireCondition(string(name) && object(inputSchema), 'tool_invalid');
+      requireCondition(!tools.has(name), 'duplicate_tool');
+      tools.set(name, canonical(inputSchema));
       requireCondition(tools.size <= MAX_TOOLS, 'tool_bound');
     }
-    cursor = page.nextCursor ?? null;
-    if (i === pages.length - 1) requireCondition(cursor === null, 'incomplete_catalog');
+    const nextCursor = readOwnData(page, 'nextCursor', 'cursor_invalid');
+    cursor = nextCursor ?? null;
+    if (i === densePages.length - 1) requireCondition(cursor === null, 'incomplete_catalog');
     else {
       requireCondition(string(cursor) && !cursors.has(cursor), 'cursor_invalid');
       cursors.add(cursor);
@@ -80,15 +150,24 @@ function collect(pages) {
 
 export function checkCatalog(capture, contract) {
   // Inputs are self-reported observations, not trusted evidence of authorization.
-  requireCondition(object(capture) && capture.schema_version === 'spawn.host-catalog-observation.v1', 'capture_version');
-  requireCondition(object(contract) && contract.schema_version === 'spawn.mcp-contract.v1' && Array.isArray(contract.tools), 'contract_version');
-  const before = binding(capture.before), after = binding(capture.after);
+  requireCondition(object(capture) && readOwnData(capture, 'schema_version', 'capture_version') === 'spawn.host-catalog-observation.v1', 'capture_version');
+  requireCondition(object(contract) && readOwnData(contract, 'schema_version', 'contract_version') === 'spawn.mcp-contract.v1', 'contract_version');
+  const rawContractTools = readOwnData(contract, 'tools', 'contract_version');
+  requireCondition(plainArray(rawContractTools), 'contract_version');
+  const contractTools = readDenseArray(rawContractTools, 'contract_invalid');
+  const before = binding(readOwnData(capture, 'before', 'identity_missing'));
+  const after = binding(readOwnData(capture, 'after', 'identity_missing'));
   requireCondition(equal(before, after), 'authority_changed');
-  const scopes = new Set(before.scopes), tools = collect(capture.pages), expected = new Map();
-  for (const tool of contract.tools) {
-    requireCondition(object(tool) && string(tool.name) && strings(tool.required_scopes) && object(tool.inputSchema), 'contract_invalid');
-    requireCondition(!expected.has(tool.name), 'contract_duplicate_tool');
-    expected.set(tool.name, tool);
+  const scopes = new Set(before.scopes), tools = collect(readOwnData(capture, 'pages', 'page_bound')), expected = new Map();
+  for (const tool of contractTools) {
+    requireCondition(object(tool), 'contract_invalid');
+    const name = readOwnData(tool, 'name', 'contract_invalid');
+    const rawRequiredScopes = readOwnData(tool, 'required_scopes', 'contract_invalid');
+    const inputSchema = readOwnData(tool, 'inputSchema', 'contract_invalid');
+    requireCondition(string(name) && object(inputSchema), 'contract_invalid');
+    const requiredScopes = readStrings(rawRequiredScopes, 'contract_invalid');
+    requireCondition(!expected.has(name), 'contract_duplicate_tool');
+    expected.set(name, { name, required_scopes: requiredScopes, inputSchema: canonical(inputSchema) });
   }
   // The public contract is a snapshot, not a complete live feature inventory.
   // Unknown tool names are counted, not printed or invoked.

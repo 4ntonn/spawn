@@ -151,7 +151,7 @@ export function canonicalJson(raw) {
     }
     check(v!==null&&typeof v==="object");
     if(Array.isArray(v)) {
-      check(v.length<=128 && Reflect.ownKeys(v).length===v.length+1);
+      check(Object.getPrototypeOf(v)===Array.prototype && v.length<=128 && Reflect.ownKeys(v).length===v.length+1);
       write("[");
       for(let i=0;i<v.length;i++){
         if(i)write(",");
@@ -184,18 +184,19 @@ export function parseEnvelope(raw) {
   check(v.version===VERSION,"RESEARCH_VERSION"); scope(v.assignment); endpoint(v.source); endpoint(v.target); actor(v.actor);
   check(v.source.room_ref!==v.target.room_ref||v.source.project_ref!==v.target.project_ref);
   [v.message_id,v.thread_id,v.original_key].forEach(id); nullable(v.reply_to,id); integer(v.sequence,1);
-  check(v.payload?.kind==="request" ? v.sequence===1&&v.reply_to===null : v.sequence>1&&v.reply_to!==null);
   object(v.grant,["ref","epoch"]); id(v.grant.ref); integer(v.grant.epoch,1);
   object(v.disclosure,["decision_ref","policy_sha256","purpose","recipient"]);
   id(v.disclosure.decision_ref); digest(v.disclosure.policy_sha256); one(v.disclosure.purpose,["research","specialist","review","verification"]);
   endpoint(v.disclosure.recipient); check(canonicalJson(v.target)===canonicalJson(v.disclosure.recipient),"RESEARCH_RECIPIENT");
   integer(v.expires_at_ms,1); payload(v.payload); digest(v.payload_sha256);
+  check(v.payload.kind==="request" ? v.sequence===1&&v.reply_to===null : v.sequence>1&&v.reply_to!==null&&v.reply_to!==v.message_id);
   if(v.payload.kind==="request") check(v.disclosure.purpose===v.payload.purpose);
   return v;
 }
 /** The caller supplies SHA-256 from an admitted platform implementation.
  * It must hash the exact UTF-8 input and return a sha256: prefix. */
 export async function verifyEnvelope(raw, sha256) {
+  check(typeof sha256==="function");
   const envelope=parseEnvelope(raw);
   const actual=await sha256(canonicalJson(envelope.payload));
   digest(actual); check(actual===envelope.payload_sha256,"RESEARCH_PAYLOAD_DIGEST");
@@ -205,6 +206,8 @@ export async function verifyEnvelope(raw, sha256) {
 /** Idempotency is scoped to actor, source and assignment, not destination or
  * user-controlled message ID. Native authority must bind aliases to principals. */
 export function originalScope(v) {
+  check(v!==null&&typeof v==="object"&&!Array.isArray(v));
+  scope(v.assignment); endpoint(v.source); actor(v.actor); id(v.original_key);
   return canonicalJson({version:VERSION,assignment:v.assignment,source:v.source,
     principal_ref:v.actor.principal_ref,original_key:v.original_key});
 }

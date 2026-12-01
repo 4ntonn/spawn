@@ -23,6 +23,14 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+function assertValidTime(now: number): void {
+  assert(Number.isSafeInteger(now) && now >= 0, "COMMISSION_TIME_INVALID", 422);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /** Server resolver must establish room ownership/contact assignment before calling. */
 export function createServiceCard(
   publication: Omit<
@@ -40,13 +48,20 @@ export function createServiceCard(
   offer: PublicServiceOffer,
   capability: RoomCapability,
 ): RoomServiceCard {
+  // A missing publication or offer row is a contract problem, not a crash.
+  assert(
+    isPlainRecord(publication) && isPlainRecord(offer),
+    "COMMISSION_CONTRACT_INVALID",
+    422,
+  );
   assert(
     publication.contact_public_agent_id === offer.agent_id,
     "CONTACT_OFFER_MISMATCH",
     409,
   );
+  // A room without the published capability is the documented mismatch.
   assert(
-    publication.capability === capability.name,
+    isPlainRecord(capability) && publication.capability === capability.name,
     "CAPABILITY_MISMATCH",
     409,
   );
@@ -84,6 +99,7 @@ export function validateCommissionTerms(
   currentCard: RoomServiceCard,
   now: number,
 ): CommissionTerms {
+  assertValidTime(now);
   const terms = parse(termsSchema, value);
   const card = parse(serviceCardSchema, currentCard);
   assert(
@@ -120,6 +136,7 @@ export function validateCommissionQuote(
   terms: CommissionTerms,
   now: number,
 ): CommissionQuote {
+  assertValidTime(now);
   const checkedTerms = parse(termsSchema, terms);
   const quote = parse(quoteSchema, value);
   assert(
@@ -184,13 +201,15 @@ export function validateCommissionAcceptance(
   current: CurrentCommissionAuthority,
   now: number,
 ): string {
-  validateCommissionTerms(terms, current.card, now);
-  validateCommissionQuote(quote, terms, now);
-  assert(!current.revoked, "GRANT_REVOKED", 409);
-  assert(current.terms_hash === hash(terms), "TERMS_CHANGED", 409);
-  assert(current.inputs_authorized, "EXPORT_GRANT_REQUIRED", 403);
-  assert(current.tools_and_routes_authorized, "POLICY_DENIED", 403);
-  assert(current.payer_authorized, "PAYER_REQUIRED", 403);
+  assertValidTime(now);
+  assert(isPlainRecord(current), "COMMISSION_CONTRACT_INVALID", 422);
+  const checkedTerms = validateCommissionTerms(terms, current.card, now);
+  const checkedQuote = validateCommissionQuote(quote, checkedTerms, now);
+  assert(current.revoked === false, "GRANT_REVOKED", 409);
+  assert(current.terms_hash === hash(checkedTerms), "TERMS_CHANGED", 409);
+  assert(current.inputs_authorized === true, "EXPORT_GRANT_REQUIRED", 403);
+  assert(current.tools_and_routes_authorized === true, "POLICY_DENIED", 403);
+  assert(current.payer_authorized === true, "PAYER_REQUIRED", 403);
   assert(
     Number.isSafeInteger(current.grant_epoch) && current.grant_epoch > 0,
     "GRANT_REQUIRED",
@@ -198,7 +217,7 @@ export function validateCommissionAcceptance(
   );
   assert(Array.isArray(receipts) && receipts.length === 2, "APPROVAL_REQUIRED", 403);
   const approvals = receipts.map((v) => parse(acceptanceSchema, v));
-  const digest = commissionOperationDigest(terms, quote);
+  const digest = commissionOperationDigest(checkedTerms, checkedQuote);
   assert(
     new Set(approvals.map((v) => v.side)).size === 2 &&
       new Set(approvals.map((v) => v.approval_id)).size === 2 &&
@@ -219,7 +238,7 @@ export function validateCommissionAcceptance(
     assert(
       approval.issued_at <= now &&
         now < approval.expires_at &&
-        approval.expires_at <= quote.expires_at,
+        approval.expires_at <= checkedQuote.expires_at,
       "APPROVAL_EXPIRED",
       409,
     );
@@ -301,7 +320,9 @@ export function validateCommissionReview(
   },
   completedRevisions: number,
 ) {
-  const checkedManifest = validateCandidateManifest(manifest, terms);
+  const checkedTerms = parse(termsSchema, terms);
+  const checkedManifest = validateCandidateManifest(manifest, checkedTerms);
+  assert(isPlainRecord(currentReviewer), "REVIEW_AUTHORITY_REQUIRED", 403);
   assert(
     checkedManifest.attempt_id === currentReviewer.attempt_id &&
       checkedManifest.executor_agent_id === currentReviewer.executor_agent_id &&
@@ -312,7 +333,7 @@ export function validateCommissionReview(
   );
   const review = parse(reviewSchema, value);
   assert(
-    review.order_id === terms.order_id &&
+    review.order_id === checkedTerms.order_id &&
       review.manifest_hash === hash(checkedManifest),
     "REVIEW_SCOPE_MISMATCH",
     409,
@@ -320,13 +341,13 @@ export function validateCommissionReview(
   assert(
     review.reviewer_agent_id === currentReviewer.agent_id &&
       review.reviewer_agent_version === currentReviewer.agent_version &&
-      currentReviewer.evidence_verified,
+      currentReviewer.evidence_verified === true,
     "REVIEW_AUTHORITY_REQUIRED",
     403,
   );
   assert(
-    !terms.independent_review_required ||
-      review.reviewer_agent_id !== manifest.executor_agent_id,
+    !checkedTerms.independent_review_required ||
+      review.reviewer_agent_id !== checkedManifest.executor_agent_id,
     "INDEPENDENT_REVIEW_REQUIRED",
     409,
   );
@@ -337,13 +358,13 @@ export function validateCommissionReview(
   );
   if (review.decision === "approve")
     assert(
-      manifest.checks.every((v) => v.passed),
+      checkedManifest.checks.every((v) => v.passed),
       "ACCEPTANCE_CHECK_FAILED",
       409,
     );
   if (review.decision === "request_changes")
     assert(
-      completedRevisions < terms.limits.max_revisions,
+      completedRevisions < checkedTerms.limits.max_revisions,
       "REVISION_ALLOWANCE_EXHAUSTED",
       409,
     );
@@ -359,12 +380,13 @@ export function cancellationStatus(
   if (["cancelled", "rejected", "expired", "failed"].includes(status.phase))
     return { ...status };
   const budget = status.budget;
+  const postDispatch = dispatchCommitted || status.phase === "cancel_pending";
   return {
     ...status,
-    phase: dispatchCommitted ? "cancel_pending" : "cancelled",
+    phase: postDispatch ? "cancel_pending" : "cancelled",
     authorization: "revoked",
     budget:
-      dispatchCommitted ||
+      postDispatch ||
       budget === "unknown" ||
       budget === "settlement_pending" ||
       budget === "settled" ||

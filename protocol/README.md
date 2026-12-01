@@ -1,14 +1,14 @@
 # SPAWN protocol
 
-Portable contracts, SQLite-backed continuation stores, storage/publisher ports, and local verification fixtures shared between the public SPAWN repository and native SPAWN hosts.
+Shared protocol contracts, SQLite-backed continuation and collaboration stores, storage/publisher ports, and local verification fixtures shared between the public SPAWN repository and native SPAWN hosts. TypeScript contracts describe the shared rules; the JavaScript collaboration and continuation modules use injected SQLite and authority ports. Their local tests establish reference behavior, not production host qualification.
 
 Files in this package fall into distinct categories with different runtimes and governing sources:
 
 | Category | Modules | Storage / Network | Governing source |
 | --- | --- | --- | --- |
 | **Pure contracts & schemas** | [`commissioning/contracts.ts`](spawn-backend/src/commissioning/contracts.ts), [`protocol.ts`](spawn-backend/src/commissioning/protocol.ts), [`core/coordinator-contract.ts`](spawn-backend/src/core/coordinator-contract.ts), [`core/content-workflow-catalog.ts`](spawn-backend/src/core/content-workflow-catalog.ts), [`core/comfy-graph-inspection.ts`](spawn-backend/src/core/comfy-graph-inspection.ts), [`src/features/models/modelCatalogue.ts`](src/features/models/modelCatalogue.ts), `src/api/*.ts` | None (pure TypeScript validation and schemas) | Private-managed mirror or public overlay (see [`../docs/porting-contributions.md`](../docs/porting-contributions.md)) |
-| **Public-canonical exchange wire** | [`core/research-exchange.mjs`](spawn-backend/src/core/research-exchange.mjs), [`tests/research-exchange.test.ts`](spawn-backend/tests/research-exchange.test.ts) | None (canonical wire & conformance vectors) | Public-canonical (pinned in private exporter manifest) |
-| **SQLite-backed records & continuation** | [`core/creator-pipeline-records.ts`](spawn-backend/src/core/creator-pipeline-records.ts), [`core/content-workflow-continuation.ts`](spawn-backend/src/core/content-workflow-continuation.ts), [`social/journal.ts`](spawn-backend/src/social/journal.ts) | Injected SQLite-compatible store port (no live credentials) | Private-managed mirror; adapted at host boundaries |
+| **Public-canonical exchange wire** | [`core/research-exchange.mjs`](spawn-backend/src/core/research-exchange.mjs), [`tests/research-exchange.test.ts`](spawn-backend/tests/research-exchange.test.ts), [Research exchange](docs/research-exchange-v1.md) | None (canonical wire & conformance vectors) | Proposed public-canonical (pinned in private exporter manifest) |
+| **SQLite-backed records, continuation & collaboration** | [`core/creator-pipeline-records.ts`](spawn-backend/src/core/creator-pipeline-records.ts), [`core/content-workflow-continuation.ts`](spawn-backend/src/core/content-workflow-continuation.ts), [`social/journal.ts`](spawn-backend/src/social/journal.ts), [Local collaboration](docs/local-collaboration.md) | Injected SQLite-compatible store & authority ports (no live credentials) | Private-managed mirror; adapted at host boundaries |
 | **Storage & publisher client ports** | [`social/media-export.ts`](spawn-backend/src/social/media-export.ts), [`social/export-cleanup.ts`](spawn-backend/src/social/export-cleanup.ts), [`social/publisher-client.ts`](spawn-backend/src/social/publisher-client.ts), [`social/r2-types.d.ts`](spawn-backend/src/social/r2-types.d.ts) | Structural R2 bucket & service-scoped HTTP binding ports | Private-managed mirror (`r2-types.d.ts` is a standalone Node overlay) |
 | **Local-only verification fixtures** | [`verification/held-content-local.test.mjs`](verification/held-content-local.test.mjs), [`docs/local-content-continuation.md`](docs/local-content-continuation.md) | Local SQLite, FFmpeg/ffprobe, and pinned `social-publisher` checkout (zero external/provider calls) | Public overlay |
 
@@ -39,6 +39,8 @@ npm run check        # tsc --noEmit -p . && vitest run
 SPAWN_LOCAL_PUBLISHER_ROOT=/path/to/social-publisher \
   node --experimental-transform-types --test verification/held-content-local.test.mjs
 ```
+
+The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation.
 
 ## Contributing
 

@@ -20,7 +20,7 @@ const uniqueIds = (max: number) =>
     .max(max)
     .refine((v) => new Set(v).size === v.length);
 const positiveMicro = microUsd.refine(
-  (v) => /^(0|[1-9][0-9]*)$/.test(v) && BigInt(v) > 0n,
+  (v) => v.length <= 30 && /^[1-9][0-9]*$/.test(v),
 );
 
 /** Owner-approved public data only; private roster, context and principals are absent. */
@@ -143,6 +143,12 @@ export const termsSchema = z
   })
   .strict()
   .superRefine((v, ctx) => {
+    if (v.parent_order_id === v.order_id)
+      ctx.addIssue({
+        code: "custom",
+        path: ["parent_order_id"],
+        message: "Order cannot be its own parent",
+      });
     if (new Set(v.inputs.map((x) => x.artifact_id)).size !== v.inputs.length)
       ctx.addIssue({ code: "custom", message: "Duplicate input" });
     if (

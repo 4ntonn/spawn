@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from spawn_clipper.importer import pinned_target
 from spawn_clipper.policy import (
     DEFAULT_CAPTION_STYLE,
     OPENSHORTS_COMMIT,
@@ -93,19 +94,35 @@ def _canonical_bytes(document: dict) -> bytes:
 
 def _download(url: str, dest: Path, expected_bytes: int, expected_sha: str) -> None:
     assert_direct_source_url(url)
+    try:
+        target, host = pinned_target(url)
+    except PolicyError as error:
+        raise PolicyError("SOURCE_FETCH_FAILED") from error
     digest = hashlib.sha256()
     count = 0
     try:
-        with httpx.stream("GET", url, follow_redirects=False, timeout=120.0) as response:
-            if response.status_code != 200:
-                raise PolicyError("SOURCE_FETCH_FAILED")
-            with dest.open("wb") as handle:
-                for chunk in response.iter_bytes():
-                    count += len(chunk)
-                    if count > expected_bytes:
-                        raise PolicyError("SOURCE_TOO_LARGE")
-                    digest.update(chunk)
-                    handle.write(chunk)
+        with httpx.Client(follow_redirects=False, timeout=120.0, trust_env=False) as client:
+            request = client.build_request(
+                "GET",
+                target,
+                headers={"host": host},
+                extensions={"sni_hostname": host},
+            )
+            response = None
+            try:
+                response = client.send(request, stream=True)
+                if response.status_code != 200:
+                    raise PolicyError("SOURCE_FETCH_FAILED")
+                with dest.open("wb") as handle:
+                    for chunk in response.iter_bytes():
+                        count += len(chunk)
+                        if count > expected_bytes:
+                            raise PolicyError("SOURCE_TOO_LARGE")
+                        digest.update(chunk)
+                        handle.write(chunk)
+            finally:
+                if response is not None:
+                    response.close()
     except httpx.HTTPError as error:
         raise PolicyError("SOURCE_FETCH_FAILED") from error
     if count != expected_bytes or digest.hexdigest() != expected_sha:
@@ -115,13 +132,19 @@ def _download(url: str, dest: Path, expected_bytes: int, expected_sha: str) -> N
 def _put(url: str, body: bytes, content_type: str) -> None:
     assert_direct_source_url(url)
     try:
-        response = httpx.put(
-            url,
-            content=body,
-            headers={"content-type": content_type},
-            follow_redirects=False,
-            timeout=120.0,
-        )
+        target, host = pinned_target(url)
+    except PolicyError as error:
+        raise PolicyError("SUGGESTION_UPLOAD_FAILED") from error
+    try:
+        with httpx.Client(follow_redirects=False, timeout=120.0, trust_env=False) as client:
+            request = client.build_request(
+                "PUT",
+                target,
+                content=body,
+                headers={"content-type": content_type, "host": host},
+                extensions={"sni_hostname": host},
+            )
+            response = client.send(request)
     except httpx.HTTPError as error:
         raise PolicyError("SUGGESTION_UPLOAD_FAILED") from error
     if response.status_code not in (200, 201, 204):

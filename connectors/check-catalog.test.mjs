@@ -231,9 +231,9 @@ test('rejects deeply nested input schemas with depth_exceeded', () => {
   assert.throws(() => run(f), /depth_exceeded/);
 });
 
-test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 50 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 43);
+  assert.equal(REAL_CONTRACT.tools.length, 50);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -271,6 +271,49 @@ test('real contract: full-scope capture matches all 43 tools; drift on ungrouped
   assert.equal(coreOnly.features.children.matches, false);
   assert.equal(coreOnly.all_in_scope.matches, true);
   assert.equal(coreOnly.overallMatch, true);
+});
+
+test('conversation schemas retain their generated scopes and participate in full-catalog comparison', () => {
+  const expected = {
+    spawn_agree_conversation: 'conversations:write',
+    spawn_draft_conversation_proposal: 'conversations:write',
+    spawn_list_conversation_targets: 'conversations:read',
+    spawn_list_conversations: 'conversations:read',
+    spawn_open_conversation: 'conversations:write',
+    spawn_read_conversation: 'conversations:read',
+    spawn_send_message: 'conversations:write',
+  };
+  const actual = REAL_CONTRACT.tools.filter(t => t.required_scopes.some(scope => scope.startsWith('conversations:')));
+  assert.deepEqual(actual.map(t => t.name).sort(), Object.keys(expected).sort());
+  for (const tool of actual) assert.deepEqual(tool.required_scopes, [expected[tool.name]]);
+
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  for (const name of Object.keys(expected)) {
+    const missing = realContractCapture(allScopes);
+    for (const page of missing.pages) page.tools = page.tools.filter(t => t.name !== name);
+    const missingResult = checkCatalog(missing, REAL_CONTRACT);
+    assert.equal(missingResult.overallMatch, false, name);
+    assert.deepEqual(missingResult.all_in_scope.missing, [name]);
+
+    const changed = realContractCapture(allScopes);
+    const changedTool = changed.pages.flatMap(p => p.tools).find(t => t.name === name);
+    changedTool.inputSchema = { ...changedTool.inputSchema, additionalProperties: true };
+    const changedResult = checkCatalog(changed, REAL_CONTRACT);
+    assert.equal(changedResult.overallMatch, false, name);
+    assert.deepEqual(changedResult.all_in_scope.schemaMismatch, [name]);
+  }
+
+  const withoutConversations = allScopes.filter(s => !s.startsWith('conversations:'));
+  assert.equal(checkCatalog(realContractCapture(withoutConversations), REAL_CONTRACT).overallMatch, true);
+  const exposedWithoutScope = realContractCapture(allScopes);
+  exposedWithoutScope.before.scopes = withoutConversations;
+  exposedWithoutScope.after.scopes = withoutConversations;
+  const scopeResult = checkCatalog(exposedWithoutScope, REAL_CONTRACT);
+  assert.equal(scopeResult.overallMatch, false);
+  assert.deepEqual(scopeResult.outsideScope, Object.keys(expected).sort());
+
+  const readOnly = allScopes.filter(s => s !== 'conversations:write');
+  assert.equal(checkCatalog(realContractCapture(readOnly), REAL_CONTRACT).overallMatch, true);
 });
 
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
@@ -372,4 +415,78 @@ test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () =
     assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
     assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
   });
+});
+
+test('rejects sparse arrays, non-plain/inherited objects, accessor properties, and non-finite schema numbers', () => {
+  // Sparse array hole in scopes must not pass strings()
+  const sparseScopes = fixture();
+  const sparse = ['jobs:read_assigned'];
+  sparse.length = 2;
+  sparseScopes.capture.before.scopes = sparse;
+  sparseScopes.capture.after.scopes = sparse;
+  assert.throws(() => run(sparseScopes), /identity_sets_invalid/);
+
+  // Sparse array hole in contract required_scopes must not pass strings()
+  const sparseReq = fixture();
+  const sparseReqArr = ['jobs:read_assigned'];
+  sparseReqArr.length = 2;
+  sparseReq.contract.tools[0].required_scopes = sparseReqArr;
+  assert.throws(() => run(sparseReq), /contract_invalid/);
+
+  // Sparse pages and sparse page.tools must be rejected
+  const sparsePages = fixture();
+  const pagesWithHole = [sparsePages.capture.pages[0]];
+  pagesWithHole.length = 2;
+  sparsePages.capture.pages = pagesWithHole;
+  assert.throws(() => run(sparsePages), /page_chain_invalid/);
+
+  const sparseTools = fixture();
+  const toolsWithHole = [sparseTools.capture.pages[0].tools[0]];
+  toolsWithHole.length = 2;
+  sparseTools.capture.pages[0].tools = toolsWithHole;
+  assert.throws(() => run(sparseTools), /tool_invalid/);
+
+  // Non-plain object with prototype-inherited valid fields + leaked secret field must not bypass identity_extra_fields
+  const protoIdentity = fixture();
+  const proto = { ...protoIdentity.capture.before, secret_token: 'leaked' };
+  protoIdentity.capture.before = Object.create(proto);
+  protoIdentity.capture.after = Object.create(proto);
+  assert.throws(() => run(protoIdentity), /identity_missing/);
+
+  // Accessor getter on identity field must be rejected (no TOCTOU double-read)
+  const getterIdentity = fixture();
+  let reads = 0;
+  Object.defineProperty(getterIdentity.capture.before, 'grant_id', {
+    enumerable: true,
+    get() {
+      reads++;
+      return reads === 1 ? 'fixture_grant' : 'tampered_grant';
+    },
+  });
+  assert.throws(() => run(getterIdentity), /identity_binding_missing|identity_extra_fields/);
+  assert.equal(reads, 0);
+
+  // Accessor getter on tool.name must be rejected without invoking getter
+  const getterTool = fixture();
+  let toolReads = 0;
+  Object.defineProperty(getterTool.capture.pages[0].tools[0], 'name', {
+    enumerable: true,
+    get() {
+      toolReads++;
+      return 'spawn_identity';
+    },
+  });
+  assert.throws(() => run(getterTool), /tool_invalid/);
+  assert.equal(toolReads, 0);
+
+  // Non-finite numbers (NaN / Infinity) in inputSchema must never silently serialize to null and match null
+  const nanSchema = fixture();
+  nanSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
+  nanSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.NaN };
+  assert.throws(() => run(nanSchema), /schema_value_invalid/);
+
+  const infSchema = fixture();
+  infSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
+  infSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.POSITIVE_INFINITY };
+  assert.throws(() => run(infSchema), /schema_value_invalid/);
 });

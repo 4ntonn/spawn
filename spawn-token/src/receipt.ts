@@ -4,18 +4,35 @@ import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validatePreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
-import { LaunchError,requireCondition,canonicalJson } from './metadata.js';
+import { LaunchError,requireCondition,canonicalJson,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
 function pubkey(value:unknown):string {requireCondition(value !== null && typeof value === 'object' && 'toBase58' in value && typeof value.toBase58 === 'function','INVALID_DECODED_PUBLIC_KEY');return value.toBase58() as string;}
 function optionFalse(value:unknown):boolean {return value !== null && typeof value === 'object' && (value as Record<string,unknown>)['0'] === false;}
 const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
-function assertValidSignature(signature:unknown):asserts signature is string {
-  requireCondition(typeof signature==='string'&&signature.length>0,'INVALID_TRANSACTION_SIGNATURE');
+function assertValidSignature(signature:unknown,code='INVALID_TRANSACTION_SIGNATURE'):asserts signature is string {
+  requireCondition(typeof signature==='string'&&signature.length>0&&signature.length<=128,code);
   let decoded:Uint8Array;
-  try{decoded=bs58.decode(signature);}catch{throw new LaunchError('INVALID_TRANSACTION_SIGNATURE');}
-  requireCondition(decoded.length===64 && signature !== ZERO_SIGNATURE,'INVALID_TRANSACTION_SIGNATURE');
+  try{decoded=bs58.decode(signature);}catch{throw new LaunchError(code);}
+  requireCondition(decoded.length===64 && signature !== ZERO_SIGNATURE,code);
+}
+function assertValidPublicKey(value:unknown,code:string):void {
+  requireCondition(typeof value==='string'&&value.length>0&&value.length<=64,code);
+  let key:PublicKey;
+  try{key=new PublicKey(value);}catch{throw new LaunchError(code);}
+  requireCondition(key.toBase58()===value && !key.equals(PublicKey.default),code);
+}
+function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt {
+  requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value),'UNVERIFIED_RECEIPT');
+  const r=value as VerifiedReceipt;
+  requireCondition(r.status==='finalized','UNVERIFIED_RECEIPT');
+  requireCondition(r.network==='mainnet-beta'||r.network==='devnet','UNVERIFIED_RECEIPT');
+  for(const field of ['intent_id','parameters_hash','message_hash','genesis_hash','metadata_hash','verified_at'] as const)validateText(r[field],256,'UNVERIFIED_RECEIPT');
+  validateText(r.metadata_uri,2048,'UNVERIFIED_RECEIPT');
+  assertValidSignature(r.transaction_signature,'UNVERIFIED_RECEIPT');
+  for(const field of ['mint_address','wallet_public_key','creator_public_key','pump_program','token_program','bonding_curve_address'] as const)assertValidPublicKey(r[field],'UNVERIFIED_RECEIPT');
+  requireCondition(Number.isSafeInteger(r.slot)&&r.slot>=0&&Number.isSafeInteger(r.decimals)&&r.decimals>=0,'UNVERIFIED_RECEIPT');
 }
 /** Runs only against backend-controlled RPC and immutable stored intents. Expired signed messages may still finalize. */
 export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string,rpc:ReceiptRpc,clock:Clock={now:()=>new Date()}):Promise<ReceiptResult>{
@@ -26,7 +43,8 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const genesis=await read(()=>rpc.getGenesisHash());requireCondition(genesis===launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const status=await read(()=>rpc.getSignatureStatus(signature));
     if(!status) return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
-    requireCondition(Number.isSafeInteger(status.slot) && status.slot>=0,'INVALID_STATUS_SLOT');
+    requireCondition(typeof status==='object'&&!Array.isArray(status)&&Number.isSafeInteger(status.slot)&&status.slot>=0,'INVALID_STATUS_SLOT');
+    requireCondition(Object.hasOwn(status,'err')&&status.err!==undefined,'INVALID_SIGNATURE_STATUS');
     if(status.confirmation_status!=='finalized'){
       if(status.err!==null) return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
       return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
@@ -34,8 +52,9 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     if(status.err!==null) return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
     const observation=await read(()=>rpc.getTransaction(signature));
     if(!observation) return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
+    requireCondition(typeof observation==='object'&&!Array.isArray(observation)&&observation.slot===status.slot,'FINALITY_SLOT_MISMATCH');
+    requireCondition(Object.hasOwn(observation,'meta_err')&&observation.meta_err!==undefined,'INVALID_TRANSACTION_META_ERROR');
     if(observation.meta_err!==null) return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
-    requireCondition(observation.slot===status.slot,'FINALITY_SLOT_MISMATCH');
     requireCondition(observation.message_base64===launch.unsigned_message_base64,'INTENT_MESSAGE_MISMATCH');
     requireCondition(observation.signatures.length===2 && observation.signatures[0]===signature,'SUBMISSION_SIGNATURE_MISMATCH');
     const tx=Transaction.populate(Message.from(Buffer.from(observation.message_base64,'base64')),observation.signatures);
@@ -60,7 +79,9 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     requireCondition(!curveAccount.executable && curveAccount.owner.toBase58()===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
-    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:clock.now().toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
+    const verifiedAt=clock.now();
+    requireCondition(verifiedAt instanceof Date && Number.isFinite(verifiedAt.getTime()),'INVALID_VERIFICATION_CLOCK');
+    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:verifiedAt.toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
   }catch(error){
     if(error instanceof RpcReadError) return {status:'inconclusive',reason:error.message};
     return {status:'rejected',reason:error instanceof LaunchError?error.code:'MALFORMED_TRANSACTION_OR_ACCOUNT'};
@@ -68,8 +89,9 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
 }
 /** Call only after verifyLaunchReceipt. Backend must apply unique intent and (network,mint) constraints atomically. */
 export function receiptLinkDecision(receipt:VerifiedReceipt,existing?:VerifiedReceipt):'new'|'duplicate'{
-  requireCondition(receipt.status==='finalized','UNVERIFIED_RECEIPT');
-  if(!existing)return 'new';
+  validateVerifiedReceipt(receipt);
+  if(existing===undefined)return 'new';
+  validateVerifiedReceipt(existing);
   const identity=(r:VerifiedReceipt)=>({intent_id:r.intent_id,parameters_hash:r.parameters_hash,message_hash:r.message_hash,transaction_signature:r.transaction_signature,network:r.network,genesis_hash:r.genesis_hash,mint_address:r.mint_address,wallet_public_key:r.wallet_public_key,metadata_uri:r.metadata_uri,metadata_hash:r.metadata_hash,creator_public_key:r.creator_public_key,slot:r.slot,pump_program:r.pump_program,token_program:r.token_program,decimals:r.decimals,bonding_curve_address:r.bonding_curve_address});
   requireCondition(canonicalJson(identity(receipt))===canonicalJson(identity(existing)),'TOKEN_LINK_CONFLICT');return 'duplicate';
 }

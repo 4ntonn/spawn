@@ -77,4 +77,41 @@ describe('internal existing-connection economy read service, offline only',()=>{
  it('keeps unavailable state observations unresolved rather than inventing state',async()=>{
   const f=fixture();f.getMultipleAccountsInfoAndContext.mockRejectedValue(new Error('offline'));const response=await f.service.fetch(request('/economy/state',{binding}));expect(await response.json()).toEqual({data:null});
  });
+ it('rejects oversized streaming bodies promptly with 422 even when stream cancel() never settles',async()=>{
+  const f=fixture();
+  let cancelCalled=false;
+  const stream=new ReadableStream<Uint8Array>({
+   pull(controller){controller.enqueue(new Uint8Array(8193));},
+   cancel(){cancelCalled=true;return new Promise<void>(()=>{});}
+  });
+  const req=new Request('https://fixture.internal/economy/genesis',{method:'POST',headers:{'content-type':'application/json'},body:stream,duplex:'half'} as RequestInit);
+  const outcome=await Promise.race([
+   f.service.fetch(req),
+   new Promise<'timeout'>(resolve=>setTimeout(()=>resolve('timeout'),200))
+  ]);
+  expect(outcome).not.toBe('timeout');
+  const response=outcome as Response;
+  expect(response.status).toBe(422);
+  expect(await response.json()).toEqual({error:{code:'INVALID_ECONOMY_READ_REQUEST'}});
+  expect(cancelCalled).toBe(true);
+  expect(f.getGenesisHash).not.toHaveBeenCalled();
+ });
+ it('accepts an exact 8192-byte JSON body and swallows rejecting cancel() on oversized streams',async()=>{
+  const f=fixture();
+  const exactBody='{'+' '.repeat(8190)+'}';
+  expect(Buffer.byteLength(exactBody)).toBe(8192);
+  const ok=await f.service.fetch(new Request('https://fixture.internal/economy/genesis',{method:'POST',headers:{'content-type':'application/json'},body:exactBody}));
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toEqual({data:binding.genesis_hash});
+
+  let cancelCalled=false;
+  const rejectingStream=new ReadableStream<Uint8Array>({
+   pull(controller){controller.enqueue(new Uint8Array(8193));},
+   cancel(){cancelCalled=true;return Promise.reject(new Error('cancel failed'));}
+  });
+  const bad=await f.service.fetch(new Request('https://fixture.internal/economy/genesis',{method:'POST',headers:{'content-type':'application/json'},body:rejectingStream,duplex:'half'} as RequestInit));
+  expect(bad.status).toBe(422);
+  expect(await bad.json()).toEqual({error:{code:'INVALID_ECONOMY_READ_REQUEST'}});
+  expect(cancelCalled).toBe(true);
+ });
 });

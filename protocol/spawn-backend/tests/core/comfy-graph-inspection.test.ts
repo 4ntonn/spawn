@@ -347,6 +347,44 @@ describe("bounded strict JSON parsing", () => {
     expect(comfyGraphInspection.safeParse(result).success).toBe(true);
   });
 
+  it("retains all findings without truncation when the total equals graphIssues", () => {
+    const nodes = Object.fromEntries(
+      Array.from({ length: CONTENT_WORKFLOW_LIMITS.graphIssues - 1 }, (_, index) => [
+        String(index),
+        { class_type: `Custom${index}`, inputs: {} },
+      ]),
+    );
+    const result = inspect(nodes);
+    expect(result.structurally_valid).toBe(true);
+    expect(result.issues).toHaveLength(CONTENT_WORKFLOW_LIMITS.graphIssues);
+    expect(result.issues.some((issue) => issue.code === "ISSUES_TRUNCATED")).toBe(
+      false,
+    );
+    expect(result.issues.at(-1)).toMatchObject({
+      code: "OUTPUT_NODE_UNVERIFIED",
+      severity: "warning",
+    });
+    expect(comfyGraphInspection.safeParse(result).success).toBe(true);
+  });
+
+  it("marks ISSUES_TRUNCATED as warning when only warnings are omitted after an earlier error", () => {
+    const nodes: Record<string, unknown> = {
+      bad: { class_type: "SaveImage", inputs: {}, extra: true },
+    };
+    for (let index = 0; index < CONTENT_WORKFLOW_LIMITS.graphIssues; index++) {
+      nodes[`u${index}`] = { class_type: `Custom${index}`, inputs: {} };
+    }
+    const result = inspect(nodes);
+    expect(result.structurally_valid).toBe(false);
+    expect(result.issues).toHaveLength(CONTENT_WORKFLOW_LIMITS.graphIssues);
+    expect(result.issues.at(-1)).toMatchObject({
+      code: "ISSUES_TRUNCATED",
+      severity: "warning",
+    });
+    expect(result.issues.at(-1)?.message).toContain("2 additional findings");
+    expect(comfyGraphInspection.safeParse(result).success).toBe(true);
+  });
+
   it("does not confuse escaped quotes and braces inside a scalar with JSON structure", () => {
     const candidate = graph();
     candidate["6"].inputs.text =
