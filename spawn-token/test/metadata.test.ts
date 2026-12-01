@@ -26,4 +26,5 @@ describe('public metadata',()=>{
   expect(api.canonicalJson(validated)).toBe(api.canonicalJson(api.validatePublicMetadata(withoutWebsite)));
  });
  it('hashes exact immutable bytes',async()=>expect(await api.sha256('abc')).toBe('sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
+ it.each(['https://0x7f.0.0.1../x','https://0177.0.0.1../x','https://example.com../x','https://foo..bar/x','https://.example.com/x','https://a.-b.com/x','https://assets.example.org/x?','https://assets.example.org/x#'])('rejects malformed host or bare delimiter URL %s',(image)=>expect(()=>api.validatePublicMetadata({...publicValue,image})).toThrow(/INVALID_PUBLIC_URL/));
 });

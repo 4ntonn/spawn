@@ -13,9 +13,13 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
   // A trailing dot is the same DNS name (WHATWG keeps it on domain names but
   // strips it on IPv4), so normalize it away before the public-host checks;
   // otherwise `https://localhost./x` slips past the reserved-name list.
-  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
-  requireCondition(url.protocol === 'https:' && !url.username && !url.password && !authority.includes('@') && !url.hash && !url.search
-    && !host.includes(':') && !/^\d+(\.\d+)*$/.test(host) && host.includes('.')
+  const rawHost = url.hostname.toLowerCase();
+  const host = rawHost.endsWith('.') ? rawHost.slice(0, -1) : rawHost;
+  requireCondition(url.protocol === 'https:' && !url.username && !url.password && !authority.includes('@')
+    && !url.hash && !url.search && !value.includes('?') && !value.includes('#')
+    && !host.includes(':') && host.length <= 253 && host.includes('.')
+    && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
+    && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
     && !['localhost','local','internal','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
