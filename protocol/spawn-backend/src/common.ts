@@ -64,17 +64,26 @@ export function assert(
 ): asserts condition {
   if (!condition) throw new DomainError(code, status);
 }
+function isOmittedJsonValue(v: unknown): boolean {
+  return v === undefined || typeof v === "function" || typeof v === "symbol";
+}
 export function canonical(v: unknown): string {
-  if (v === undefined) return "undefined";
+  if (isOmittedJsonValue(v)) return "undefined";
   if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
-  if (Array.isArray(v)) return "[" + v.map((item) => item === undefined ? "null" : canonical(item)).join(",") + "]";
+  if (Array.isArray(v)) {
+    const items: string[] = [];
+    for (let i = 0; i < v.length; i++) {
+      items.push(isOmittedJsonValue(v[i]) ? "null" : canonical(v[i]));
+    }
+    return "[" + items.join(",") + "]";
+  }
   return (
     "{" +
     Object.keys(v as object)
       .sort()
-      // Match JSON.stringify: an optional field explicitly set to undefined
-      // is not serialized, so digests do not depend on how the caller built it.
-      .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+      // Match JSON.stringify: undefined, function, and symbol fields are
+      // omitted, so digests do not depend on non-JSON properties.
+      .filter((k) => !isOmittedJsonValue((v as Record<string, unknown>)[k]))
       .map(
         (k) =>
           JSON.stringify(k) +

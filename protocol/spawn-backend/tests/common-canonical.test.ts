@@ -15,6 +15,20 @@ describe("canonical digests ignore undefined optional fields", () => {
   it("serializes undefined array holes as null like JSON.stringify", () => {
     expect(canonical([1, undefined, 3])).toBe("[1,null,3]");
   });
+
+  it("serializes sparse array holes and non-JSON elements as null like JSON.stringify", () => {
+    const sparse: unknown[] = [];
+    sparse[0] = 1;
+    sparse[2] = 3;
+    expect(canonical(sparse)).toBe("[1,null,3]");
+    expect(canonical(new Array(2))).toBe("[null,null]");
+    expect(canonical([1, () => {}, Symbol("s"), 3])).toBe("[1,null,null,3]");
+  });
+
+  it("omits function and symbol object members like JSON.stringify", () => {
+    expect(canonical({ a: () => {}, b: Symbol("s"), c: 1 })).toBe('{"c":1}');
+    expect(hash({ a: () => {}, b: Symbol("s"), c: 1 })).toBe(hash({ c: 1 }));
+  });
 });
 
 describe("remoteDomainError field normalization", () => {
