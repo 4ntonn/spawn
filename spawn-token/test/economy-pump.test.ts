@@ -39,6 +39,14 @@ describe('finalized official fee receipt reconciliation',()=>{
  it.each(['wrong_program','wrong_event_authority','extra_instruction','wrong_signature','negative_credit','wrong_slot','missing_event','wrong_genesis','plan_mutation'])('rejects %s',async change=>{let plan=await distribution();const tx=await observation(plan);let connection=rpc(tx);if(change==='wrong_program')tx.inner_instructions[0]!.program_id=PLATFORM;if(change==='wrong_event_authority')tx.inner_instructions[0]!.accounts=[PLATFORM];if(change==='extra_instruction')tx.instructions=[...tx.instructions,tx.instructions[0]];if(change==='wrong_signature')tx.signatures=[bs58.encode(new Uint8Array(64).fill(19))];if(change==='negative_credit')tx.balances[0]!.post_lamports='9999';if(change==='wrong_slot')tx.slot=51;if(change==='missing_event')tx.inner_instructions=[];if(change==='wrong_genesis')connection={...connection,getGenesisHash:async()=> 'wrong'};if(change==='plan_mutation')plan={...plan,fee_payer:PLATFORM};expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,connection)).status).toBe('rejected');});
  it('never accepts a setup sweep as a finalized new-share distribution',async()=>{const plan=await api.buildUnsignedEconomyPlan!(b,p(),state(),req());expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(await observation(plan)))).status).toBe('rejected');});
  it('marks finalized chain errors failed and never credits them',async()=>{const plan=await distribution();expect((await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:{Custom:1},slot:50}))).status).toBe('failed');});
+ it.each(['!!!','',null as unknown as string])('surfaces INVALID_TRANSACTION_SIGNATURE on malformed signature %j',async(badSig)=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,badSig,rpc(null))).toEqual({status:'rejected',reason:'INVALID_TRANSACTION_SIGNATURE'});
+ });
+ it('preserves NON_FINALIZED_ERROR reason for unfinalized status errors',async()=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:{Custom:1},slot:50}))).toEqual({status:'inconclusive',reason:'NON_FINALIZED_ERROR'});
+ });
 });
 
 describe('existing configured RPC adapter',()=>{

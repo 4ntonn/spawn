@@ -10,12 +10,19 @@ class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
 function pubkey(value:unknown):string {requireCondition(value !== null && typeof value === 'object' && 'toBase58' in value && typeof value.toBase58 === 'function','INVALID_DECODED_PUBLIC_KEY');return value.toBase58() as string;}
 function optionFalse(value:unknown):boolean {return value !== null && typeof value === 'object' && (value as Record<string,unknown>)['0'] === false;}
+const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
+function assertValidSignature(signature:unknown):asserts signature is string {
+  requireCondition(typeof signature==='string'&&signature.length>0,'INVALID_TRANSACTION_SIGNATURE');
+  let decoded:Uint8Array;
+  try{decoded=bs58.decode(signature);}catch{throw new LaunchError('INVALID_TRANSACTION_SIGNATURE');}
+  requireCondition(decoded.length===64 && signature !== ZERO_SIGNATURE,'INVALID_TRANSACTION_SIGNATURE');
+}
 /** Runs only against backend-controlled RPC and immutable stored intents. Expired signed messages may still finalize. */
 export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string,rpc:ReceiptRpc,clock:Clock={now:()=>new Date()}):Promise<ReceiptResult>{
   try {
     launch=structuredClone(launch);
     await validatePreparedLaunch(launch);
-    requireCondition(bs58.decode(signature).length===64 && signature !== bs58.encode(Buffer.alloc(64)),'INVALID_TRANSACTION_SIGNATURE');
+    assertValidSignature(signature);
     const genesis=await read(()=>rpc.getGenesisHash());requireCondition(genesis===launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const status=await read(()=>rpc.getSignatureStatus(signature));
     if(!status) return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};

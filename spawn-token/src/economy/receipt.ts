@@ -11,11 +11,18 @@ const eventTag=Buffer.from([228,69,165,46,81,203,154,29]);
 class RpcReadError extends Error{}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
 function key(value:unknown):string {requireCondition(value instanceof PublicKey,'MALFORMED_EVENT_PUBLIC_KEY');return value.toBase58();}
+const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
+function assertValidSignature(signature:unknown):asserts signature is string {
+ requireCondition(typeof signature==='string'&&signature.length>0,'INVALID_TRANSACTION_SIGNATURE');
+ let decoded:Uint8Array;
+ try{decoded=bs58.decode(signature);}catch{throw new LaunchError('INVALID_TRANSACTION_SIGNATURE');}
+ requireCondition(decoded.length===64&&signature!==ZERO_SIGNATURE,'INVALID_TRANSACTION_SIGNATURE');
+}
 /** Server-only: exact immutable stored plan, trusted configured RPC, finalized success and authenticated official CPI event. */
 export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:EconomyPolicy,plan:UnsignedEconomyPlan,signature:string,rpc:EconomyReceiptRpc):Promise<EconomyFeeResult>{
  try{
   binding=structuredClone(binding);policy=structuredClone(policy);plan=structuredClone(plan);
-  requireCondition(bs58.decode(signature).length===64&&signature!==bs58.encode(Buffer.alloc(64)),'INVALID_TRANSACTION_SIGNATURE');
+  assertValidSignature(signature);
   requireCondition(plan.action==='distribute_creator_fees','SETUP_SWEEP_REQUIRES_SEPARATE_ALLOCATION');
   const {plan_hash,...unsigned}=plan;requireCondition(plan_hash===await sha256(canonicalJson(unsigned)),'PLAN_HASH_MISMATCH');
   requireCondition(plan.economy_id===binding.economy_id&&plan.agent_id===binding.agent_id&&plan.owner_id===binding.owner_id&&plan.policy_version===policy.version&&plan.network===binding.network&&plan.genesis_hash===binding.genesis_hash&&plan.mint_address===binding.mint_address&&policy.economy_id===binding.economy_id&&policy.owner_id===binding.owner_id&&policy.fee_basis==='creator_fees_received'&&policy.platform_share_bps===2000,'PLAN_IDENTITY_MISMATCH');
@@ -24,7 +31,10 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   const expected=await distributionInstructions(binding.mint_address,plan.fee_payer,plan.phase,recipients);requireCondition(canonicalJson(expected)===canonicalJson(plan.instructions),'PLAN_INSTRUCTION_MISMATCH');
   requireCondition(await read(()=>rpc.getGenesisHash())===binding.genesis_hash,'NETWORK_GENESIS_MISMATCH');
   const status=await read(()=>rpc.getSignatureStatus(signature));if(!status)return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
-  if(status.confirmation_status!=='finalized')return status.confirmation_status==='confirmed'&&status.err===null?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
+  if(status.confirmation_status!=='finalized'){
+   if(status.err!==null)return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
+   return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
+  }
   if(status.err!==null)return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
   const transaction=await read(()=>rpc.getFeeTransaction(signature));if(!transaction)return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
   if(transaction.meta_err!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
