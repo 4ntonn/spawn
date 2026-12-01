@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     
-    defaults:
+  defaults:
       run:
         working-directory: services/clipper-modal
     steps:
