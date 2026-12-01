@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hash, endpointKey } from '../src/core/offline-conversation.mjs';
+import { hash, endpointKey, conversationPacket } from '../src/core/offline-conversation.mjs';
 
 import { A, B, C, openFixtureWorkbench } from '../../workbench/fixture-host.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -112,4 +112,56 @@ test('an actual receipt and a recipient-side negative seal race to exactly one d
   const b=launch(dir,`const o=f.ws(B).conversation.observe(${ref},f.who(B).seal,'seal_if_uncommitted');console.log(JSON.stringify(o));f.close();`);
   const results=await Promise.all([a,b]);for(const r of results)assert.equal(r.code,0,r.err);const [left,right]=results.map(r=>JSON.parse(r.out));assert.deepEqual(left,right);assert.ok(['APPLIED','ORIGINAL_NO_EFFECT'].includes(left.status));
   const g=openFixtureWorkbench(dir);try{assert.equal(count(g.ws(B),'offline_conversation_inbox_v1'),1);assert.deepEqual(g.worker.reconcileConversation(A,receipt.original_id,g.who(A).user),left);assert.equal(g.worker.snapshot().unresolved,0);}finally{g.close();}
+});
+
+test('a retained negative fence cannot serve as an ordinary reply parent',t=>{
+  const f=fixture(t),{receipt}=send(f,A,B,'sealed-parent');const a=f.ws(A).conversation;
+  const lease=a.claim(f.who(A).service);assert.ok(lease);a.cancel(receipt.original_id,f.who(A).user);
+  const sealed=f.worker.reconcileConversation(A,receipt.original_id,f.who(A).user,'seal_if_uncommitted',f.who(B).seal);
+  assert.equal(sealed.status,'ORIGINAL_NO_EFFECT');
+  const reply=conversationPacket(f.msg(B,A,'contradictory-reply','chat',receipt.original_id,'Cannot follow a negative fence.'));
+  assert.throws(()=>a.receive(reply,f.who(B).service),/OFFLINE_REPLY_PARENT/);
+  assert.equal(count(f.ws(A),'offline_conversation_inbox_v1'),0);
+  assert.deepEqual(a.status(receipt.original_id,f.who(A).user).result,sealed);
+});
+test('reply admission verifies the actual retained parent receipt, not only its packet',t=>{
+  const f=fixture(t),{receipt}=send(f,A,B,'parent-corrupt');f.worker.tick();
+  const b=f.ws(B);const row=b.store.db.prepare('SELECT result FROM offline_conversation_inbox_v1 WHERE id=?').get(receipt.original_id);
+  const corrupt={...JSON.parse(row.result),receipt_sha256:hash('substitution')};
+  b.store.db.prepare('UPDATE offline_conversation_inbox_v1 SET result=? WHERE id=?').run(JSON.stringify(corrupt),receipt.original_id);
+  assert.throws(()=>send(f,B,A,'corrupt-reply','chat',receipt.original_id),/OFFLINE_OBSERVATION_CHANGED/);
+  assert.equal(b.conversation.counts().retained,0);
+});
+test('a genuine recipient reply may arrive before the parent acknowledgement without settling it',t=>{
+  const f=fixture(t),{receipt}=send(f,A,B,'parent-ack-lost');const a=f.ws(A).conversation,b=f.ws(B).conversation;
+  const l=a.claim(f.who(A).service);const parent=b.receive(l.packet,f.who(A).service);
+  const response=send(f,B,A,'valid-reply','chat',receipt.original_id);const reply=b.claim(f.who(B).service);
+  assert.equal(a.receive(reply.packet,f.who(B).service).status,'APPLIED');
+  assert.equal(a.status(receipt.original_id,f.who(A).user).state,'leased');
+  assert.equal(a.counts().charged,1);assert.equal(a.read(response.receipt.original_id,f.who(A).user).reply_to,receipt.original_id);
+  assert.deepEqual(f.worker.reconcileConversation(A,receipt.original_id,f.who(A).user),parent);
+});
+test('a new process preserves the fixture clock, bilateral revocation and unresolved original',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-authority-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const f=openFixtureWorkbench(dir),{receipt}=send(f,A,B,'revoked-restart');const l=f.ws(A).conversation.claim(f.who(A).service);
+  f.advance(101);f.revoked.add(endpointKey(A));f.withdrawn.add(endpointKey(B));f.close();
+  const child=await launch(dir,`const {endpointKey}=await import(${JSON.stringify(new URL('../src/core/offline-conversation.mjs',import.meta.url).href)});const prior=f.ws(A).conversation.status(${JSON.stringify(receipt.original_id)},f.who(A).user);const lease=f.ws(A).conversation.claim(f.who(A).service);let stale=false;try{f.ws(A).conversation.assertLease(${JSON.stringify(l)},f.who(A).service);}catch{stale=true;}console.log(JSON.stringify({now:f.now(),revoked:f.revoked.has(endpointKey(A)),withdrawn:f.withdrawn.has(endpointKey(B)),attempts:prior.attempts,lease,stale,charged:f.ws(A).conversation.counts().charged}));f.close();`);
+  assert.equal(child.code,0,child.err);assert.deepEqual(JSON.parse(child.out),{now:1101,revoked:true,withdrawn:true,attempts:1,lease:null,stale:true,charged:1});
+});
+
+test('missing retained fixture authority or clock never resets a prior workspace to fresh authority',t=>{
+  const f=fixture(t);send(f,A,B,'legacy-authority');
+  f.ws(A).store.db.prepare('DELETE FROM offline_workbench_meta_v1 WHERE key=?').run('pin:fixture-authority');
+  assert.throws(()=>f.reopen(),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+  // Failure closes local connections but never erases the retained original.
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-missing-clock-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const g=openFixtureWorkbench(dir);send(g,A,B,'missing-clock');g.worker.control.db.prepare('DELETE FROM offline_workbench_meta_v1 WHERE key=?').run('fixture-time');g.close();
+  assert.throws(()=>openFixtureWorkbench(dir),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+  assert.throws(()=>openFixtureWorkbench(dir),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+});
+
+test('missing durable consent flag is not treated as an authorized fresh grant',t=>{
+  const f=fixture(t);send(f,A,B,'missing-revocation');f.revoked.add(endpointKey(A));
+  f.ws(A).store.db.prepare('DELETE FROM offline_workbench_meta_v1 WHERE key=?').run('fixture-flag:revoked');
+  assert.throws(()=>f.reopen(),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
 });
