@@ -31,3 +31,12 @@ test('malformed tool-call arguments fail with the tool argument contract', () =>
   });
   assert.throws(() => assistantFromResponse(response, model), /NATIVE_TOOL_ARGUMENTS_INVALID/);
 });
+
+test('provider token counts whose sum exceeds MAX_SAFE_INTEGER fail with the native usage contract', () => {
+  const response = JSON.stringify({
+    id: 'provider_original', model: 'native_model',
+    choices: [{ message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: Number.MAX_SAFE_INTEGER, completion_tokens: 1 },
+  });
+  assert.throws(() => assistantFromResponse(response, model), /NATIVE_USAGE_REQUIRED/);
+});
