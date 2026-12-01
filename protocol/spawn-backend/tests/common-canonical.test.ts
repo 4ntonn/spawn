@@ -29,6 +29,42 @@ describe("canonical digests ignore undefined optional fields", () => {
     expect(canonical({ a: () => {}, b: Symbol("s"), c: 1 })).toBe('{"c":1}');
     expect(hash({ a: () => {}, b: Symbol("s"), c: 1 })).toBe(hash({ c: 1 }));
   });
+
+  it("snapshots array length and reads each array element and object property once", () => {
+    const mutatingGetter: unknown[] = [];
+    let reads = 0;
+    Object.defineProperty(mutatingGetter, 0, {
+      enumerable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? 7 : undefined;
+      },
+    });
+    expect(canonical(mutatingGetter)).toBe("[7]");
+    expect(reads).toBe(1);
+
+    const appendingGetter: unknown[] = [];
+    Object.defineProperty(appendingGetter, 0, {
+      enumerable: true,
+      get() {
+        appendingGetter.push(8);
+        return 7;
+      },
+    });
+    expect(canonical(appendingGetter)).toBe("[7]");
+
+    let propReads = 0;
+    const obj: Record<string, unknown> = {};
+    Object.defineProperty(obj, "a", {
+      enumerable: true,
+      get() {
+        propReads += 1;
+        return propReads === 1 ? 7 : undefined;
+      },
+    });
+    expect(canonical(obj)).toBe('{"a":7}');
+    expect(propReads).toBe(1);
+  });
 });
 
 describe("remoteDomainError field normalization", () => {

@@ -71,28 +71,23 @@ export function canonical(v: unknown): string {
   if (isOmittedJsonValue(v)) return "undefined";
   if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
   if (Array.isArray(v)) {
+    const len = v.length;
     const items: string[] = [];
-    for (let i = 0; i < v.length; i++) {
-      items.push(isOmittedJsonValue(v[i]) ? "null" : canonical(v[i]));
+    for (let i = 0; i < len; i++) {
+      const item = v[i];
+      items.push(isOmittedJsonValue(item) ? "null" : canonical(item));
     }
     return "[" + items.join(",") + "]";
   }
-  return (
-    "{" +
-    Object.keys(v as object)
-      .sort()
-      // Match JSON.stringify: undefined, function, and symbol fields are
-      // omitted, so digests do not depend on non-JSON properties.
-      .filter((k) => !isOmittedJsonValue((v as Record<string, unknown>)[k]))
-      .map(
-        (k) =>
-          JSON.stringify(k) +
-          ":" +
-          canonical((v as Record<string, unknown>)[k]),
-      )
-      .join(",") +
-    "}"
-  );
+  const rec = v as Record<string, unknown>;
+  const entries: string[] = [];
+  for (const k of Object.keys(rec).sort()) {
+    const val = rec[k];
+    if (!isOmittedJsonValue(val)) {
+      entries.push(JSON.stringify(k) + ":" + canonical(val));
+    }
+  }
+  return "{" + entries.join(",") + "}";
 }
 export function hash(v: unknown): string {
   return (
