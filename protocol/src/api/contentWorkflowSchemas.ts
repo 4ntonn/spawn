@@ -246,6 +246,7 @@ export const contentWorkflowCatalog = z
                       .max(500)
                       .refine(
                         (value) => {
+                          if (!URL.canParse(value)) return false;
                           const parsed = new URL(value);
                           return (
                             parsed.protocol === "https:" &&

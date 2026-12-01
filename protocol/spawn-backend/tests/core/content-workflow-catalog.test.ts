@@ -73,7 +73,7 @@ describe("content workflow reference catalog", () => {
     }
   });
 
-  it("rejects non-HTTPS or credential-bearing provider source URLs", () => {
+  it("rejects non-HTTPS, malformed, or credential-bearing provider source URLs without throwing", () => {
     const base = getContentWorkflowCatalog();
     for (const badUrl of [
       "javascript:alert(1)",
@@ -81,6 +81,9 @@ describe("content workflow reference catalog", () => {
       "file:///etc/passwd",
       "http://example.com/docs",
       "https://user:pass@example.com/docs",
+      "not a url",
+      "https://",
+      "",
     ]) {
       const candidate = structuredClone(base);
       candidate.providers[0]!.sources[0]!.url = badUrl;
