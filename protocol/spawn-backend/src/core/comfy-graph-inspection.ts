@@ -207,16 +207,27 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
   };
   let errors = 0;
   let omitted = 0;
+  let omittedErrors = 0;
   const issue = (entry: Issue) => {
     if (entry.severity === "error") errors++;
-    if (report.issues.length < CONTENT_WORKFLOW_LIMITS.graphIssues - 1)
+    if (omitted === 0 && report.issues.length < CONTENT_WORKFLOW_LIMITS.graphIssues) {
       report.issues.push(entry);
-    else omitted++;
+      return;
+    }
+    if (omitted === 0 && report.issues.length === CONTENT_WORKFLOW_LIMITS.graphIssues) {
+      const dropped = report.issues.pop();
+      if (dropped) {
+        omitted++;
+        if (dropped.severity === "error") omittedErrors++;
+      }
+    }
+    omitted++;
+    if (entry.severity === "error") omittedErrors++;
   };
   const finish = () => {
     if (omitted)
       report.issues.push({
-        severity: errors ? "error" : "warning",
+        severity: omittedErrors > 0 ? "error" : "warning",
         code: "ISSUES_TRUNCATED",
         message: `${omitted} additional findings were omitted. Resolve the reported findings and inspect again.`,
       });
