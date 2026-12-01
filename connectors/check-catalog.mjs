@@ -18,6 +18,7 @@ const IDENTITY_FIELDS = new Set([
   'client_id',
 ]);
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const plainArray = v => Array.isArray(v) && Object.getPrototypeOf(v) === Array.prototype;
 const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 const uint = v => Number.isSafeInteger(v) && v >= 0;
 const strings = v => Array.isArray(v) && v.every(string) && new Set(v).size === v.length;
@@ -29,18 +30,26 @@ function canonical(v, depth = 0, seen = new Set()) {
   if (v === null || typeof v === 'string' || typeof v === 'boolean') return JSON.stringify(v);
   if (typeof v === 'number') {
     requireCondition(Number.isFinite(v), 'non_json_value');
-    // JSON.stringify collapses -0 to "0"; keep them distinct so schema
-    // drift between -0 and 0 is reported instead of silently matching.
+    // Explicit decision: -0 and 0 are DISTINCT schema values. JSON.parse
+    // can produce -0, and JSON.stringify collapses it to "0", so equating
+    // them would silently hide drift. Fixture-backed by the test
+    // 'treats -0 and 0 as distinct schema values (explicit decision)'.
+    // Note: #174 currently normalizes -0 to 0; if the maintainer prefers
+    // equivalence, flip this one line and that fixture together.
     return Object.is(v, -0) ? '-0' : JSON.stringify(v);
   }
   if (Array.isArray(v)) {
-    requireCondition(!seen.has(v) && Object.keys(v).length === v.length, 'non_json_value');
+    // Descriptor-based reads only (aligned with #174): require a plain,
+    // dense array whose every index is an own enumerable data property.
+    // Never read v[i], so accessor getters are rejected without running.
+    requireCondition(plainArray(v) && !seen.has(v) && Reflect.ownKeys(v).length === v.length + 1, 'non_json_value');
     seen.add(v);
     try {
       const items = [];
       for (let i = 0; i < v.length; i++) {
-        requireCondition(Object.hasOwn(v, i), 'non_json_value');
-        items.push(canonical(v[i], depth + 1, seen));
+        const descriptor = Object.getOwnPropertyDescriptor(v, String(i));
+        requireCondition(descriptor !== undefined && 'value' in descriptor && descriptor.enumerable, 'non_json_value');
+        items.push(canonical(descriptor.value, depth + 1, seen));
       }
       return `[${items.join(',')}]`;
     } finally { seen.delete(v); }
@@ -54,7 +63,7 @@ function canonical(v, depth = 0, seen = new Set()) {
     requireCondition(Reflect.ownKeys(v).length === keys.length, 'non_json_value');
     return `{${keys.map(k => {
       const descriptor = descriptors[k];
-      requireCondition('value' in descriptor, 'non_json_value');
+      requireCondition('value' in descriptor && descriptor.enumerable, 'non_json_value');
       return `${JSON.stringify(k)}:${canonical(descriptor.value, depth + 1, seen)}`;
     }).join(',')}}`;
   } finally { seen.delete(v); }

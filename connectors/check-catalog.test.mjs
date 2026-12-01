@@ -260,7 +260,10 @@ test('rejects non-JSON schema values instead of treating them as equal', () => {
   }
 });
 
-test('reports -0 versus 0 as schema drift', () => {
+// Explicit, fixture-backed decision: -0 and 0 are DISTINCT schema values
+// (see canonical() in check-catalog.mjs). If this ever flips to equivalence,
+// this fixture must flip with it in the same change.
+test('treats -0 and 0 as distinct schema values (explicit decision)', () => {
   const f = fixture();
   f.contract.tools[0].inputSchema = { type: 'object', default: 0 };
   f.capture.pages[0].tools[0].inputSchema = { type: 'object', default: -0 };
@@ -268,6 +271,52 @@ test('reports -0 versus 0 as schema drift', () => {
   assert.deepEqual(r.all_in_scope.schemaMismatch, ['spawn_identity']);
   assert.equal(r.all_in_scope.matches, false);
   assert.equal(r.overallMatch, false);
+});
+
+test('rejects accessor and non-enumerable schema properties without invoking getters', () => {
+  // Array index accessor: must be rejected from its descriptor, never read.
+  let arrayReads = 0;
+  const accessorArray = ['placeholder'];
+  Object.defineProperty(accessorArray, '0', {
+    enumerable: true, configurable: true,
+    get() { arrayReads++; return 'job_id'; },
+  });
+  const f1 = fixture();
+  f1.capture.pages[0].tools[0].inputSchema = { type: 'object', required: accessorArray };
+  assert.throws(() => run(f1), /non_json_value/);
+  assert.equal(arrayReads, 0);
+
+  // Object accessor: rejected, getter never runs.
+  let objectReads = 0;
+  const accessorSchema = { type: 'object' };
+  Object.defineProperty(accessorSchema, 'default', {
+    enumerable: true, configurable: true,
+    get() { objectReads++; return 'x'; },
+  });
+  const f2 = fixture();
+  f2.capture.pages[0].tools[0].inputSchema = accessorSchema;
+  assert.throws(() => run(f2), /non_json_value/);
+  assert.equal(objectReads, 0);
+
+  // Non-enumerable own property on a schema object: rejected, not hidden.
+  const hiddenSchema = { type: 'object' };
+  Object.defineProperty(hiddenSchema, 'hidden', { enumerable: false, value: 'secret' });
+  const f3 = fixture();
+  f3.capture.pages[0].tools[0].inputSchema = hiddenSchema;
+  assert.throws(() => run(f3), /non_json_value/);
+
+  // Non-enumerable array index and extra own property on an array: rejected.
+  const hiddenIndex = ['job_id'];
+  Object.defineProperty(hiddenIndex, '0', { enumerable: false });
+  const f4 = fixture();
+  f4.capture.pages[0].tools[0].inputSchema = { type: 'object', required: hiddenIndex };
+  assert.throws(() => run(f4), /non_json_value/);
+
+  const extraProp = ['job_id'];
+  extraProp.extra = 'x';
+  const f5 = fixture();
+  f5.capture.pages[0].tools[0].inputSchema = { type: 'object', required: extraProp };
+  assert.throws(() => run(f5), /non_json_value/);
 });
 
 test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
