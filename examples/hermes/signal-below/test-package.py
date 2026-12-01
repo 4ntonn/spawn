@@ -55,12 +55,53 @@ with tempfile.TemporaryDirectory() as tmp:
     v=copy.deepcopy(qr);v['children'][0]['lifecycle']=[];cases.append(v)
     v=copy.deepcopy(qr);v['children'][0]['native']['pins']['origin']=[];signed_pins(v['children'][0]);cases.append(v)
     v=copy.deepcopy(qr);v['synthetic']=True;cases.append(v)
+    # Missing/None/empty pin and reviewer fields must not pass None==None equality.
+    for field, pin_key in [('allocation_id', None), ('commission_id', 'commission_id'), ('native_quote_hash', 'quote_hash')]:
+        for bad_val in (None, ''):
+            v=copy.deepcopy(qr);c=v['children'][0]
+            if bad_val is None: c['result'].pop(field, None)
+            else: c['result'][field]=bad_val
+            c['result']['result_hash']=hash_json({k:val for k,val in c['result'].items() if k!='result_hash'})
+            c['review']['result_hash']=c['result']['result_hash']
+            if pin_key is None:
+                if bad_val is None: c['native']['pins']['origin'].pop(field, None)
+                else: c['native']['pins']['origin'][field]=bad_val
+            else:
+                if bad_val is None: c['native']['pins'].pop(pin_key, None)
+                else: c['native']['pins'][pin_key]=bad_val
+            signed_pins(c);cases.append(v)
+    for bad_rev in (None, '', {}):
+        v=copy.deepcopy(qr);c=v['children'][0]
+        if bad_rev is None: c.pop('reviewer', None);c['review'].pop('reviewer', None)
+        else: c['reviewer']=bad_rev;c['review']['reviewer']=bad_rev
+        cases.append(v)
+    # Empty step_id must be rejected even when matched across child, result and origin.
+    v=copy.deepcopy(qr);c=v['children'][0];c['step_id']='';c['result']['step_id']='';c['result']['result_hash']=hash_json({k:val for k,val in c['result'].items() if k!='result_hash'});c['review']['result_hash']=c['result']['result_hash'];c['native']['pins']['origin']['step_id']='';signed_pins(c);cases.append(v)
+    # Signed non-dict origin must be rejected after pins_hash verification.
+    v=copy.deepcopy(qr);c=v['children'][0];c['native']['pins']['origin']=None;signed_pins(c);cases.append(v)
     for invalid in cases:
         qrp.write_text(json.dumps(invalid))
         try:builder.validate_receipts(arp,qrp,art_source,art,source)
         except ValueError:pass
         else:raise AssertionError('invalid evidence accepted')
-    qrp.write_text(json.dumps(qr))
+    # Empty installation_id shared by both receipts must be rejected.
+    ar_empty_inst=copy.deepcopy(ar);qr_empty_inst=copy.deepcopy(qr)
+    ar_empty_inst['installation_id']='';qr_empty_inst['installation_id']=''
+    arp.write_text(json.dumps(ar_empty_inst));qrp.write_text(json.dumps(qr_empty_inst))
+    try:builder.validate_receipts(arp,qrp,art_source,art,source)
+    except ValueError:pass
+    else:raise AssertionError('empty installation_id accepted')
+    # Boolean/float pixel_grid values must not match integer art via Python == coercion.
+    ar_bool_grid=copy.deepcopy(ar);bool_grid=copy.deepcopy(art)
+    bool_grid['frames'][0]['pixels']=[bool(p) if p in (0,1) else p for p in bool_grid['frames'][0]['pixels']]
+    ar_bool_grid['children'][0]['result']['pixel_grid']=bool_grid
+    ar_bool_grid['children'][0]['result']['result_hash']=hash_json({k:val for k,val in ar_bool_grid['children'][0]['result'].items() if k!='result_hash'})
+    ar_bool_grid['children'][0]['review']['result_hash']=ar_bool_grid['children'][0]['result']['result_hash']
+    arp.write_text(json.dumps(ar_bool_grid));qrp.write_text(json.dumps(qr))
+    try:builder.validate_receipts(arp,qrp,art_source,art,source)
+    except ValueError:pass
+    else:raise AssertionError('boolean pixel_grid accepted via Python == coercion')
+    arp.write_text(json.dumps(ar));qrp.write_text(json.dumps(qr))
     for stale_source,stale_art in [(source+'\n',art_source),(source,art_source+'\n')]:
         try:builder.validate_receipts(arp,qrp,stale_art,art,stale_source)
         except ValueError:pass
