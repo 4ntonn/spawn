@@ -9,5 +9,19 @@
     "protocol/spawn-backend/src/core/research-local-capacity.mjs": "cebdbaa70f444b8d752de7f2e5283b6c011aea30",
     "protocol/spawn-backend/tests/research-thread-transport.test.mjs": "844ee1f676816da88834650f763f3004af73bf0b",
     "protocol/spawn-backend/tests/research-local-capacity.test.mjs": "2b9e02627187b08153e7c18b779efd049ff44dbe"
+  },
+  "fullFiles": {
+    "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "bc2b9f77d673ecdca80056c816fd1353ade2deb5",
+    "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "d36b917b22e7ac1fedfed3ecd7716ed479021caf",
+    "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "cebe6654eb742348436bd2ed2be8df5702b0e25f",
+    "protocol/spawn-backend/src/core/research-file-handoff.mjs": "43c832a61103c72f71d1095b45e4a1cecdd06200",
+    "protocol/spawn-backend/src/core/research-git-handoff.mjs": "3229457ca319d3e22b37d7a471155c290a3a91c4",
+    "protocol/spawn-backend/src/core/research-participation-authority.mjs": "e499be6130c344df2412680a54f4415d80972949",
+    "protocol/spawn-backend/src/core/research-private-release.mjs": "a2506c25253beb1c46df8b5c867879506beb582a",
+    "protocol/spawn-backend/tests/private-engineering-automation.test.mjs": "a18b34c19b515b80d43f51a18bd4c64f2d67862c",
+    "protocol/spawn-backend/tests/private-engineering-coordination.test.mjs": "4c7991217edc781cedde34e5126e203c0f0b3849",
+    "protocol/spawn-backend/tests/research-cross-workspace.test.mjs": "29554ce4d4c70c602d4c42df409cde69073fc904",
+    "protocol/spawn-backend/tests/research-file-handoff.test.mjs": "ebd605b681bc9e109d3e31efe82c750189c45bfb",
+    "protocol/spawn-backend/tests/research-private-release.test.mjs": "d703aafb7af6c5b960fc49d71698259ec110e097"
   }
 }

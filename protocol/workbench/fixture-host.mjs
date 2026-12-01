@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { OfflineWorkspace, OfflineWorker, SqliteWorkbenchStore } from '../spawn-backend/src/core/offline-workbench.mjs';
 import { CONVERSATION_VERSION, hash, endpointKey } from '../spawn-backend/src/core/offline-conversation.mjs';
 import * as wire from '../spawn-backend/src/core/research-exchange.mjs';
@@ -45,7 +46,14 @@ export function openFixtureWorkbench(dir,options={}){
     if(action==='receive')return same(local,r.target)&&authentic(s,r.source,'service')&&recipientAllowed(r);
     if(action==='receive_replay')return same(local,r.target)&&authentic(s,r.source,'service');
     if(action==='observe')return same(local,r.target)&&(authentic(s,r.source,'service')||authentic(s,r.target,'seal'));
-    if(action==='seal')return same(local,r.target)&&authentic(s,r.target,'seal');
+    if(action==='seal'){
+      if(!same(local,r.target)||!authentic(s,r.target,'seal')||unavailable.has(who(r.source).owner))return false;
+      // Separately authorized, durable source request must match this exact
+      // attempted/cancelled original. This local read is not a remote proof.
+      const db=ws(r.source).store.db, intent=db.prepare('SELECT ref FROM offline_conversation_seal_requests_v1 WHERE id=?').get(r.original_id);
+      const original=db.prepare('SELECT packet,cancelled,attempts FROM offline_conversation_outbox_v1 WHERE id=?').get(r.original_id);
+      return intent?.ref===wire.canonicalJson(r)&&original?.cancelled===1&&original.attempts>0&&wire.canonicalJson(JSON.parse(original.packet).reference)===intent.ref;
+    }
     if(action==='read')return same(local,r.target)&&authentic(s,r.target,'user')&&recipientAllowed(r);
     return false;
   },research(action,s,p){const e=p.envelope;if(!who(e.source)||!who(e.target)||e.actor.principal_ref!==who(e.source).actor)return false;
@@ -57,32 +65,55 @@ export function openFixtureWorkbench(dir,options={}){
     return false;
   },researchObservation(action,s,r){return authentic(s,r.coordinator,'service')&&same(local,action==='request'?r.coordinator:r.target)&&!!who(r.target);}});
   const close=()=>{for(const w of open.values())w.close();open.clear();if(control){control.close();control=undefined;}};
+  // The control manifest binds exact independent store generations. Losing or
+  // substituting a whole file must not recreate an empty queue under its old
+  // owner. An interrupted first bootstrap is deliberately not auto-repaired.
   function reopen(){close();
-    // An older fixture or a lost control database cannot establish its clock
-    // and current consent by default. Preserve its files for inspection.
-    const hadWorkspace=scopes.some((_,i)=>existsSync(join(dir,'workspace-'+i+'.sqlite')));
+    const controlPath=join(dir,'worker.sqlite'), paths=scopes.map((_,i)=>join(dir,'workspace-'+i+'.sqlite'));
+    const hadControl=existsSync(controlPath), present=paths.map(existsSync);
+    if(!hadControl&&present.some(Boolean))throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
+    let topology,fresh=false;
+    const ensure=ok=>{if(!ok)throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');};
     try{
-      control=new SqliteWorkbenchStore(join(dir,'worker.sqlite'),{project_ref:'local-control',room_ref:'worker'},now);
-      control.atomic(()=>{if(control.getMeta('fixture-time')===null){if(hadWorkspace||control.getMeta('pin:worker-lanes')!==null)throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');control.setMeta('fixture-time','1000');}});
+      control=new SqliteWorkbenchStore(controlPath,{project_ref:'local-control',room_ref:'worker'},now);
+      control.atomic(()=>{
+        const raw=control.getMeta('fixture-topology');
+        if(raw===null){
+          ensure(!hadControl&&!present.some(Boolean)&&control.getMeta('fixture-time')===null&&control.getMeta('pin:worker-lanes')===null);
+          fresh=true;topology={version:1,state:'preparing',generation:randomUUID(),members:scopes.map(s=>({scope:s,owner:who(s).owner,actor:who(s).actor,instance:randomUUID()}))};
+          control.setMeta('fixture-topology',wire.canonicalJson(topology));
+          control.setMeta('fixture-time','1000');control.setMeta('draining','0');
+        }else{
+          try{topology=JSON.parse(raw);}catch{throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');}
+          const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
+          ensure(topology?.version===1&&topology.state==='ready'&&uuid(topology.generation)&&Array.isArray(topology.members)&&topology.members.length===scopes.length&&present.every(Boolean));
+          for(const [i,s] of scopes.entries()){
+            const m=topology.members[i];ensure(m&&uuid(m.instance)&&wire.canonicalJson(m)===wire.canonicalJson({scope:s,owner:who(s).owner,actor:who(s).actor,instance:m.instance}));
+          }
+          ensure(new Set(topology.members.map(m=>m.instance)).size===scopes.length&&['0','1'].includes(control.getMeta('draining'))&&control.getMeta('pin:worker-lanes')!==null&&control.getMeta('fixture-time')!==null);
+        }
+      });
       now();
       for(const [i,s] of scopes.entries()){
-        const w=new OfflineWorkspace(join(dir,'workspace-'+i+'.sqlite'),s,authority(s),{now,conversation:{capacity:limit,leaseMs:100,maxAttempts:2}});
+        ensure(fresh?!existsSync(paths[i]):existsSync(paths[i]));
+        const w=new OfflineWorkspace(paths[i],s,authority(s),{now,conversation:{capacity:limit,leaseMs:100,maxAttempts:2}});
         open.set(endpointKey(s),w);
         w.store.atomic(()=>{
-          const fresh=w.store.getMeta('pin:fixture-authority')===null;
+          const binding={version:2,generation:topology.generation,...topology.members[i]}, prior=w.store.getMeta('pin:fixture-authority');
           if(fresh){
             const retained=['offline_conversation_outbox_v1','offline_conversation_inbox_v1','research_outbox_v1','research_inbox_v1'].some(table=>w.store.db.prepare('SELECT 1 FROM '+table+' LIMIT 1').get());
-            if(retained)throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
+            ensure(prior===null&&!retained&&w.store.getMeta('draining')===null);
+            w.store.setMeta('draining','0');
+            for(const flag of ['revoked','withdrawn','unavailable']){const key='fixture-flag:'+flag;ensure(w.store.getMeta(key)===null);w.store.setMeta(key,'0');}
+            w.store.pinPolicy('fixture-authority',binding);
+          }else{
+            ensure(prior===wire.canonicalJson(binding)&&['0','1'].includes(w.store.getMeta('draining')));
+            for(const flag of ['revoked','withdrawn','unavailable'])ensure(['0','1'].includes(w.store.getMeta('fixture-flag:'+flag)));
           }
-          for(const flag of ['revoked','withdrawn','unavailable']){
-            const key='fixture-flag:'+flag,value=w.store.getMeta(key);
-            if(fresh&&value===null)w.store.setMeta(key,'0');
-            else if(value!=='0'&&value!=='1')throw Error('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
-          }
-          w.store.pinPolicy('fixture-authority',{version:1,owner:who(s).owner,actor:who(s).actor,scope:s});
         });
       }
       worker=new OfflineWorker(control,scopes.map(scope=>({workspace:ws(scope),serviceSubject:who(scope).service})),{maxVisits:24});
+      if(fresh)control.atomic(()=>{ensure(control.getMeta('fixture-topology')===wire.canonicalJson(topology));control.setMeta('fixture-topology',wire.canonicalJson({...topology,state:'ready'}));});
     }catch(error){close();throw error;}}
   reopen();
   const msg=(source,target,key,thread='chat',reply_to=null,text='Hello '+key)=>({version:CONVERSATION_VERSION,source,target,actor:who(source).actor,thread,original_key:key,grant:{ref:grant(source,target),epoch:1},expires_at_ms:now()+99000,text,reply_to});

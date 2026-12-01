@@ -19,9 +19,11 @@ const packet = conversationPacket(request);
 const original = workspace.conversation.enqueue(request, subject);
 const disposition: ConversationObservation = worker.reconcileConversation(scope, original.original_id, subject);
 if (disposition.status === 'ORIGINAL_NO_EFFECT') disposition.fence.seal_id;
+const researchRecovery: ResearchObservation = worker.reconcileResearch(scope, original.original_id, subject);
+if (researchRecovery.status === 'APPLIED') researchRecovery.receipt.envelope_sha256;
 const count: number = worker.snapshot().unresolved;
 const now: number = store.atomic(() => store.now());
-void [packet, count, now];
+void [packet, count, now, researchRecovery];
 // @ts-expect-error asynchronous authority is not a synchronous gate
 const asyncGate: ConversationAuthority<Subject> = async () => true;
 // @ts-expect-error a wire actor alias is not a host subject
