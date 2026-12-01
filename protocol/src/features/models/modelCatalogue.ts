@@ -8,7 +8,7 @@ const modelSchema = z
     id: z.string().min(1),
     name: z.string().min(1),
     canonical_slug: z.string().optional(),
-    context_length: z.number().nullable(),
+    context_length: z.number().int().positive().nullable(),
     expiration_date: z.string().nullable().optional(),
     architecture: z.object({
       input_modalities: z.array(z.string()),
@@ -52,28 +52,71 @@ export const catalogueSchema = z
       });
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
-export const modelRecommendationSchema = z.object({
-  recommended_model_id: z.string().nullable(),
-  alternative_model_ids: z.array(z.string()).max(4),
-});
+export const modelRecommendationSchema = z
+  .object({
+    recommended_model_id: z.string().nullable(),
+    alternative_model_ids: z.array(z.string()).max(4),
+  })
+  .superRefine((value, context) => {
+    if (
+      new Set(value.alternative_model_ids).size !==
+      value.alternative_model_ids.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["alternative_model_ids"],
+        message: "Duplicate alternative_model_ids entry",
+      });
+    }
+    if (
+      value.recommended_model_id !== null &&
+      value.alternative_model_ids.includes(value.recommended_model_id)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["alternative_model_ids"],
+        message: "alternative_model_ids must not repeat recommended_model_id",
+      });
+    }
+  });
 export type ModelRecommendation = z.infer<typeof modelRecommendationSchema>;
-export const modelOptionsSchema = z.object({
-  schema_version: z.literal("spawn.model-options.v1"),
-  snapshot_sha256: z.string(),
-  observed_at: z.string(),
-  models: z.array(
-    providerDisplaySchema.safeExtend({
-      available: z.boolean(),
-      unavailable_reason: z.string().nullable(),
-      coordinator_available: z.boolean().optional(),
-      coordinator_unavailable_reason: z.string().nullable().optional(),
-      generation_routes: z.array(
-        z.object({ route_id: z.string(), pricing_version: z.string() }),
-      ),
-    }),
-  ),
-  recommendations: z.record(z.string(), modelRecommendationSchema).optional(),
-});
+export const modelOptionsSchema = z
+  .object({
+    schema_version: z.literal("spawn.model-options.v1"),
+    snapshot_sha256: z.string(),
+    observed_at: z.string(),
+    models: z.array(
+      providerDisplaySchema.safeExtend({
+        available: z.boolean(),
+        unavailable_reason: z.string().nullable(),
+        coordinator_available: z.boolean().optional(),
+        coordinator_unavailable_reason: z.string().nullable().optional(),
+        generation_routes: z
+          .array(
+            z.object({ route_id: z.string(), pricing_version: z.string() }),
+          )
+          .refine(
+            (routes) =>
+              new Set(routes.map((route) => route.route_id)).size ===
+              routes.length,
+            { message: "Duplicate generation_routes route_id" },
+          ),
+      }),
+    ),
+    recommendations: z.record(z.string(), modelRecommendationSchema).optional(),
+  })
+  .superRefine((value, context) => {
+    if (
+      new Set(value.models.map((model) => model.model_selection_id)).size !==
+      value.models.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["models"],
+        message: "Duplicate model_selection_id in model options",
+      });
+    }
+  });
 export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
 export function friendlyModelName(value: string): string {
@@ -142,9 +185,10 @@ export function executionRoute(
         route.model === model.id &&
         route.purpose === "generation" &&
         route.enabled === true &&
+        route.authorized !== false &&
         route.configured === true &&
         route.available === true &&
-        !!route.pricing_version &&
+        !!route.pricing_version?.trim() &&
         route.input_micro_usd_per_token !== null &&
         route.output_micro_usd_per_token !== null &&
         knownBasePrice(route.input_micro_usd_per_token) === modelInputPrice &&
@@ -195,9 +239,10 @@ function projectedOfficialName(raw: string): string {
 
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
-  const media = model.architecture.output_modalities
+  const normalized = model.architecture.output_modalities
     .map((value) => value.trim())
-    .filter((value) => value.length > 0 && value !== "text");
+    .filter((value) => value.length > 0);
+  const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
     ...media.map((value) => {
       const price = priceDetails(model).find(
@@ -209,7 +254,7 @@ export function outputPriceSummary(model: CatalogueModel) {
         unit: price?.unit ?? null,
       };
     }),
-    ...(model.architecture.output_modalities.includes("text")
+    ...(normalized.includes("text")
       ? [{
           label: "Token output base / 1M",
           price: tokenRate(model, "completion"),

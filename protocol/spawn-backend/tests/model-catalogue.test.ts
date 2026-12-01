@@ -125,3 +125,92 @@ describe("modelCatalogue executionRoute and outputPriceSummary", () => {
     ]);
   });
 });
+
+describe("modelCatalogue authorization, deduplication, and options guards", () => {
+  it("refuses unauthorized or blank-pricing-version routes in executionRoute", () => {
+    const model = makeModel();
+    const unauthorized = makeRoute({ authorized: false });
+    expect(executionRoute(model, [unauthorized])).toBeNull();
+    expect(modelAvailability(model, [unauthorized])).toBe("Not enabled");
+
+    const blankPricing = makeRoute({ pricing_version: "   " });
+    expect(executionRoute(model, [blankPricing])).toBeNull();
+  });
+
+  it("deduplicates trimmed media output modalities and handles trimmed text in outputPriceSummary", () => {
+    const model = makeModel({
+      architecture: {
+        input_modalities: ["text"],
+        output_modalities: [" image ", "image", " text "],
+      },
+      display: {
+        ...makeModel().display,
+        output_modalities: [" image ", "image", " text "],
+      },
+    });
+    expect(outputPriceSummary(model)).toEqual([
+      { label: "Image output", price: "Price not verified", unit: null },
+      { label: "Token output base / 1M", price: "$10.00", unit: null },
+    ]);
+  });
+
+  it("rejects non-positive or non-integer context_length, duplicate recommendations, and duplicate model/route options", async () => {
+    const { modelOptionsSchema, modelRecommendationSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const badCatalogue = {
+      schema_version: "spawn.model-catalogue.v1",
+      fetched_at: "2026-12-01T00:00:00Z",
+      source_catalogue_sha256: "a".repeat(64),
+      total_count: 1,
+      complete: true,
+      links: { next: null },
+      models: [makeModel({ context_length: -1 })],
+    };
+    expect(catalogueSchema.safeParse(badCatalogue).success).toBe(false);
+
+    expect(
+      modelRecommendationSchema.safeParse({
+        recommended_model_id: "openai/gpt-5",
+        alternative_model_ids: ["openai/gpt-5"],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelRecommendationSchema.safeParse({
+        recommended_model_id: "openai/gpt-5",
+        alternative_model_ids: ["anthropic/claude", "anthropic/claude"],
+      }).success,
+    ).toBe(false);
+
+    const baseDisplay = makeModel().display;
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: [
+              { route_id: "r1", pricing_version: "v1" },
+              { route_id: "r1", pricing_version: "v1" },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          { ...baseDisplay, available: true, unavailable_reason: null, generation_routes: [] },
+          { ...baseDisplay, available: true, unavailable_reason: null, generation_routes: [] },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+});
