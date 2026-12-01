@@ -112,7 +112,6 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [
 | OpenAI registered installer | `node --test connectors/openai/prepare-registered.test.mjs` | Installer contract and normalization fixtures; no live OAuth. |
 | Knowledge release preview example | `(cd examples/knowledge-release-preview && npm test)` | Synthetic release-preview service state machine (release/review/accept/admit/reuse); zero-install, no live Rings checkout. |
 
-
 ## Cross-repository ownership
 
 | Surface | Repository | Responsibility |
