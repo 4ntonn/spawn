@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkTemplate, roomNameKey } from "./check.mjs";
 
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -232,8 +232,29 @@ test("a directory ending in .json inside proposals/ is ignored instead of throwi
     mkdirSync(join(dir, "proposals", "nested.json"));
     const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /proposal file\(s\) are valid/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("invoking check.mjs through a symlinked directory alias still runs the CLI entrypoint", () => {
+  const root = mkdtempSync(join(tmpdir(), "backrooms-check-symlink-"));
+  try {
+    const realDir = join(root, "real");
+    const aliasDir = join(root, "alias");
+    cpSync(here, realDir, { recursive: true });
+    symlinkSync(realDir, aliasDir, "dir");
+    const sample = join(realDir, "examples", "sample.json");
+    writeFileSync(sample, readFileSync(join(realDir, "examples", "spool-21.json"), "utf8"));
+    const result = spawnSync(process.execPath, [join(aliasDir, "check.mjs"), "sample.json"], {
+      cwd: join(aliasDir, "examples"),
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /1 proposal file\(s\) are valid/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

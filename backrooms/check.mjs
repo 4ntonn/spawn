@@ -6,6 +6,7 @@
 //
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
+import { realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -250,4 +251,14 @@ async function main() {
   console.log(`✓ catalogue (${catalogue.templates.length} rooms) and ${proposals.length} proposal file(s) are valid.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
+function isCliEntry(entryArg) {
+  const selfPath = fileURLToPath(import.meta.url);
+  const candidate = resolve(entryArg);
+  try {
+    return realpathSync(selfPath) === realpathSync(candidate);
+  } catch {
+    return selfPath === candidate;
+  }
+}
+
+if (process.argv[1] && isCliEntry(process.argv[1])) await main();
