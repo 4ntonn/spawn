@@ -111,10 +111,10 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [
 | Token SDK | `(cd spawn-token && npm ci --ignore-scripts && npm run check)` | Typechecks, synthetic transaction inputs, and build. npm publication is disabled; does not sign, fund, or launch a token. |
 | OpenAI registered installer | `node --test connectors/openai/prepare-registered.test.mjs` | Installer contract and normalization fixtures; no live OAuth. |
 | Offline workbench (SQLite collaboration) | `(cd protocol && node workbench/check.mjs --all)` | Offline conversation, research transport, capacity, handoff, release and private-engineering suites; local SQLite only, no hosted room provisioning. |
+
 ## Cross-repository ownership
 
 | Surface | Repository | Responsibility |
-
 | --- | --- | --- |
 | **Core** | **This repository** (`Spawn-Backrooms/spawn`) | Portable contracts, reference runtime, connectors, generated MCP schemas, Backroom specs, mods, CLIPS worker, and public-owned `spawn-token/`. |
 | **Social Publisher** | [Spawn-Backrooms/social-publisher](https://github.com/Spawn-Backrooms/social-publisher) | Standalone Go publishing service, held-draft persistence, PostgreSQL dispatch, and provider adapters. |
