@@ -134,6 +134,7 @@ test('selectResearchOriginal guards null model, malformed/sparse context.message
 
   for (const opts of [
     { transport: 'websocket' },
+    { transport: 'sse' },
     { cacheRetention: 'long' },
     { websocketConnectTimeoutMs: 1000 },
     { timeoutMs: 1000 },
@@ -144,11 +145,12 @@ test('selectResearchOriginal guards null model, malformed/sparse context.message
       /NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED/,
     );
   }
-  // Flue's Agent legitimately forwards sessionId and signal; both must remain accepted.
+  // Flue's pi-agent-core Agent forwards transport: 'auto', sessionId, and signal; all must remain accepted.
   assert.ok(await selectResearchOriginal(binding, 'root', model, baseCtx, {
+    transport: 'auto',
     sessionId: 'native_session',
     signal: new AbortController().signal,
-  }));
+  } as unknown as SimpleStreamOptions));
 
   const sparseMessages = [baseCtx.messages[0], undefined, baseCtx.messages[1]] as unknown as TranscriptContext['messages'];
   delete (sparseMessages as unknown[])[1];
@@ -173,6 +175,15 @@ test('selectResearchOriginal guards null model, malformed/sparse context.message
   };
   await assert.rejects(
     selectResearchOriginal(binding, 'root', model, duplicateSystemCtx),
+    /NATIVE_RESEARCH_SYSTEM_CHANGED/,
+  );
+
+  const emptySecondSystemCtx: TranscriptContext = {
+    ...baseCtx,
+    messages: [systemMsg, { ...systemMsg, content: '' }, userMsg] as TranscriptContext['messages'],
+  };
+  await assert.rejects(
+    selectResearchOriginal(binding, 'root', model, emptySecondSystemCtx),
     /NATIVE_RESEARCH_SYSTEM_CHANGED/,
   );
 

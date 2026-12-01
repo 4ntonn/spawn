@@ -53,7 +53,7 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
     opts?.reasoning === undefined && opts?.deferred === undefined && opts?.temperature === undefined &&
     opts?.toolChoice === undefined && opts?.metadata === undefined && opts?.thinkingBudgets === undefined &&
-    opts?.transport === undefined && opts?.cacheRetention === undefined &&
+    (opts?.transport === undefined || opts.transport === 'auto') && opts?.cacheRetention === undefined &&
     opts?.websocketConnectTimeoutMs === undefined && opts?.timeoutMs === undefined &&
     opts?.maxRetryDelayMs === undefined &&
     (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
