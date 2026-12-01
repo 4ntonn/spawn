@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, renameSync, copyFileSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hash, endpointKey, conversationPacket } from '../src/core/offline-conversation.mjs';
@@ -106,7 +107,7 @@ test('independent recipient consent can deny fresh delivery while original remai
 });
 test('an actual receipt and a recipient-side negative seal race to exactly one disposition',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-seal-race-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  const f=openFixtureWorkbench(dir),{receipt}=send(f,A,B,'seal-race');const lease=f.ws(A).conversation.claim(f.who(A).service);f.ws(A).conversation.cancel(receipt.original_id,f.who(A).user);f.close();
+  const f=openFixtureWorkbench(dir),{receipt}=send(f,A,B,'seal-race');const lease=f.ws(A).conversation.claim(f.who(A).service);f.ws(A).conversation.cancel(receipt.original_id,f.who(A).user);f.ws(A).conversation.prepareRecovery(receipt.original_id,f.who(A).user,'seal_if_uncommitted');f.close();
   const packet=JSON.stringify(lease.packet),ref=JSON.stringify(lease.packet.reference);
   const a=launch(dir,`const o=f.ws(B).conversation.receive(${packet},f.who(A).service);console.log(JSON.stringify(o));f.close();`);
   const b=launch(dir,`const o=f.ws(B).conversation.observe(${ref},f.who(B).seal,'seal_if_uncommitted');console.log(JSON.stringify(o));f.close();`);
@@ -164,4 +165,47 @@ test('missing durable consent flag is not treated as an authorized fresh grant',
   const f=fixture(t);send(f,A,B,'missing-revocation');f.revoked.add(endpointKey(A));
   f.ws(A).store.db.prepare('DELETE FROM offline_workbench_meta_v1 WHERE key=?').run('fixture-flag:revoked');
   assert.throws(()=>f.reopen(),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+});
+
+
+test('missing whole workspace never recreates an empty queue or releases its charged original',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-lost-store-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const f=openFixtureWorkbench(dir),{receipt}=send(f,A,B,'retained-before-loss');f.ws(A).conversation.claim(f.who(A).service);f.close();
+  const path=join(dir,'workspace-0.sqlite'),saved=join(dir,'original.sqlite');renameSync(path,saved);
+  assert.throws(()=>f.reopen(),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);assert.equal(existsSync(path),false);
+  const db=new DatabaseSync(saved,{readOnly:true});try{assert.equal(db.prepare('SELECT count(*) n FROM offline_conversation_outbox_v1').get().n,1);}finally{db.close();}
+  renameSync(saved,path);f.reopen();try{assert.equal(f.ws(A).conversation.status(receipt.original_id,f.who(A).user).attempts,1);assert.equal(f.worker.snapshot().unresolved,1);}finally{f.close();}
+});
+test('an independently initialized database with the same room alias cannot substitute for an original store generation',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-generation-')),other=mkdtempSync(join(tmpdir(),'spawn-workbench-substitute-'));t.after(()=>{rmSync(dir,{recursive:true,force:true});rmSync(other,{recursive:true,force:true});});
+  const f=openFixtureWorkbench(dir),{receipt}=send(f,A,B,'original-generation');f.close();const g=openFixtureWorkbench(other);g.close();
+  const path=join(dir,'workspace-0.sqlite'),saved=join(dir,'original.sqlite');renameSync(path,saved);copyFileSync(join(other,'workspace-0.sqlite'),path);
+  assert.throws(()=>openFixtureWorkbench(dir),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);rmSync(path);renameSync(saved,path);
+  f.reopen();try{assert.equal(f.ws(A).conversation.status(receipt.original_id,f.who(A).user).state,'queued');assert.equal(f.worker.snapshot().unresolved,1);}finally{f.close();}
+});
+test('incomplete topology bootstrap and missing durable drain state fail closed',t=>{
+  const f=fixture(t);send(f,A,B,'drain-marker');f.worker.drain();f.ws(B).store.db.prepare('DELETE FROM offline_workbench_meta_v1 WHERE key=?').run('draining');
+  assert.throws(()=>f.reopen(),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-bootstrap-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const g=openFixtureWorkbench(dir),control=g.worker.control;const topology=JSON.parse(control.getMeta('fixture-topology'));control.atomic(()=>control.setMeta('fixture-topology',JSON.stringify({...topology,state:'preparing'})));g.close();
+  assert.throws(()=>openFixtureWorkbench(dir),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);assert.throws(()=>openFixtureWorkbench(dir),/FIXTURE_AUTHORITY_STATE_UNAVAILABLE/);
+});
+test('recipient negative fence needs a separate durable exact source request, not cancellation alone',t=>{
+  const f=fixture(t,{capacity:1}),{receipt}=send(f,A,B,'explicit-seal');const a=f.ws(A).conversation,b=f.ws(B).conversation,l=a.claim(f.who(A).service),ref=l.packet.reference;
+  const denied=()=>b.observe(ref,f.who(B).seal,'seal_if_uncommitted');assert.equal(denied().status,'INACCESSIBLE');a.cancel(receipt.original_id,f.who(A).user);assert.equal(denied().status,'INACCESSIBLE');
+  const forged={...receipt,status:'ORIGINAL_NO_EFFECT',fence:{kind:'durable_terminal_fence',authority:'recipient',seal_id:hash(['conversation-fence','recipient',ref])}};
+  assert.throws(()=>a.settle(receipt.original_id,forged,f.who(B).service),/OFFLINE_SEAL_REQUEST_REQUIRED/);assert.equal(a.counts().charged,1);
+  a.prepareRecovery(receipt.original_id,f.who(A).user,'seal_if_uncommitted');f.reopen();
+  assert.equal(count(f.ws(A),'offline_conversation_seal_requests_v1'),1);const sealed=f.worker.reconcileConversation(A,receipt.original_id,f.who(A).user,'seal_if_uncommitted',f.who(B).seal);assert.equal(sealed.status,'ORIGINAL_NO_EFFECT');assert.equal(f.ws(A).conversation.counts().charged,0);assert.equal(count(f.ws(A),'offline_conversation_seal_requests_v1'),1);
+});
+test('explicit research reconciliation recovers exact lost ACK after restart without another attempt',t=>{
+  const f=fixture(t),a=f.ws(A),r=a.research.transport.append(f.research(A,B,'explicit-research'),f.who(A).user);
+  assert.equal(f.worker.reconcileResearch(A,r.delivery_id,f.who(A).user).status,'UNKNOWN');const lease=a.research.claim(f.who(A).service);f.ws(B).research.transport.receive(lease.packet,f.who(A).service);f.reopen();
+  assert.throws(()=>f.worker.reconcileResearch(A,r.delivery_id,f.who(C).user),/RESEARCH_NOT_AUTHORIZED/);
+  const observation=f.worker.reconcileResearch(A,r.delivery_id,f.who(A).user);assert.equal(observation.status,'APPLIED');assert.deepEqual(observation.receipt,r);assert.deepEqual(f.worker.reconcileResearch(A,r.delivery_id,f.who(A).user),observation);assert.equal(f.ws(A).research.transport.status(r.delivery_id,f.who(A).user).attempts,1);assert.equal(f.ws(A).research.counts().unresolved,0);assert.equal(f.ws(A).research.counts().charged,1);assert.equal(count(f.ws(B),'research_inbox_v1'),1);
+});
+test('explicit absent research result remains unknown and direct retained acknowledgement has useful observation',t=>{
+  const f=fixture(t),a=f.ws(A),r=a.research.transport.append(f.research(A,B,'absent-research'),f.who(A).user),lease=a.research.claim(f.who(A).service);
+  assert.equal(f.worker.reconcileResearch(A,r.delivery_id,f.who(A).user).status,'UNKNOWN');f.revoked.add(endpointKey(A));f.worker.drain();assert.equal(a.research.counts().unresolved,1);assert.equal(a.research.counts().charged,1);
+  f.revoked.clear();const ack=f.ws(B).research.transport.receive(lease.packet,f.who(A).service);a.research.transport.acknowledge(ack,f.who(B).service);assert.equal(a.research.observation(r.delivery_id,f.who(A).user).status,'APPLIED');assert.equal(a.research.counts().unresolved,0);assert.equal(a.research.counts().charged,1);
 });

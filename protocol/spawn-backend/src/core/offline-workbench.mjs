@@ -71,7 +71,25 @@ export class ResearchWorkbenchQueue {
   observe(raw,subject){const ref=researchRef(raw);return this.store.atomic(()=>{require(eq(ref.target,this.scope),'OFFLINE_RECIPIENT');if(this.authorizeObservation('observe',subject,ref)!==true)return researchResult(ref,'INACCESSIBLE','CURRENT_AUTHORITY_REQUIRED');const row=one(this.sql,'SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.ns,ref.delivery_id);if(!row)return researchResult(ref,'UNKNOWN','NO_FINAL_EVIDENCE');const p=JSON.parse(row.packet),e=wire.parseEnvelope(p.envelope);require(eq(e.target,this.scope)&&eq(p.coordinator,ref.coordinator)&&p.delivery_id===ref.delivery_id&&p.envelope_sha256===ref.envelope_sha256&&hash(wire.canonicalJson(e))===p.envelope_sha256&&hash(wire.canonicalJson(e.payload))===e.payload_sha256&&hash(JSON.stringify([endpointKey(p.coordinator),p.envelope_sha256,p.previous_delivery_id]))===p.delivery_id,'OFFLINE_OBSERVATION_CHANGED');if(this.authority('receive_replay',subject,p)!==true)return researchResult(ref,'INACCESSIBLE','CURRENT_AUTHORITY_REQUIRED');return researchResult(ref,'APPLIED');});}
   settle(raw,observation,subject){const ref=researchRef(raw);return this.store.atomic(()=>{const row=this.row(ref.delivery_id);require(row&&row.attempts>0,'OFFLINE_UNISSUED');const p=JSON.parse(row.packet);require(p.envelope_sha256===ref.envelope_sha256&&eq(p.coordinator,ref.coordinator)&&eq(p.envelope.target,ref.target),'OFFLINE_OBSERVATION_CHANGED');require(this.authority('ack',subject,p)===true,'OFFLINE_NOT_AUTHORIZED');const o=checkResearchObservation(ref,observation);if(row.state==='delivered')return 'APPLIED';if(o.status==='APPLIED')this.transport.acknowledge(o.receipt,subject);this.saveObservation(ref.delivery_id,o,this.store.now()+30000);return o.status;});}
   recordRecoveryFailure(raw,subject){const ref=researchRef(raw);return this.store.atomic(()=>{const row=this.row(ref.delivery_id);require(row&&row.attempts>0,'OFFLINE_UNISSUED');const p=JSON.parse(row.packet);require(p.envelope_sha256===ref.envelope_sha256&&eq(p.coordinator,ref.coordinator)&&eq(p.envelope.target,ref.target)&&this.authorizeObservation('request',subject,ref)===true,'OFFLINE_NOT_AUTHORIZED');if(row.state!=='delivered')this.saveObservation(ref.delivery_id,researchResult(ref,'UNKNOWN','NATIVE_JOURNAL_UNAVAILABLE'),this.store.now()+30000);});}
-  observation(id,subject){return this.store.atomic(()=>{this.transport.status(id,subject);const row=one(this.sql,'SELECT body FROM offline_research_observations_v1 WHERE id=?',id);return row?JSON.parse(row.body):null;});}
+  /** Exact existing transport original; status() independently authorizes
+   * historical disclosure and validates the retained packet. No fresh work. */
+  prepareRecovery(id,subject,serviceSubject){return this.store.atomic(()=>{
+    const status=this.transport.status(id,subject),row=this.row(id),p=JSON.parse(row.packet);
+    const ref=researchRef({delivery_id:p.delivery_id,envelope_sha256:p.envelope_sha256,coordinator:p.coordinator,target:p.envelope.target});
+    require(eq({delivery_id:ref.delivery_id,envelope_sha256:ref.envelope_sha256},{delivery_id:status.delivery_id,envelope_sha256:status.envelope_sha256})&&eq(ref.coordinator,this.scope),'OFFLINE_OBSERVATION_CHANGED');
+    if(status.state==='delivered'){require(status.attempts>0,'OFFLINE_UNISSUED');return {reference:ref,retained:researchResult(ref,'APPLIED')};}
+    if(status.attempts===0)return {reference:ref,retained:researchResult(ref,'UNKNOWN','NO_FINAL_EVIDENCE')};
+    if(this.authorizeObservation('request',serviceSubject,ref)!==true)return {reference:ref,retained:researchResult(ref,'INACCESSIBLE','CURRENT_AUTHORITY_REQUIRED')};
+    return {reference:ref,retained:null};
+  });}
+  observation(id,subject){return this.store.atomic(()=>{
+    const status=this.transport.status(id,subject),row=this.row(id),p=JSON.parse(row.packet),ref=researchRef({delivery_id:p.delivery_id,envelope_sha256:p.envelope_sha256,coordinator:p.coordinator,target:p.envelope.target});
+    if(status.state==='delivered'){require(status.attempts>0,'OFFLINE_UNISSUED');return researchResult(ref,'APPLIED');}
+    const observation=one(this.sql,'SELECT body FROM offline_research_observations_v1 WHERE id=?',id);
+    if(!observation)return null;
+    const result=checkResearchObservation(ref,JSON.parse(observation.body));
+    require(result.status!=='APPLIED','OFFLINE_OBSERVATION_CHANGED');return result;
+  });}
 }
 
 export class OfflineWorkspace {
@@ -116,4 +134,19 @@ export class OfflineWorker {
   /** Explicit operator recovery. Only separately authorized cancellation may
    * request a recipient-side no-effect seal; observation never creates one. */
   reconcileConversation(source,id,subject,mode='observe',sealSubject=undefined){const from=this.peer(source),journal=from.workspace.conversation;const {reference:ref,retained}=journal.prepareRecovery(id,subject,mode);if(retained)return retained;let result,to;try{to=this.peer(ref.target);result=to.workspace.conversation.observe(ref,mode==='seal_if_uncommitted'?sealSubject:from.serviceSubject,mode);}catch{return journal.recordRecoveryFailure(id,subject);}try{return journal.settle(id,result,to.serviceSubject);}catch(error){if(error.message!=='OFFLINE_NOT_AUTHORIZED')throw error;return journal.recordRecoveryFailure(id,subject);}}
+  /** Operator-initiated factual recovery of one research original. Does not
+   * lease, retry, renew authority, or invent a negative seal. */
+  reconcileResearch(source,id,subject){
+    const from=this.peer(source),q=from.workspace.research;
+    const {reference:ref,retained}=q.prepareRecovery(id,subject,from.serviceSubject);if(retained)return retained;
+    try{
+      const to=this.peer(ref.target),o=to.workspace.research.observe(ref,from.serviceSubject),status=q.settle(ref,o,to.serviceSubject);
+      return status==='APPLIED'?researchResult(ref,'APPLIED'):o;
+    }catch(error){
+      // Preserve explicit integrity/conflict errors. Only unavailability or
+      // current authority failure may become a conservative unknown.
+      if(['OFFLINE_OBSERVATION_CHANGED','RESEARCH_ACK','RESEARCH_PACKET_DIGEST','RESEARCH_PAYLOAD_DIGEST'].includes(error.message))throw error;
+      q.recordRecoveryFailure(ref,from.serviceSubject);return q.observation(id,subject)??researchResult(ref,'UNKNOWN','NATIVE_JOURNAL_UNAVAILABLE');
+    }
+  }
 }
