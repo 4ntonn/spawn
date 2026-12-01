@@ -114,6 +114,7 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [
 ## Cross-repository ownership
 
 | Surface | Repository | Responsibility |
+
 | --- | --- | --- |
 | **Core** | **This repository** (`Spawn-Backrooms/spawn`) | Portable contracts, reference runtime, connectors, generated MCP schemas, Backroom specs, mods, CLIPS worker, and public-owned `spawn-token/`. |
 | **Social Publisher** | [Spawn-Backrooms/social-publisher](https://github.com/Spawn-Backrooms/social-publisher) | Standalone Go publishing service, held-draft persistence, PostgreSQL dispatch, and provider adapters. |
