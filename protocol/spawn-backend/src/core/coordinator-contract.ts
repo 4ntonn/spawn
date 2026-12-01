@@ -4,7 +4,7 @@ import { LIMITS } from "../contracts";
 import type { RoomKind, RoomRoleName } from "../room-contracts";
 import { parseCommissioningJson } from "../commissioning/raw-json";
 import { projectActionIssues, type DiagnosticUpdate } from "../model-diagnostics";
-import { nativeWorkRequirementAnalysis } from "./native-work-requirement";
+import { nativeWorkRequirementAnalysis, workDecisionCapabilities } from "./native-work-requirement";
 
 /**
  * How SPAWN's room coordinator plans work: the plan format, the structured
@@ -214,12 +214,7 @@ export function coordinatorWorkDecisionJsonSchema(
             maxItems: 4,
             items: {
               type: "string",
-              enum: [
-                "research.cited_findings",
-                "coding.diff_review",
-                "art.image_generate",
-                "video.render",
-              ],
+              enum: [...workDecisionCapabilities],
             },
           },
           unmet_requirements: {

@@ -65,6 +65,32 @@ describe("canonical digests ignore undefined optional fields", () => {
     expect(canonical(obj)).toBe('{"a":7}');
     expect(propReads).toBe(1);
   });
+
+  it("honors toJSON() on Date and custom objects without collapsing distinct dates to empty objects", () => {
+    const d1 = new Date("2026-12-01T00:00:00.000Z");
+    const d2 = new Date("2026-12-02T00:00:00.000Z");
+    expect(canonical(d1)).toBe('"2026-12-01T00:00:00.000Z"');
+    expect(canonical(new Date(NaN))).toBe("null");
+    expect(hash({ at: d1 })).not.toBe(hash({ at: d2 }));
+    expect(hash({ at: d1 })).not.toBe(hash({ at: {} }));
+    expect(canonical({ a: { toJSON: () => undefined }, b: 1 })).toBe('{"b":1}');
+    expect(canonical([{ toJSON: () => undefined }, { toJSON: (k: string) => ({ k, z: 1, a: 2 }) }])).toBe(
+      '[null,{"a":2,"k":"1","z":1}]',
+    );
+  });
+
+  it("throws TypeError on circular structures while allowing shared non-cyclic references", () => {
+    const shared = { b: 2, a: 1 };
+    expect(canonical([shared, shared])).toBe('[{"a":1,"b":2},{"a":1,"b":2}]');
+
+    const cyclicObj: Record<string, unknown> = { a: 1 };
+    cyclicObj.self = cyclicObj;
+    expect(() => canonical(cyclicObj)).toThrow(TypeError);
+
+    const cyclicArr: unknown[] = [];
+    cyclicArr.push(cyclicArr);
+    expect(() => canonical(cyclicArr)).toThrow(TypeError);
+  });
 });
 
 describe("remoteDomainError field normalization", () => {

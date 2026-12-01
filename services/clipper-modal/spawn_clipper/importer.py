@@ -89,15 +89,26 @@ def resolve_public(host: str) -> list[str]:
     return addresses
 
 
+def pinned_target(url: str) -> tuple[str, str]:
+    """Resolve a URL's host once and return (IP-target URL, host).
+
+    Callers connect to the returned IP literal while sending the original
+    host as Host/SNI, so the address that was checked is the address that
+    is used — no DNS-rebinding window between check and connect.
+    """
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower().rstrip(".")
+    address = resolve_public(host)[0]
+    target = parsed._replace(netloc=f"[{address}]" if ":" in address else address).geturl()
+    return target, host
+
+
 def _fetch_direct(url: str, dest: Path) -> Path:
     """Download a direct file. Every hop is re-checked and pinned to the address that was checked."""
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
         classify_import_url(current)
-        parsed = urlparse(current)
-        host = parsed.hostname.lower().rstrip(".")
-        address = resolve_public(host)[0]
-        target = parsed._replace(netloc=f"[{address}]" if ":" in address else address).geturl()
+        target, host = pinned_target(current)
         with httpx.Client(follow_redirects=False, timeout=httpx.Timeout(30.0, read=120.0), trust_env=False) as client:
             request = client.build_request(
                 "GET",
@@ -431,6 +442,10 @@ def _sha256(path: Path) -> str:
 
 def _put_file(url: str, path: Path, size: int) -> None:
     assert_direct_source_url(url)
+    try:
+        target, host = pinned_target(url)
+    except PolicyError as error:
+        raise PolicyError("IMPORT_UPLOAD_FAILED") from error
 
     def body():
         with path.open("rb") as handle:
@@ -438,13 +453,15 @@ def _put_file(url: str, path: Path, size: int) -> None:
                 yield chunk
 
     try:
-        response = httpx.put(
-            url,
-            content=body(),
-            headers={"content-type": "video/mp4", "content-length": str(size)},
-            follow_redirects=False,
-            timeout=httpx.Timeout(30.0, write=600.0, read=120.0),
-        )
+        with httpx.Client(follow_redirects=False, timeout=httpx.Timeout(30.0, write=600.0, read=120.0), trust_env=False) as client:
+            request = client.build_request(
+                "PUT",
+                target,
+                content=body(),
+                headers={"content-type": "video/mp4", "content-length": str(size), "host": host},
+                extensions={"sni_hostname": host},
+            )
+            response = client.send(request)
     except httpx.HTTPError as error:
         raise PolicyError("IMPORT_UPLOAD_FAILED") from error
     if response.status_code not in (200, 201, 204):

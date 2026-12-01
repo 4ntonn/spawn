@@ -53,6 +53,9 @@ describe('official SDK creation only preparation',()=>{
  it('rejects capped spend overflow',async()=>expect(api.prepareLaunch({...input,max_user_spend_lamports:'1'},rpc(),clock)).rejects.toThrow('SPEND'));
  it('rejects insufficient funds',async()=>expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>({err:null,account_rent_lamports:'2000000',wallet_balance_lamports:'1',rent_source:'simulation_account_allocations'})}),clock)).rejects.toThrow('BALANCE'));
  it('rejects expired blockheight',async()=>expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>101}),clock)).rejects.toThrow('EXPIRED'));
+ it.each([-1,-Infinity,1.5,null,'' as unknown as number])('rejects malformed blockheight %j from rpc.getBlockHeight()',async(badHeight)=>{
+  await expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>badHeight as unknown as number}),clock)).rejects.toThrow('EXPIRED_TRANSACTION');
+ });
  it('rejects modified transaction or mismatched intent fields',async()=>{
   const launch=await api.prepareLaunch(input,rpc(),clock);
   for (const patch of [{mint_address:WALLET},{wallet_public_key:MINT},{metadata_uri:'https://assets.example.org/evil.json'},{name:'Other'},{message_hash:`sha256:${'0'.repeat(64)}`},{network:'mainnet-beta' as const}]) await expect(api.validatePreparedLaunch({...launch,...patch})).rejects.toThrow();

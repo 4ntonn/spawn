@@ -6,7 +6,8 @@
 //
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
-import { readdir, readFile, stat } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,7 +28,7 @@ const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 function text(errors, at, value, max) {
   if (typeof value !== "string" || !value.trim()) return errors.push(`${at}: must be non-empty text`);
-  if (value.trim().length > max) errors.push(`${at}: at most ${max} characters`);
+  if (value.length > max) errors.push(`${at}: at most ${max} characters`);
   if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
@@ -83,17 +84,20 @@ export function checkManifest(m, at = "mod.json") {
   return errors;
 }
 
-async function manifests() {
+async function manifests(errors) {
   const out = [];
-  for (const entry of await readdir(here)) {
-    const path = join(here, entry, "mod.json");
-    if ((await stat(join(here, entry))).isDirectory()) out.push(path);
+  for (const entry of await readdir(here, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      errors.push(`${entry.name}: symlinks are not allowed in mods/`);
+      continue;
+    }
+    if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
   }
   return out.sort();
 }
 async function main() {
-  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests();
   const errors = [];
+  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests(errors);
   const ids = new Set();
   for (const file of files) {
     const fullPath = resolve(file);
@@ -121,4 +125,14 @@ async function main() {
   }
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(process.argv[1]);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+if (isCliEntry()) await main();

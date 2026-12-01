@@ -21,8 +21,20 @@ export class NativeRuntimeBridge {
   private conversation: (id: string) => RuntimeConversation;
 
   constructor(native: NativeAuthority, conversation: (id: string) => RuntimeConversation) {
+    requireCondition(native !== null && typeof native === 'object' && !Array.isArray(native), 'NATIVE_AUTHORITY_UNAVAILABLE');
+    requireCondition(typeof conversation === 'function', 'NATIVE_CONVERSATION_UNAVAILABLE');
     this.native = native;
     this.conversation = conversation;
+  }
+
+  private openConversation(id: string): RuntimeConversation {
+    const conv = this.conversation(id);
+    requireCondition(
+      conv !== null && typeof conv === 'object' &&
+      typeof conv.dispatch === 'function' && typeof conv.read === 'function' && typeof conv.abort === 'function',
+      'NATIVE_CONVERSATION_UNAVAILABLE',
+    );
+    return conv;
   }
 
   async send(bindingRef: string): Promise<NativeDispatchReceipt> {
@@ -30,7 +42,7 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
     await this.native.prepareDispatch(intent);
-    const receipt = v.parse(receiptSchema, await this.conversation(intent.conversation_id).dispatch({
+    const receipt = v.parse(receiptSchema, await this.openConversation(intent.conversation_id).dispatch({
       message: binding.message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,
         tool_version: binding.tool_version },
@@ -47,7 +59,7 @@ export class NativeRuntimeBridge {
     const intent = await bindingIdentity(binding);
     const receipt = v.parse(receiptSchema, await this.native.readAdmission(binding.binding_ref));
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
-    return this.conversation(intent.conversation_id).read(receipt.submissionId);
+    return this.openConversation(intent.conversation_id).read(receipt.submissionId);
   }
 
   async abort(bindingRef: string): Promise<void> {
@@ -55,6 +67,6 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'abort'), bindingRef);
     const intent = await bindingIdentity(binding);
     await this.native.stop(binding.binding_ref);
-    await this.conversation(intent.conversation_id).abort();
+    await this.openConversation(intent.conversation_id).abort();
   }
 }
