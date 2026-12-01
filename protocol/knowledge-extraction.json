@@ -1,0 +1,20 @@
+{
+  "schema_version": "spawn.public-source-extraction.v1",
+  "source_scope": "portable knowledge lifecycle helpers and synthetic fixtures only",
+  "license": "Apache-2.0",
+  "source_blobs": {
+    "protocol/spawn-backend/src/backroom-privacy/knowledge-fork-coordinator.ts": "2647393c9f1f3d882215e22335c40d8476662000",
+    "protocol/spawn-backend/src/backroom-privacy/knowledge-recipient-lifecycle.ts": "7bf230f91a3ef458215764d03cb7da36079c3593",
+    "protocol/spawn-backend/src/backroom-privacy/knowledge-correction-delivery.ts": "a74cf07b09d034ba03b6a22ef8d0d75fa4107018",
+    "protocol/src/features/rooms/knowledgeReleasePreview.ts": "2e2c38d2be6707875dd8ca7c0cb70c03693a4eee",
+    "protocol/spawn-backend/tests/knowledge-fork-coordinator.node.test.mjs": "b0eeae013083567bdb783a93372dd2d5ba9be1b3",
+    "protocol/spawn-backend/tests/knowledge-fork-admission.node.test.mjs": "a0c32d91b932239d6c78bb110061ae7ef5e2cc57",
+    "protocol/spawn-backend/tests/knowledge-recipient-lifecycle.node.test.mjs": "49250a6c77b43adbeee7f8a0484ccc5a2c5d0224",
+    "protocol/spawn-backend/tests/knowledge-correction-delivery.node.test.mjs": "af7b534058b6c80a80850074e16dd52bd94c0963",
+    "protocol/spawn-backend/tests/knowledge-process-recovery.node.test.mjs": "4a743190904ca2a81230948434ddbd4193acb36e",
+    "protocol/spawn-backend/tests/knowledge-composed.node.test.mjs": "f0f5ca97c4815b07fbf00d7e7a643da204493964",
+    "protocol/spawn-backend/tests/knowledge-rings-fork.integration.mjs": "8e1a0c00a87a00da759456c1fcf307a067442874",
+    "protocol/tests/knowledge-release-preview.node-check.mjs": "89dea1d850f3a06801bd1cc2e7b02188b264877f"
+  },
+  "qualification": "Imported source and fixture bytes unchanged. Prior reference evidence is not a fresh execution on this tree. Native integration, independent review and contributor certification remain required."
+}
