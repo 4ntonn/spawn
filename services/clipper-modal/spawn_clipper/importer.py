@@ -302,7 +302,11 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
     video, audio = _streams(probe)
     if not video:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    maps = ["-map", "0:v:0"] + (["-map", "0:a:0"] if audio else [])
+    video_index = video.get("index")
+    video_map = f"0:{video_index}" if type(video_index) is int and video_index >= 0 else "0:V:0"
+    audio_index = audio.get("index") if audio else None
+    audio_map = f"0:{audio_index}" if type(audio_index) is int and audio_index >= 0 else "0:a:0"
+    maps = ["-map", video_map] + (["-map", audio_map] if audio else [])
     common = ["-map_metadata", "-1", "-dn", "-sn", "-movflags", "+faststart", "-f", "mp4"]
     copied = root / "copy.mp4"
     if (

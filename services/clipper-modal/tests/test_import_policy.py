@@ -232,6 +232,77 @@ class ImporterHelpersTest(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), b"video-bytes")
             ok_response.close.assert_called_once()
 
+    def test_fit_maps_chosen_non_attached_pic_video_stream_index(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        probe_with_cover = {
+            "format": {"duration": "10.0"},
+            "streams": [
+                {"index": 0, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
+                {"index": 1, "codec_type": "video", "codec_name": "h264", "disposition": {"attached_pic": 0}},
+                {"index": 2, "codec_type": "audio", "codec_name": "aac"},
+            ],
+        }
+        seen_args: list[list[str]] = []
+
+        def fake_ffmpeg(args: list[str]) -> None:
+            seen_args.append(args)
+            Path(args[-1]).write_bytes(b"mp4-output")
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "_probe", return_value=probe_with_cover),
+            mock.patch.object(importer, "_ffmpeg", side_effect=fake_ffmpeg),
+        ):
+            root = Path(tmpdir)
+            source = root / "in.mp4"
+            source.write_bytes(b"x" * 128)
+            out = importer._fit(source, root, max_bytes=10_000_000, max_duration_ms=60_000)
+            self.assertEqual(out, root / "copy.mp4")
+
+        self.assertEqual(len(seen_args), 1)
+        args = seen_args[0]
+        mapped = [args[i + 1] for i in range(len(args) - 1) if args[i] == "-map"]
+        self.assertEqual(mapped, ["0:1", "0:2"])
+
+    def test_fit_falls_back_to_non_attached_pic_selector_without_stream_index(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        probe_without_index = {
+            "format": {"duration": "10.0"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264", "disposition": {"attached_pic": 0}},
+            ],
+        }
+        seen_args: list[list[str]] = []
+
+        def fake_ffmpeg(args: list[str]) -> None:
+            seen_args.append(args)
+            Path(args[-1]).write_bytes(b"mp4-output")
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "_probe", return_value=probe_without_index),
+            mock.patch.object(importer, "_ffmpeg", side_effect=fake_ffmpeg),
+        ):
+            root = Path(tmpdir)
+            source = root / "in.mp4"
+            source.write_bytes(b"x" * 128)
+            importer._fit(source, root, max_bytes=10_000_000, max_duration_ms=60_000)
+
+        self.assertEqual(len(seen_args), 1)
+        args = seen_args[0]
+        mapped = [args[i + 1] for i in range(len(args) - 1) if args[i] == "-map"]
+        self.assertEqual(mapped, ["0:V:0"])
+
 
 if __name__ == "__main__":
     unittest.main()
