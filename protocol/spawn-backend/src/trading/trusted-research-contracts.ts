@@ -1,0 +1,146 @@
+import { z } from "zod";
+
+export const TRUSTED_RESEARCH_LIMITS = Object.freeze({
+  stored_bytes: 64 * 1024 * 1024, records: 4096, record_bytes: 8192,
+  experiments: 16, job_slot_bytes: 2 * 1024 * 1024, metadata_bytes: 65536,
+  cells: 48, decisions_per_cell: 64, samples: 32, ratio_bits: 2048,
+  work: 20_000_000, chunk_work: 4096,
+});
+export const researchId = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/);
+export const researchHash = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+export const researchClock = z.number().int().nonnegative().max(8_640_000_000_000_000);
+export const researchPartition = z.enum(["train", "calibration", "final"]);
+export type ResearchPartition = z.infer<typeof researchPartition>;
+export const researchQualificationSchema = z.object({
+  authorship: z.literal("synthetic_fixture"), authentication: z.literal("unqualified"),
+  fixture_id: z.literal("paired-revision-v1"), external_untouchedness: z.literal("unqualified"),
+}).strict();
+export const RESEARCH_FIXTURE_QUALIFICATION = researchQualificationSchema.parse({
+  authorship: "synthetic_fixture", authentication: "unqualified",
+  fixture_id: "paired-revision-v1", external_untouchedness: "unqualified",
+});
+const scope = z.object({ owner_id: researchId, project_id: researchId, room_id: researchId }).strict();
+export const researchIntervalSchema = z.object({ start_ms: researchClock, end_ms: researchClock }).strict()
+  .refine(v => v.start_ms < v.end_ms);
+export const researchRatioSchema = z.object({
+  numerator: z.string().regex(/^-?(0|[1-9][0-9]{0,29})$/),
+  denominator: z.string().regex(/^[1-9][0-9]{0,29}$/),
+}).strict();
+export const researchClocksSchema = z.object({
+  event_at_ms: researchClock, asserted_first_seen_at_ms: researchClock.nullable(),
+  historical_first_available_at_ms: researchClock.nullable(),
+  available_at_ms: researchClock.nullable(), received_at_ms: researchClock,
+  recorded_at_ms: researchClock, locally_usable_at_ms: researchClock,
+  effective_from_ms: researchClock, expires_at_ms: researchClock,
+}).strict().refine(v => v.event_at_ms < v.expires_at_ms && v.effective_from_ms < v.expires_at_ms &&
+  v.received_at_ms <= v.recorded_at_ms && v.recorded_at_ms <= v.locally_usable_at_ms &&
+  (v.historical_first_available_at_ms === null || v.historical_first_available_at_ms >= v.event_at_ms) &&
+  (v.available_at_ms === null || (v.historical_first_available_at_ms !== null &&
+    v.available_at_ms >= v.historical_first_available_at_ms)) &&
+  (v.asserted_first_seen_at_ms === null || v.asserted_first_seen_at_ms >= v.event_at_ms));
+export const researchAssetSchema = z.object({
+  asset_id: researchId, chain: researchId, genesis: researchId, mint: researchId,
+  account_owner: researchId, token_program: researchId, decimals: z.number().int().min(0).max(18),
+  classification: z.enum(["ordinary", "stock_backed"]), issuer_id: researchId.nullable(),
+  instrument_id: researchId.nullable(), terms_version: researchId.nullable(),
+}).strict();
+export const researchPayloadSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("identity"), asset: researchAssetSchema }).strict(),
+  z.object({ kind: z.literal("controls"), asset_id: researchId, profile: researchId,
+    mint_authority: researchId.nullable(), freeze_authority: researchId.nullable(),
+    transfer_paused: z.boolean(), extensions: z.array(researchId).max(16), supported: z.boolean() }).strict(),
+  z.object({ kind: z.literal("issuer"), asset_id: researchId, applicability: z.enum(["applicable", "ordinary_inapplicable"]),
+    issuer_id: researchId.nullable(), instrument_id: researchId.nullable(), terms_version: researchId.nullable(),
+    active: z.boolean(), backing_transfers_to_pair: z.literal(false) }).strict(),
+  z.object({ kind: z.literal("venue"), asset_id: researchId, venue_id: researchId }).strict(),
+  z.object({ kind: z.literal("eligibility"), asset_id: researchId, principal_id: researchId,
+    action: z.literal("secondary_trading"), decision: z.enum(["allowed", "denied", "unavailable"]) }).strict(),
+  z.object({ kind: z.literal("session"), asset_id: researchId,
+    market: z.enum(["issuer_primary", "secondary", "underlying"]),
+    state: z.enum(["open", "closed", "halted", "unavailable", "ordinary_inapplicable"]) }).strict(),
+  z.object({ kind: z.literal("multiplier"), asset_id: researchId, ratio: researchRatioSchema }).strict(),
+  z.object({ kind: z.literal("mark"), asset_id: researchId, price: researchRatioSchema,
+    currency: researchId, price_basis: z.literal("currency_per_scaled_unit") }).strict(),
+  z.object({ kind: z.literal("flow"), asset_id: researchId, flow_bps: z.number().int().min(-10000).max(10000),
+    liquidity_bps: z.number().int().min(0).max(10000) }).strict(),
+  z.object({ kind: z.literal("semantic"), asset_id: researchId, direction: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
+    cluster_id: researchId, origin_id: researchId, independence_group: researchId, text: z.string().max(2048) }).strict(),
+  z.object({ kind: z.literal("execution"), decision_at_ms: researchClock, fill_at_ms: researchClock,
+    price_basis: z.literal("currency_per_scaled_unit"), currency: researchId,
+    base_price: researchRatioSchema, quote_price: researchRatioSchema,
+    maximum_base_raw: z.string().regex(/^[0-9]{1,30}$/), trading_fee_bps: z.number().int().min(0).max(10000),
+    native_fee_raw: z.string().regex(/^[0-9]{1,30}$/), native_asset_id: researchId,
+    native_decimals: z.number().int().min(0).max(18), native_price_basis: z.literal("currency_per_raw_unit"),
+    native_price: researchRatioSchema, spread_bps: z.number().int().min(0).max(10000),
+    impact_bps: z.number().int().min(0).max(10000), execution_available: z.boolean(),
+    costs: z.array(z.object({ kind: z.enum(["data", "model", "operating", "failed_attempt"]),
+      asset_id: researchId, amount_raw: z.string().regex(/^[0-9]{1,30}$/),
+      price_per_raw_unit: researchRatioSchema, currency: researchId }).strict()).max(4),
+  }).strict(),
+  z.object({ kind: z.literal("gap"), interval: researchIntervalSchema, reason: researchId }).strict(),
+]);
+export type ResearchPayload = z.infer<typeof researchPayloadSchema>;
+export const researchWireRecordSchema = z.object({
+  id: researchId, lineage: researchId, revision: z.number().int().min(1).max(128), parent_id: researchId.nullable(),
+  source_event_id: researchId, source_id: researchId, clocks: z.object({
+    event_at_ms: researchClock, asserted_first_seen_at_ms: researchClock.nullable(),
+    historical_first_available_at_ms: researchClock.nullable(), available_at_ms: researchClock.nullable(),
+    effective_from_ms: researchClock, expires_at_ms: researchClock,
+  }).strict(), payload: researchPayloadSchema,
+}).strict();
+export const researchCorpusPartSchema = z.object({
+  version: z.literal("spawn.research-fixture-corpus.v1"), fixture_id: z.literal("paired-revision-v1"),
+  corpus_id: z.literal("authored-paired-corpus-v1"), partition: researchPartition,
+  records: z.array(researchWireRecordSchema).min(1).max(128),
+}).strict();
+export type ResearchCorpusPart = z.infer<typeof researchCorpusPartSchema>;
+export const researchSourceSchema = z.object({
+  provider_id: z.literal("authored_observation_fixture"), account_ref: z.literal("fixture_account"),
+  account_authentication: z.literal("unqualified_fixture"), destination_profile_id: z.literal("fixture_local_observation_v1"),
+  operation_id: z.literal("read_authored_observation_v1"), producer_policy_hash: researchHash,
+  request_hash: researchHash, receipt_id: researchId.nullable(), rights_hash: researchHash,
+  rights_version: z.number().int().positive(), source_universe: z.array(researchId).max(16),
+  source_universe_hash: researchHash, gaps: z.array(z.string().max(256)).max(16),
+  exclusions: z.array(z.string().max(256)).max(16),
+}).strict();
+export const trustedResearchRecordSchema = z.object({
+  version: z.literal("spawn.trusted-research-record.v1"), scope, dataset_id: researchId,
+  partition: researchPartition, qualification: researchQualificationSchema,
+  original: z.object({ store_id: researchId, original_id: researchId, original_hash: researchHash,
+    raw_byte_hash: researchHash, raw_byte_count: z.number().int().min(1).max(65536), capture_fact_hash: researchHash }).strict(),
+  source: researchSourceSchema, normalizer_version: z.literal("trusted_fixture_normalizer_v1"),
+  dataset_version: z.literal("trusted_fixture_dataset_v1"), id: researchId, lineage: researchId,
+  revision: z.number().int().min(1).max(128), previous_hash: researchHash.nullable(),
+  source_event_id: researchId, source_id: researchId, clocks: researchClocksSchema,
+  payload: researchPayloadSchema, payload_hash: researchHash, record_hash: researchHash,
+}).strict();
+export type TrustedResearchRecord = z.infer<typeof trustedResearchRecordSchema>;
+export const researchDatasetSchema = z.object({
+  version: z.literal("spawn.trusted-research-dataset.v1"), id: researchId, scope,
+  qualification: researchQualificationSchema, allocation_id: researchHash, producer_policy_hash: researchHash,
+  corpus_id: z.literal("authored-paired-corpus-v1"), grant_hash: researchHash,
+  state: z.enum(["collecting", "sealed", "incomplete", "stale"]), reason: researchId.nullable(),
+  seal_at_ms: researchClock.nullable(), manifest_hash: researchHash.nullable(),
+  partitions: z.array(z.object({ partition: researchPartition, plan_id: researchId,
+    original_id: researchId, raw_hash: researchHash, record_hashes: z.array(researchHash).max(128) }).strict()).length(3),
+  assets: z.tuple([researchAssetSchema, researchAssetSchema]),
+  intervals: z.tuple([researchIntervalSchema, researchIntervalSchema, researchIntervalSchema]),
+  source_event_ids: z.array(researchId).max(384),
+  untouched_scope: z.literal("native_sql_owner_only"), live_execution_available: z.literal(false),
+}).strict();
+export type ResearchDataset = z.infer<typeof researchDatasetSchema>;
+export type ResearchDatasetSelector = Pick<ResearchDataset, "id" | "state" | "manifest_hash" | "qualification" | "reason">;
+
+// Unit4 owns these rows. Unit3 validates them before any partition read.
+export const researchAccessSchema = z.object({
+  job_id: researchId, dataset_id: researchId, dataset_hash: researchHash,
+  registration_hash: researchHash, allocation_id: researchHash,
+  phase: z.enum(["registered", "training", "fit_frozen", "calibration", "final_claimed", "complete", "failed", "stale"]),
+  fit_hash: researchHash.nullable(), final_claim_hash: researchHash.nullable(),
+}).strict();
+export type ResearchAccess = z.infer<typeof researchAccessSchema>;
+export const researchFinalClaimSchema = z.object({
+  job_id: researchId, dataset_id: researchId, dataset_hash: researchHash,
+  registration_hash: researchHash, allocation_id: researchHash, claimed_at_ms: researchClock,
+}).strict();
+export type ResearchFinalClaim = z.infer<typeof researchFinalClaimSchema>;
