@@ -72,4 +72,24 @@ describe("content workflow reference catalog", () => {
       fetch.mockRestore();
     }
   });
+
+  it("rejects non-HTTPS, malformed, or credential-bearing provider source URLs without throwing", () => {
+    const base = getContentWorkflowCatalog();
+    for (const badUrl of [
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "file:///etc/passwd",
+      "http://example.com/docs",
+      "https://user:pass@example.com/docs",
+      "not a url",
+      "https://",
+      "",
+    ]) {
+      const candidate = structuredClone(base);
+      candidate.providers[0]!.sources[0]!.url = badUrl;
+      expect(contentWorkflowCatalog.safeParse(candidate).success, badUrl).toBe(
+        false,
+      );
+    }
+  });
 });
