@@ -344,6 +344,49 @@ class LateResultAfterCancelTests(unittest.TestCase):
     def test_cancel_unknown_job_returns_none(self):
         self.assertIsNone(app._cancel_job("job_missing"))
 
+    def test_process_and_process_render_skip_work_when_cancel_record_set_before_start(self):
+        for job_id, worker_fn, runner_attr in (
+            ("job_cancelled_before_process", app.process, "run_job"),
+            ("job_cancelled_before_render", app.process_render, "render_chosen"),
+        ):
+            with self.subTest(job_id=job_id):
+                called = []
+
+                def should_not_run(*args, **kwargs):
+                    called.append((args, kwargs))
+                    raise AssertionError("GPU work must not start for a cancelled job")
+
+                setattr(self.runner, runner_attr, should_not_run)
+                app.jobs[job_id] = {"state": "queued", "error": None}
+                _cancel_record(job_id)
+                worker_fn({"job_id": job_id})
+                self.assertEqual(called, [])
+                self.assertEqual(app.jobs[job_id]["state"], "queued")
+                view = app._view(job_id)
+                self.assertEqual(view["state"], "failed")
+                self.assertEqual(view["error"], "CANCELLED")
+
+    def test_process_and_process_render_abort_if_cancelled_during_running_transition(self):
+        class _CancelOnRunningStore(dict):
+            def __setitem__(self, key, value):
+                super().__setitem__(key, value)
+                if isinstance(value, dict) and value.get("state") == "running":
+                    _cancel_record(key)
+
+        for job_id, worker_fn, runner_attr in (
+            ("job_cancelled_at_start_process", app.process, "run_job"),
+            ("job_cancelled_at_start_render", app.process_render, "render_chosen"),
+        ):
+            with self.subTest(job_id=job_id):
+                called = []
+                setattr(self.runner, runner_attr, lambda *a, **kw: called.append(1))
+                app.jobs = _CancelOnRunningStore({job_id: {"state": "queued", "error": None}})
+                worker_fn({"job_id": job_id})
+                self.assertEqual(called, [])
+                view = app._view(job_id)
+                self.assertEqual(view["state"], "failed")
+                self.assertEqual(view["error"], "CANCELLED")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -148,9 +148,11 @@ def _cancelled(store, job_id: str) -> bool:
 def process(payload: dict) -> None:
     job_id = payload["job_id"]
     current = jobs.get(job_id) or {}
-    if current.get("state") in ("succeeded", "failed"):
+    if current.get("state") in ("succeeded", "failed") or _cancelled(jobs, job_id):
         return
     jobs[job_id] = {**current, "state": "running", "error": None}
+    if _cancelled(jobs, job_id):
+        return
     try:
         from spawn_clipper.runner import run_job
 
@@ -199,9 +201,11 @@ def _record_render(job_id: str, record: dict) -> None:
 def process_render(payload: dict) -> None:
     job_id = payload["job_id"]
     current = jobs.get(job_id) or {}
-    if current.get("state") in ("succeeded", "failed"):
+    if current.get("state") in ("succeeded", "failed") or _cancelled(jobs, job_id):
         return
     jobs[job_id] = {**current, "state": "running", "error": None}
+    if _cancelled(jobs, job_id):
+        return
     try:
         from spawn_clipper.runner import render_chosen
 
