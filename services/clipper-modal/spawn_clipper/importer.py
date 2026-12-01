@@ -227,6 +227,8 @@ def _validate_platform_format_urls(chosen: dict) -> None:
                 except ValueError as error:
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
                 resolve_public(_validate_platform_media_url(joined))
+            else:
+                resolve_public(_validate_platform_media_url(path))
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
