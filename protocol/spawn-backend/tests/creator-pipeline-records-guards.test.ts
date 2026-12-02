@@ -1,0 +1,154 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import { DomainError, type SqlLike } from "../src/common";
+import { CreatorPipelineRecords } from "../src/core/creator-pipeline-records";
+
+function makeDb(): { db: DatabaseSync; sql: SqlLike } {
+  const db = new DatabaseSync(":memory:");
+  const sql: SqlLike = {
+    exec<T = Record<string, unknown>>(query: string, ...params: unknown[]) {
+      const stmt = db.prepare(query);
+      if (stmt.columns().length > 0) {
+        return stmt.all(...(params as never[])) as T[];
+      }
+      stmt.run(...(params as never[]));
+      return [] as T[];
+    },
+  };
+  return { db, sql };
+}
+
+const scope = { owner_id: "owner-1", project_id: "proj-1" };
+
+describe("creator-pipeline-records guards", () => {
+  it("rejects negative retainedEvidenceBytes and corrupt archive usage in archive()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope, 50);
+      const largePayload = { proposal_id: "p1", text: "x".repeat(120) };
+      records.put("proposal", "room-1", "p1", largePayload);
+
+      // Negative retainedEvidenceBytes must not shrink size below archiveBytes cap
+      expect(() =>
+        records.archive("proposal", "room-1", "p1", largePayload, "2026-12-01T00:00:00.000Z", -140),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_ARCHIVE_CAPACITY", status: 409 }));
+
+      // Corrupt negative usage in creator_archive_usage must fail closed
+      const small = { proposal_id: "p2", text: "ok" };
+      records.put("proposal", "room-1", "p2", small);
+      db.prepare("INSERT INTO creator_archive_usage VALUES(?,?,?)").run(
+        scope.owner_id,
+        scope.project_id,
+        -1000,
+      );
+      expect(() =>
+        records.archive("proposal", "room-1", "p2", small, "2026-12-01T00:00:00.000Z", 0),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_CORRUPT", status: 500 }));
+    } finally {
+      db.close();
+    }
+  });
+
+  it("throws DomainError 409 CREATOR_RECORD_ARCHIVED when archiving an already-archived record", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope, 10_000);
+      const prop = { proposal_id: "p1", ok: true };
+      records.put("proposal", "room-1", "p1", prop);
+      records.archive("proposal", "room-1", "p1", prop, "2026-12-01T00:00:00.000Z");
+
+      let caught: unknown;
+      try {
+        records.archive("proposal", "room-1", "p1", prop, "2026-12-01T00:01:00.000Z");
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DomainError);
+      expect((caught as DomainError).code).toBe("CREATOR_RECORD_ARCHIVED");
+      expect((caught as DomainError).status).toBe(409);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("validates now in pruneReviews() and limit in all()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      records.put("review", "room-1", "rev-1", { expires_at: 2_000_000_000 });
+      records.put("review", "room-1", "rev-2", { expires_at: 2_000_000_000 });
+
+      for (const badNow of [Number.POSITIVE_INFINITY, Number.NaN, -1, 1.5]) {
+        expect(() => records.pruneReviews("room-1", badNow)).toThrow(
+          expect.objectContaining({ code: "CREATOR_RETENTION_INVALID", status: 422 }),
+        );
+      }
+      // Unexpired reviews must still be intact
+      expect(records.count("review", "room-1")).toBe(2);
+
+      for (const badLimit of [-1, 0, Number.NaN, 1.5, Number.POSITIVE_INFINITY]) {
+        expect(() => records.all("review", "room-1", badLimit)).toThrow(
+          expect.objectContaining({ code: "CREATOR_RETENTION_INVALID", status: 422 }),
+        );
+      }
+      expect(records.all("review", "room-1", 1)).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("maps corrupt JSON in read() to DomainError 500 CREATOR_RECORD_CORRUPT", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      db.prepare("INSERT INTO creator_records VALUES(?,?,?,?,?,?,?)").run(
+        "proposal",
+        "bad-1",
+        scope.owner_id,
+        scope.project_id,
+        "room-1",
+        "{corrupt",
+        "sha256:0",
+      );
+      let caught: unknown;
+      try {
+        records.read("proposal", "room-1", "bad-1");
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(DomainError);
+      expect((caught as DomainError).code).toBe("CREATOR_RECORD_CORRUPT");
+      expect((caught as DomainError).status).toBe(500);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("validates run structure, pipeline_id, and next_attempt_at in put()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      expect(() => records.put("proposal", "room-1", "u1", undefined)).toThrow(
+        expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+      );
+      expect(() => records.put("run", "room-1", "r1", {})).toThrow(
+        expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+      );
+      expect(() =>
+        records.put("run", "room-1", "r2", { run: { pipeline_id: "" } }),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
+      for (const badNext of [Number.NaN, Number.POSITIVE_INFINITY, -10, 1.5, "100"]) {
+        expect(() =>
+          records.put("run", "room-1", "r3", {
+            run: {
+              pipeline_id: "pipe-1",
+              automation: { next_attempt_at: badNext },
+            },
+          }),
+        ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
+      }
+    } finally {
+      db.close();
+    }
+  });
+});

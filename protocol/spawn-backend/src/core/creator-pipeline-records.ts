@@ -1,4 +1,4 @@
-import { assert, bytes, hash, rows, type SqlLike } from "../common";
+import { assert, bytes, DomainError, hash, rows, type SqlLike } from "../common";
 
 export const CREATOR_RETENTION = {
   activeRuns: 100,
@@ -82,7 +82,12 @@ export class CreatorPipelineRecords {
       room,
     )[0];
     assert(row, "NOT_FOUND", 404);
-    const value = JSON.parse(row.body) as T;
+    let value: T;
+    try {
+      value = JSON.parse(row.body) as T;
+    } catch {
+      throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(hash(value) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
     return value;
   }
@@ -100,9 +105,50 @@ export class CreatorPipelineRecords {
   put(kind: string, room: string, id: string, value: unknown) {
     // A conditional SQL upsert alone is insufficient: a colliding foreign
     // run ID must not reach the globally keyed index or continuation rows.
-    this.assertSlot(kind, room, id);
+    const body = JSON.stringify(value);
+    assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
+    let runRecord:
+      | {
+          pipeline_id: string;
+          automation?: { next_attempt_at?: unknown };
+        }
+      | undefined;
     if (kind === "run") {
-      const run = (value as { run: { pipeline_id: string } }).run;
+      const candidate =
+        value !== null && typeof value === "object"
+          ? (value as { run?: unknown }).run
+          : undefined;
+      assert(
+        candidate !== null &&
+          typeof candidate === "object" &&
+          !Array.isArray(candidate),
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+      const run = candidate as {
+        pipeline_id?: unknown;
+        automation?: { next_attempt_at?: unknown };
+      };
+      assert(
+        typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+      const next = run.automation?.next_attempt_at;
+      assert(
+        next === undefined ||
+          next === null ||
+          (typeof next === "number" && Number.isSafeInteger(next) && next >= 0),
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+      runRecord = run as {
+        pipeline_id: string;
+        automation?: { next_attempt_at?: number | null };
+      };
+    }
+    this.assertSlot(kind, room, id);
+    if (runRecord) {
       const indexed = rows<{ owner: string; project: string; room: string; pipeline: string }>(
         this.sql, "SELECT owner,project,room,pipeline FROM creator_run_index WHERE run_id=?", id,
       )[0];
@@ -110,7 +156,7 @@ export class CreatorPipelineRecords {
         this.sql, "SELECT owner,project FROM creator_run_continuations WHERE run_id=?", id,
       )[0];
       assert((!indexed || (indexed.owner === this.scope.owner_id &&
-        indexed.project === this.scope.project_id && indexed.room === room && indexed.pipeline === run.pipeline_id)) &&
+        indexed.project === this.scope.project_id && indexed.room === room && indexed.pipeline === runRecord.pipeline_id)) &&
         (!continuation || (continuation.owner === this.scope.owner_id && continuation.project === this.scope.project_id)),
         "CREATOR_RECORD_SCOPE_CONFLICT", 409);
     }
@@ -131,30 +177,22 @@ export class CreatorPipelineRecords {
       this.scope.owner_id,
       this.scope.project_id,
       room,
-      JSON.stringify(value),
+      body,
       hash(value),
     );
-    if (kind === "run") {
-      const run = (
-        value as {
-          run: {
-            pipeline_id: string;
-            automation?: { next_attempt_at: number | null };
-          };
-        }
-      ).run;
+    if (runRecord) {
       this.sql.exec(
         "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline) VALUES(?,?,?,?,?)",
         id,
         this.scope.owner_id,
         this.scope.project_id,
         room,
-        run.pipeline_id,
+        runRecord.pipeline_id,
       );
-      const next = run.automation?.next_attempt_at;
+      const next = runRecord.automation?.next_attempt_at;
       if (typeof next === "number")
         this.sql.exec(
-          "INSERT INTO creator_run_continuations(run_id,owner,project,due_at) VALUES(?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET due_at=excluded.due_at",
+          "INSERT INTO creator_run_continuations(run_id,owner,project,due_at) VALUES(?,?,?,?) ON CONFLICT(run_id) DO UPDATE SET due_at=excluded.due_at WHERE creator_run_continuations.owner=excluded.owner AND creator_run_continuations.project=excluded.project",
           id,
           this.scope.owner_id,
           this.scope.project_id,
@@ -171,6 +209,11 @@ export class CreatorPipelineRecords {
   }
 
   all<T>(kind: string, room: string, limit = 100): T[] {
+    assert(
+      Number.isSafeInteger(limit) && limit > 0,
+      "CREATOR_RETENTION_INVALID",
+      422,
+    );
     return rows<{ id: string }>(
       this.sql,
       "SELECT id FROM creator_records WHERE kind=? AND owner=? AND project=? AND room=? ORDER BY rowid DESC LIMIT ?",
@@ -271,6 +314,11 @@ export class CreatorPipelineRecords {
   }
 
   pruneReviews(room: string, now: number) {
+    assert(
+      Number.isSafeInteger(now) && now >= 0,
+      "CREATOR_RETENTION_INVALID",
+      422,
+    );
     this.sql.exec(
       "DELETE FROM creator_records WHERE kind='review' AND owner=? AND project=? AND room=? AND json_extract(body,'$.expires_at')<=?",
       this.scope.owner_id,
@@ -289,6 +337,16 @@ export class CreatorPipelineRecords {
     retainedEvidenceBytes = 0,
   ) {
     this.assertSlot(kind, room, id);
+    assert(
+      !rows(
+        this.sql,
+        "SELECT 1 FROM creator_record_archive WHERE kind=? AND id=?",
+        kind,
+        id,
+      ).length,
+      "CREATOR_RECORD_ARCHIVED",
+      409,
+    );
     if (kind === "run") {
       const indexed = rows<{ owner: string; project: string; room: string }>(
         this.sql, "SELECT owner,project,room FROM creator_run_index WHERE run_id=?", id,
@@ -297,19 +355,30 @@ export class CreatorPipelineRecords {
         indexed.project === this.scope.project_id && indexed.room === room,
         "CREATOR_RECORD_SCOPE_CONFLICT", 409);
     }
-    const body = JSON.stringify(value),
-      size = bytes(body) + retainedEvidenceBytes;
-    const usage = Number(
-      rows<{ bytes: number }>(
-        this.sql,
-        "SELECT bytes FROM creator_archive_usage WHERE owner=? AND project=?",
-        this.scope.owner_id,
-        this.scope.project_id,
-      )[0]?.bytes ?? 0,
+    const body = JSON.stringify(value);
+    assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
+    assert(
+      Number.isSafeInteger(retainedEvidenceBytes) && retainedEvidenceBytes >= 0,
+      "CREATOR_ARCHIVE_CAPACITY",
+      409,
+    );
+    const size = bytes(body) + retainedEvidenceBytes;
+    const rawUsage = rows<{ bytes: unknown }>(
+      this.sql,
+      "SELECT bytes FROM creator_archive_usage WHERE owner=? AND project=?",
+      this.scope.owner_id,
+      this.scope.project_id,
+    )[0]?.bytes;
+    const usage = rawUsage === undefined ? 0 : rawUsage;
+    assert(
+      typeof usage === "number" && Number.isSafeInteger(usage) && usage >= 0,
+      "CREATOR_RECORD_CORRUPT",
+      500,
     );
     assert(
       Number.isSafeInteger(size) &&
         size > 0 &&
+        Number.isSafeInteger(usage + size) &&
         usage + size <= this.archiveBytes,
       "CREATOR_ARCHIVE_CAPACITY",
       409,
