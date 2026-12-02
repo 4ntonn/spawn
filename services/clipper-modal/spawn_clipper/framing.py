@@ -35,7 +35,7 @@ def _whole_frame(source: Path, output: Path) -> None:
         "-vf", "scale=trunc(iw*sar/2)*2:ih,setsar=1,"
         "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
-        "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
+        "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
         "-movflags", "+faststart", str(output),

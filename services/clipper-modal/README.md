@@ -219,7 +219,7 @@ SPAWN calls OpenRouter itself after the GPU worker returns a transcript. The def
 
 Applying a suggestion asks Modal to render private 9:16 MP4s with the captions burned in. Those files have to fit the existing clip caps (60 seconds, 64 MiB) and the 1 GiB workspace media quota. Nothing is posted to a social network. Every encode on this path is 8-bit 4:2:0 H.264 whatever the source stores: a 10-bit HDR recording or a 4:2:2/4:4:4 file would otherwise deliver a High 10, High 4:2:2 or High 4:4:4 clip that browsers, phones and social platforms do not decode. The source's colour tags (such as HLG, BT.2020) are kept, nothing is tone-mapped.
 
-Renders are square-pixel 9:16 (720x1280 manual, 1080x1920 contain). The suggested default crop is the centre 9:16 strip of the picture as displayed, so a source that stores non-square pixels (anamorphic DV, HDV or MPEG-TS files) keeps its proportions. A manual crop that is not 9:16 as displayed is stretched to fill the frame, as it already is for square-pixel sources.
+Renders are square-pixel 9:16 (720x1280 manual, 1080x1920 contain). The suggested default crop is the centre 9:16 strip of the picture as displayed, so a source that stores non-square pixels (anamorphic DV, HDV or MPEG-TS files) keeps its proportions. A manual crop that is not 9:16 as displayed is stretched to fill the frame, as it already is for square-pixel sources. Every render carries one audio track, the source's first, as the importer's output does; a recording with separate tracks or a dual-language file does not deliver them all.
 
 ## Worker secret and variable names
 

@@ -553,7 +553,10 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
     if framing in ("auto", "contain"):
         from spawn_clipper.framing import reframe_clip
         # Cut exactly once, then track the complete reviewed clip. Caption
-        # timestamps stay relative to that cut, not the original source.
+        # timestamps stay relative to that cut, not the original source. Keep
+        # the first audio stream only, as the importer does: `0:a` maps every
+        # one, so a recorder's or a dual-language file's tracks all reached
+        # the clip.
         cut = Path(output).with_suffix(".cut.mp4")
         reframed = Path(output).with_suffix(".framed.mp4")
         try:
@@ -564,14 +567,14 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}",
                 "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
-                "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
+                "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
                 "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", str(cut),
             ], check=True, capture_output=True, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
             print(f"SPAWN clip framing: {actual}", flush=True)
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(reframed),
-                "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a?",
+                "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a:0?",
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
                 "-movflags", "+faststart", str(output),
@@ -582,9 +585,12 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         return
     # Like the contain path, deliver square pixels: the crop's share of the
     # picture fills a true 9:16 frame even when the source stores wide pixels.
+    # Map the stream _probe_size measured and the first audio stream, as the
+    # contain path does, rather than ffmpeg's own picks.
     subprocess.run(
         [
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
+            "-map", "0:v:0", "-map", "0:a:0?",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
         ],
