@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { cp, mkdir, readFile, writeFile, realpath } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,13 +25,32 @@ export function registeredAppMapping(appId) {
  * which otherwise prevents packaging into a new nested output directory.
  */
 async function canonicalPath(path) {
+  const MAX_SYMLINK_HOPS = 40;
   let remaining = [];
   let current = resolve(path);
+  let hops = 0;
   for (;;) {
     try {
       return resolve(await realpath(current), ...remaining.reverse());
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
+      let linkStat = null;
+      try {
+        linkStat = await lstat(current);
+      } catch (lstatError) {
+        if (lstatError.code !== "ENOENT") throw lstatError;
+      }
+      if (linkStat?.isSymbolicLink()) {
+        if (++hops > MAX_SYMLINK_HOPS) {
+          throw Object.assign(new Error("Too many symbolic links while resolving output path"), {
+            code: "ELOOP",
+          });
+        }
+        const linkTarget = await readlink(current);
+        current = resolve(dirname(current), linkTarget, ...remaining.reverse());
+        remaining = [];
+        continue;
+      }
       const parent = dirname(current);
       if (parent === current) throw error;
       remaining.push(basename(current));

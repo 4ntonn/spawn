@@ -29,10 +29,15 @@ export class ResearchThreadTransport {
     sql.exec('CREATE TABLE IF NOT EXISTS research_inbox_v1 (ns TEXT NOT NULL, id TEXT NOT NULL, coordinator TEXT NOT NULL, thread TEXT NOT NULL, seq INTEGER NOT NULL, packet TEXT NOT NULL, PRIMARY KEY(ns,id), UNIQUE(ns,coordinator,thread,seq))');
     sql.exec('CREATE INDEX IF NOT EXISTS research_inbox_thread_v1 ON research_inbox_v1(ns,coordinator,thread,seq)');
   }
+  #clock() {
+    const t = this.#now();
+    require(Number.isSafeInteger(t) && t >= 0, 'RESEARCH_EXPIRED');
+    return t;
+  }
   #one(q,...p) { return Array.from(this.#sql.exec(q,...p))[0] ?? null; }
   #capacity(kind) {
     if(this.#capacityProfile==='local-owner-terminal-expiry')
-      return localResearchCapacity(this.#sql,kind,this.#ns,this.#now());
+      return localResearchCapacity(this.#sql,kind,this.#ns,this.#clock());
     return this.#one(kind==='outbox'
       ? 'SELECT COUNT(*) AS n FROM research_outbox_v1 WHERE ns=?'
       : 'SELECT COUNT(*) AS n FROM research_inbox_v1 WHERE ns=?',this.#ns).n;
@@ -69,7 +74,7 @@ export class ResearchThreadTransport {
       const previous_delivery_id=prev?.id ?? null;
       const p=this.#packet({coordinator:this.#scope,delivery_id:this.#hash(JSON.stringify([this.#ns,h,previous_delivery_id])),previous_delivery_id,envelope_sha256:h,envelope:e});
       this.#gate('append',subject,p);
-      require(e.expires_at_ms>this.#now(),'RESEARCH_EXPIRED');
+      require(e.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
       let t=this.#getThread(e.thread_id);
       if (!stop || !t) require(this.#capacity('outbox')<MAX_MESSAGES,'RESEARCH_CAPACITY');
       if(!t){
@@ -138,10 +143,11 @@ export class ResearchThreadTransport {
   }
   /** Lease the original delivery. Never creates a second operation on timeout. */
   next(subject,id=null) {
+    require(id===null||validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
       const select="SELECT packet,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND state IN ('queued','leased') AND due<=?";
-      const pending=Array.from(id===null?this.#sql.exec(select+' ORDER BY thread,seq',this.#ns,this.#now()):
-        this.#sql.exec(select+' AND id=?',this.#ns,this.#now(),id));
+      const pending=Array.from(id===null?this.#sql.exec(select+' ORDER BY thread,seq',this.#ns,this.#clock()):
+        this.#sql.exec(select+' AND id=?',this.#ns,this.#clock(),id));
       for(const r of pending){
         const p=this.#packet(JSON.parse(r.packet));
         // A denied worker cannot mutate another room's pending records.
@@ -158,11 +164,11 @@ export class ResearchThreadTransport {
           }
         }
         const t=this.#getThread(p.envelope.thread_id);
-        if(r.attempts>=r.max_attempts || p.envelope.expires_at_ms<=this.#now() ||
+        if(r.attempts>=r.max_attempts || p.envelope.expires_at_ms<=this.#clock() ||
           (stopsWork(t?.state) && p.envelope.payload.kind!==t.state)){
           this.#sql.exec("UPDATE research_outbox_v1 SET state='blocked' WHERE ns=? AND id=?",this.#ns,p.delivery_id);continue;
         }
-        this.#sql.exec("UPDATE research_outbox_v1 SET state='leased',attempts=?,due=? WHERE ns=? AND id=?",r.attempts+1,this.#now()+Math.min(300000,LEASE_MS*2**r.attempts),this.#ns,p.delivery_id);
+        this.#sql.exec("UPDATE research_outbox_v1 SET state='leased',attempts=?,due=? WHERE ns=? AND id=?",r.attempts+1,this.#clock()+Math.min(300000,LEASE_MS*2**r.attempts),this.#ns,p.delivery_id);
         this.#gate('dispatch',subject,p);
         return p;
       }
@@ -178,8 +184,8 @@ export class ResearchThreadTransport {
       const p=this.#packet(JSON.parse(r.packet));this.#gate('retry',subject,p);
       const state=this.#getThread(p.envelope.thread_id)?.state;
       require(!stopsWork(state)||p.envelope.payload.kind===state,'RESEARCH_THREAD_CLOSED');
-      require(p.envelope.expires_at_ms>this.#now(),'RESEARCH_EXPIRED');
-      this.#sql.exec("UPDATE research_outbox_v1 SET state='queued',max_attempts=?,due=? WHERE ns=? AND id=?",MAX_MANUAL_ATTEMPTS,this.#now(),this.#ns,id);
+      require(p.envelope.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
+      this.#sql.exec("UPDATE research_outbox_v1 SET state='queued',max_attempts=?,due=? WHERE ns=? AND id=?",MAX_MANUAL_ATTEMPTS,this.#clock(),this.#ns,id);
       this.#gate('retry',subject,p);return this.#receipt(p);
     });
   }
@@ -200,7 +206,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const old=this.#one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.#ns,p.delivery_id);
       if(old){this.#gate('receive_replay',subject,p);require(JSON.stringify(this.#packet(JSON.parse(old.packet)))===JSON.stringify(p),'RESEARCH_INBOX_CONFLICT');return this.#receipt(p);}
-      this.#gate('receive',subject,p);require(e.expires_at_ms>this.#now(),'RESEARCH_EXPIRED');
+      this.#gate('receive',subject,p);require(e.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
       const last=this.#one("SELECT id,seq,json_extract(packet,'$.envelope.payload.kind') AS kind FROM research_inbox_v1 WHERE ns=? AND coordinator=? AND thread=? ORDER BY seq DESC LIMIT 1",this.#ns,key(p.coordinator),e.thread_id);
       require((last?.id??null)===p.previous_delivery_id && (!last||last.seq<e.sequence),'RESEARCH_INBOX_ORDER');
       require(!stopsWork(last?.kind),'RESEARCH_THREAD_CLOSED');

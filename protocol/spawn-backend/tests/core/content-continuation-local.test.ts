@@ -10,7 +10,7 @@ import { ContentWorkflowRecords } from "../../src/core/content-workflow-records"
 import { creatorBytesDigest, boundedCreatorStream } from "../../src/core/creator-media-policy";
 import { CentralLifecyclePublisher } from "../../src/social/lifecycle-publisher";
 import { creatorDefinition } from "../../../src/api/creatorPipelineSchemas";
-import { contentWorkflowEntry, contentWorkflowEvaluation } from "../../../src/api/contentWorkflowSchemas";
+import { contentWorkflowEntry, contentWorkflowEvaluation, type ContentWorkflowEvaluation } from "../../../src/api/contentWorkflowSchemas";
 
 const scope = { owner_id: "fixture-owner", project_id: "fixture-project" };
 const room = "fixture-room", now = 1_800_000_000_000;
@@ -49,6 +49,21 @@ function stored(state = "running", nodeState = "running", next: number | null = 
     updated_at: new Date(now).toISOString(),
   } };
 }
+// The smallest workflow and evaluation both schemas accept, built the way a host builds them.
+function library() {
+  const sourceBytes=new TextEncoder().encode("synthetic permitted source");
+  const definition=creatorDefinition.parse({version:1,name:"Fixture crop",preset_id:null,
+    sources:[{source_id:"source",name:"Synthetic source",fingerprint:creatorBytesDigest(sourceBytes),bytes:sourceBytes.length,duration_ms:1000,mime_type:"video/mp4"}],
+    nodes:[{node_id:"node",kind:"render_clip",source:{kind:"local",source_id:"source"},in_ms:0,out_ms:1000,aspect:"9:16",crop:{x:0,y:0,width:1,height:1},captions:[],audio:"muted"}]});
+  const source={run_id:"run",pipeline_id:"pipeline",run_revision:1,review_id:"review",review_hash:hash("fixture review"),
+    run_updated_at:new Date(now).toISOString(),outputs:[{node_id:"node",kind:"browser_reported_local",sha256:hash("synthetic held output")}]};
+  const entry=contentWorkflowEntry.parse({record_version:1,workflow_id:"procedure",room_id:room,name:"Fixture procedure",summary:"Synthetic local assessment",tags:[],definition,definition_hash:hash(definition),source,created_at:new Date(now).toISOString()});
+  const evaluation=(overrides:Record<string,unknown>={})=>({evaluation_id:"evaluation",workflow_id:"procedure",room_id:room,
+    run_id:"run",run_revision:1,definition_hash:entry.definition_hash,rubric_version:"content-quality-v1",
+    scores:{brief_adherence:3,visual_quality:3,continuity:3,technical_delivery:3,reusability:3},notes:"Synthetic manual review",
+    result:"manual_pass",reviewer:{kind:"owner",owner_id:scope.owner_id},evidence_class:"server_recorded_run_with_manual_review",source,created_at:entry.created_at,...overrides});
+  return {entry,evaluation};
+}
 describe("local Creator record and held-effect boundaries", () => {
   it("retains a scheduled original across SQLite restart and holds unknown outcomes", () => {
     const f = database(); let local = f.reopen();
@@ -83,24 +98,54 @@ describe("local Creator record and held-effect boundaries", () => {
   });
   it("reopens immutable workflow and manual review history without scheduling or publishing", () => {
     const f=database(); let local=f.reopen();
-    const sourceBytes=new TextEncoder().encode("synthetic permitted source");
-    const definition=creatorDefinition.parse({version:1,name:"Fixture crop",preset_id:null,
-      sources:[{source_id:"source",name:"Synthetic source",fingerprint:creatorBytesDigest(sourceBytes),bytes:sourceBytes.length,duration_ms:1000,mime_type:"video/mp4"}],
-      nodes:[{node_id:"node",kind:"render_clip",source:{kind:"local",source_id:"source"},in_ms:0,out_ms:1000,aspect:"9:16",crop:{x:0,y:0,width:1,height:1},captions:[],audio:"muted"}]});
-    const source={run_id:"run",pipeline_id:"pipeline",run_revision:1,review_id:"review",review_hash:hash("fixture review"),
-      run_updated_at:new Date(now).toISOString(),outputs:[{node_id:"node",kind:"browser_reported_local",sha256:hash("synthetic held output")}]};
-    const entry=contentWorkflowEntry.parse({record_version:1,workflow_id:"procedure",room_id:room,name:"Fixture procedure",summary:"Synthetic local assessment",tags:[],definition,definition_hash:hash(definition),source,created_at:new Date(now).toISOString()});
-    const evaluation=contentWorkflowEvaluation.parse({evaluation_id:"evaluation",workflow_id:"procedure",room_id:room,
-      run_id:"run",run_revision:1,definition_hash:entry.definition_hash,rubric_version:"content-quality-v1",
-      scores:{brief_adherence:3,visual_quality:3,continuity:3,technical_delivery:3,reusability:3},notes:"Synthetic manual review",
-      result:"manual_pass",reviewer:{kind:"owner",owner_id:scope.owner_id},evidence_class:"server_recorded_run_with_manual_review",source,created_at:entry.created_at});
-    local.atomic(() => {local.knowledge.add(entry);local.knowledge.addEvaluation(evaluation);});
+    const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
+    local.atomic(() => {local.knowledge.add(entry);local.knowledge.addEvaluation(passing);});
     local=f.reopen();
     expect(local.knowledge.get(room,"procedure")).toEqual(entry);
-    expect(local.knowledge.evaluations(room,"procedure")).toEqual([evaluation]);
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([passing]);
     expect(() => local.atomic(() => local.knowledge.add({...entry,name:"Changed"}))).toThrow();
     expect(local.knowledge.get(room,"procedure")).toEqual(entry);
     expect(creatorContinuationNextAt(local.sql,scope)).toBeNull();
+  });
+  it("reads back a needs_revision evaluation that passes the rubric, which the evaluation schema accepts", () => {
+    const f=database(); let local=f.reopen();
+    const {entry,evaluation}=library();
+    const sendBack=contentWorkflowEvaluation.parse(evaluation({result:"needs_revision",scores:{brief_adherence:4,visual_quality:4,continuity:4,technical_delivery:4,reusability:4}}));
+    local.atomic(() => {local.knowledge.add(entry);local.knowledge.addEvaluation(sendBack);});
+    local=f.reopen();
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([sendBack]);
+  });
+  it("refuses at write time an evaluation its reader would report as corrupt, and stores nothing", () => {
+    const f=database(); const local=f.reopen();
+    const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
+    local.atomic(() => local.knowledge.add(entry));
+    // The inferred type cannot express that manual_pass needs every score >= 3, so this input type-checks.
+    const failing=evaluation({scores:{brief_adherence:2,visual_quality:3,continuity:3,technical_delivery:3,reusability:3}}) as ContentWorkflowEvaluation;
+    expect(contentWorkflowEvaluation.safeParse(failing).success).toBe(false);
+    expect(() => local.atomic(() => local.knowledge.addEvaluation(failing))).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_INVALID",status:422}));
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([]);
+    local.atomic(() => local.knowledge.addEvaluation(passing));
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([passing]);
+  });
+  it("refuses at write time a workflow whose definition_hash does not cover its definition", () => {
+    const f=database(); const local=f.reopen();
+    const {entry}=library(), stale={...entry,definition_hash:hash("another definition")};
+    expect(contentWorkflowEntry.safeParse(stale).success).toBe(true);
+    expect(() => local.atomic(() => local.knowledge.add(stale))).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_INVALID",status:422}));
+    expect(local.knowledge.list(room)).toEqual([]);
+    expect(() => local.knowledge.get(room,"procedure")).toThrow("NOT_FOUND");
+  });
+  it("still reports a stored evaluation that fails the rubric or was changed after the write as corrupt", () => {
+    const f=database(); const local=f.reopen();
+    const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
+    local.atomic(() => {local.knowledge.add(entry);local.knowledge.addEvaluation(passing);});
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([passing]);
+    const failing=evaluation({scores:{brief_adherence:2,visual_quality:3,continuity:3,technical_delivery:3,reusability:3}});
+    const replace=(body:string,bodyHash:string)=>local.sql.exec("UPDATE content_workflow_records SET body=?,body_hash=? WHERE kind='evaluation'",body,bodyHash);
+    replace(JSON.stringify(failing),hash(failing));
+    expect(() => local.knowledge.evaluations(room,"procedure")).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_CORRUPT",status:500}));
+    replace(JSON.stringify(passing),hash("changed after the write"));
+    expect(() => local.knowledge.evaluations(room,"procedure")).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_CORRUPT",status:500}));
   });
   it("retains media bytes exactly and refuses mismatched content before a storage adapter may acknowledge completion",async()=>{
     const bytes=new TextEncoder().encode("synthetic media bytes"), expected={bytes:bytes.length,sha256:creatorBytesDigest(bytes)};

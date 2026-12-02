@@ -186,7 +186,9 @@ export function validateResearchExperimentRecord(
   for (const coverage of record.resources.coverage) {
     const entries = record.resources.entries.filter((item) => item.category === coverage.category &&
       item.money.kind !== "internal_transfer" && item.money.kind !== "subsidy");
-    assert(coverage.status !== "recorded" || entries.length > 0, "RESEARCH_RECORDED_RESOURCE_MISSING", 422);
+    const recordedEntries = entries.filter((item) =>
+      item.money.kind !== "not_applicable" || item.usage.length > 0);
+    assert(coverage.status !== "recorded" || recordedEntries.length > 0, "RESEARCH_RECORDED_RESOURCE_MISSING", 422);
     assert(coverage.status !== "not_applicable" || entries.length === 0, "RESEARCH_RESOURCE_NOT_APPLICABLE", 422);
   }
   if (record.attempts.some((item) => item.evidence_classes.includes("real_provider")))
@@ -218,7 +220,7 @@ export function validateResearchExperimentRecord(
     }
     if (analysis.finding === "not_evaluated") {
       assert(analysis.included_attempt_ids.length === 0 && analysis.estimate === null &&
-        analysis.uncertainty.kind === "not_estimated", "RESEARCH_UNEVALUATED_HAS_RESULT", 422);
+        analysis.uncertainty.kind === "not_estimated" && analysis.evidence === null, "RESEARCH_UNEVALUATED_HAS_RESULT", 422);
     } else {
       assert(analysis.included_attempt_ids.length > 0 && analysis.estimate !== null && analysis.evidence !== null,
         "RESEARCH_RESULT_WITHOUT_OBSERVATIONS", 422);

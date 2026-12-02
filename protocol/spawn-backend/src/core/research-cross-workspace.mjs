@@ -39,9 +39,16 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     sql.exec("CREATE INDEX IF NOT EXISTS research_cross_active_expiry_v1 ON research_cross_exchanges_v1(json_extract(body,'$.spec.expires_at_ms')) WHERE json_extract(body,'$.state')='active'");
     sql.exec('CREATE TABLE IF NOT EXISTS research_cross_messages_v1 (exchange_id TEXT NOT NULL, ref TEXT NOT NULL, decision TEXT NOT NULL, delivery_id TEXT, body TEXT NOT NULL, PRIMARY KEY(exchange_id,ref), UNIQUE(exchange_id,decision), UNIQUE(exchange_id,delivery_id))');
   }
-  const load = exchangeId => { const row=one('SELECT body FROM research_cross_exchanges_v1 WHERE id=?',exchangeId);if(!row)return null;const r=JSON.parse(row.body);require(r.id===exchangeId && H(r.spec)===exchangeId,'RESEARCH_CROSS_CORRUPT');return r; };
+  const clock = () => { const t = now(); require(nat(t), 'RESEARCH_CROSS_OBSERVATION_EXPIRED'); return t; };
+  const parseStored = body => {
+    let parsed;
+    try { parsed = JSON.parse(body); } catch { throw Error('RESEARCH_CROSS_CORRUPT'); }
+    require(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed), 'RESEARCH_CROSS_CORRUPT');
+    return parsed;
+  };
+  const load = exchangeId => { const row=one('SELECT body FROM research_cross_exchanges_v1 WHERE id=?',exchangeId);if(!row)return null;const r=parseStored(row.body);require(r.id===exchangeId && H(r.spec)===exchangeId,'RESEARCH_CROSS_CORRUPT');return r; };
   const save = r => sql.exec('INSERT INTO research_cross_exchanges_v1(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',r.id,JSON.stringify(r));
-  const active = r => r.state === 'active' && r.spec.expires_at_ms > now();
+  const active = r => r.state === 'active' && r.spec.expires_at_ms > clock();
   function sideFor(spec, principal) {
     const side = sides.find(s => sameOwner(spec[s], principal));
     require(side && (authority.scopedRoom === undefined || spec[side].room_id === authority.scopedRoom));
@@ -66,7 +73,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
   }
   function messageBy(exchangeId,column,value){
     const query = column==='ref' ? 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND ref=?' : column==='decision' ? 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND decision=?' : 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND delivery_id=?';
-    const row=one(query,exchangeId,value);if(!row)return null;const m=JSON.parse(row.body);require(m.exchange_id===exchangeId && H(m.envelope)===m.envelope_sha256,'RESEARCH_CROSS_CORRUPT');return m;
+    const row=one(query,exchangeId,value);if(!row)return null;const m=parseStored(row.body);require(m.exchange_id===exchangeId && H(m.envelope)===m.envelope_sha256,'RESEARCH_CROSS_CORRUPT');return m;
   }
   const putMessage = (m,insert) => {if(insert)sql.exec('INSERT INTO research_cross_messages_v1(exchange_id,ref,decision,delivery_id,body) VALUES(?,?,?,?,?)',m.exchange_id,m.grant.ref,m.disclosure.ref,null,JSON.stringify(m));else sql.exec('UPDATE research_cross_messages_v1 SET delivery_id=?,body=? WHERE exchange_id=? AND ref=?',m.receipt.delivery_id,JSON.stringify(m),m.exchange_id,m.grant.ref);};
   function checkObservation(value, expected, nativeLink) {
@@ -122,7 +129,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
   }
   if(cmd.operation==='join'){
     require(keys(cmd,['operation','spec']),'RESEARCH_CROSS_COMMAND');checkSpec(cmd.spec);const exchangeId=H(cmd.spec);
-    const prepared=single(current=>{initialize();const side=sideFor(cmd.spec,current.principal),old=load(exchangeId);require(!old||active(old));require(cmd.spec.expires_at_ms>now()&&cmd.spec.expires_at_ms-now()<=MAX_AGE_MS,'RESEARCH_CROSS_EXPIRY');return {current,side,start:now()};});
+    const prepared=single(current=>{initialize();const t=clock(),side=sideFor(cmd.spec,current.principal),old=load(exchangeId);require(!old||active(old));require(cmd.spec.expires_at_ms>t&&cmd.spec.expires_at_ms-t<=MAX_AGE_MS,'RESEARCH_CROSS_EXPIRY');return {current,side,start:t};});
     await observe(prepared.current,cmd.spec[prepared.side]);
     return single(current => {
       freshness(prepared.start);
@@ -130,7 +137,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
       const side = sideFor(cmd.spec, current.principal);
       let r = load(exchangeId);
       if (!r) {
-        const count = one("SELECT COUNT(*) AS n FROM research_cross_exchanges_v1 WHERE json_extract(body,'$.state')='active' AND json_extract(body,'$.spec.expires_at_ms')>?", now());
+        const count = one("SELECT COUNT(*) AS n FROM research_cross_exchanges_v1 WHERE json_extract(body,'$.state')='active' AND json_extract(body,'$.spec.expires_at_ms')>?", clock());
         require(count.n < MAX_EXCHANGES, 'RESEARCH_CROSS_CAPACITY');
         r = {id:exchangeId, spec:cmd.spec, state:'active', joins:{coordinator:null,participant:null}};
       }

@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  ImmutableMediaExporter,
+  type OwnedMediaPort,
+  type SocialMediaBucket,
+} from "../src/social/media-export";
+
+const ORIGIN = "https://media.example";
+const TOKEN = "a".repeat(64);
+const BYTES = new Uint8Array(Array.from({ length: 16 }, (_, i) => i));
+const SHA256 = createHash("sha256").update(BYTES).digest();
+
+function stored(range?: { offset: number; length: number }): R2Object {
+  return {
+    key: "social-exports/v1/key",
+    version: "v1",
+    size: BYTES.byteLength,
+    etag: "etag-1",
+    httpEtag: '"etag-1"',
+    checksums: { sha256: new Uint8Array(SHA256).buffer },
+    uploaded: new Date(0),
+    range,
+    httpMetadata: { contentType: "image/png" },
+    customMetadata: {
+      schema: "spawn-social-export-v1",
+      owner_id: "owner",
+      project_id: "project",
+      artifact_id: "artifact",
+      content_sha256: SHA256.toString("hex"),
+      provenance_sha256: "b".repeat(64),
+      is_aigc: "true",
+      size_bytes: String(BYTES.byteLength),
+      expires_at_ms: "2000",
+    },
+    writeHttpMetadata() {},
+  };
+}
+
+function exporter(): ImmutableMediaExporter {
+  const bucket: SocialMediaBucket = {
+    async head() {
+      return stored();
+    },
+    async get(_key, options) {
+      const requested = options.range as { offset: number; length: number } | undefined;
+      const offset = requested?.offset ?? 0;
+      const length = requested?.length ?? BYTES.byteLength;
+      const chunk = BYTES.slice(offset, offset + length);
+      return {
+        ...stored(requested && { offset, length }),
+        body: new Response(chunk).body!,
+        bodyUsed: false,
+      } as unknown as R2ObjectBody;
+    },
+    async put() {
+      return null;
+    },
+  };
+  const reader: OwnedMediaPort = {
+    async read() {
+      throw new Error("not used");
+    },
+  };
+  return new ImmutableMediaExporter({ reader, bucket, origin: ORIGIN, now: () => 1000 });
+}
+
+async function fetchMedia(range?: string) {
+  const headers = range === undefined ? undefined : { Range: range };
+  const response = await exporter().serve(
+    new Request(`${ORIGIN}/_social/media/${TOKEN}`, { headers }),
+  );
+  return {
+    status: response.status,
+    contentRange: response.headers.get("Content-Range"),
+    contentLength: response.headers.get("Content-Length"),
+    body: response.status < 300 ? [...new Uint8Array(await response.arrayBuffer())] : [],
+  };
+}
+
+const FULL = { status: 200, contentRange: null, contentLength: "16", body: [...BYTES] };
+
+describe("leased social media serve: Range header", () => {
+  it("serves the full snapshot when the Range field uses a unit it does not understand", async () => {
+    // RFC 9110 section 14.2: an origin server MUST ignore a Range header field
+    // that contains a range unit it does not understand.
+    expect(await fetchMedia("items=0-3")).toEqual(FULL);
+  });
+
+  it("serves the full snapshot instead of 416 for a satisfiable multi-range request", async () => {
+    // Multipart byteranges are not produced here, so the field is ignored (a
+    // server MAY ignore the Range header field); 416 is for ranges that do not
+    // overlap the representation.
+    expect(await fetchMedia("bytes=0-3, 8-11")).toEqual(FULL);
+    expect(await fetchMedia("bytes=0-3,8-11")).toEqual(FULL);
+  });
+
+  it("keeps single byte ranges and their 416 answers", async () => {
+    expect(await fetchMedia()).toEqual(FULL);
+    expect(await fetchMedia("bytes=2-5")).toEqual({
+      status: 206,
+      contentRange: "bytes 2-5/16",
+      contentLength: "4",
+      body: [2, 3, 4, 5],
+    });
+    expect(await fetchMedia("bytes=-4")).toEqual({
+      status: 206,
+      contentRange: "bytes 12-15/16",
+      contentLength: "4",
+      body: [12, 13, 14, 15],
+    });
+    expect(await fetchMedia("bytes=16-")).toMatchObject({
+      status: 416,
+      contentRange: "bytes */16",
+    });
+    expect(await fetchMedia("bytes=-0")).toMatchObject({ status: 416 });
+    expect(await fetchMedia("bytes=5-2")).toMatchObject({ status: 416 });
+  });
+});

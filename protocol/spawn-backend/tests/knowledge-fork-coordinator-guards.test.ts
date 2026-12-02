@@ -1,0 +1,204 @@
+import { createHash } from "node:crypto";
+import { expect, test } from "vitest";
+import {
+  coordinateKnowledgeFork,
+  verifiedKnowledgeForkPort,
+  type ForkObject,
+  type ForkRequest,
+  type ForkReservation,
+  type ForkScope,
+  type KnowledgeForkPort,
+  type QualifiedReleaseCodec,
+  type VerifiedForkHost,
+} from "../src/backroom-privacy/knowledge-fork-coordinator";
+
+const SCOPE: ForkScope = { ownerId: "owner_1", projectId: "project_1" };
+const CANONICAL = '{"release":"v1"}';
+const MANIFEST_SHA = createHash("sha256").update(CANONICAL, "utf8").digest("hex");
+const REQUEST: ForkRequest = { releaseId: "rel_1", manifestSha256: MANIFEST_SHA };
+const OBJ_BYTES = new Uint8Array([1, 2, 3, 4]);
+const OBJ_SHA = createHash("sha256").update(OBJ_BYTES).digest("hex");
+
+test("coordinateKnowledgeFork calls refuseInvalid instead of stranding pending on sparse or null reservation objects", async () => {
+  let refusedInvalid = 0;
+  const sparseObjects = new Array<ForkObject>(2);
+  sparseObjects[0] = { selectionId: "sel_1", sha256: OBJ_SHA, bytes: OBJ_BYTES.length };
+
+  const port: KnowledgeForkPort = {
+    async reserveOrRead() {
+      return {
+        state: "reserved",
+        reservation: {
+          operationId: "op_1",
+          recipient: SCOPE,
+          releaseId: REQUEST.releaseId,
+          manifestSha256: REQUEST.manifestSha256,
+          fence: "fence_1",
+          objects: sparseObjects,
+        },
+      };
+    },
+    async readSelected() {
+      throw new Error("should not read invalid reservation");
+    },
+    async stageSelected() {
+      throw new Error("should not stage invalid reservation");
+    },
+    async commitInactive() {
+      throw new Error("should not commit invalid reservation");
+    },
+    async refuseInvalid() {
+      refusedInvalid++;
+      return { state: "refused", reason: "invalid_selection" };
+    },
+  };
+
+  await expect(coordinateKnowledgeFork(port, SCOPE, REQUEST)).resolves.toEqual({
+    state: "refused",
+    reason: "invalid_selection",
+  });
+  expect(refusedInvalid).toBe(1);
+});
+
+test("verifiedKnowledgeForkPort rejects sparse release.selection before calling authorize or readObject", async () => {
+  let authorizeCalls = 0;
+  let readObjectCalls = 0;
+
+  const sparseSelection = new Array<{ selectionId: string }>(2);
+  sparseSelection[0] = { selectionId: "sel_1" };
+
+  const codec: QualifiedReleaseCodec = {
+    decodeCanonicalKnowledgeReleaseSelection() {
+      return {
+        schemaVersion: "backrooms.knowledge.release-selection.v1",
+        authority: "context_only",
+        releaseId: REQUEST.releaseId,
+        recipient: SCOPE,
+        childState: "inactive",
+        issuedAt: "100",
+        expiresAt: "1000",
+        selection: sparseSelection,
+      };
+    },
+    async verifyReleasedObjectBytes() {
+      throw new Error("should not verify");
+    },
+  };
+
+  const host: VerifiedForkHost = {
+    async readOriginal() {
+      return { state: "absent" };
+    },
+    async readManifest() {
+      return { state: "available", canonical: CANONICAL };
+    },
+    async authorize() {
+      authorizeCalls++;
+      return { state: "current", fence: "fence_1" };
+    },
+    async readObject() {
+      readObjectCalls++;
+      return { state: "available", bytes: OBJ_BYTES, openings: null };
+    },
+    async reserveVerified() {
+      throw new Error("should not reserve");
+    },
+    now: () => "500",
+    async readSelected() {
+      return { state: "refused" };
+    },
+    async stageSelected() {
+      return "refused";
+    },
+    async commitInactive() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+    async refuseInvalid() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+  };
+
+  const port = verifiedKnowledgeForkPort(codec, host);
+  await expect(port.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+    state: "refused",
+    reason: "invalid_selection",
+  });
+  expect(authorizeCalls).toBe(0);
+  expect(readObjectCalls).toBe(0);
+});
+
+test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by reserveVerified", async () => {
+  const codec: QualifiedReleaseCodec = {
+    decodeCanonicalKnowledgeReleaseSelection() {
+      return {
+        schemaVersion: "backrooms.knowledge.release-selection.v1",
+        authority: "context_only",
+        releaseId: REQUEST.releaseId,
+        recipient: SCOPE,
+        childState: "inactive",
+        issuedAt: "100",
+        expiresAt: "1000",
+        selection: [{ selectionId: "sel_1" }],
+      };
+    },
+    async verifyReleasedObjectBytes() {
+      return {
+        selectionId: "sel_1",
+        sha256: OBJ_SHA,
+        sizeBytes: OBJ_BYTES.length,
+        bytes: OBJ_BYTES,
+      };
+    },
+  };
+
+  // Sparse array with same length (1) bypasses Array.prototype.every in sameObjects
+  const tamperedObjects = new Array<ForkObject>(1);
+  const host: VerifiedForkHost = {
+    async readOriginal() {
+      return { state: "absent" };
+    },
+    async readManifest() {
+      return { state: "available", canonical: CANONICAL };
+    },
+    async authorize() {
+      return { state: "current", fence: "fence_1" };
+    },
+    async readObject() {
+      return { state: "available", bytes: OBJ_BYTES, openings: null };
+    },
+    async reserveVerified(_scope, _req, _canonical, fence): Promise<{
+      state: "reserved";
+      reservation: ForkReservation;
+    }> {
+      return {
+        state: "reserved",
+        reservation: {
+          operationId: "op_1",
+          recipient: SCOPE,
+          releaseId: REQUEST.releaseId,
+          manifestSha256: REQUEST.manifestSha256,
+          fence,
+          objects: tamperedObjects,
+        },
+      };
+    },
+    now: () => "500",
+    async readSelected() {
+      return { state: "refused" };
+    },
+    async stageSelected() {
+      return "refused";
+    },
+    async commitInactive() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+    async refuseInvalid() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+  };
+
+  const port = verifiedKnowledgeForkPort(codec, host);
+  await expect(port.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+    state: "pending",
+  });
+});

@@ -60,8 +60,11 @@ export const MAX_FORK_TOTAL_BYTES = 64 * 1024 * 1024;
 function validObjects(objects: readonly ForkObject[]): boolean {
   if (!Array.isArray(objects) || objects.length < 1 || objects.length > 128) return false;
   let previous = "", total = 0;
-  for (const entry of objects) {
-    if (!opaque(entry.selectionId) || entry.selectionId <= previous ||
+  for (let i = 0; i < objects.length; i++) {
+    if (!Object.hasOwn(objects, i)) return false;
+    const entry = objects[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        !opaque(entry.selectionId) || entry.selectionId <= previous ||
         !hex(entry.sha256) || !Number.isSafeInteger(entry.bytes) ||
         entry.bytes < 0 || entry.bytes > MAX_FORK_OBJECT_BYTES) return false;
     previous = entry.selectionId;
@@ -198,7 +201,14 @@ function inWindow(release: ReleaseHeader, now: string): boolean {
     BigInt(release.issuedAt) <= BigInt(now) && BigInt(now) < BigInt(release.expiresAt);
 }
 function sameObjects(a: readonly ForkObject[], b: readonly ForkObject[]): boolean {
-  return a.length === b.length && a.every((x, i) => x.selectionId === b[i]?.selectionId && x.sha256 === b[i]?.sha256 && x.bytes === b[i]?.bytes);
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!Object.hasOwn(a, i) || !Object.hasOwn(b, i)) return false;
+    const x = a[i], y = b[i];
+    if (!x || typeof x !== 'object' || Array.isArray(x) || !y || typeof y !== 'object' || Array.isArray(y)) return false;
+    if (x.selectionId !== y.selectionId || x.sha256 !== y.sha256 || x.bytes !== y.bytes) return false;
+  }
+  return true;
 }
 
 /** Bridge exact public selection verification into the existing fork coordinator.
@@ -226,8 +236,14 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
       try { release = codec.decodeCanonicalKnowledgeReleaseSelection(canonical); }
       catch { return invalid; }
       if (release.schemaVersion !== 'backrooms.knowledge.release-selection.v1' || release.authority !== 'context_only' || release.childState !== 'inactive' || release.releaseId !== original.releaseId || !sameScope(release.recipient, recipient) || !inWindow(release, host.now()) || !Array.isArray(release.selection) || release.selection.length < 1 || release.selection.length > 128) return invalid;
-      const ids = release.selection.map(item => item.selectionId);
-      if (!ids.every((value, i) => opaque(value) && (i === 0 || ids[i-1]! < value))) return invalid;
+      const ids: string[] = [];
+      for (let i = 0; i < release.selection.length; i++) {
+        if (!Object.hasOwn(release.selection, i)) return invalid;
+        const item = release.selection[i];
+        if (!item || typeof item !== 'object' || Array.isArray(item) || !opaque(item.selectionId)) return invalid;
+        if (i > 0 && !(ids[i - 1]! < item.selectionId)) return invalid;
+        ids.push(item.selectionId);
+      }
       const first = await host.authorize(recipient, original, canonical);
       if (first.state !== 'current') return first.state === 'pending' ? admissionPending : denied;
       if (!opaque(first.fence)) return invalid;

@@ -45,6 +45,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     if(!status) return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
     requireCondition(typeof status==='object'&&!Array.isArray(status)&&Number.isSafeInteger(status.slot)&&status.slot>=0,'INVALID_STATUS_SLOT');
     requireCondition(Object.hasOwn(status,'err')&&status.err!==undefined,'INVALID_SIGNATURE_STATUS');
+    requireCondition(status.confirmation_status===null||status.confirmation_status==='processed'||status.confirmation_status==='confirmed'||status.confirmation_status==='finalized','INVALID_SIGNATURE_STATUS');
     if(status.confirmation_status!=='finalized'){
       if(status.err!==null) return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
       return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
@@ -56,7 +57,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     requireCondition(Object.hasOwn(observation,'meta_err')&&observation.meta_err!==undefined,'INVALID_TRANSACTION_META_ERROR');
     if(observation.meta_err!==null) return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
     requireCondition(observation.message_base64===launch.unsigned_message_base64,'INTENT_MESSAGE_MISMATCH');
-    requireCondition(observation.signatures.length===2 && observation.signatures[0]===signature,'SUBMISSION_SIGNATURE_MISMATCH');
+    requireCondition(Array.isArray(observation.signatures)&&observation.signatures.length===2&&observation.signatures[0]===signature&&typeof observation.signatures[1]==='string','SUBMISSION_SIGNATURE_MISMATCH');
     const tx=Transaction.populate(Message.from(Buffer.from(observation.message_base64,'base64')),observation.signatures);
     requireCondition(tx.verifySignatures(true),'INVALID_CHAIN_SIGNATURES');
     requireCondition(tx.feePayer?.toBase58()===launch.wallet_public_key,'PAYER_MISMATCH');
@@ -73,12 +74,14 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const mintAccount=await read(()=>rpc.getAccount(launch.mint_address,observation.slot));
     const curveAccount=await read(()=>rpc.getAccount(curveAddress,observation.slot));
     if(!mintAccount || !curveAccount) return {status:'inconclusive',reason:'FINALIZED_ACCOUNTS_UNAVAILABLE'};
-    requireCondition(!mintAccount.executable && mintAccount.owner.toBase58()===TOKEN_PROGRAM,'MINT_OWNER_MISMATCH');
+    const ownerBase58=(owner:unknown):string|null=>owner!==null&&typeof owner==='object'&&'toBase58' in owner&&typeof owner.toBase58==='function'?owner.toBase58() as string:null;
+    requireCondition(!mintAccount.executable && ownerBase58(mintAccount.owner)===TOKEN_PROGRAM,'MINT_OWNER_MISMATCH');
     const mint=unpackMint(new PublicKey(launch.mint_address),mintAccount,TOKEN_2022_PROGRAM_ID);
     requireCondition(mint.isInitialized && mint.decimals===6,'MINT_DECIMALS_OR_INITIALIZATION_MISMATCH');
-    requireCondition(!curveAccount.executable && curveAccount.owner.toBase58()===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
+    requireCondition(!curveAccount.executable && ownerBase58(curveAccount.owner)===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
+    requireCondition(clock!==null&&typeof clock==='object'&&typeof clock.now==='function','INVALID_VERIFICATION_CLOCK');
     const verifiedAt=clock.now();
     requireCondition(verifiedAt instanceof Date && Number.isFinite(verifiedAt.getTime()),'INVALID_VERIFICATION_CLOCK');
     return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:verifiedAt.toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};

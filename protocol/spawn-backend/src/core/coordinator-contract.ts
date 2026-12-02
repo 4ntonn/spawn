@@ -151,7 +151,7 @@ export const coordinatorReviewSchema = z
   .object({
     decision: z.enum(["approve", "request_changes"]),
     candidate_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    evidence: z.string().min(1).max(4096),
+    evidence: text(4096).refine((value) => value.trim().length > 0),
   })
   .strict();
 
@@ -184,6 +184,11 @@ export function coordinatorWorkDecisionContract(
   parentCap: string,
   perCallCap: string,
 ): CoordinatorWorkDecisionOutputContract {
+  assert(
+    roomKind === "coding" || roomKind === "research",
+    "COORDINATOR_ROOM_KIND_INVALID",
+    422,
+  );
   return {
     ...coordinatorPlanningContract(roomKind, parentCap, perCallCap),
     kind: "coordinator_work_decision_json_v1",
@@ -277,9 +282,14 @@ export function coordinatorWorkDecisionPrompt(
   perCall: string,
   promptVersion: CoordinatorPromptVersion = "v1",
 ): string {
+  assert(
+    promptVersion === "v1" || promptVersion === "v2",
+    "COORDINATOR_PROMPT_VERSION_INVALID",
+    422,
+  );
   const contract = coordinatorWorkDecisionContract(kind, cap, perCall);
   assert(
-    goal.trim().length > 0 && bytes(goal) <= 16384,
+    typeof goal === "string" && goal.trim().length > 0 && bytes(goal) <= 16384,
     "COORDINATOR_GOAL_INVALID",
     422,
   );
@@ -384,17 +394,17 @@ export function coordinatorPlanningResponseFormat(
         },
       },
     };
-  if (value.kind === "coordinator_work_decision_json_v1")
+  const contract = coordinatorStructuredOutputContractSchema.parse(value);
+  if (contract.kind === "coordinator_work_decision_json_v1")
     return {
       type: "json_schema",
       json_schema: {
         name: "spawn_coordinator_work_decision_v1",
         strict: true,
-        schema: coordinatorWorkDecisionJsonSchema(value),
+        schema: coordinatorWorkDecisionJsonSchema(contract),
       },
     };
-  if (value.kind === "coordinator_review_json_v1") {
-    const contract = coordinatorReviewOutputContractSchema.parse(value);
+  if (contract.kind === "coordinator_review_json_v1") {
     return {
       type: "json_schema",
       json_schema: {
@@ -418,7 +428,7 @@ export function coordinatorPlanningResponseFormat(
     json_schema: {
       name: "spawn_coordinator_plan_json_v2",
       strict: true,
-      schema: coordinatorPlanJsonSchema(value),
+      schema: coordinatorPlanJsonSchema(contract),
     },
   };
 }
@@ -515,11 +525,12 @@ export function coordinatorStructuredOutput(
   value: CoordinatorStructuredOutputContract,
   diagnostic?: (update: DiagnosticUpdate) => void,
 ): unknown {
-  if (value.kind === "coordinator_work_decision_json_v1")
-    return coordinatorWorkDecisionOutput(source, value, diagnostic);
-  if (value.kind === "coordinator_plan_json_v2")
-    return coordinatorPlanOutput(source, value, diagnostic);
-  const contract = coordinatorReviewOutputContractSchema.parse(value);
+  const checked = coordinatorStructuredOutputContractSchema.parse(value);
+  if (checked.kind === "coordinator_work_decision_json_v1")
+    return coordinatorWorkDecisionOutput(source, checked, diagnostic);
+  if (checked.kind === "coordinator_plan_json_v2")
+    return coordinatorPlanOutput(source, checked, diagnostic);
+  const contract = checked;
   const parsed = coordinatorReviewSchema.safeParse(
     parseStructuredOutput(source, diagnostic),
   );
@@ -560,6 +571,11 @@ export function coordinatorPlanningPrompt(
   acceptedSourceContext = false,
   promptVersion: CoordinatorPromptVersion = "v1",
 ): string {
+  assert(
+    promptVersion === "v1" || promptVersion === "v2",
+    "COORDINATOR_PROMPT_VERSION_INVALID",
+    422,
+  );
   assert(
     instructionContract === undefined ||
       (instructionContract === "supplied_notes_v1" && roomKind === "research"),

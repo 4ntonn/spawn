@@ -18,9 +18,14 @@ const CALL_SITE_SEGMENT = /^[a-z0-9_.:-]{1,100}$/;
 const TOOL_NAME_SEGMENT = /^[A-Za-z0-9_.-]{1,200}$/;
 const TOOL_CALL_ID_SEGMENT = /^[A-Za-z0-9_.:-]{1,200}$/;
 
+function isNonArrayObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function withNativeCallSite<T>(name: string, run: () => Promise<T>): Promise<T> {
   const current = nativeExecutionContext();
   requireCondition(typeof name === 'string' && !name.startsWith('tool:') && CALL_SITE_SEGMENT.test(name), 'NATIVE_CALL_SITE_INVALID');
+  requireCondition(typeof run === 'function', 'NATIVE_CALL_SITE_INVALID');
   return context.run({ ...current, callSite: `${current.callSite}/${name}` }, run);
 }
 
@@ -29,6 +34,12 @@ export function nativeExecutionInstrumentation(): FlueInstrumentation {
     key: Symbol.for('spawn.native-runtime-context.v1'),
     observe() {},
     async interceptor(operation, flue, next) {
+      requireCondition(
+        isNonArrayObject(operation) && typeof operation.type === 'string' && operation.type.length > 0,
+        'NATIVE_CALL_SITE_INVALID',
+      );
+      requireCondition(isNonArrayObject(flue), 'NATIVE_MODEL_CONTEXT_REQUIRED');
+      requireCondition(typeof next === 'function', 'NATIVE_CALL_SITE_INVALID');
       const current = context.getStore();
       if (operation.type === 'task') {
         requireCondition(current && /\/tool:task:[^/]+$/.test(current.callSite), 'NATIVE_TASK_CALL_SITE_REQUIRED');
