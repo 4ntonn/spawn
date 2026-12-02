@@ -152,10 +152,10 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     require(Boolean(exchange.spec.review)===review,'RESEARCH_CROSS_ASSIGNMENT_DENIED');
     const ns = JSON.stringify([endpoint(exchange,'coordinator').project_ref,'coordinator']);
     const row = one('SELECT body FROM research_thread_v1 WHERE ns=? AND thread=?',ns,exchange.spec.thread_ref);
-    const thread = row && JSON.parse(row.body);
+    const thread = row && parseStored(row.body);
     if(review) {
       const original=one('SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND seq=1',ns,exchange.spec.thread_ref);
-      const p=original && JSON.parse(original.packet);
+      const p=original && parseStored(original.packet);
       const receipt=p && messageBy(exchange.id,'delivery',p.delivery_id)?.destination_receipt;
       require(original?.state==='delivered' && receipt?.envelope_sha256===p.envelope_sha256 &&
         eq(receipt.recipient,exchange.spec.participant) && p.envelope_sha256===H(p.envelope) && p.envelope.payload.kind==='request' &&
@@ -166,8 +166,15 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     require(thread && (thread.state === 'accepted' || revoked) && thread.parent === null && thread.purpose === (review?'review':'research') &&
       eq(thread.assignment,exchange.spec.assignment) && eq(thread.source,endpoint(exchange,'coordinator')) &&
       eq(thread.target,endpoint(exchange,'participant')), 'RESEARCH_CROSS_ASSIGNMENT_DENIED');
-    const decision = one("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='accept'",ns,exchange.spec.thread_ref);
-    const packet = decision && JSON.parse(decision.packet);
+    // The accept row is selected in JS, not with json_extract: SQLite throws
+    // `malformed JSON` on any unparsable outbox row in the thread before
+    // parseStored() ever runs, so a corrupt accept (or seq-1) row escaped as
+    // a raw SQLite error instead of RESEARCH_CROSS_CORRUPT. Parsing every row
+    // in the thread (at most 66) through parseStored() also means any damaged
+    // row in the thread is reported with the module's own code.
+    const outbox = Array.from(sql.exec("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? ORDER BY seq",ns,exchange.spec.thread_ref));
+    const decision = outbox.map(row => ({packet: parseStored(row.packet), state: row.state})).find(row => row.packet?.envelope?.payload?.kind === 'accept');
+    const packet = decision?.packet;
     require(decision?.state === 'delivered' && packet.envelope_sha256 === H(packet.envelope) &&
       eq(packet.envelope.assignment,thread.assignment) && eq(packet.envelope.source,thread.target) &&
       eq(packet.envelope.target,thread.source), 'RESEARCH_CROSS_ASSIGNMENT_DENIED');
@@ -339,7 +346,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     const c=context(r,current,side,new Set([side]),'read'),envelope=c.transport(side).read(cmd.delivery_id,c.person);
     if(cmd.operation==='read')return envelope;
     const row=one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',JSON.stringify([endpoint(r,side).project_ref,endpoint(r,side).room_ref]),cmd.delivery_id);
-    require(row,'RESEARCH_CROSS_CORRUPT');const packet=JSON.parse(row.packet);
+    require(row,'RESEARCH_CROSS_CORRUPT');const packet=parseStored(row.packet);
     require(eq(packet.envelope,envelope)&&packet.envelope_sha256===m.envelope_sha256&&packet.delivery_id===m.receipt.delivery_id,'RESEARCH_CROSS_CORRUPT');
     const issued_at_ms=now(),valid_until_ms=Math.min(issued_at_ms+OBSERVATION_MS,r.spec.expires_at_ms);
     require(nat(issued_at_ms)&&valid_until_ms>issued_at_ms,'RESEARCH_CROSS_OBSERVATION_EXPIRED');
