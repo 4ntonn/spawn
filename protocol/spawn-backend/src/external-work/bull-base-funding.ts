@@ -254,12 +254,8 @@ const refunded =
 const owed =
   "0x7db67ca0eaf1eb1df6356349ae960f6d765d6ac9107e8ba57035a12bab0d5290";
 
-/**
- * Direct USDC transfer at release or refund only. v5 can emit Owed when a
- * transfer fails. This leaves the order unresolved pending a separately linked
- * claim, even though the agreement has already entered its terminal state.
- */
-export async function verifyBaseBullSettlement(
+/** Reads the original v5 disposition. A credit has no transferred principal yet. */
+export async function observeBaseBullSettlement(
   expected: BaseBullFundingTerms,
   agreementId: string,
   kind: "release" | "refund",
@@ -308,15 +304,15 @@ export async function verifyBaseBullSettlement(
         credits[0].data === amountData &&
         payments.length === 0,
     );
-    return null;
+  } else {
+    requireMatch(
+      payments.length === 1 &&
+        payments[0].topics.length === 3 &&
+        payments[0].topics[1] === "0x" + word(agreement) &&
+        payments[0].topics[2] === recipientTopic &&
+        payments[0].data === amountData,
+    );
   }
-  requireMatch(
-    payments.length === 1 &&
-      payments[0].topics.length === 3 &&
-      payments[0].topics[1] === "0x" + word(agreement) &&
-      payments[0].topics[2] === recipientTopic &&
-      payments[0].data === amountData,
-  );
   await verifyAgreementState(
     terms,
     word(agreementId),
@@ -324,7 +320,7 @@ export async function verifyBaseBullSettlement(
     finalized.hash,
     rpc,
   );
-  return {
+  const evidence = {
     agreement_id: agreementId,
     transaction_hash: tx,
     block_hash: block.hash,
@@ -334,5 +330,161 @@ export async function verifyBaseBullSettlement(
     amount_micro: terms.amount_micro,
     token: terms.token,
     contract: terms.contract,
+  };
+  return credits.length
+    ? {
+        type: "credit" as const,
+        receipt: evidence,
+        transaction_index: Number(receipt.transactionIndex),
+      }
+    : { type: "paid" as const, receipt: evidence };
+}
+
+export type BaseBullCredit = Extract<
+  NonNullable<Awaited<ReturnType<typeof observeBaseBullSettlement>>>,
+  { type: "credit" }
+>;
+
+/** Existing direct-payment callers get a receipt only after a transfer. */
+export async function verifyBaseBullSettlement(
+  ...args: Parameters<typeof observeBaseBullSettlement>
+) {
+  const disposition = await observeBaseBullSettlement(...args);
+  return disposition?.type === "paid" ? disposition.receipt : null;
+}
+
+const claimed =
+  "0xf7a40077ff7a04c7e61f6f26fb13774259ddf1b6bce9ecf26a8276cdd3992683";
+const positionedLog = logSchema.extend({
+  blockNumber: quantity,
+  transactionIndex: quantity,
+});
+const claimTransaction = z.object({
+  hash: digest,
+  blockHash: digest,
+  from: address,
+  to: address,
+  input: z.string().toLowerCase(),
+  value: quantity,
+});
+
+/** v5 pools owed[asset][beneficiary]. Claim events name the destination, including
+ * alternate wallets. An intervening USDC claim can hide the owner of an earlier
+ * withdrawal. Leave such history unresolved rather than attributing a later refill. */
+export async function verifyBaseBullCreditClaim(
+  terms: BaseBullFundingTerms,
+  original: BaseBullCredit,
+  claimHash: string,
+  expectedDestination: string,
+  rpc: BullBaseRpc,
+) {
+  const credit = original.receipt;
+  const tx = digest.parse(claimHash);
+  const destination = address.parse(expectedDestination);
+  requireMatch(
+    tx !== credit.transaction_hash && destination !== "0x" + "0".repeat(40),
+  );
+  const proof = await finalizedReceipt(tx, rpc);
+  if (!proof) return null;
+  const { receipt, block } = proof;
+  const refreshed = await observeBaseBullSettlement(
+    terms,
+    credit.agreement_id,
+    credit.kind,
+    credit.transaction_hash,
+    rpc,
+  );
+  requireMatch(
+    refreshed?.type === "credit" &&
+      refreshed.receipt.block_hash === credit.block_hash &&
+      refreshed.receipt.block_number === credit.block_number &&
+      refreshed.transaction_index === original.transaction_index &&
+      refreshed.receipt.recipient === credit.recipient &&
+      refreshed.receipt.amount_micro === credit.amount_micro &&
+      refreshed.receipt.token === credit.token &&
+      refreshed.receipt.contract === credit.contract,
+  );
+  const firstBlock = BigInt(credit.block_number),
+    firstIndex = BigInt(original.transaction_index);
+  requireMatch(
+    block.number > firstBlock ||
+      (block.number === firstBlock && receipt.transactionIndex > firstIndex),
+  );
+  const owner = credit.recipient;
+  const input = claimTransaction.parse(
+    await rpc("eth_getTransactionByHash", [tx]),
+  );
+  const asset = word(credit.token);
+  requireMatch(
+    receipt.from === owner &&
+      input.from === owner &&
+      input.to === agreement &&
+      input.hash === tx &&
+      input.blockHash === block.hash &&
+      input.value === 0n &&
+      ((destination === owner && input.input === "0x1e83409a" + asset) ||
+        input.input === "0x34a1ca89" + asset + word(destination)),
+  );
+  const claims = receipt.logs.filter(
+    (log) => log.address === agreement && log.topics[0] === claimed,
+  );
+  const transfers = receipt.logs.filter(
+    (log) => log.address === credit.token && log.topics[0] === transfer,
+  );
+  const amount = "0x" + word(credit.amount_micro);
+  const to = "0x" + word(destination);
+  requireMatch(
+    claims.length === 1 &&
+      claims[0].topics.length === 3 &&
+      claims[0].topics[1] === "0x" + asset &&
+      claims[0].topics[2] === to &&
+      claims[0].data === amount &&
+      transfers.length === 1 &&
+      transfers[0].topics.length === 3 &&
+      transfers[0].topics[1] === "0x" + word(agreement) &&
+      transfers[0].topics[2] === to &&
+      transfers[0].data === amount,
+  );
+  const history = z.array(positionedLog).parse(
+    await rpc("eth_getLogs", [
+      {
+        address: agreement,
+        topics: [claimed, "0x" + asset],
+        fromBlock: "0x" + firstBlock.toString(16),
+        toBlock: "0x" + block.number.toString(16),
+      },
+    ]),
+  );
+  const interval = history.filter((log) => {
+    requireMatch(
+      log.address === agreement &&
+        log.topics[0] === claimed &&
+        log.topics[1] === "0x" + asset &&
+        log.blockNumber >= firstBlock &&
+        log.blockNumber <= block.number,
+    );
+    return (
+      (log.blockNumber > firstBlock || log.transactionIndex >= firstIndex) &&
+      (log.blockNumber < block.number ||
+        log.transactionIndex <= receipt.transactionIndex)
+    );
+  });
+  if (interval.length !== 1) return null;
+  const [last] = interval;
+  requireMatch(
+    last.transactionHash === tx &&
+      last.blockHash === block.hash &&
+      last.blockNumber === block.number &&
+      last.transactionIndex === receipt.transactionIndex &&
+      last.topics.length === 3 &&
+      last.topics[2] === to &&
+      last.data === amount,
+  );
+  return {
+    ...credit,
+    recipient: destination,
+    transaction_hash: tx,
+    block_hash: block.hash,
+    block_number: Number(block.number),
   };
 }

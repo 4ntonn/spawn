@@ -9,7 +9,9 @@ import {
 import type { AgentConversationStore } from "./agent-conversations";
 import {
   verifyBaseBullFunding,
-  verifyBaseBullSettlement,
+  observeBaseBullSettlement,
+  verifyBaseBullCreditClaim,
+  type BaseBullCredit,
   type BullBaseRpc,
 } from "./bull-base-funding";
 import { idSchema } from "./contracts";
@@ -149,11 +151,13 @@ export interface BullOrder {
     transaction_hash: string;
     review_receipt_id: string | null;
   } | null;
+  deferred_credit: BaseBullCredit | null;
   terminal: z.infer<typeof terminalSchema> | null;
   settlement_check:
     | "awaiting_evidence"
     | "verification_failed"
     | "evidence_mismatch"
+    | "credit_unclaimed"
     | "confirmed"
     | null;
 }
@@ -177,6 +181,8 @@ export class BullFundedOrderStore {
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_funded_orders(
       order_id TEXT PRIMARY KEY, chain TEXT NOT NULL, funding_tx TEXT, agreement_id TEXT, terminal_tx TEXT, body TEXT NOT NULL,
       UNIQUE(chain,funding_tx), UNIQUE(chain,agreement_id), UNIQUE(chain,terminal_tx))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_order_credit_claims(
+      claim_tx TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_order_work_receipts(
       order_id TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
       PRIMARY KEY(order_id,revision,kind))`);
@@ -188,7 +194,10 @@ export class BullFundedOrderStore {
       "SELECT body FROM bull_funded_orders WHERE order_id=?",
       orderId,
     )[0];
-    return row ? (JSON.parse(row.body) as BullOrder) : null;
+    if (!row) return null;
+    const order = JSON.parse(row.body) as BullOrder;
+    order.deferred_credit ??= null;
+    return order;
   }
 
   workHistory(orderId: string): Array<{
@@ -271,6 +280,7 @@ export class BullFundedOrderStore {
         delivery: null,
         review: null,
         settlement_intent: null,
+        deferred_credit: null,
         terminal: null,
         settlement_check: null,
       };
@@ -504,19 +514,96 @@ export class BullFundedOrderStore {
   }
 
   confirmBaseSettlement(orderId: string, rpc: BullBaseRpc) {
-    return this.confirmSettlement(orderId, (order) => {
+    return this.confirmSettlement(orderId, async (order) => {
       assert(
         order.lock && order.settlement_intent,
         "BULL_SETTLEMENT_INTENT_REQUIRED",
         409,
       );
-      return verifyBaseBullSettlement(
+      const observed = await observeBaseBullSettlement(
         order.terms,
         order.lock.agreement_id,
         order.settlement_intent.kind,
         order.settlement_intent.transaction_hash,
         rpc,
       );
+      if (observed?.type !== "credit") return observed?.receipt ?? null;
+      assert(
+        observed.receipt.block_number >= order.lock.block_number,
+        "BULL_TERMINAL_MISMATCH",
+        409,
+      );
+      this.change(orderId, (current) => {
+        if (current.terminal) return;
+        assert(
+          !current.deferred_credit ||
+            hash(current.deferred_credit) === hash(observed),
+          "BULL_TERMINAL_MISMATCH",
+          409,
+        );
+        current.deferred_credit = observed;
+        current.settlement_check = "credit_unclaimed";
+      });
+      return null;
+    });
+  }
+
+  /** Read-only recovery. An alternate recipient must be named by the
+   * beneficiary's own finalized claimTo transaction. */
+  async confirmBaseCreditClaim(
+    orderId: string,
+    tx: string,
+    destination: string,
+    rpc: BullBaseRpc,
+  ) {
+    const original = this.must(orderId);
+    const claimHash = evmHash.parse(tx);
+    const to = z
+      .string()
+      .regex(/^0x[0-9a-fA-F]{40}$/)
+      .toLowerCase()
+      .parse(destination);
+    const credit = original.deferred_credit;
+    assert(credit, "BULL_DEFERRED_CREDIT_REQUIRED", 409);
+    if (original.terminal) {
+      assert(
+        original.terminal.transaction_hash === claimHash &&
+          original.terminal.recipient === to,
+        "BULL_ORIGINAL_CLAIM_REQUIRED",
+        409,
+      );
+      return original;
+    }
+    const receipt = await verifyBaseBullCreditClaim(
+      original.terms,
+      credit,
+      claimHash,
+      to,
+      rpc,
+    );
+    if (!receipt) return this.must(orderId);
+    return this.change(orderId, (order) => {
+      assert(
+        hash(order.deferred_credit) === hash(credit),
+        "BULL_TERMINAL_MISMATCH",
+        409,
+      );
+      if (order.terminal) {
+        assert(
+          hash(order.terminal) === hash(receipt),
+          "BULL_ORIGINAL_CLAIM_REQUIRED",
+          409,
+        );
+        return;
+      }
+      this.sql.exec(
+        "INSERT INTO bull_order_credit_claims(claim_tx,order_id) VALUES(?,?)",
+        claimHash,
+        orderId,
+      );
+      order.terminal = receipt;
+      order.settlement_check = "confirmed";
+      order.status = receipt.kind === "release" ? "released" : "refunded";
     });
   }
 
@@ -534,7 +621,8 @@ export class BullFundedOrderStore {
       observed = await verify(original);
     } catch (error) {
       this.change(orderId, (order) => {
-        if (!order.terminal) order.settlement_check = "verification_failed";
+        if (!order.terminal && !order.deferred_credit)
+          order.settlement_check = "verification_failed";
       });
       throw error;
     }
@@ -556,7 +644,8 @@ export class BullFundedOrderStore {
         (receipt.kind === "release" ? order.terms.payee : order.terms.payer);
     if (!matches) {
       this.change(orderId, (current) => {
-        if (!current.terminal) current.settlement_check = "evidence_mismatch";
+        if (!current.terminal && !current.deferred_credit)
+          current.settlement_check = "evidence_mismatch";
       });
       assert(false, "BULL_TERMINAL_MISMATCH", 409);
     }
@@ -569,6 +658,7 @@ export class BullFundedOrderStore {
         );
         return;
       }
+      assert(!order.deferred_credit, "BULL_ORIGINAL_CLAIM_REQUIRED", 409);
       order.terminal = receipt;
       order.settlement_check = "confirmed";
       order.status = receipt.kind === "release" ? "released" : "refunded";
