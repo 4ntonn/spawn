@@ -9,11 +9,13 @@ export const COMPUTE_UNIT_LIMIT = 400_000;
 export const QUOTE_TTL_MS = 60_000;
 const SYSTEM_CLOCK: Clock = { now: () => new Date() };
 const INPUT_KEYS = ['intent_id','agent_id','agent_version','wallet_public_key','mint_address','network','expected_genesis_hash','name','symbol','metadata_uri','metadata_hash','expires_at','max_user_spend_lamports'] as const;
+const PREPARED_KEYS = [...INPUT_KEYS,'mode','parameters_hash','message_hash','unsigned_message_base64','unsigned_transaction_base64','required_signer_public_keys','blockhash','last_valid_block_height','quote','review'] as const;
+const QUOTE_KEYS = ['platform_fee_lamports','initial_buy_lamports','tip_lamports','account_rent_lamports','network_fee_lamports','estimated_total_lamports','max_user_spend_lamports','wallet_balance_lamports','quoted_at','expires_at','fee_includes_priority','rent_source'] as const;
 function parsePublicKey(value: unknown, code: string): PublicKey {
   requireCondition(typeof value === 'string', code);
   try {
     const key = new PublicKey(value);
-    requireCondition(key.toBase58() === value, code);
+    requireCondition(key.toBase58() === value && !key.equals(PublicKey.default), code);
     return key;
   } catch (error) {
     if (error instanceof LaunchError) throw error;
@@ -62,29 +64,33 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   requireCondition(await rpc.getGenesisHash() === input.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
   requireCondition((await rpc.getProgramAccount(OFFICIAL_PUMP_PROGRAM))?.executable,'PUMP_PROGRAM_UNAVAILABLE');
   const latest=await rpc.getLatestBlockhash();
+  requireCondition(latest !== null && typeof latest === 'object' && !Array.isArray(latest),'INVALID_BLOCKHASH');
   requireCondition(Number.isSafeInteger(latest.last_valid_block_height) && latest.last_valid_block_height >= 0,'INVALID_BLOCK_HEIGHT');
   parsePublicKey(latest.blockhash, 'INVALID_BLOCKHASH');
   const transaction=await buildUnsigned(input,latest.blockhash);
   const message=transaction.compileMessage(); const bytes=message.serialize();
   const unsigned_message_base64=Buffer.from(bytes).toString('base64');
-  const simulation=await rpc.simulateAndQuote(transaction);
-  requireCondition(simulation.err === null,'SIMULATION_FAILED');
+  const unsignedTransactionBytes=transaction.serialize({requireAllSignatures:false,verifySignatures:false});
+  const unsigned_transaction_base64=unsignedTransactionBytes.toString('base64');
+  const simulation=await rpc.simulateAndQuote(Transaction.from(unsignedTransactionBytes));
+  requireCondition(simulation !== null && typeof simulation === 'object' && !Array.isArray(simulation) && simulation.err === null,'SIMULATION_FAILED');
   requireCondition(simulation.account_rent_lamports !== null && simulation.rent_source === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
   const fee=await rpc.getFeeForMessage(unsigned_message_base64);
   requireCondition(fee !== null,'INCOMPLETE_NETWORK_QUOTE');
   const rent=lamports(simulation.account_rent_lamports); const networkFee=lamports(fee); const total=rent+networkFee;
   requireCondition(total <= lamports(input.max_user_spend_lamports),'MAX_SPEND_EXCEEDED');
   requireCondition(total <= lamports(simulation.wallet_balance_lamports),'INSUFFICIENT_WALLET_BALANCE');
-  requireCondition(clock.now().getTime() < expiry && await rpc.getBlockHeight() <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
+  const blockHeight=await rpc.getBlockHeight();
+  requireCondition(clock.now().getTime() < expiry && Number.isSafeInteger(blockHeight) && blockHeight >= 0 && blockHeight <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
   const required_signer_public_keys=message.accountKeys.slice(0,message.header.numRequiredSignatures).map(key=>key.toBase58());
   requireCondition(canonicalJson(required_signer_public_keys) === canonicalJson([input.wallet_public_key,input.mint_address]),'UNEXPECTED_SIGNERS');
   const parameters_hash=await hashLaunchParameters(input); const message_hash=await sha256(bytes);
   const quote:Quote={platform_fee_lamports:'0',initial_buy_lamports:'0',tip_lamports:'0',account_rent_lamports:simulation.account_rent_lamports,network_fee_lamports:fee,estimated_total_lamports:String(total) as Lamports,max_user_spend_lamports:input.max_user_spend_lamports,wallet_balance_lamports:simulation.wallet_balance_lamports,quoted_at:now.toISOString(),expires_at:input.expires_at,fee_includes_priority:true,rent_source:'simulation_account_allocations'};
-  return {...input,mode:'creation_only',parameters_hash,message_hash,unsigned_message_base64,unsigned_transaction_base64:transaction.serialize({requireAllSignatures:false,verifySignatures:false}).toString('base64'),required_signer_public_keys,blockhash:latest.blockhash,last_valid_block_height:latest.last_valid_block_height,quote,review:reviewFor(input,parameters_hash,message_hash,required_signer_public_keys,latest.last_valid_block_height,quote)};
+  return {...input,mode:'creation_only',parameters_hash,message_hash,unsigned_message_base64,unsigned_transaction_base64,required_signer_public_keys,blockhash:latest.blockhash,last_valid_block_height:latest.last_valid_block_height,quote,review:reviewFor(input,parameters_hash,message_hash,required_signer_public_keys,latest.last_valid_block_height,quote)};
 }
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
 export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
-  requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch), 'UNKNOWN_LAUNCH_FIELD');
+  requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
   launch=structuredClone(launch);
   const input=launchInput(launch); validateLaunchInput(input);
   parsePublicKey(launch.blockhash, 'INVALID_BLOCKHASH');
@@ -95,9 +101,9 @@ export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void
   requireCondition(canonicalJson(launch.required_signer_public_keys) === canonicalJson([input.wallet_public_key,input.mint_address]),'SIGNERS_MISMATCH');
   requireCondition(Number.isSafeInteger(launch.last_valid_block_height) && launch.last_valid_block_height >= 0,'INVALID_BLOCK_HEIGHT');
   const q=launch.quote;
-  requireCondition(q !== null && typeof q === 'object' && !Array.isArray(q), 'QUOTE_MISMATCH');
+  requireCondition(q !== null && typeof q === 'object' && !Array.isArray(q) && Object.keys(q).every(key=>QUOTE_KEYS.includes(key as typeof QUOTE_KEYS[number])), 'QUOTE_MISMATCH');
   const total=lamports(q.account_rent_lamports)+lamports(q.network_fee_lamports);
   requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
-  requireCondition(q.expires_at === input.expires_at && Number.isFinite(Date.parse(q.quoted_at)) && Date.parse(q.expires_at)>Date.parse(q.quoted_at) && Date.parse(q.expires_at)-Date.parse(q.quoted_at)<=QUOTE_TTL_MS,'STALE_QUOTE');
+  requireCondition(q.expires_at === input.expires_at && typeof q.quoted_at === 'string' && Number.isFinite(Date.parse(q.quoted_at)) && new Date(q.quoted_at).toISOString() === q.quoted_at && Date.parse(q.expires_at)>Date.parse(q.quoted_at) && Date.parse(q.expires_at)-Date.parse(q.quoted_at)<=QUOTE_TTL_MS,'STALE_QUOTE');
   requireCondition(canonicalJson(launch.review) === canonicalJson(reviewFor(input,launch.parameters_hash,launch.message_hash,launch.required_signer_public_keys,launch.last_valid_block_height,q)),'REVIEW_MISMATCH');
 }

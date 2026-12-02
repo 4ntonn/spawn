@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Message, Transaction, PublicKey } from '@solana/web3.js';
+import { ComputeBudgetProgram, Message, Transaction, PublicKey } from '@solana/web3.js';
 import { BorshInstructionCoder, type Idl } from '@coral-xyz/anchor';
 import { pumpIdl, PUMP_PROGRAM_ID } from '@pump-fun/pump-sdk';
 import * as candidate from '../src/launch.js';
@@ -53,6 +53,9 @@ describe('official SDK creation only preparation',()=>{
  it('rejects capped spend overflow',async()=>expect(api.prepareLaunch({...input,max_user_spend_lamports:'1'},rpc(),clock)).rejects.toThrow('SPEND'));
  it('rejects insufficient funds',async()=>expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>({err:null,account_rent_lamports:'2000000',wallet_balance_lamports:'1',rent_source:'simulation_account_allocations'})}),clock)).rejects.toThrow('BALANCE'));
  it('rejects expired blockheight',async()=>expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>101}),clock)).rejects.toThrow('EXPIRED'));
+ it.each([-1,-Infinity,1.5,null,'' as unknown as number])('rejects malformed blockheight %j from rpc.getBlockHeight()',async(badHeight)=>{
+  await expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>badHeight as unknown as number}),clock)).rejects.toThrow('EXPIRED_TRANSACTION');
+ });
  it('rejects modified transaction or mismatched intent fields',async()=>{
   const launch=await api.prepareLaunch(input,rpc(),clock);
   for (const patch of [{mint_address:WALLET},{wallet_public_key:MINT},{metadata_uri:'https://assets.example.org/evil.json'},{name:'Other'},{message_hash:`sha256:${'0'.repeat(64)}`},{network:'mainnet-beta' as const}]) await expect(api.validatePreparedLaunch({...launch,...patch})).rejects.toThrow();
@@ -94,5 +97,37 @@ describe('strict monetary and hash limits',()=>{
    expect(err).toBeInstanceOf(LaunchError);
    expect((err as LaunchError).code).toBe('UNKNOWN_LAUNCH_FIELD');
   }
+ });
+ it('rejects default zero public keys, extra prepared/quote fields, and non-canonical quoted_at',async()=>{
+  const defaultKey='11111111111111111111111111111111';
+  await expect(api.prepareLaunch({...input,wallet_public_key:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  await expect(api.prepareLaunch({...input,mint_address:defaultKey},rpc(),clock)).rejects.toThrow('INVALID_MINT_OR_WALLET');
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  await expect(api.validatePreparedLaunch({...launch,extra_field:'injected'} as unknown as PreparedLaunch)).rejects.toThrow('UNKNOWN_LAUNCH_FIELD');
+  const injectedQuote={...launch.quote,extra_quote:'injected'};
+  await expect(api.validatePreparedLaunch({...launch,quote:injectedQuote,review:{...launch.review,quote:injectedQuote}} as unknown as PreparedLaunch)).rejects.toThrow('QUOTE_MISMATCH');
+  const nonIsoQuote={...launch.quote,quoted_at:launch.quote.quoted_at.replace('Z','+00:00')};
+  await expect(api.validatePreparedLaunch({...launch,quote:nonIsoQuote,review:{...launch.review,quote:nonIsoQuote}})).rejects.toThrow('STALE_QUOTE');
+ });
+ it('isolates the unsigned transaction from mutation inside rpc.simulateAndQuote',async()=>{
+  const baseRpc=rpc();
+  const mutatingRpc=rpc({
+   async simulateAndQuote(tx){
+    const quote=await baseRpc.simulateAndQuote(tx);
+    tx.add(ComputeBudgetProgram.setComputeUnitPrice({microLamports:999}));
+    return quote;
+   },
+  });
+  const launch=await api.prepareLaunch(input,mutatingRpc,clock);
+  await expect(api.validatePreparedLaunch(launch)).resolves.toBeUndefined();
+  const tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
+  expect(tx.instructions).toHaveLength(2);
+ });
+ it('validates rpc.getBlockHeight and malformed blockhash/simulation RPC responses with LaunchError',async()=>{
+  for(const badHeight of [-1,1.5,Number.NaN,Number.POSITIVE_INFINITY]){
+   await expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>badHeight}),clock)).rejects.toMatchObject({name:'LaunchError',code:'EXPIRED_TRANSACTION'});
+  }
+  await expect(api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['getLatestBlockhash']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_BLOCKHASH'});
+  await expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['simulateAndQuote']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'SIMULATION_FAILED'});
  });
 });

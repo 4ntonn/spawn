@@ -6,7 +6,9 @@ const id = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const externalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
-const amount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
+const AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+const COMMITTED_AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,20})$/;
+const amount = z.string().regex(AMOUNT_PATTERN);
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 export const affiliateCreativeCommand = z
@@ -20,7 +22,11 @@ export const affiliateCreativeCommand = z
         hook: text(300),
         visual_direction: text(1200),
         call_to_action: text(240),
-        claim_ids: z.array(id).min(1).max(6),
+        claim_ids: z
+          .array(id)
+          .min(1)
+          .max(6)
+          .refine((claims) => new Set(claims).size === claims.length),
         reference_pattern: z
           .object({ reference_id: externalId, summary: text(400) })
           .strict()
@@ -56,10 +62,30 @@ export const affiliateUsage = z
     campaign_id: id,
     accounting: z.literal("conservative_quote_commitments"),
     max_media_micro_usd: amount,
-    committed_micro_usd: z.string().regex(/^(0|[1-9][0-9]{0,20})$/),
+    committed_micro_usd: z.string().regex(COMMITTED_AMOUNT_PATTERN),
     remaining_micro_usd: amount,
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (
+      !AMOUNT_PATTERN.test(value.max_media_micro_usd) ||
+      !COMMITTED_AMOUNT_PATTERN.test(value.committed_micro_usd) ||
+      !AMOUNT_PATTERN.test(value.remaining_micro_usd)
+    )
+      return;
+    const max = BigInt(value.max_media_micro_usd);
+    const committed = BigInt(value.committed_micro_usd);
+    const remaining = BigInt(value.remaining_micro_usd);
+    const expectedRemaining = max > committed ? max - committed : 0n;
+    if (remaining !== expectedRemaining) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["remaining_micro_usd"],
+        message:
+          "remaining_micro_usd must equal max(0, max_media_micro_usd - committed_micro_usd)",
+      });
+    }
+  });
 export type AffiliateUsage = z.infer<typeof affiliateUsage>;
 export const affiliateCreativeRetire = z
   .object({ request_hash: digest })
@@ -78,16 +104,15 @@ export function affiliateCreativeFingerprint(
   campaign: string,
   input: AffiliateCreativeCommand,
 ): string {
+  const parsedRoom = externalId.parse(room);
+  const parsedCampaign = id.parse(campaign);
+  const parsedInput = affiliateCreativeCommand.parse(input);
   return (
     "sha256:" +
     bytesToHex(
       sha256(
         new TextEncoder().encode(
-          JSON.stringify([
-            room,
-            campaign,
-            affiliateCreativeCommand.parse(input),
-          ]),
+          JSON.stringify([parsedRoom, parsedCampaign, parsedInput]),
         ),
       ),
     )
@@ -97,16 +122,13 @@ export function affiliateCreativeFingerprint(
 export function affiliateCreativeRetirementKey(
   original: AffiliateCreativePending,
 ): string {
+  const parsed = affiliateCreativePending.parse(original);
   return (
     "retire_" +
     bytesToHex(
       sha256(
         new TextEncoder().encode(
-          JSON.stringify([
-            original.campaign_id,
-            original.key,
-            original.request_hash,
-          ]),
+          JSON.stringify([parsed.campaign_id, parsed.key, parsed.request_hash]),
         ),
       ),
     )

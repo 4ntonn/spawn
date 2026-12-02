@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+const nonBlank = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
 const rate = z
   .string()
   .regex(/^(0|[1-9][0-9]*)(?:\.[0-9]{1,30})?$/)
@@ -15,18 +21,18 @@ const units: Record<string, string> = {
 /** Exact S2 e27ab88 projection. No pricing conversion, quotes or new units. */
 export const providerDisplaySchema = z
   .object({
-    model_selection_id: z.string().min(1),
-    name: z.string().min(1),
+    model_selection_id: nonBlank,
+    name: nonBlank,
     output_modalities: z.array(z.string()),
     input_usd_per_million_tokens: rate.nullable(),
     output_usd_per_million_tokens: rate.nullable(),
     token_price_status: z.enum(["known", "unavailable"]),
     has_conditional_pricing: z.boolean(),
-    additional_price_dimensions: z.array(z.string()),
+    additional_price_dimensions: z.array(nonBlank),
     additional_prices: z.array(
       z
         .object({
-          dimension: z.string(),
+          dimension: nonBlank,
           unit: z.string().nullable(),
           usd_per_unit: rate.nullable(),
           status: z.enum(["known", "price_unavailable", "unit_unavailable"]),
@@ -42,6 +48,7 @@ export const providerDisplaySchema = z
     if ((display.token_price_status === "known") !== known)
       context.addIssue({
         code: "custom",
+        path: ["token_price_status"],
         message: "Inconsistent token price status",
       });
     if (
@@ -56,20 +63,29 @@ export const providerDisplaySchema = z
     )
       context.addIssue({
         code: "custom",
+        path: ["additional_price_dimensions"],
         message: "Inconsistent price dimensions",
       });
-    for (const price of display.additional_prices) {
+    for (let index = 0; index < display.additional_prices.length; index++) {
+      const price = display.additional_prices[index]!;
+      const expectedUnit = Object.hasOwn(units, price.dimension)
+        ? units[price.dimension]
+        : undefined;
       if (
         (price.status === "known" &&
-          (!units[price.dimension] ||
-            price.unit !== units[price.dimension] ||
+          (!expectedUnit ||
+            price.unit !== expectedUnit ||
             price.usd_per_unit === null)) ||
         (price.status === "unit_unavailable" &&
           (price.unit !== null || price.usd_per_unit === null)) ||
-        (price.status === "price_unavailable" && price.usd_per_unit !== null)
+        (price.status === "price_unavailable" &&
+          (price.usd_per_unit !== null ||
+            (price.unit !== null &&
+              (!expectedUnit || price.unit !== expectedUnit))))
       )
         context.addIssue({
           code: "custom",
+          path: ["additional_prices", index],
           message: "Inconsistent additional price unit",
         });
     }

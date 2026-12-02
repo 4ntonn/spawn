@@ -16,9 +16,38 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
     const output = createAssistantMessageEventStream();
     const execution = nativeExecutionContext();
     void (async () => {
+      requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
-      requireCondition(native, 'NATIVE_AUTHORITY_UNAVAILABLE');
-      const instanceId = execution.flue.eventContext?.id ?? execution.flue.instanceId;
+      requireCondition(
+        native !== null &&
+          typeof native === 'object' &&
+          !Array.isArray(native) &&
+          typeof native.resolveConversation === 'function' &&
+          typeof native.executeModel === 'function',
+        'NATIVE_AUTHORITY_UNAVAILABLE',
+      );
+      requireCondition(
+        execution.flue !== null && typeof execution.flue === 'object' && !Array.isArray(execution.flue),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
+      const eventContext = execution.flue.eventContext;
+      requireCondition(
+        eventContext === undefined ||
+          (eventContext !== null && typeof eventContext === 'object' && !Array.isArray(eventContext)),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
+      const eventId = eventContext?.id;
+      const runtimeInstanceId = execution.flue.instanceId;
+      requireCondition(
+        (eventId === undefined || (typeof eventId === 'string' && eventId.trim().length > 0)) &&
+          (runtimeInstanceId === undefined || (typeof runtimeInstanceId === 'string' && runtimeInstanceId.trim().length > 0)),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
+      requireCondition(
+        eventId === undefined || runtimeInstanceId === undefined || eventId === runtimeInstanceId,
+        'NATIVE_CONVERSATION_MISMATCH',
+      );
+      const instanceId = eventId ?? runtimeInstanceId;
       requireCondition(instanceId, 'NATIVE_INSTANCE_CONTEXT_REQUIRED');
       const binding = parseBinding(await native.resolveConversation(instanceId));
       const identity = await bindingIdentity(binding);
@@ -41,6 +70,8 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
         output.push({ type: 'error', reason: 'error', error: message });
         return;
       }
+      const reason = message.stopReason;
+      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'start', partial: message });
       for (let index = 0; index < message.content.length; index++) {
         const part = message.content[index];
@@ -53,15 +84,14 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
           output.push({ type: 'toolcall_end', contentIndex: index, toolCall: part, partial: message });
         }
       }
-      const reason = message.stopReason;
-      requireCondition(reason === 'stop' || reason === 'length' || reason === 'toolUse', 'NATIVE_FINISH_REASON_INVALID');
       output.push({ type: 'done', reason, message });
     })().catch(error => {
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)
         ? error.message : 'NATIVE_PROVIDER_FAILED';
       const reason = code === 'NATIVE_MODEL_ABORTED' ? 'aborted' : 'error';
+      const modelId = model !== null && typeof model === 'object' && typeof model.id === 'string' ? model.id : '';
       const message: AssistantMessage = {
-        role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
+        role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: reason, errorMessage: code, timestamp: 0,

@@ -1,0 +1,168 @@
+/** Portable extraction of the existing private-room memory/journal ports.
+ * The native host, not this package, owns identity, authorization, keys and commits.
+ * The v1 AES-GCM record/AAD is retained. No storage or policy registry is added.
+ */
+export interface PrivateRoomSelector { owner_id: string; project_id: string; room_id: string }
+export interface PrivateEpisodeSelector { room: PrivateRoomSelector; episode_id: string; native_work_id: string }
+export interface Checkpoint { roomId: string; uniqueAddress: string; stateCommitment: string; revision: string }
+export interface MemoryScope {
+  room: PrivateRoomSelector;
+  audience: { kind: 'shared' } | { kind: 'agent'; agent_id: string };
+  checkpoint: Checkpoint;
+  content_commitment: string;
+}
+export interface EncryptedMemoryRecord {
+  version: 'spawn.encrypted-backroom-memory.v1';
+  scope: MemoryScope;
+  key_ref: string;
+  algorithm: 'AES-GCM-256';
+  iv_base64: string;
+  ciphertext_sha256: string;
+  ciphertext_bytes: number;
+  object: { key: string; version: string; etag: string };
+}
+export interface PrivateBlobStore {
+  put(key: string, ciphertext: Uint8Array): Promise<EncryptedMemoryRecord['object']>;
+  get(object: EncryptedMemoryRecord['object']): Promise<{ bytes: Uint8Array; version: string; etag: string }>;
+}
+/** Trusted resolver rechecks authenticated actor, scope, current grant, epoch,
+ * and (for reads) explicit historical access on EVERY call. Writes use the
+ * current key, never a retained historical key. It must not hand keys to agents.
+ */
+export interface ScopedMemoryKeys {
+  resolve(scope: MemoryScope, actorId: string, action: 'read' | 'write', retainedKeyRef?: string): Promise<{ key_ref: string; key: CryptoKey }>;
+}
+export interface CommittedMemoryCodec<T> {
+  decodeAndVerify(bytes: Uint8Array, scope: MemoryScope): Promise<T>;
+}
+export interface PrivateSql {
+  exec<T = Record<string, unknown>>(sql: string, ...params: unknown[]): Iterable<T>;
+}
+export interface Retained<T> { value: T; version: number }
+/** Existing journal method boundary, not a substitute store. Native composition
+ * must bind current rights, exact predecessor, original and accepted memory in
+ * its actual transaction. In particular, a ciphertext put is not acceptance.
+ */
+export interface PrivateRoomJournalPort<RoomRecord, EpisodeRecord> {
+  room(selector: PrivateRoomSelector): Retained<RoomRecord> | undefined;
+  retainRoom(value: RoomRecord): Retained<RoomRecord>;
+  saveRoom(previous: Retained<RoomRecord>, value: RoomRecord): Retained<RoomRecord>;
+  episode(selector: PrivateEpisodeSelector): Retained<EpisodeRecord> | undefined;
+  retainEpisode(value: EpisodeRecord, assertCurrent: () => undefined): Retained<EpisodeRecord>;
+  saveEpisode(previous: Retained<EpisodeRecord>, value: EpisodeRecord): Retained<EpisodeRecord>;
+  accept(previous: Retained<EpisodeRecord>, memory: EncryptedMemoryRecord): Retained<EpisodeRecord>;
+  conflict(previous: Retained<EpisodeRecord>): Retained<EpisodeRecord>;
+}
+
+function requireCondition(value: unknown, code: string): asserts value {
+  if (!value) throw new Error(code);
+}
+const validDigest = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const maxPlaintext = 131_072;
+async function digest(bytes: Uint8Array): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
+  return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+function validKeyRef(x: unknown): x is string {
+  return typeof x === 'string' && x.length > 0 && x.length <= 512;
+}
+function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemoryRecord['object'] {
+  return (
+    !!x &&
+    typeof x === 'object' &&
+    (x as EncryptedMemoryRecord['object']).key === expectedKey &&
+    typeof (x as EncryptedMemoryRecord['object']).version === 'string' &&
+    (x as EncryptedMemoryRecord['object']).version.length > 0 &&
+    typeof (x as EncryptedMemoryRecord['object']).etag === 'string' &&
+    (x as EncryptedMemoryRecord['object']).etag.length > 0
+  );
+}
+function requireAesKey(key: unknown, usage: 'encrypt' | 'decrypt'): asserts key is CryptoKey {
+  requireCondition(
+    !!key &&
+      typeof key === 'object' &&
+      (key as CryptoKey).type === 'secret' &&
+      (key as CryptoKey).algorithm?.name === 'AES-GCM' &&
+      ((key as CryptoKey).algorithm as AesKeyAlgorithm).length === 256 &&
+      !(key as CryptoKey).extractable &&
+      Array.isArray((key as CryptoKey).usages) &&
+      (key as CryptoKey).usages.includes(usage),
+    'PRIVATE_ROOM_MEMORY_KEY_INVALID',
+  );
+}
+
+/** Adapter extraction of EncryptedRoomMemory: inject the qualified Rings
+ * canonicalJson encoder instead of depending on native service imports.
+ * A fresh resolver check before/after asynchronous access is a fail-closed
+ * observation, not an atomic guarantee across storage and authority hosts.
+ * Revoked writes can leave orphan ciphertext; the native journal must not
+ * commit it. A retained ciphertext is not a current retrieval grant.
+ */
+export class EncryptedRoomMemory<T> {
+  private readonly blobs: PrivateBlobStore;
+  private readonly keys: ScopedMemoryKeys;
+  private readonly codec: CommittedMemoryCodec<T>;
+  private readonly canonicalJson: (value: unknown) => string;
+  constructor(blobs: PrivateBlobStore, keys: ScopedMemoryKeys, codec: CommittedMemoryCodec<T>, canonicalJson: (value: unknown) => string) {
+    this.blobs = blobs; this.keys = keys; this.codec = codec; this.canonicalJson = canonicalJson;
+  }
+
+  private async key(scope: MemoryScope, actorId: string, action: 'read' | 'write', retainedKeyRef?: string) {
+    const resolved = await this.keys.resolve(structuredClone(scope), actorId, action, retainedKeyRef);
+    requireCondition(!!resolved && typeof resolved === 'object' && validKeyRef(resolved.key_ref),
+      'PRIVATE_ROOM_MEMORY_KEY_INVALID');
+    requireAesKey(resolved.key, action === 'write' ? 'encrypt' : 'decrypt');
+    if (retainedKeyRef !== undefined) requireCondition(resolved.key_ref === retainedKeyRef, 'PRIVATE_ROOM_MEMORY_KEY_CHANGED');
+    return resolved;
+  }
+
+  private async recheck(scope: MemoryScope, actorId: string, action: 'read' | 'write', ref: string) {
+    const current = await this.key(scope, actorId, action, action === 'read' ? ref : undefined);
+    requireCondition(current.key_ref === ref, 'PRIVATE_ROOM_MEMORY_KEY_CHANGED');
+    return current;
+  }
+
+  private aad(scope: MemoryScope, key_ref: string): Uint8Array<ArrayBuffer> {
+    return new TextEncoder().encode(this.canonicalJson({ version: 'spawn.encrypted-backroom-memory.v1', scope, key_ref }));
+  }
+
+  async write(actorId: string, input: MemoryScope, plaintext: Uint8Array): Promise<EncryptedMemoryRecord> {
+    requireCondition(plaintext instanceof Uint8Array && plaintext.byteLength > 0 && plaintext.byteLength <= maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
+    const scope = structuredClone(input), bytes = new Uint8Array(plaintext);
+    const key = await this.key(scope, actorId, 'write');
+    await this.codec.decodeAndVerify(new Uint8Array(bytes), structuredClone(scope));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:this.aad(scope,key.key_ref)},key.key,bytes));
+    const ciphertext_sha256 = await digest(ciphertext);
+    await this.recheck(scope,actorId,'write',key.key_ref);
+    const object = structuredClone(await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext)));
+    requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`),
+      'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    await this.recheck(scope,actorId,'write',key.key_ref);
+    return {version:'spawn.encrypted-backroom-memory.v1',scope,key_ref:key.key_ref,algorithm:'AES-GCM-256',iv_base64:btoa(String.fromCharCode(...iv)),ciphertext_sha256,ciphertext_bytes:ciphertext.byteLength,object};
+  }
+
+  async read(actorId: string, input: MemoryScope, retained: EncryptedMemoryRecord): Promise<T> {
+    const expected = structuredClone(input), record = structuredClone(retained);
+    requireCondition(!!record && typeof record === 'object' && record.version === 'spawn.encrypted-backroom-memory.v1' && record.algorithm === 'AES-GCM-256' && this.canonicalJson(record.scope) === this.canonicalJson(expected), 'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
+    requireCondition(validKeyRef(record.key_ref), 'PRIVATE_ROOM_MEMORY_KEY_INVALID');
+    requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && validObjectLocator(record.object, `private-backrooms/${record.ciphertext_sha256}`),
+      'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    await this.key(expected, actorId, 'read', record.key_ref);
+    const object = await this.blobs.get(structuredClone(record.object));
+    requireCondition(!!object && typeof object === 'object' && object.bytes instanceof Uint8Array && object.bytes.byteLength === record.ciphertext_bytes, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    const bytes = new Uint8Array(object.bytes);
+    requireCondition(object.version === record.object.version && object.etag === record.object.etag && await digest(bytes) === record.ciphertext_sha256, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    const key = await this.recheck(expected,actorId,'read',record.key_ref);
+    requireCondition(typeof record.iv_base64 === 'string' && /^[A-Za-z0-9+/]{16}$/.test(record.iv_base64), 'PRIVATE_ROOM_MEMORY_IV_INVALID');
+    const iv = Uint8Array.from(atob(record.iv_base64), char => char.charCodeAt(0));
+    requireCondition(iv.byteLength === 12, 'PRIVATE_ROOM_MEMORY_IV_INVALID');
+    let plaintext: Uint8Array;
+    try {
+      plaintext = new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:this.aad(expected,record.key_ref)},key.key,bytes));
+    } catch { throw Error('PRIVATE_ROOM_MEMORY_AUTHENTICATION_FAILED'); }
+    const decoded = await this.codec.decodeAndVerify(plaintext,structuredClone(expected));
+    await this.recheck(expected,actorId,'read',record.key_ref);
+    return decoded;
+  }
+}

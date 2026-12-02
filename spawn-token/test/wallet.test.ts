@@ -1,6 +1,7 @@
 import { describe,expect,it } from 'vitest';
 import { Keypair, Transaction } from '@solana/web3.js';
 import { prepareLaunch } from '../src/launch.js';
+import { LaunchError } from '../src/metadata.js';
 import * as candidate from '../src/wallet.js';
 import type { WalletAdapter, WalletBridge, Clock, LaunchRpc, ClientMintSigner, WalletSubmission } from '../src/types.js';
 import { input,clock,rpc } from './fixtures.js';
@@ -62,5 +63,144 @@ describe('fresh wallet message costs',()=>{
  it('fences concurrent clicks so the wallet is prompted once',async()=>{
   const f=await setup();const results=await Promise.allSettled([f.bridge.executeReviewedLaunch(f.execution),f.bridge.executeReviewedLaunch(f.execution)]);
   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(f.events.filter(e=>e==='wallet_signature')).toHaveLength(1);
+ });
+ it('isolates WalletSubmission from mutations in recordSigned and submitSigned',async()=>{
+  const f=await setup();
+  let originalSig='';
+  let originalTx='';
+  let submittedTx='';
+  let submittedSig='';
+  const result=await f.bridge.executeReviewedLaunch({
+   ...f.execution,
+   recordSigned:async s=>{
+    originalSig=s.signature;
+    originalTx=s.signed_transaction_base64;
+    s.signed_transaction_base64='TAMPERED_BYTES';
+    s.signature='tampered-record-sig';
+    s.message_hash='0'.repeat(64);
+    f.events.push('record');
+   },
+   submitSigned:async s=>{
+    submittedTx=s.signed_transaction_base64;
+    submittedSig=s.signature;
+    // Mutating s.signature to match a spoofed return value must not bypass mismatch detection.
+    s.signature='spoofed-return-sig';
+    f.events.push('submit');
+    return 'spoofed-return-sig';
+   },
+  });
+  expect(submittedTx).toBe(originalTx);
+  expect(submittedSig).toBe(originalSig);
+  expect(result.status).toBe('unknown');
+  expect(result.submission.signature).toBe(originalSig);
+  expect(result.submission.signed_transaction_base64).toBe(originalTx);
+  expect(result.submission.message_hash).toBe(f.launch.message_hash);
+ });
+ it.each([-Infinity,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1])('rejects invalid RPC block height %s with EXPIRED_TRANSACTION',async badHeight=>{
+  const f=await setup();
+  const wallet:WalletAdapter={public_key:f.launch.wallet_public_key,supported_networks:['devnet'],signTransaction:async tx=>{f.events.push('wallet_signature');tx.partialSign(fixtureWallet);return tx;}};
+  const bridge=(candidate as unknown as {createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock?:Clock):WalletBridge}).createWalletBridge(wallet,rpc({getBlockHeight:async()=>badHeight}),clock);
+  await expect(bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'EXPIRED_TRANSACTION'});
+  expect(f.events).toEqual([]);
+ });
+ it('rejects non-object options, launch, or mint_signer with LaunchError instead of TypeError',async()=>{
+  const f=await setup();
+  for(const badOptions of [null,undefined,[]]){
+   const err=await f.bridge.executeReviewedLaunch(badOptions as never).catch(e=>e);
+   expect(err).toBeInstanceOf(LaunchError);
+  }
+  for(const badLaunch of [null,undefined,[]]){
+   const err=await f.bridge.executeReviewedLaunch({...f.execution,launch:badLaunch as never}).catch(e=>e);
+   expect(err).toBeInstanceOf(LaunchError);
+  }
+  const missingSignerErr=await f.bridge.executeReviewedLaunch({...f.execution,mint_signer:null as never}).catch(e=>e);
+  expect(missingSignerErr).toBeInstanceOf(LaunchError);
+  expect((missingSignerErr as LaunchError).code).toBe('CLIENT_MINT_SIGNER_MISMATCH');
+  expect(f.events).toEqual([]);
+ });
+ it('validates signer, recordSigned, submitSigned callbacks and supported_networks before attempting launch',async()=>{
+  const f=await setup({signTransaction:true as unknown as WalletAdapter['signTransaction']});
+  await expect(f.bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_FEATURE'});
+  expect(f.events).toEqual([]);
+
+  const badNet=await setup({supported_networks:null as unknown as WalletAdapter['supported_networks']});
+  await expect(badNet.bridge.executeReviewedLaunch(badNet.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_NETWORK'});
+  expect(badNet.events).toEqual([]);
+
+  const f2=await setup();
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,mint_signer:{public_key:f2.launch.mint_address,partialSign:null as never}})).rejects.toMatchObject({name:'LaunchError',code:'CLIENT_MINT_SIGNER_MISMATCH'});
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,recordSigned:null as never})).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_CALLBACKS'});
+  await expect(f2.bridge.executeReviewedLaunch({...f2.execution,submitSigned:null as never})).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_CALLBACKS'});
+  expect(f2.events).toEqual([]);
+  // None of the pre-flight callback rejections should poison attempted for the valid launch.
+  const ok=await f2.bridge.executeReviewedLaunch(f2.execution);
+  expect(ok.status).toBe('submitted');
+ });
+ it('rejects wallet network change mid-signing before recording or submitting',async()=>{
+  const networks:['devnet'|'mainnet-beta']=['devnet'];
+  const f=await setup({
+   supported_networks:networks,
+   signTransaction:async tx=>{f.events.push('wallet_signature');tx.partialSign(fixtureWallet);networks[0]='mainnet-beta';return tx;},
+  });
+  await expect(f.bridge.executeReviewedLaunch(f.execution)).rejects.toMatchObject({name:'LaunchError',code:'UNSUPPORTED_WALLET_NETWORK'});
+  expect(f.events).toEqual(['mint_signature','wallet_signature']);
+ });
+ it('rejects non-Transaction returns from partialSign and signTransaction with LaunchError',async()=>{
+  const f1=await setup();
+  await expect(f1.bridge.executeReviewedLaunch({
+   ...f1.execution,
+   mint_signer:{public_key:f1.launch.mint_address,partialSign:async()=>null as never},
+  })).rejects.toMatchObject({name:'LaunchError',code:'INVALID_CLIENT_MINT_SIGNATURE'});
+  expect(f1.events).toEqual([]);
+
+  const f2=await setup({signTransaction:async()=>({} as never)});
+  await expect(f2.bridge.executeReviewedLaunch(f2.execution)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_WALLET_SIGNATURE'});
+  expect(f2.events).toEqual(['mint_signature']);
+
+  // Foreign-copy Transaction (different @solana/web3.js instance, so instanceof Transaction is false) must succeed.
+  const wrapForeign=(inner:Transaction):Transaction=>{
+   const foreign={
+    signatures:inner.signatures,
+    get signature(){return inner.signature;},
+    serializeMessage:()=>inner.serializeMessage(),
+    verifySignatures:(requireAll?:boolean)=>inner.verifySignatures(requireAll),
+    serialize:(cfg?:{requireAllSignatures?:boolean;verifySignatures?:boolean})=>inner.serialize(cfg),
+   };
+   expect(foreign instanceof Transaction).toBe(false);
+   return foreign as unknown as Transaction;
+  };
+  const f3=await setup({
+   signTransaction:async tx=>{
+    f3.events.push('wallet_signature');
+    tx.partialSign(fixtureWallet);
+    return wrapForeign(tx);
+   },
+  });
+  const ok=await f3.bridge.executeReviewedLaunch({
+   ...f3.execution,
+   mint_signer:{
+    public_key:f3.launch.mint_address,
+    partialSign:async tx=>{
+     f3.events.push('mint_signature');
+     tx.partialSign(fixtureMint);
+     return wrapForeign(tx);
+    },
+   },
+  });
+  expect(ok.status).toBe('submitted');
+  expect(f3.events).toEqual(['mint_signature','wallet_signature','record','submit']);
+  const verified=Transaction.from(Buffer.from(ok.submission.signed_transaction_base64,'base64'));
+  expect(verified.verifySignatures(true)).toBe(true);
+
+  // Structural look-alike whose serialize() fails or returns invalid bytes must still fail with LaunchError.
+  const f4=await setup({
+   signTransaction:async tx=>({
+    signatures:tx.signatures,
+    serializeMessage:()=>tx.serializeMessage(),
+    verifySignatures:()=>true,
+    serialize:()=>{throw new Error('corrupt');},
+   } as unknown as Transaction),
+  });
+  await expect(f4.bridge.executeReviewedLaunch(f4.execution)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_WALLET_SIGNATURE'});
  });
 });

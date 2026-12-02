@@ -2,7 +2,8 @@ import {PublicKey,type TransactionInstruction} from '@solana/web3.js';
 import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import {PUMP_SDK,feeSharingConfigPda,canonicalPumpPoolPda,type SharingConfig} from '@pump-fun/pump-sdk';
 import {canonicalJson,requireCondition,sha256,validateText} from '../metadata.js';
-import {normalizeEconomyPolicy,frozen,policyBlockReason,publicKey,validateRecipients} from './policy.js';
+import {normalizeEconomyPolicy,frozen,onlyFields,policyBlockReason,publicKey,validateRecipients} from './policy.js';
+import {validateBinding} from './ledger.js';
 import type {EconomyBinding,EconomyPolicy,EconomyChainState,InstructionDto,UnsignedEconomyPlan,FeeRecipient} from './types.js';
 export function instructionDto(instruction:TransactionInstruction):InstructionDto{return {program_id:instruction.programId.toBase58(),accounts:instruction.keys.map(key=>({public_key:key.pubkey.toBase58(),is_signer:key.isSigner,is_writable:key.isWritable})),data_base64:instruction.data.toString('base64')};}
 /** Solana message privileges are the union across all occurrences of an account, including the fee payer. */
@@ -24,7 +25,9 @@ export async function distributionInstructions(mintAddress:string,feePayer:strin
 }
 /** Offline instruction-only builder. State must come from a backend-controlled finalized resolver, never client/agent claims. */
 export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:EconomyPolicy,state:EconomyChainState,request:{plan_id:string;fee_payer:string;action:UnsignedEconomyPlan['action']}):Promise<Readonly<UnsignedEconomyPlan>>{
- binding=structuredClone(binding);policy=normalizeEconomyPolicy(policy);state=structuredClone(state);request=structuredClone(request);
+ binding=validateBinding(structuredClone(binding));policy=normalizeEconomyPolicy(policy);state=structuredClone(state);request=structuredClone(request);
+ requireCondition(state!==null&&typeof state==='object'&&!Array.isArray(state),'INVALID_CHAIN_STATE');
+ onlyFields(request,['plan_id','fee_payer','action'],'INVALID_PLAN_REQUEST');
  requireCondition(policyBlockReason(binding,policy)===null,'INACTIVE_ECONOMY_POLICY');validateText(request.plan_id,160,'INVALID_PLAN_ID');publicKey(request.fee_payer);
  requireCondition(request.action==='setup_fee_sharing'||request.action==='distribute_creator_fees','UNSUPPORTED_ECONOMY_ACTION');
  requireCondition(policy.allowed_actions.includes(request.action==='setup_fee_sharing'?'propose_fee_setup':'propose_fee_claim'),'ACTION_NOT_PERMITTED');
@@ -32,12 +35,15 @@ export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:Eco
  requireCondition(Number.isSafeInteger(state.slot)&&state.slot>=binding.launch_slot,'STALE_CHAIN_STATE');requireCondition(['bonding_curve','graduated'].includes(state.phase),'INVALID_ECONOMY_PHASE');
  requireCondition(state.holder_rewards===false&&state.cashback===false&&state.mayhem===false&&state.quote_mint===NATIVE_MINT.toBase58(),'UNSUPPORTED_ECONOMY_COIN_MODE');
  const mint=new PublicKey(binding.mint_address),sharingAddress=feeSharingConfigPda(mint).toBase58(),recipients=policyRecipients(policy);
- requireCondition(state.creator_public_key===(state.sharing_config?sharingAddress:binding.creator_public_key),'CHAIN_CREATOR_MISMATCH');
- if(state.sharing_config)requireCondition(state.sharing_config.status==='active','SHARING_CONFIG_NOT_ACTIVE');
+ requireCondition(Object.hasOwn(state,'sharing_config')&&state.sharing_config!==undefined,'SHARING_CONFIG_REQUIRED');
+ requireCondition(state.sharing_config===null||(typeof state.sharing_config==='object'&&!Array.isArray(state.sharing_config)),'INVALID_SHARING_CONFIG');
+ requireCondition(state.creator_public_key===(state.sharing_config!==null?sharingAddress:binding.creator_public_key),'CHAIN_CREATOR_MISMATCH');
+ if(state.sharing_config!==null)requireCondition(state.sharing_config.status==='active','SHARING_CONFIG_NOT_ACTIVE');
  let instructions:InstructionDto[];const warnings:string[]=[];
  if(request.action==='setup_fee_sharing'){
-  requireCondition(state.sharing_config?.admin_revoked!==true,'SHARING_ADMIN_REVOKED');
+  requireCondition(!state.sharing_config||state.sharing_config.admin_revoked===false,'SHARING_ADMIN_REVOKED');
   requireCondition(!state.sharing_config||state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');
+  requireCondition(!state.sharing_config||state.sharing_config.version===2,'UNSUPPORTED_SHARING_CONFIG_VERSION');
   const authority=state.sharing_config?.admin??binding.creator_public_key;requireCondition(authority===binding.creator_public_key,'SHARING_ADMIN_NOT_OWNER_CREATOR');
   const current=state.sharing_config?.shareholders??[{address:binding.creator_public_key,share_bps:10000}];validateRecipients(current,10000);
   const result:TransactionInstruction[]=[];
@@ -45,7 +51,7 @@ export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:Eco
   result.push(await PUMP_SDK.updateFeeSharesV2({authority:new PublicKey(authority),mint,currentShareholders:current.map(recipient=>new PublicKey(recipient.address)),newShareholders:recipients.map(recipient=>({address:new PublicKey(recipient.address),shareBps:recipient.share_bps})),quoteMint:NATIVE_MINT,quoteTokenProgram:TOKEN_PROGRAM_ID}));
   instructions=messageInstructionDtos(result,request.fee_payer);warnings.push('Final V2 shares permanently revoke fee-sharing admin updates. Pending creator fees are swept to the current (old) shareholders before new shares apply. Setup requires a fresh human review, wallet signatures, live simulation and actual rent/network-fee quote.');
  }else{
-  requireCondition(state.sharing_config!==null,'SHARING_CONFIG_REQUIRED');requireCondition(state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');
+  requireCondition(state.sharing_config!=null,'SHARING_CONFIG_REQUIRED');requireCondition(state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');requireCondition(state.sharing_config.version===2,'UNSUPPORTED_SHARING_CONFIG_VERSION');
   requireCondition(canonicalJson(state.sharing_config.shareholders)===canonicalJson(recipients),'ONCHAIN_SHARE_POLICY_MISMATCH');
   instructions=await distributionInstructions(binding.mint_address,request.fee_payer,state.phase,recipients);warnings.push('Distribution is permissionless on chain but SPAWN agents only propose it. A human-owned wallet must review, sign and pay the actual network fee. Vault rent and provider dust are excluded from fees actually received.');
  }

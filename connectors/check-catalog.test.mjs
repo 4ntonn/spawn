@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { checkCatalog } from './check-catalog.mjs';
@@ -82,9 +82,9 @@ function realContractCapture(scopes) {
   };
 }
 
-function runCli(args) {
+function runCli(args, scriptPath = CLI_PATH) {
   try {
-    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const stdout = execFileSync(process.execPath, [scriptPath, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     return { status: 0, stdout, stderr: '' };
   } catch (err) {
     return { status: err.status, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
@@ -231,9 +231,106 @@ test('rejects deeply nested input schemas with depth_exceeded', () => {
   assert.throws(() => run(f), /depth_exceeded/);
 });
 
-test('real contract: full-scope capture matches all 43 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('schema equality is key-order insensitive for JSON values', () => {
+  const f = fixture();
+  const tool = f.capture.pages[0].tools[0];
+  tool.inputSchema = { required: ['job_id'], additionalProperties: false, properties: { job_id: { type: 'string' } }, type: 'object' };
+  const r = run(f);
+  assert.equal(r.all_in_scope.matches, true);
+  assert.equal(r.overallMatch, true);
+});
+
+test('rejects non-JSON schema values instead of treating them as equal', () => {
+  const sparse = [, ,];
+  const circular = { type: 'object' };
+  circular.self = circular;
+  const cases = [
+    { type: 'object', extra: undefined },
+    { type: 'object', default: NaN },
+    { type: 'object', default: Infinity },
+    { type: 'object', enum: sparse },
+    { type: 'object', default: () => {} },
+    { type: 'object', default: 1n },
+    circular,
+  ];
+  for (const schema of cases) {
+    const f = fixture();
+    f.capture.pages[0].tools[0].inputSchema = schema;
+    assert.throws(() => run(f), /schema_value_invalid/);
+  }
+});
+
+// Explicit, fixture-backed decision: -0 and 0 are DISTINCT schema values
+// (see canonical() in check-catalog.mjs). If this ever flips to equivalence,
+// this fixture must flip with it in the same change.
+test('treats -0 and 0 as distinct schema values (explicit decision)', () => {
+  const f = fixture();
+  f.contract.tools[0].inputSchema = { type: 'object', default: 0 };
+  f.capture.pages[0].tools[0].inputSchema = { type: 'object', default: -0 };
+  const r = run(f);
+  assert.deepEqual(r.all_in_scope.schemaMismatch, ['spawn_identity']);
+  assert.equal(r.all_in_scope.matches, false);
+  assert.equal(r.overallMatch, false);
+});
+
+test('rejects accessor and non-enumerable schema properties without invoking getters', () => {
+  // Array index accessor: must be rejected from its descriptor, never read.
+  let arrayReads = 0;
+  const accessorArray = ['placeholder'];
+  Object.defineProperty(accessorArray, '0', {
+    enumerable: true, configurable: true,
+    get() { arrayReads++; return 'job_id'; },
+  });
+  const f1 = fixture();
+  f1.capture.pages[0].tools[0].inputSchema = { type: 'object', required: accessorArray };
+  assert.throws(() => run(f1), /schema_value_invalid/);
+  assert.equal(arrayReads, 0);
+
+  // Object accessor: rejected, getter never runs.
+  let objectReads = 0;
+  const accessorSchema = { type: 'object' };
+  Object.defineProperty(accessorSchema, 'default', {
+    enumerable: true, configurable: true,
+    get() { objectReads++; return 'x'; },
+  });
+  const f2 = fixture();
+  f2.capture.pages[0].tools[0].inputSchema = accessorSchema;
+  assert.throws(() => run(f2), /schema_value_invalid/);
+  assert.equal(objectReads, 0);
+
+  // Non-enumerable own property on a schema object: rejected, not hidden.
+  const hiddenSchema = { type: 'object' };
+  Object.defineProperty(hiddenSchema, 'hidden', { enumerable: false, value: 'secret' });
+  const f3 = fixture();
+  f3.capture.pages[0].tools[0].inputSchema = hiddenSchema;
+  assert.throws(() => run(f3), /schema_value_invalid/);
+
+  // Non-enumerable array index and extra own property on an array: rejected.
+  const hiddenIndex = ['job_id'];
+  Object.defineProperty(hiddenIndex, '0', { enumerable: false });
+  const f4 = fixture();
+  f4.capture.pages[0].tools[0].inputSchema = { type: 'object', required: hiddenIndex };
+  assert.throws(() => run(f4), /schema_value_invalid/);
+
+  const extraProp = ['job_id'];
+  extraProp.extra = 'x';
+  const f5 = fixture();
+  f5.capture.pages[0].tools[0].inputSchema = { type: 'object', required: extraProp };
+  assert.throws(() => run(f5), /schema_value_invalid/);
+});
+
+test('schema negative zero distinction does not change numeric identity counter equality', () => {
+  const f = fixture();
+  f.capture.before.grant_epoch = -0;
+  f.capture.after.grant_epoch = 0;
+  f.capture.before.room_policy_revision = 0;
+  f.capture.after.room_policy_revision = -0;
+  assert.equal(run(f).overallMatch, true);
+});
+
+test('real contract: full-scope capture matches all 50 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 43);
+  assert.equal(REAL_CONTRACT.tools.length, 50);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -271,6 +368,78 @@ test('real contract: full-scope capture matches all 43 tools; drift on ungrouped
   assert.equal(coreOnly.features.children.matches, false);
   assert.equal(coreOnly.all_in_scope.matches, true);
   assert.equal(coreOnly.overallMatch, true);
+});
+
+test('conversation schemas retain their generated scopes and participate in full-catalog comparison', () => {
+  const expected = {
+    spawn_agree_conversation: 'conversations:write',
+    spawn_draft_conversation_proposal: 'conversations:write',
+    spawn_list_conversation_targets: 'conversations:read',
+    spawn_list_conversations: 'conversations:read',
+    spawn_open_conversation: 'conversations:write',
+    spawn_read_conversation: 'conversations:read',
+    spawn_send_message: 'conversations:write',
+  };
+  const actual = REAL_CONTRACT.tools.filter(t => t.required_scopes.some(scope => scope.startsWith('conversations:')));
+  assert.deepEqual(actual.map(t => t.name).sort(), Object.keys(expected).sort());
+  for (const tool of actual) assert.deepEqual(tool.required_scopes, [expected[tool.name]]);
+
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  for (const name of Object.keys(expected)) {
+    const missing = realContractCapture(allScopes);
+    for (const page of missing.pages) page.tools = page.tools.filter(t => t.name !== name);
+    const missingResult = checkCatalog(missing, REAL_CONTRACT);
+    assert.equal(missingResult.overallMatch, false, name);
+    assert.deepEqual(missingResult.all_in_scope.missing, [name]);
+
+    const changed = realContractCapture(allScopes);
+    const changedTool = changed.pages.flatMap(p => p.tools).find(t => t.name === name);
+    changedTool.inputSchema = { ...changedTool.inputSchema, additionalProperties: true };
+    const changedResult = checkCatalog(changed, REAL_CONTRACT);
+    assert.equal(changedResult.overallMatch, false, name);
+    assert.deepEqual(changedResult.all_in_scope.schemaMismatch, [name]);
+  }
+
+  const withoutConversations = allScopes.filter(s => !s.startsWith('conversations:'));
+  assert.equal(checkCatalog(realContractCapture(withoutConversations), REAL_CONTRACT).overallMatch, true);
+  const exposedWithoutScope = realContractCapture(allScopes);
+  exposedWithoutScope.before.scopes = withoutConversations;
+  exposedWithoutScope.after.scopes = withoutConversations;
+  const scopeResult = checkCatalog(exposedWithoutScope, REAL_CONTRACT);
+  assert.equal(scopeResult.overallMatch, false);
+  assert.deepEqual(scopeResult.outsideScope, Object.keys(expected).sort());
+
+  const readOnly = allScopes.filter(s => s !== 'conversations:write');
+  assert.equal(checkCatalog(realContractCapture(readOnly), REAL_CONTRACT).overallMatch, true);
+});
+
+test('CLI still compares when it is reached through a symlinked directory', () => {
+  // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+  // entry comparison skipped run() and exited 0 with no output, which qualification.md defines as
+  // "everything matched". macOS TMPDIR and linked checkouts reach the script this way.
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  withTempDir(dir => {
+    const aliasDir = join(dir, 'linked-connectors');
+    symlinkSync(dirname(CLI_PATH), aliasDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const aliasCli = join(aliasDir, 'check-catalog.mjs');
+    assert.equal(realpathSync(aliasCli), realpathSync(CLI_PATH));
+    assert.notEqual(aliasCli, CLI_PATH);
+
+    const usageRes = runCli([], aliasCli);
+    assert.equal(usageRes.status, 2);
+    assert.deepEqual(JSON.parse(usageRes.stderr), { status: 'comparison_refused', reason: 'usage_error' });
+
+    const okFile = join(dir, 'ok.json');
+    writeFileSync(okFile, JSON.stringify(realContractCapture(allScopes)));
+    const okRes = runCli([okFile], aliasCli);
+    assert.equal(okRes.status, 0);
+    assert.equal(JSON.parse(okRes.stdout).overallMatch, true);
+
+    const missingRes = runCli([join(dir, 'secret-path-missing.json')], aliasCli);
+    assert.equal(missingRes.status, 2);
+    assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
+    assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
+  });
 });
 
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
@@ -372,4 +541,78 @@ test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () =
     assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
     assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
   });
+});
+
+test('rejects sparse arrays, non-plain/inherited objects, accessor properties, and non-finite schema numbers', () => {
+  // Sparse array hole in scopes must not pass strings()
+  const sparseScopes = fixture();
+  const sparse = ['jobs:read_assigned'];
+  sparse.length = 2;
+  sparseScopes.capture.before.scopes = sparse;
+  sparseScopes.capture.after.scopes = sparse;
+  assert.throws(() => run(sparseScopes), /identity_sets_invalid/);
+
+  // Sparse array hole in contract required_scopes must not pass strings()
+  const sparseReq = fixture();
+  const sparseReqArr = ['jobs:read_assigned'];
+  sparseReqArr.length = 2;
+  sparseReq.contract.tools[0].required_scopes = sparseReqArr;
+  assert.throws(() => run(sparseReq), /contract_invalid/);
+
+  // Sparse pages and sparse page.tools must be rejected
+  const sparsePages = fixture();
+  const pagesWithHole = [sparsePages.capture.pages[0]];
+  pagesWithHole.length = 2;
+  sparsePages.capture.pages = pagesWithHole;
+  assert.throws(() => run(sparsePages), /page_chain_invalid/);
+
+  const sparseTools = fixture();
+  const toolsWithHole = [sparseTools.capture.pages[0].tools[0]];
+  toolsWithHole.length = 2;
+  sparseTools.capture.pages[0].tools = toolsWithHole;
+  assert.throws(() => run(sparseTools), /tool_invalid/);
+
+  // Non-plain object with prototype-inherited valid fields + leaked secret field must not bypass identity_extra_fields
+  const protoIdentity = fixture();
+  const proto = { ...protoIdentity.capture.before, secret_token: 'leaked' };
+  protoIdentity.capture.before = Object.create(proto);
+  protoIdentity.capture.after = Object.create(proto);
+  assert.throws(() => run(protoIdentity), /identity_missing/);
+
+  // Accessor getter on identity field must be rejected (no TOCTOU double-read)
+  const getterIdentity = fixture();
+  let reads = 0;
+  Object.defineProperty(getterIdentity.capture.before, 'grant_id', {
+    enumerable: true,
+    get() {
+      reads++;
+      return reads === 1 ? 'fixture_grant' : 'tampered_grant';
+    },
+  });
+  assert.throws(() => run(getterIdentity), /identity_binding_missing|identity_extra_fields/);
+  assert.equal(reads, 0);
+
+  // Accessor getter on tool.name must be rejected without invoking getter
+  const getterTool = fixture();
+  let toolReads = 0;
+  Object.defineProperty(getterTool.capture.pages[0].tools[0], 'name', {
+    enumerable: true,
+    get() {
+      toolReads++;
+      return 'spawn_identity';
+    },
+  });
+  assert.throws(() => run(getterTool), /tool_invalid/);
+  assert.equal(toolReads, 0);
+
+  // Non-finite numbers (NaN / Infinity) in inputSchema must never silently serialize to null and match null
+  const nanSchema = fixture();
+  nanSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
+  nanSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.NaN };
+  assert.throws(() => run(nanSchema), /schema_value_invalid/);
+
+  const infSchema = fixture();
+  infSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
+  infSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.POSITIVE_INFINITY };
+  assert.throws(() => run(infSchema), /schema_value_invalid/);
 });

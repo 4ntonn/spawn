@@ -382,6 +382,371 @@ class ImporterHelpersTest(unittest.TestCase):
         self.assertEqual(video, {"codec_type": "video", "disposition": "bad"})
         self.assertEqual(audio, {"codec_type": "audio"})
 
+    def test_fetch_direct_handles_overlong_content_length_without_value_error(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        huge_response = mock.MagicMock(status_code=200, headers={"content-length": "9" * 4301})
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(httpx.Client, "send", return_value=huge_response),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                importer._fetch_direct("https://cdn.example.com/talk.mp4", Path(tmpdir) / "out.mp4")
+            self.assertEqual(caught.exception.code, "IMPORT_TOO_LARGE")
+            huge_response.close.assert_called_once()
+
+    def test_platform_media_url_rejects_multi_dot_host_and_unsafe_fragment_or_manifest_urls(self):
+        import sys
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        with self.assertRaises(PolicyError) as caught:
+            importer._validate_platform_media_url("https://cdn.example.com../v.mp4")
+        self.assertEqual(caught.exception.code, "IMPORT_URL_PRIVATE")
+
+        for bad_format in (
+            {"url": "https://cdn.example.com/v.mp4", "manifest_url": "http://169.254.169.254/latest/meta-data"},
+            {"url": "https://cdn.example.com/v.mp4", "fragment_base_url": "https://127.0.0.1/"},
+            {"url": "https://cdn.example.com/v.mp4", "fragments": [{"url": "https://169.254.169.254/seg.ts"}]},
+            {"url": "https://cdn.example.com/v.mp4", "fragment_base_url": "https://cdn.example.com/base/", "fragments": [{"path": "//127.0.0.1/seg.ts"}]},
+            {"url": "https://cdn.example.com/v.mp4", "fragments": "not-a-list"},
+        ):
+            with self.subTest(bad_format=bad_format):
+                processed = []
+
+                class FakeYDL:
+                    def __init__(self, _opts):
+                        pass
+
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *_exc):
+                        return False
+
+                    def extract_info(self, _url, download=False):
+                        return {"duration": 10, "requested_formats": [bad_format]}
+
+                    def process_info(self, info):
+                        processed.append(info)
+
+                fake_yt_dlp = types.SimpleNamespace(
+                    YoutubeDL=FakeYDL,
+                    utils=types.SimpleNamespace(DownloadError=Exception),
+                )
+                with (
+                    tempfile.TemporaryDirectory() as tmpdir,
+                    mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                    mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+                ):
+                    with self.assertRaises(PolicyError):
+                        importer._fetch_platform("https://www.youtube.com/watch?v=abc", ("youtube",), Path(tmpdir), MAX_DURATION_MS)
+                self.assertEqual(processed, [])
+
+    def test_platform_fragment_path_without_fragment_base_url_is_validated(self):
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        for bad_path, expected_code in (
+            ("http://169.254.169.254/latest/meta-data", "IMPORT_FORMAT_UNSUPPORTED"),
+            ("https://127.0.0.1/seg.ts", "IMPORT_URL_PRIVATE"),
+            ("//127.0.0.1/seg.ts", "IMPORT_FORMAT_UNSUPPORTED"),
+            ("relative/seg.ts", "IMPORT_FORMAT_UNSUPPORTED"),
+        ):
+            with self.subTest(bad_path=bad_path):
+                chosen = {
+                    "url": "https://cdn.example.com/v.mp4",
+                    "fragments": [{"path": bad_path}],
+                }
+                with mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]):
+                    with self.assertRaises(PolicyError) as caught:
+                        importer._validate_platform_format_urls(chosen)
+                self.assertEqual(caught.exception.code, expected_code)
+
+        resolved_hosts: list[str] = []
+        valid = {
+            "url": "https://cdn.example.com/v.mp4",
+            "fragments": [{"path": "https://media.example.com/seg.ts"}],
+        }
+        with mock.patch.object(
+            importer,
+            "resolve_public",
+            side_effect=lambda host: (resolved_hosts.append(host), ["93.184.216.34"])[1],
+        ):
+            importer._validate_platform_format_urls(valid)
+        self.assertEqual(resolved_hosts, ["cdn.example.com", "media.example.com"])
+
+
+class PinnedFetchTest(unittest.TestCase):
+    """Signed-URL fetches must resolve once, refuse non-public answers, and
+    connect to the checked address (Host/SNI keep the original hostname)."""
+
+    def setUp(self):
+        try:
+            import httpx  # noqa: F401
+        except ImportError:
+            self.skipTest("httpx is installed in the Modal image, not required for policy tests")
+
+    def _addrinfo(self, address):
+        import socket
+
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))]
+
+    def test_runner_download_refuses_private_resolution_before_connecting(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("169.254.169.254")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                runner._download("https://r2.example.com/source.mp4", Path(tmpdir) / "s.mp4", 4, "0" * 64)
+            self.assertEqual(caught.exception.code, "SOURCE_FETCH_FAILED")
+            send.assert_not_called()
+
+    def test_runner_put_refuses_private_resolution_before_connecting(self):
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("10.0.0.5")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                runner._put("https://r2.example.com/out.json", b"{}", "application/json")
+            self.assertEqual(caught.exception.code, "SUGGESTION_UPLOAD_FAILED")
+            send.assert_not_called()
+
+    def test_importer_put_file_refuses_private_resolution_before_connecting(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        send = mock.Mock(side_effect=AssertionError("transport must not be attempted"))
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("127.0.0.1")),
+            mock.patch.object(httpx.Client, "send", send),
+        ):
+            media = Path(tmpdir) / "media.mp4"
+            media.write_bytes(b"data")
+            with self.assertRaises(PolicyError) as caught:
+                importer._put_file("https://r2.example.com/up.mp4", media, 4)
+            self.assertEqual(caught.exception.code, "IMPORT_UPLOAD_FAILED")
+            send.assert_not_called()
+
+    def test_runner_download_connects_to_checked_address_with_host_and_sni(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import runner
+
+        body = b"data"
+        captured = {}
+
+        def fake_send(_client, request, stream=False):
+            captured["request"] = request
+            response = mock.MagicMock(status_code=200)
+            response.iter_bytes.return_value = [body]
+            return response
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("93.184.216.34")),
+            mock.patch.object(httpx.Client, "send", fake_send),
+        ):
+            dest = Path(tmpdir) / "s.mp4"
+            runner._download("https://r2.example.com/source.mp4?sig=abc", dest, len(body), hashlib.sha256(body).hexdigest())
+            self.assertEqual(dest.read_bytes(), body)
+        request = captured["request"]
+        self.assertEqual(request.url.host, "93.184.216.34")
+        self.assertEqual(request.url.params.get("sig"), "abc")
+        self.assertEqual(request.headers["host"], "r2.example.com")
+        self.assertEqual(request.extensions["sni_hostname"], "r2.example.com")
+
+    def test_importer_put_file_connects_to_checked_address_with_host_and_sni(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        captured = {}
+
+        def fake_send(_client, request, stream=False):
+            captured["request"] = request
+            return mock.MagicMock(status_code=204)
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("socket.getaddrinfo", return_value=self._addrinfo("93.184.216.34")),
+            mock.patch.object(httpx.Client, "send", fake_send),
+        ):
+            media = Path(tmpdir) / "media.mp4"
+            media.write_bytes(b"data")
+            importer._put_file("https://r2.example.com/up.mp4?sig=xyz", media, 4)
+        request = captured["request"]
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(request.url.host, "93.184.216.34")
+        self.assertEqual(request.url.params.get("sig"), "xyz")
+        self.assertEqual(request.headers["host"], "r2.example.com")
+        self.assertEqual(request.headers["content-length"], "4")
+        self.assertEqual(request.extensions["sni_hostname"], "r2.example.com")
+
+
+class FfmpegProtocolWhitelistTest(unittest.TestCase):
+    """Every ffmpeg/ffprobe argv that reads imported media must pin
+    -protocol_whitelist file,pipe so a playlist/manifest cannot make ffmpeg
+    fetch network segments (SSRF) from the worker. Local file reads are not
+    blocked: inputs are local paths by design, so `file` must stay allowed
+    and a detected playlist can still reference other local media files."""
+
+    def setUp(self):
+        try:
+            import httpx  # noqa: F401
+        except ImportError:
+            self.skipTest("httpx is installed in the Modal image, not required for policy tests")
+
+    def assert_whitelisted_before_input(self, argv):
+        self.assertIn("-protocol_whitelist", argv)
+        at = argv.index("-protocol_whitelist")
+        self.assertEqual(argv[at + 1], "file,pipe")
+        if "-i" in argv:
+            self.assertLess(at, argv.index("-i"))
+        else:  # ffprobe takes the input as the last positional argument
+            self.assertLess(at, len(argv) - 1)
+
+    def test_importer_probe_and_ffmpeg_argv_are_whitelisted(self):
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import importer
+
+        done = mock.Mock(stdout=json.dumps({"format": {}, "streams": []}).encode(), returncode=0)
+        with mock.patch.object(importer.subprocess, "run", return_value=done) as run:
+            importer._probe(Path("download.mp4"))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        with mock.patch.object(importer.subprocess, "run", return_value=done) as run:
+            importer._ffmpeg(["-i", "download.mp4", "-c", "copy", "out.mp4"])
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+    def test_runner_and_framing_argv_are_whitelisted(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from spawn_clipper import framing, runner
+
+        with mock.patch.object(framing.subprocess, "run") as run:
+            framing._whole_frame(Path("source.mp4"), Path("out.mp4"))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        # _probe_size reads ffprobe's JSON (a CSV line would be RENDER_FAILED).
+        probe = mock.Mock(stdout=json.dumps({"streams": [{"width": 128, "height": 72}]}), returncode=0)
+        with mock.patch.object(runner.subprocess, "run", return_value=probe) as run:
+            self.assertEqual(runner._probe_size(Path("source.mp4")), (128, 72))
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "vertical.mp4"
+            clip = {"in_ms": 0, "out_ms": 1000, "captions": [], "framing": "manual"}
+            with mock.patch.object(runner.subprocess, "run") as run:
+                runner._encode_vertical(Path("source.mp4"), output, clip, 128, 72)
+        self.assert_whitelisted_before_input(list(run.call_args[0][0]))
+
+    def test_probe_never_fetches_http_segments(self):
+        import http.server
+        import shutil
+        import tempfile
+        import threading
+        from pathlib import Path
+
+        if not shutil.which("ffprobe"):
+            self.skipTest("ffprobe not available")
+        from spawn_clipper.importer import _probe
+
+        hits = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                playlist = Path(tmp) / "evil.m3u8"
+                playlist.write_text(
+                    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+                    f"#EXTINF:1.0,\nhttp://127.0.0.1:{server.server_address[1]}/seg.ts\n#EXT-X-ENDLIST\n"
+                )
+                with self.assertRaises(PolicyError):
+                    _probe(playlist)
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(hits, [])
+
+    def test_probe_still_accepts_local_media(self):
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("ffmpeg/ffprobe not available")
+        from spawn_clipper.importer import _probe
+
+        with tempfile.TemporaryDirectory() as tmp:
+            media = Path(tmp) / "clip.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=1:size=128x72:rate=10",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", str(media)],
+                check=True, capture_output=True, timeout=60,
+            )
+            probe = _probe(media)
+        self.assertTrue(probe.get("streams"))
+
 
 if __name__ == "__main__":
     unittest.main()

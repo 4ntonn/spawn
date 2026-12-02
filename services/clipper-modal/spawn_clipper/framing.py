@@ -7,6 +7,7 @@ No layout LLM, upload, moment picker, publishing, or watermark is invoked here.
 """
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -19,15 +20,44 @@ FRAMING_MODES = frozenset(("auto", "contain", "manual"))
 
 
 def _whole_frame(source: Path, output: Path) -> None:
-    """Never discard a subject when tracking is unavailable."""
+    """Never discard a subject when tracking is unavailable.
+
+    Fit the picture as displayed. ``force_original_aspect_ratio`` measures the
+    stored pixel grid and ignores the sample aspect ratio, so a source with
+    wide pixels took the shape of its grid once ``setsar=1`` made them square:
+    1440x1080 HDV at 4:3, a 16:9 picture, came out 4:3. Rewrite the grid to
+    square pixels first; for a square-pixel source that pass leaves every
+    frame untouched.
+    """
     subprocess.run([
-        "ffmpeg", "-v", "error", "-y", "-i", str(source),
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+        "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
+        "-vf", "scale=trunc(iw*sar/2)*2:ih,setsar=1,"
+        "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
         "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
         "-movflags", "+faststart", str(output),
     ], check=True, capture_output=True, timeout=180)
+
+
+def _valid_face_box(face_box) -> tuple[float, float, float, float] | None:
+    if not isinstance(face_box, (tuple, list)) or len(face_box) != 4:
+        return None
+    coords: list[float] = []
+    for value in face_box:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        try:
+            coord = float(value)
+        except OverflowError:
+            return None
+        if not math.isfinite(coord):
+            return None
+        coords.append(coord)
+    fx, fy, fw, fh = coords
+    if fw <= 0 or fh <= 0:
+        return None
+    return (fx, fy, fw, fh)
 
 
 def _face_safe_camera(base):
@@ -49,9 +79,10 @@ def _face_safe_camera(base):
             self._safe_face = None
 
         def update_target(self, face_box):
-            super().update_target(face_box)
-            if face_box and abs(self.target_center_x - (face_box[0] + face_box[2] / 2)) < 1:
-                self._safe_face = tuple(face_box)
+            valid = _valid_face_box(face_box)
+            super().update_target(valid)
+            if valid and abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
+                self._safe_face = valid
 
         def get_crop_box(self, force_snap=False):
             x1, y1, x2, y2 = super().get_crop_box(force_snap=force_snap)
@@ -63,7 +94,8 @@ def _face_safe_camera(base):
                     x1 = min(max(x1, right - self.crop_width), left)
                 else:
                     x1 = fx + fw / 2 - self.crop_width / 2
-                x1 = int(min(max(0, x1), self.video_width - self.crop_width))
+                max_x = max(0, self.video_width - self.crop_width)
+                x1 = int(min(max(0, x1), max_x))
                 x2 = x1 + self.crop_width
                 self.current_center_x = x1 + self.crop_width / 2
             self._spawn_faces.append(self._safe_face)

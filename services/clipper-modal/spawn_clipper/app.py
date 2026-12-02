@@ -180,9 +180,13 @@ def _record_render(job_id: str, record: dict) -> None:
 
     The status view is the only progress channel SPAWN polls, so the row
     must grow while the render runs -- not only when every clip finishes.
-    The row's state is left untouched: a cancelled row stays cancelled.
+    The row's state is left untouched: a cancelled or terminal row is never overwritten.
     """
+    if _cancelled(jobs, job_id):
+        return
     current = jobs.get(job_id) or {}
+    if current.get("state") in ("succeeded", "failed"):
+        return
     renders = list(current.get("renders") or [])
     renders.append(record)
     jobs[job_id] = {**current, "renders": renders}
@@ -255,7 +259,7 @@ def process_import(payload: dict) -> None:
     imports[job_id] = {**current, "state": "running", "error": None}
     # The progress row is not authority. Cancellation may have won since
     # the first read, including before the provider call ID was published.
-    if _import_terminal(job_id, current) is not None:
+    if _import_terminal(job_id, imports.get(job_id)) is not None:
         return
     try:
         from spawn_clipper.importer import run_import
@@ -383,10 +387,12 @@ def _cancel_job(job_id: str) -> dict | None:
     finished stays at its terminal state; a cancelled job stays cancelled
     even if a worker already overwrote its row to "succeeded".
     """
+    if job_id in cancelled:
+        return _view(job_id)
     row = jobs.get(job_id)
     if not row:
         return None
-    if job_id in cancelled or row.get("state") in ("succeeded", "failed"):
+    if row.get("state") in ("succeeded", "failed"):
         return _view(job_id)
     # Cancellation does not enqueue a replacement GPU input.
     cancelled[job_id] = True
@@ -417,7 +423,7 @@ def api():
         except PolicyError as error:
             return JSONResponse({"error": error.code}, status_code=422)
         # Claim the job id atomically: both API containers can receive the same id at once.
-        claimed = jobs.put(
+        claimed = payload["job_id"] not in cancelled and jobs.put(
             payload["job_id"],
             {
                 "state": "queued",
@@ -430,7 +436,19 @@ def api():
         if not claimed:
             # Same SPAWN job id is already queued or finished. Do not start another GPU run.
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        process.spawn(payload)
+        try:
+            process.spawn(payload)
+        except Exception:
+            if not _cancelled(jobs, payload["job_id"]):
+                latest = jobs.get(payload["job_id"]) or {}
+                if latest.get("state") == "queued":
+                    jobs[payload["job_id"]] = {
+                        **latest,
+                        "state": "failed",
+                        "suggestion_sha256": None,
+                        "error": "CLIP_SPAWN_FAILED",
+                    }
+            raise
         return JSONResponse(_view(payload["job_id"]), status_code=202)
 
     @web.post("/v1/renders")
@@ -442,14 +460,27 @@ def api():
             payload = parse_render_request(body)
         except PolicyError as error:
             return JSONResponse({"error": error.code}, status_code=422)
-        claimed = jobs.put(
+        claimed = payload["job_id"] not in cancelled and jobs.put(
             payload["job_id"],
             {"state": "queued", "suggestion_sha256": None, "renders": [], "error": None},
             skip_if_exists=True,
         )
         if not claimed:
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        process_render.spawn(payload)
+        try:
+            process_render.spawn(payload)
+        except Exception:
+            if not _cancelled(jobs, payload["job_id"]):
+                latest = jobs.get(payload["job_id"]) or {}
+                if latest.get("state") == "queued":
+                    jobs[payload["job_id"]] = {
+                        **latest,
+                        "state": "failed",
+                        "suggestion_sha256": None,
+                        "renders": latest.get("renders") or [],
+                        "error": "CLIP_SPAWN_FAILED",
+                    }
+            raise
         return JSONResponse(_view(payload["job_id"]), status_code=202)
 
     @web.post("/v1/imports")
@@ -466,7 +497,11 @@ def api():
         ):
             # Same SPAWN import id. Do not fetch the link a second time.
             return JSONResponse({**_import_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        call = process_import.spawn(payload)
+        try:
+            call = process_import.spawn(payload)
+        except Exception:
+            _finish_import(payload["job_id"], {"state": "failed", "error": "IMPORT_SPAWN_FAILED"})
+            raise
         # Kept beside the row so a fast worker's state write is never overwritten here.
         imports[f"call:{payload['job_id']}"] = call.object_id
         view = _import_view(payload["job_id"])
@@ -513,6 +548,8 @@ def api():
         body = await request.body()
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if not job_id or len(job_id) > 160:
+            return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
         view = _cancel_job(job_id)
         if view is None:
             return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)

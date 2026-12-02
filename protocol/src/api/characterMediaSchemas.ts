@@ -5,7 +5,8 @@ import { modelRecommendationSchema } from "../features/models/modelCatalogue";
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const characterAmount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
-const positiveAmount = characterAmount.refine((value) => BigInt(value) > 0n);
+const POSITIVE_AMOUNT_PATTERN = /^[1-9][0-9]{0,17}$/;
+const positiveAmount = z.string().regex(POSITIVE_AMOUNT_PATTERN);
 const openRouterModel = z
   .string()
   .max(160)
@@ -62,9 +63,33 @@ const videoSettings = z
     generate_audio: z.boolean(),
   })
   .strict();
+const enforceModelKind = (
+  r: { kind: "image" | "video"; model: string },
+  c: z.RefinementCtx,
+) => {
+  if (
+    r.model === "openai/gpt-6.1-sol" ||
+    (r.kind === "image" &&
+      ["bytedance/seedance-2.5", "runway/gen-4.5", "gen4.5"].includes(
+        r.model,
+      )) ||
+    (r.kind === "video" &&
+      [
+        "openai/gpt-image-2.5-sunburst",
+        "openai/gpt-image-2.5-flare",
+        "gpt_image_2_5_sunburst",
+        "gpt_image_2_5_flare",
+      ].includes(r.model))
+  )
+    c.addIssue({
+      code: "custom",
+      message: "Model does not support this media kind",
+    });
+};
 export const characterSettings = z
   .discriminatedUnion("kind", [imageSettings, videoSettings])
   .superRefine((r, c) => {
+    enforceModelKind(r, c);
     if (
       isReviewedImage(r.model) &&
       (r.kind !== "image" ||
@@ -121,14 +146,19 @@ const imageReference = z
     artifact: imagePin,
   })
   .strict();
+const characterPrompt = z
+  .string()
+  .min(1)
+  .max(4000)
+  .refine((value) => value.trim().length > 0, "Prompt must not be blank");
 const characterRequestBase = z.discriminatedUnion("kind", [
   imageSettings.extend({
-    prompt: z.string().min(1).max(4000),
+    prompt: characterPrompt,
     input_references: z.array(imageReference).max(4).optional(),
   }),
   videoSettings
     .extend({
-      prompt: z.string().min(1).max(4000),
+      prompt: characterPrompt,
       input_references: z
         .array(
           z.discriminatedUnion("type", [
@@ -184,24 +214,7 @@ const nativeRequestRefinement = (
   r: z.infer<typeof characterRequestBase>,
   c: z.RefinementCtx,
 ) => {
-  if (
-    r.model === "openai/gpt-6.1-sol" ||
-    (r.kind === "image" &&
-      ["bytedance/seedance-2.5", "runway/gen-4.5", "gen4.5"].includes(
-        r.model,
-      )) ||
-    (r.kind === "video" &&
-      [
-        "openai/gpt-image-2.5-sunburst",
-        "openai/gpt-image-2.5-flare",
-        "gpt_image_2_5_sunburst",
-        "gpt_image_2_5_flare",
-      ].includes(r.model))
-  )
-    c.addIssue({
-      code: "custom",
-      message: "Model does not support this media kind",
-    });
+  enforceModelKind(r, c);
   if (
     isReviewedImage(r.model) &&
     (r.kind !== "image" ||
@@ -280,7 +293,22 @@ export const characterConsent = z
       .regex(/^[^\r\n\u0000-\u001f]+$/)
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (
+      value.max_generation_micro_usd !== undefined &&
+      POSITIVE_AMOUNT_PATTERN.test(value.max_generation_micro_usd) &&
+      POSITIVE_AMOUNT_PATTERN.test(value.max_budget_micro_usd) &&
+      BigInt(value.max_generation_micro_usd) >
+        BigInt(value.max_budget_micro_usd)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_generation_micro_usd"],
+        message: "Per-generation cap must not exceed workflow budget",
+      });
+    }
+  });
 export const characterRecipe = z
   .object({
     recipe_id: id,
@@ -290,6 +318,7 @@ export const characterRecipe = z
     reference_types: z
       .array(z.enum(["image", "video"]))
       .max(2)
+      .refine((types) => new Set(types).size === types.length)
       .optional(),
     max_frame_images: z.number().int().min(0).max(2),
     upper_bound_micro_usd: positiveAmount.nullable(),
@@ -319,6 +348,7 @@ export const characterCapabilities = z
         image: modelRecommendationSchema.optional(),
         video: modelRecommendationSchema.optional(),
       })
+      .strict()
       .optional(),
     uploads_available: z.boolean().optional(),
     shared_budgets_available: z.boolean().optional(),
@@ -330,7 +360,11 @@ export const characterCapabilities = z
           pin: assetPin,
           origin: z.literal("uploaded").optional(),
         })
-        .strict(),
+        .strict()
+        .refine(
+          (reference) => reference.artifact_id === reference.pin.artifact_id,
+          "Reference artifact_id must match pin.artifact_id",
+        ),
     ),
   })
   .strict()
@@ -414,7 +448,12 @@ export const characterReview = z
     input_artifact_ids: z.array(id).max(100),
   })
   .strict()
-  .refine((value) => value.workflow.kind === value.request.kind);
+  .refine((value) => value.workflow.kind === value.request.kind)
+  .refine(
+    (value) =>
+      new Set(value.input_artifact_ids).size ===
+      value.input_artifact_ids.length,
+  );
 export const characterCreate = z
   .object({
     expected_room_revision: revision,
@@ -427,6 +466,7 @@ export const characterCreate = z
     input_artifact_ids: z.array(id).max(100),
   })
   .strict()
+  .refine((value) => new Set(value.context_ids).size === value.context_ids.length)
   .refine(
     (value) =>
       new Set(value.input_artifact_ids).size ===
@@ -455,5 +495,6 @@ export const characterSharedBudget = z
     room_ids: z.array(id),
     limit_micro_usd: positiveAmount,
   })
-  .strict();
+  .strict()
+  .refine((value) => new Set(value.room_ids).size === value.room_ids.length);
 export type CharacterSharedBudget = z.infer<typeof characterSharedBudget>;

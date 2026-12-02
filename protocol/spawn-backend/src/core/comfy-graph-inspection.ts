@@ -207,16 +207,27 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
   };
   let errors = 0;
   let omitted = 0;
+  let omittedErrors = 0;
   const issue = (entry: Issue) => {
     if (entry.severity === "error") errors++;
-    if (report.issues.length < CONTENT_WORKFLOW_LIMITS.graphIssues - 1)
+    if (omitted === 0 && report.issues.length < CONTENT_WORKFLOW_LIMITS.graphIssues) {
       report.issues.push(entry);
-    else omitted++;
+      return;
+    }
+    if (omitted === 0 && report.issues.length === CONTENT_WORKFLOW_LIMITS.graphIssues) {
+      const dropped = report.issues.pop();
+      if (dropped) {
+        omitted++;
+        if (dropped.severity === "error") omittedErrors++;
+      }
+    }
+    omitted++;
+    if (entry.severity === "error") omittedErrors++;
   };
   const finish = () => {
     if (omitted)
       report.issues.push({
-        severity: errors ? "error" : "warning",
+        severity: omittedErrors > 0 ? "error" : "warning",
         code: "ISSUES_TRUNCATED",
         message: `${omitted} additional findings were omitted. Resolve the reported findings and inspect again.`,
       });
@@ -224,8 +235,12 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
     return report;
   };
   try {
+    if (typeof text !== "string")
+      throw new InspectionError(
+        "INVALID_JSON",
+        "Provide one complete JSON value without comments or trailing content.",
+      );
     if (
-      typeof text !== "string" ||
       text.length > CONTENT_WORKFLOW_LIMITS.graphBytes ||
       new TextEncoder().encode(text).byteLength >
         CONTENT_WORKFLOW_LIMITS.graphBytes
@@ -275,14 +290,16 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
       if (
         (item._meta !== undefined && !record(item._meta)) ||
         (item.override_display_id !== undefined &&
-          typeof item.override_display_id !== "string")
+          (typeof item.override_display_id !== "string" ||
+            !item.override_display_id.trim() ||
+            item.override_display_id.length > 160))
       )
         issue({
           severity: "error",
           code: "INVALID_NODE_METADATA",
           node_id: nodeId,
           message:
-            "Node _meta must be an object and override_display_id must be a string when present.",
+            "Node _meta must be an object and override_display_id must be a nonempty string up to 160 characters when present.",
         });
       if (
         Object.keys(item).some(
@@ -364,11 +381,12 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
           });
           continue;
         }
-        if (++report.link_count > CONTENT_WORKFLOW_LIMITS.graphLinks)
+        if (report.link_count >= CONTENT_WORKFLOW_LIMITS.graphLinks)
           throw new InspectionError(
             "LINK_LIMIT",
             "The graph exceeds the 2,000-link inspection limit.",
           );
+        report.link_count++;
         const [sourceId, outputIndex] = inputValue as [string, number];
         const source = nodes.get(sourceId);
         if (!source) {
@@ -410,6 +428,7 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
           "The graph contains a dependency cycle, including any disconnected component.",
       });
     if (
+      nodes.size > 0 &&
       ![...nodes.values()].some(
         (node) => signatures.get(node.classType)?.outputNode,
       )

@@ -9,35 +9,98 @@ import {
 } from './native-research-contract.ts';
 import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const DATE_LABEL_PATTERN = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9][0-9]?), ([0-9]{4})$/;
+
+function isValidCalendarDateLabel(value: string): boolean {
+  const match = DATE_LABEL_PATTERN.exec(value);
+  if (!match) return false;
+  const [, weekday, month, dayText, yearText] = match;
+  const monthIndex = MONTHS.indexOf(month as typeof MONTHS[number]);
+  const day = Number(dayText);
+  const year = Number(yearText);
+  const date = new Date(Date.UTC(year, monthIndex, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === monthIndex &&
+    date.getUTCDate() === day &&
+    WEEKDAYS[date.getUTCDay()] === weekday;
+}
+
 /** Closed Flue 2.3.0 normalization. The native side already retains the entire
  * route-specific wire; this only verifies that Flue asked for that exact input. */
 export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
   model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): Promise<NativeResearchModelSelector> {
-  requireCondition(callSite === 'root' && model.provider === NATIVE_RESEARCH_PROVIDER &&
+  requireCondition(callSite === 'root' &&
+    model !== null && typeof model === 'object' && !Array.isArray(model) &&
+    model.provider === NATIVE_RESEARCH_PROVIDER &&
     model.id === NATIVE_RESEARCH_MODEL && model.api === NATIVE_RESEARCH_PROTOCOL,
     'NATIVE_RESEARCH_MODEL_NOT_QUALIFIED');
-  requireCondition(!options?.apiKey && !options?.fetch && !options?.env && !options?.headers &&
-    !options?.onPayload && !options?.onResponse && !options?.samplingParams && !options?.reasoning &&
-    !options?.deferred && options?.temperature === undefined && options?.toolChoice === undefined &&
-    (options?.maxTokens === undefined || options.maxTokens === binding.max_output_tokens),
+  requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
-  const tools = getCurrentTools(context.messages);
-  requireCondition(tools.length === 1 &&
+  const opts = options as (SimpleStreamOptions & {
+    onProviderStreamEvent?: unknown;
+    metadata?: unknown;
+    thinkingBudgets?: unknown;
+    transport?: unknown;
+    cacheRetention?: unknown;
+    websocketConnectTimeoutMs?: unknown;
+    timeoutMs?: unknown;
+    maxRetryDelayMs?: unknown;
+  }) | undefined;
+  requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
+    opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
+    opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
+    opts?.reasoning === undefined && opts?.deferred === undefined && opts?.temperature === undefined &&
+    opts?.toolChoice === undefined && opts?.metadata === undefined && opts?.thinkingBudgets === undefined &&
+    (opts?.transport === undefined || opts.transport === 'auto') && opts?.cacheRetention === undefined &&
+    opts?.websocketConnectTimeoutMs === undefined && opts?.timeoutMs === undefined &&
+    opts?.maxRetryDelayMs === undefined &&
+    (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
+    'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
+  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context) &&
+    Array.isArray(context.messages),
+    'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  for (let i = 0; i < context.messages.length; i++) {
+    const entry = context.messages[i] as unknown;
+    requireCondition(Object.hasOwn(context.messages, i) &&
+      entry !== null && typeof entry === 'object' && !Array.isArray(entry),
+      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  }
+  let tools: ReturnType<typeof getCurrentTools>;
+  try {
+    tools = getCurrentTools(context.messages);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
+  }
+  requireCondition(tools.length === 1 && Object.hasOwn(tools, 0) &&
+    tools[0] !== null && typeof tools[0] === 'object' && !Array.isArray(tools[0]) &&
     Object.keys(tools[0]).sort().join(',') === 'description,name,parameters' &&
     await sha256(canonicalJson(tools[0])) === NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH,
     'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   // Only this recognized framework suffix may change its date. User text and
   // system instructions, including any dates inside them, stay byte-exact.
+  const systemMessages = context.messages.filter(message => message.role === 'system');
   const system = getCurrentSystemPrompt(context.messages);
   const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
-  requireCondition(typeof system === 'string' && system.startsWith(prefix) &&
-    /^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/.test(system.slice(prefix.length)),
+  requireCondition(systemMessages.length === 1 && context.messages[0]?.role === 'system' &&
+    typeof system === 'string' && system.startsWith(prefix) &&
+    isValidCalendarDateLabel(system.slice(prefix.length)),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const user = context.messages.filter(message => message.role !== 'system');
   requireCondition(user.length === 1 && user[0].role === 'user', 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
   const content = user[0].content;
-  const text = typeof content === 'string' ? content :
-    content.length === 1 && content[0].type === 'text' ? content[0].text : undefined;
+  let text: unknown;
+  if (typeof content === 'string') {
+    text = content;
+  } else if (Array.isArray(content) && content.length === 1 && Object.hasOwn(content, 0)) {
+    const part = content[0] as unknown;
+    if (part !== null && typeof part === 'object' && !Array.isArray(part) &&
+      Object.keys(part).sort().join(',') === 'text,type' &&
+      (part as { type?: unknown }).type === 'text') {
+      text = (part as { text?: unknown }).text;
+    }
+  }
   requireCondition(text === binding.message, 'NATIVE_RESEARCH_INPUT_CHANGED');
   requireCondition(nativeResearchSystem(binding.system_instructions, binding.date_label) ===
     prefix + binding.date_label, 'NATIVE_RESEARCH_SYSTEM_CHANGED');

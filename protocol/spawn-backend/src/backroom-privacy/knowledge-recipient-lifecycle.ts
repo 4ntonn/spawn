@@ -1,0 +1,134 @@
+/** Native-only transition helper. The port must authenticate facts, not accept client assertions. */
+export type RecipientScope = Readonly<{ ownerId: string; projectId: string; childId: string }>;
+export type SourcePin = Readonly<{ releaseDigest: string; revisionDigest: string }>;
+type Review = Readonly<{
+  candidate: string;
+  predecessor: string | null;
+  epoch: number;
+  sources: readonly SourcePin[];
+  reviewReceipt: string;
+  verdict: "supports" | "opposes" | "uncertain";
+}>;
+type Accepted = Readonly<Review & { revision: string; acceptanceReceipt: string; authorityReceipt: string }>;
+export type RecipientState = Readonly<{
+  initialCandidate: string;
+  initialSources: readonly SourcePin[];
+  epoch: number;
+  known: readonly SourcePin[];
+  blocked: readonly SourcePin[];
+  pending: Review | null;
+  accepted: Accepted | null;
+}>;
+export type RecipientCommand =
+  | { kind: "review"; id: string; review: Review }
+  | { kind: "accept"; id: string; candidate: string; predecessor: string | null; epoch: number; reviewReceipt: string; revision: string; acceptanceReceipt: string; authorityReceipt: string }
+  | { kind: "correction"; id: string; target: SourcePin; noticeReceipt: string; authorityReceipt: string; correction: "retracted" | "superseded"; replacement: SourcePin | null };
+export type RecipientReply =
+  | { state: "reviewed"; candidate: string }
+  | { state: "accepted"; revision: string }
+  | { state: "correction_recorded"; quarantined: boolean }
+  | { state: "refused"; reason: "invalid" | "stale" | "unrelated" | "quarantined" | "not_authorized" | "changed_request" };
+export type RecipientTransition = { next: RecipientState; reply: RecipientReply };
+
+/** Only an authenticated canonical host may implement this port. In one durable
+ * transaction: check recipient scope and current authority, verify all command
+ * facts (including local predecessor, review subject, separate acceptance and
+ * correction signatures/lineage), replay an exact retained original or apply
+ * transition and append immutable command/receipt. Never return a stored reply
+ * to a revoked caller. Corrections and retrieval quarantine must be atomic.
+ * The host maps donor notices to local pins without disclosing descendant IDs.
+ * Verify new source pins and dependencies against actual current release rights;
+ * replacement metadata is not a grant. No client-supplied trust assertions.
+ */
+export interface KnowledgeRecipientPort {
+  transact(scope: RecipientScope, command: RecipientCommand, key: string, fingerprint: string,
+    transition: (current: RecipientState) => RecipientTransition): Promise<RecipientReply>;
+}
+const hex = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
+const opaque = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(x);
+const pinKey = (x: SourcePin) => `${x.releaseDigest}:${x.revisionDigest}`;
+const validPin = (x: SourcePin) => !!x && typeof x === "object" && !Array.isArray(x) && hex(x.releaseDigest) && hex(x.revisionDigest);
+const intersects = (a: readonly SourcePin[], b: readonly SourcePin[]) => {
+  const keys = new Set(b.map(pinKey));
+  return a.some(pin => keys.has(pinKey(pin)));
+};
+function union(a: readonly SourcePin[], b: readonly SourcePin[]): SourcePin[] {
+  return [...new Map([...a, ...b].map(pin => [pinKey(pin), pin])).values()].sort((x,y) => pinKey(x) < pinKey(y) ? -1 : pinKey(x) > pinKey(y) ? 1 : 0);
+}
+function validSources(pins: readonly SourcePin[]): boolean {
+  if (!Array.isArray(pins) || pins.length > 128) return false;
+  for (let i = 0; i < pins.length; i++) {
+    if (!Object.hasOwn(pins, i)) return false;
+    const pin = pins[i]!;
+    if (!validPin(pin)) return false;
+    if (i > 0 && !(pinKey(pins[i - 1]!) < pinKey(pin))) return false;
+  }
+  return true;
+}
+function samePins(a: readonly SourcePin[], b: readonly SourcePin[]): boolean {
+  return a.length === b.length && a.every((pin, i) => pinKey(pin) === pinKey(b[i]!));
+}
+const validEpoch = (x: number) => Number.isSafeInteger(x) && x >= 0;
+export function initialRecipientState(candidate: string, sources: readonly SourcePin[]): RecipientState {
+  if (!hex(candidate) || !validSources(sources) || sources.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
+  return structuredClone({ initialCandidate: candidate, initialSources: sources, epoch: 0, known: sources, blocked: [], pending: null, accepted: null });
+}
+/** This is only the local correction gate. The canonical host must additionally
+ * authorize each retrieval against current grants and rights in the same fence. */
+export function recipientLocalReuse(state: RecipientState): string | null {
+  return state.accepted && !intersects(state.accepted.sources, state.blocked) ? state.accepted.revision : null;
+}
+function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
+  return { next: state, reply: { state: "refused", reason } };
+}
+function reviewTuple(r: Review): unknown[] {
+  return [r.candidate,r.predecessor,r.epoch,r.sources.map(pinKey),r.reviewReceipt,r.verdict];
+}
+function commandIdentity(command: RecipientCommand): [string,string] {
+  if (command.kind === "review") return [`review:${command.id}`, JSON.stringify(reviewTuple(command.review))];
+  if (command.kind === "accept") return [`accept:${command.id}`, JSON.stringify([command.candidate,command.predecessor,command.epoch,command.reviewReceipt,command.revision,command.acceptanceReceipt,command.authorityReceipt])];
+  return [`correction:${command.id}`, JSON.stringify([pinKey(command.target),command.noticeReceipt,command.authorityReceipt,command.correction,command.replacement && pinKey(command.replacement)])];
+}
+function validCommand(c: RecipientCommand): boolean {
+  if (!c || typeof c !== "object" || Array.isArray(c) || !opaque(c.id)) return false;
+  if (c.kind === "review") {
+    const r = c.review;
+    return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
+  }
+  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt;
+  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) &&
+    (c.correction === "retracted" ? c.replacement === null : c.correction === "superseded" && c.replacement !== null && validPin(c.replacement) && pinKey(c.target) !== pinKey(c.replacement));
+}
+function transition(state: RecipientState, c: RecipientCommand): RecipientTransition {
+  const predecessor = state.accepted?.revision ?? null;
+  if (c.kind === "review") {
+    const r = c.review;
+    if (r.predecessor !== predecessor || r.epoch !== state.epoch) return refusal(state,"stale");
+    if (!state.accepted && state.epoch === 0 && (r.candidate !== state.initialCandidate || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
+    if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
+    return { next: { ...state, pending: r, known: union(state.known,r.sources) }, reply: { state: "reviewed", candidate: r.candidate } };
+  }
+  if (c.kind === "accept") {
+    const r = state.pending;
+    if (!r || c.predecessor !== predecessor || c.predecessor !== r.predecessor || c.epoch !== state.epoch || c.epoch !== r.epoch || c.candidate !== r.candidate || c.reviewReceipt !== r.reviewReceipt || c.revision === predecessor) return refusal(state,"stale");
+    if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
+    const accepted = { ...r, revision: c.revision, acceptanceReceipt: c.acceptanceReceipt, authorityReceipt: c.authorityReceipt };
+    return { next: { ...state, accepted, pending: null }, reply: { state: "accepted", revision: c.revision } };
+  }
+  if (!intersects(state.known,[c.target])) return refusal(state,"unrelated");
+  const blocked = union(state.blocked,[c.target]);
+  const active = state.accepted?.sources ?? state.initialSources;
+  const newlyAffected = !intersects(state.blocked,[c.target]) && (intersects(active,[c.target]) || !!state.pending && intersects(state.pending.sources,[c.target]));
+  if (newlyAffected && state.epoch === Number.MAX_SAFE_INTEGER) throw Error("RECIPIENT_EPOCH_EXHAUSTED");
+  const next = { ...state, blocked, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending };
+  return { next, reply: { state: "correction_recorded", quarantined: recipientLocalReuse(next) === null } };
+}
+/** The durable port owns the original, not this process. Lost acknowledgements
+ * propagate; retry with the same scope and exact command. A historical accepted
+ * reply does not establish current usability. */
+export async function applyRecipientCommand(port: KnowledgeRecipientPort, scope: RecipientScope, input: RecipientCommand): Promise<RecipientReply> {
+  const s = structuredClone(scope), c = structuredClone(input);
+  if (!s || typeof s !== "object" || Array.isArray(s) || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
+  const [key,fingerprint] = commandIdentity(c);
+  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,c));
+}

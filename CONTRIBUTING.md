@@ -2,6 +2,10 @@
 
 Start with the [local Backroom and mod checks](README.md#validate-a-backroom-and-a-clips-mod). For a pull request, run the checks for the area you changed and include the commands and results.
 
+## Find implementation work
+
+Start with the [OSS contribution map](docs/oss-contribution-map.md) for package ownership, existing implementation issues, local commands, and what is published, in draft review or waiting for extraction. Use the linked issue to coordinate a focused change to the actual implementation and its tests.
+
 ## Ways to contribute
 
 | You want to | Do this |
@@ -69,9 +73,14 @@ MCP's 65,536-byte HTTP limit applies to the complete serialized JSON-RPC request
 
 ## How your change reaches production
 
-The private repository is the source of truth for exported files, including the root README and contributor guide. After public review, a maintainer ports accepted changes before the next export and keeps the commit author and sign-off. A hosted release follows its own review and verification. [Porting and export process](docs/porting-contributions.md)
+Different paths in this repository have different canonical homes—see [docs/porting-contributions.md](docs/porting-contributions.md) for the full ownership table:
 
-The MCP contract in [`agents/mcp-contract`](agents/mcp-contract) is generated from the server source. Don't edit the JSON by hand; propose the change in an issue or pull request description and we'll make it in the server.
+- **Public-canonical packages (accepted vs proposed transfers)** (`backrooms/check.mjs`, `protocol/spawn-backend/src/core/research-exchange.mjs`, and their pinned tests): these packages are already available publicly, while formal canonical-ownership transfer requires native-consumer qualification and explicit maintainer acceptance (tracked on Core `#35`). During that interval, open PRs against public `main` (`Spawn-Backrooms/spawn`); maintainers refresh the exact pin in private SPAWN before the next export.
+- **Public-owned unmanaged packages** (`spawn-token/`): never overwritten by the Core exporter; native adoption is qualified separately. Open PRs directly against `Spawn-Backrooms/spawn` `main`.
+- **Private-managed mirrors & reviewed overlays** (`agents/backroom-runtime/`, `protocol/`, `services/clipper-modal/`, `connectors/`, `mods/`, root docs, `.github/workflows/checks.yml`, `.github/workflows/dco.yml`): open PRs against `Spawn-Backrooms/spawn` `main`. After public review, a maintainer ports accepted behavior into private SPAWN (or its generating file under `public-export/overlay/`) preserving your commit author and `Signed-off-by` trailer, then verifies a two-pass guarded export.
+- **Generated MCP contracts** (`agents/mcp-contract/spawn-mcp-tools.v1.json`): generated from the authoritative native registry. Don't edit the JSON by hand; describe the desired change in an issue or PR.
+
+Always distinguish five separate states in PRs and issues: **draft PR**, **merged on public `main`**, **independently reproduced**, **installed on a live host**, and **deployed to hosted SPAWN**. A merge to public `main` is not a production deployment.
 
 ## Ground rules
 

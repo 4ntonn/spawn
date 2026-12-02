@@ -13,6 +13,21 @@ const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const time = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 
+function isRealCalendarTimestamp(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
 export const bindingSchema = v.strictObject({
   version: v.literal('spawn.native-runtime-binding.v1'),
   binding_ref: identifier,
@@ -45,7 +60,7 @@ export interface NativeDispatchIntent {
 }
 export const receiptSchema = v.strictObject({
   submissionId: identifier,
-  acceptedAt: v.pipe(v.string(), v.isoTimestamp()),
+  acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_RECEIPT_TIMESTAMP')),
   uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
@@ -70,7 +85,7 @@ const original = {
   request_key: digest,
   wire_sha256: digest,
   operation_id: identifier,
-  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  operation_ordinal: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER)),
   hold_ref: identifier,
 };
 export const modelResultSchema = v.variant('state', [
@@ -174,17 +189,22 @@ export function canonicalJson(input: unknown): string {
       return JSON.stringify(value);
     }
     if (Array.isArray(value)) {
+      requireCondition(Reflect.ownKeys(value).length === value.length + 1, 'NATIVE_JSON_OBJECT');
       const items: string[] = [];
       for (let i = 0; i < value.length; i++) {
-        requireCondition(Object.hasOwn(value, i), 'NATIVE_JSON_OBJECT');
-        items.push(encode(value[i], depth + 1));
+        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+        requireCondition(descriptor && descriptor.enumerable, 'NATIVE_JSON_OBJECT');
+        requireCondition('value' in descriptor, 'NATIVE_JSON_ACCESSOR');
+        items.push(encode(descriptor.value, depth + 1));
       }
       return `[${items.join(',')}]`;
     }
     requireCondition(value && typeof value === 'object' &&
       [Object.prototype, null].includes(Object.getPrototypeOf(value)), 'NATIVE_JSON_OBJECT');
+    requireCondition(Object.getOwnPropertySymbols(value).length === 0, 'NATIVE_JSON_OBJECT');
     const entries = Object.entries(Object.getOwnPropertyDescriptors(value));
     requireCondition(entries.every(([, descriptor]) => 'value' in descriptor), 'NATIVE_JSON_ACCESSOR');
+    requireCondition(entries.every(([, descriptor]) => descriptor.enumerable), 'NATIVE_JSON_OBJECT');
     return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)

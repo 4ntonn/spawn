@@ -162,6 +162,18 @@ class PolicyTest(unittest.TestCase):
             [(0, 8_000), (60_000, 68_000), (120_000, 128_000)],
         )
 
+    def test_non_finite_transcript_timestamps_are_skipped_without_crashing(self):
+        # Python's json.loads accepts Infinity/NaN by default, and an upstream
+        # transcript can carry them. int(inf) raises OverflowError, which the
+        # current (TypeError, ValueError) handler does not catch, so one bad
+        # segment aborts clip planning entirely instead of being ignored.
+        segments = [
+            {"start_ms": float("inf"), "end_ms": 4_000, "text": "infinite start"},
+            {"start_ms": 0, "end_ms": float("inf"), "text": "infinite end"},
+            {"start_ms": float("nan"), "end_ms": 4_000, "text": "nan start"},
+        ]
+        self.assertEqual(windows_from_transcript(segments, 60_000, 3), [])
+
     def test_transcript_windows_keep_furthest_overlapping_speech_end(self):
         segments = [
             {"start_ms": 0, "end_ms": 8_000, "text": "Full sentence"},
@@ -219,6 +231,27 @@ class PolicyTest(unittest.TestCase):
                 b"https://account.r2.cloudflarestorage.com/bucket/source",
                 b"https://youtu.be/abc",
             ))
+
+    def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
+        for url in (
+            "https://169.254.169.254/latest/meta-data",
+            "https://127.0.0.1/source.mp4",
+            "https://localhost/source.mp4",
+            "https://metadata.google.internal/computeMetadata/v1",
+            "https://account.r2.cloudflarestorage.com:8443/bucket/source",
+            "https://account.r2.cloudflarestorage.com../bucket/source",
+            "https://m.facebook.com/watch?v=1",
+            "https://m.instagram.com/reel/1",
+            "https://m.vimeo.com/123",
+            "https://api.x.com/1",
+            "https://sub.twitch.tv/1",
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(PolicyError) as caught:
+                    assert_direct_source_url(url)
+                self.assertEqual(caught.exception.code, "URL_INGEST_DISABLED")
+        assert_direct_source_url("https://account.r2.cloudflarestorage.com./bucket/source")
+        assert_direct_source_url("https://account.r2.cloudflarestorage.com:443/bucket/source")
 
 
 if __name__ == "__main__":

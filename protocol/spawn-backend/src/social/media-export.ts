@@ -1,0 +1,1214 @@
+/** Immutable, bounded social-media snapshots. The bucket must remain private;
+ * only serve() exposes a leased fetch URL. No provider URL or caller-supplied
+ * storage key is accepted. This inspects container metadata, not codec decodability
+ * or a platform's codec requirements, and never transforms media. */
+import type { SocialExportReceipt } from "./export-cleanup";
+
+export interface SocialScope {
+  owner_id: string;
+  project_id: string;
+}
+
+export interface ArtifactRef {
+  artifact_id: string;
+  content_sha256: string;
+  room_id?: string;
+  room_artifact_id?: string;
+  room_revision?: number;
+  room_content_hash?: string;
+}
+
+/** A trusted source adapter must resolve the authenticated scope, owned artifact,
+ * and pinned room revision before returning bytes. It must bound its own read;
+ * the exporter cannot undo an oversized allocation made by a source adapter. */
+export interface OwnedMediaPort {
+  read(
+    scope: SocialScope,
+    ref: ArtifactRef,
+  ): Promise<
+    SocialScope &
+      ArtifactRef & {
+        bytes: Uint8Array;
+        mime_type: string;
+        size_bytes: number;
+        is_aigc: boolean;
+        provenance: Record<string, string>;
+      }
+  >;
+}
+
+export interface ExportedMedia {
+  url: string;
+  mime_type: "image/jpeg" | "image/png" | "image/webp" | "video/mp4";
+  size_bytes: number;
+  width: number;
+  height: number;
+  duration_seconds?: number;
+  content_sha256: string;
+  is_aigc: boolean;
+  expires_at: string;
+  artifact: ArtifactRef;
+}
+
+export class SocialMediaError extends Error {
+  constructor(
+    public readonly code: string,
+    public readonly status = 422,
+  ) {
+    super(code);
+    this.name = "SocialMediaError";
+  }
+}
+
+/** Only the R2 overloads used here. A complete R2Bucket satisfies this port. */
+export interface SocialMediaBucket {
+  head: R2Bucket["head"];
+  get(
+    key: string,
+    options: R2GetOptions & { onlyIf: R2Conditional },
+  ): Promise<R2ObjectBody | R2Object | null>;
+  put(
+    key: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    options: R2PutOptions & { onlyIf: R2Conditional },
+  ): Promise<R2Object | null>;
+}
+
+// Two owned byte buffers plus hashing/storage overhead must fit a Worker isolate.
+// Larger exports require an external service that measures and streams media.
+const INLINE_MAX_BYTES = 32 * 1024 * 1024;
+const SCHEMA = "spawn-social-export-v1";
+const FETCH_PREFIX = "/_social/media/";
+const STORAGE_PREFIX = "social-exports/v1/";
+const HASH = /^(?:sha256:)?[a-f0-9]{64}$/;
+const MIMES = new Set(["image/jpeg", "image/png", "image/webp", "video/mp4"]);
+const PIN_FIELDS = [
+  "room_id",
+  "room_artifact_id",
+  "room_revision",
+  "room_content_hash",
+] as const;
+
+function requireValue(
+  valid: unknown,
+  code = "SOCIAL_MEDIA_INVALID",
+  status = 422,
+): asserts valid {
+  if (!valid) throw new SocialMediaError(code, status);
+}
+
+function identity(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value === value.trim() &&
+    !/[\u0000-\u001f\u007f]/.test(value) &&
+    new TextEncoder().encode(value).byteLength <= 160
+  );
+}
+
+function hashHex(value: string): string {
+  return value.replace(/^sha256:/, "");
+}
+
+async function digest(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+  const result = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(result), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function snapshotRef(input: ArtifactRef): ArtifactRef {
+  requireValue(
+    input && identity(input.artifact_id) && HASH.test(input.content_sha256),
+    "SOCIAL_MEDIA_ARTIFACT_INVALID",
+  );
+  const result: ArtifactRef = {
+    artifact_id: input.artifact_id,
+    content_sha256: input.content_sha256,
+  };
+  const pinned = PIN_FIELDS.some((field) => input[field] !== undefined);
+  if (pinned) {
+    requireValue(
+      identity(input.room_id) &&
+        identity(input.room_artifact_id) &&
+        Number.isSafeInteger(input.room_revision) &&
+        input.room_revision! > 0 &&
+        typeof input.room_content_hash === "string" &&
+        HASH.test(input.room_content_hash),
+      "SOCIAL_MEDIA_ROOM_PIN_REQUIRED",
+      409,
+    );
+    result.room_id = input.room_id;
+    result.room_artifact_id = input.room_artifact_id;
+    result.room_revision = input.room_revision;
+    result.room_content_hash = input.room_content_hash;
+  }
+  return result;
+}
+
+function provenanceSnapshot(provenance: Record<string, string>): string {
+  requireValue(
+    provenance && typeof provenance === "object" && !Array.isArray(provenance),
+    "SOCIAL_MEDIA_PROVENANCE_INVALID",
+  );
+  const keys = Object.keys(provenance).sort();
+  requireValue(
+    keys.length > 0 &&
+      keys.length <= 32 &&
+      keys.every(
+        (key) =>
+          identity(key) &&
+          typeof provenance[key] === "string" &&
+          provenance[key].length > 0 &&
+          provenance[key].length <= 2048,
+      ),
+    "SOCIAL_MEDIA_PROVENANCE_INVALID",
+  );
+  // Store a digest, never a provider URL or private provenance text, in R2 metadata.
+  const encoded = JSON.stringify(keys.map((key) => [key, provenance[key]]));
+  requireValue(
+    new TextEncoder().encode(encoded).byteLength <= 16 * 1024,
+    "SOCIAL_MEDIA_PROVENANCE_INVALID",
+  );
+  return encoded;
+}
+
+interface Measurement {
+  mime_type: ExportedMedia["mime_type"];
+  width: number;
+  height: number;
+  duration_seconds?: number;
+}
+
+function ascii(bytes: Uint8Array, offset: number, length: number): string {
+  return String.fromCharCode(...bytes.subarray(offset, offset + length));
+}
+
+function imageDimensions(width: number, height: number) {
+  requireValue(
+    Number.isSafeInteger(width) &&
+      Number.isSafeInteger(height) &&
+      width > 0 &&
+      height > 0 &&
+      width * height <= 0xffffffff,
+  );
+  return { width, height };
+}
+
+function jpeg(bytes: Uint8Array): Measurement {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 2;
+  let frames = 0;
+  let scans = 0;
+  let components = 0;
+  let width = 0;
+  let height = 0;
+  let markers = 0;
+  while (offset < bytes.length) {
+    requireValue(++markers <= 4096 && bytes[offset++] === 0xff);
+    while (offset < bytes.length && bytes[offset] === 0xff) offset++;
+    requireValue(offset < bytes.length);
+    const marker = bytes[offset++];
+    if (marker === 0xd9) {
+      requireValue(frames === 1 && scans > 0 && offset === bytes.length);
+      return { mime_type: "image/jpeg", ...imageDimensions(width, height) };
+    }
+    requireValue(
+      marker !== 0 &&
+        marker !== 0xd8 &&
+        marker !== 0x01 &&
+        !(marker >= 0xd0 && marker <= 0xd7) &&
+        offset + 2 <= bytes.length,
+    );
+    const length = view.getUint16(offset);
+    requireValue(length >= 2 && offset + length <= bytes.length);
+    const payload = offset + 2;
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      ![0xc4, 0xc8, 0xcc].includes(marker)
+    ) {
+      requireValue([0xc0, 0xc1, 0xc2].includes(marker));
+      requireValue(++frames === 1 && length >= 11 && bytes[payload] === 8);
+      height = view.getUint16(payload + 1);
+      width = view.getUint16(payload + 3);
+      components = bytes[payload + 5];
+      requireValue(
+        [1, 3, 4].includes(components) && length === 8 + 3 * components,
+      );
+      imageDimensions(width, height);
+    }
+    offset += length;
+    if (marker === 0xda) {
+      const count = bytes[payload];
+      requireValue(
+        frames === 1 &&
+          count > 0 &&
+          count <= components &&
+          length === 6 + 2 * count,
+      );
+      scans++;
+      let entropy = 0;
+      // Stuffed bytes and restart markers belong to the scan. Every other marker
+      // resumes the bounded segment parser, including later progressive scans.
+      while (offset < bytes.length) {
+        if (bytes[offset] !== 0xff) {
+          offset++;
+          entropy++;
+          continue;
+        }
+        let next = offset + 1;
+        while (next < bytes.length && bytes[next] === 0xff) next++;
+        requireValue(next < bytes.length);
+        if (bytes[next] === 0 || (bytes[next] >= 0xd0 && bytes[next] <= 0xd7)) {
+          entropy++;
+          offset = next + 1;
+        } else break;
+      }
+      requireValue(entropy > 0);
+    }
+  }
+  throw new SocialMediaError("SOCIAL_MEDIA_INVALID");
+}
+
+function png(bytes: Uint8Array): Measurement {
+  requireValue(
+    bytes.length >= 45 &&
+      [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value),
+  );
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const crcTable = Uint32Array.from({ length: 256 }, (_, initial) => {
+    let value = initial;
+    for (let bit = 0; bit < 8; bit++)
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    return value >>> 0;
+  });
+  let offset = 8;
+  let count = 0;
+  let width = 0;
+  let height = 0;
+  let color = 0;
+  let depth = 0;
+  let palette = false;
+  let imageData = 0;
+  let dataStarted = false;
+  let dataEnded = false;
+  while (offset < bytes.length) {
+    requireValue(++count <= 4096 && offset + 12 <= bytes.length);
+    const length = view.getUint32(offset);
+    const type = ascii(bytes, offset + 4, 4);
+    const start = offset + 8;
+    const end = start + length;
+    requireValue(
+      length <= 0x7fffffff &&
+        end + 4 <= bytes.length &&
+        /^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type),
+    );
+    requireValue(
+      !["acTL", "fcTL", "fdAT"].includes(type),
+      "SOCIAL_MEDIA_ANIMATED_IMAGE_UNSUPPORTED",
+      415,
+    );
+    let crc = 0xffffffff;
+    for (let at = offset + 4; at < end; at++)
+      crc = crcTable[(crc ^ bytes[at]) & 0xff] ^ (crc >>> 8);
+    requireValue((crc ^ 0xffffffff) >>> 0 === view.getUint32(end));
+    if (type === "IHDR") {
+      requireValue(count === 1 && length === 13);
+      width = view.getUint32(start);
+      height = view.getUint32(start + 4);
+      imageDimensions(width, height);
+      requireValue(width <= 0x7fffffff && height <= 0x7fffffff);
+      depth = bytes[start + 8];
+      color = bytes[start + 9];
+      const depths: Record<number, number[]> = {
+        0: [1, 2, 4, 8, 16],
+        2: [8, 16],
+        3: [1, 2, 4, 8],
+        4: [8, 16],
+        6: [8, 16],
+      };
+      requireValue(
+        Object.hasOwn(depths, color) &&
+          depths[color].includes(depth) &&
+          bytes[start + 10] === 0 &&
+          bytes[start + 11] === 0 &&
+          bytes[start + 12] <= 1,
+      );
+    } else {
+      requireValue(count > 1 && width > 0);
+      if (type === "PLTE") {
+        requireValue(
+          !palette &&
+            !dataStarted &&
+            color !== 0 &&
+            color !== 4 &&
+            length > 0 &&
+            length % 3 === 0 &&
+            length <= 768 &&
+            (color !== 3 || length / 3 <= 2 ** depth),
+        );
+        palette = true;
+      } else if (type === "IDAT") {
+        requireValue(!dataEnded && (color !== 3 || palette));
+        dataStarted = true;
+        imageData += length;
+      } else if (type === "IEND") {
+        requireValue(length === 0 && imageData > 0 && end + 4 === bytes.length);
+        return { mime_type: "image/png", width, height };
+      } else {
+        requireValue(type[0] === type[0].toLowerCase());
+        if (dataStarted) dataEnded = true;
+      }
+    }
+    offset = end + 4;
+  }
+  throw new SocialMediaError("SOCIAL_MEDIA_INVALID");
+}
+
+function webp(bytes: Uint8Array): Measurement {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  requireValue(
+    bytes.length >= 20 &&
+      ascii(bytes, 0, 4) === "RIFF" &&
+      ascii(bytes, 8, 4) === "WEBP" &&
+      view.getUint32(4, true) + 8 === bytes.length,
+  );
+  let offset = 12;
+  let count = 0;
+  let canvas: { width: number; height: number } | undefined;
+  let frame: { width: number; height: number } | undefined;
+  while (offset < bytes.length) {
+    requireValue(++count <= 4096 && offset + 8 <= bytes.length);
+    const type = ascii(bytes, offset, 4);
+    const length = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    const end = start + length;
+    requireValue(end + (length & 1) <= bytes.length);
+    if (length & 1) requireValue(bytes[end] === 0);
+    requireValue(
+      type !== "ANIM" && type !== "ANMF",
+      "SOCIAL_MEDIA_ANIMATED_IMAGE_UNSUPPORTED",
+      415,
+    );
+    if (type === "VP8X") {
+      requireValue(count === 1 && length === 10 && !canvas);
+      requireValue(
+        !(bytes[start] & 0x02),
+        "SOCIAL_MEDIA_ANIMATED_IMAGE_UNSUPPORTED",
+        415,
+      );
+      requireValue(
+        !(bytes[start] & 0xc1) &&
+          bytes[start + 1] === 0 &&
+          bytes[start + 2] === 0 &&
+          bytes[start + 3] === 0,
+      );
+      const u24 = (at: number) =>
+        bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16);
+      canvas = imageDimensions(u24(start + 4) + 1, u24(start + 7) + 1);
+    } else if (type === "VP8 ") {
+      requireValue(!frame && length > 10);
+      const tag =
+        bytes[start] | (bytes[start + 1] << 8) | (bytes[start + 2] << 16);
+      requireValue(
+        !(tag & 1) &&
+          tag & 0x10 &&
+          ((tag >>> 1) & 7) <= 3 &&
+          tag >>> 5 <= length - 10 &&
+          bytes[start + 3] === 0x9d &&
+          bytes[start + 4] === 0x01 &&
+          bytes[start + 5] === 0x2a,
+      );
+      frame = imageDimensions(
+        view.getUint16(start + 6, true) & 0x3fff,
+        view.getUint16(start + 8, true) & 0x3fff,
+      );
+    } else if (type === "VP8L") {
+      requireValue(!frame && length > 5 && bytes[start] === 0x2f);
+      const bits = view.getUint32(start + 1, true);
+      requireValue(bits >>> 29 === 0);
+      frame = imageDimensions(
+        (bits & 0x3fff) + 1,
+        ((bits >>> 14) & 0x3fff) + 1,
+      );
+    }
+    offset = end + (length & 1);
+  }
+  requireValue(frame && offset === bytes.length);
+  requireValue(
+    !canvas || (canvas.width === frame.width && canvas.height === frame.height),
+  );
+  return { mime_type: "image/webp", ...frame };
+}
+
+interface Box {
+  type: string;
+  start: number;
+  data: number;
+  end: number;
+}
+
+/** Deliberately supports progressive, self-contained MP4 with one video track.
+ * A single unit-rate composition-delay edit must preserve every sample interval.
+ * Other edits, fragments, transforms and unbounded tables remain unsupported. */
+class Mp4Inspection {
+  private readonly view: DataView;
+  private boxCount = 0;
+  private tableEntries = 0;
+  private readonly occupied: { start: number; end: number }[] = [];
+  constructor(private readonly bytes: Uint8Array) {
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+  private u32(at: number) {
+    return this.view.getUint32(at);
+  }
+  private u64(at: number) {
+    const value = this.view.getBigUint64(at);
+    requireValue(value <= BigInt(Number.MAX_SAFE_INTEGER));
+    return Number(value);
+  }
+  private boxes(start: number, end: number): Box[] {
+    const result: Box[] = [];
+    while (start < end) {
+      requireValue(++this.boxCount <= 4096 && end - start >= 8);
+      const shortSize = this.u32(start);
+      let header = 8;
+      let size = shortSize;
+      if (shortSize === 1) {
+        requireValue(end - start >= 16);
+        header = 16;
+        size = this.u64(start + 8);
+      } else if (shortSize === 0) size = end - start;
+      requireValue(size >= header && size <= end - start);
+      result.push({
+        type: ascii(this.bytes, start + 4, 4),
+        start,
+        data: start + header,
+        end: start + size,
+      });
+      start += size;
+    }
+    requireValue(start === end);
+    return result;
+  }
+  private one(boxes: Box[], type: string) {
+    const selected = boxes.filter((box) => box.type === type);
+    requireValue(selected.length === 1);
+    return selected[0];
+  }
+  private full(box: Box, minimum: number, versions = [0]) {
+    requireValue(
+      box.end - box.data >= minimum && versions.includes(this.bytes[box.data]),
+    );
+    return this.bytes[box.data];
+  }
+  private time(box: Box, movie: boolean) {
+    const version = this.full(box, 4, [0, 1]);
+    this.full(box, version === 0 ? (movie ? 100 : 24) : movie ? 112 : 36, [
+      version,
+    ]);
+    const timescale = this.u32(box.data + (version === 0 ? 12 : 20));
+    const ticks =
+      version === 0 ? this.u32(box.data + 16) : this.u64(box.data + 24);
+    requireValue(timescale > 0 && ticks > 0 && ticks !== 0xffffffff);
+    return { timescale, ticks };
+  }
+  private table(box: Box, entrySize: number) {
+    this.full(box, 8);
+    const count = this.u32(box.data + 4);
+    this.tableEntries += count;
+    requireValue(
+      this.tableEntries <= 200_000 &&
+        box.end - box.data === 8 + count * entrySize,
+    );
+    return count;
+  }
+  private samples(
+    stbl: Box[],
+    mdhdTicks: number,
+    mdats: Box[],
+    editStart?: number,
+  ) {
+    const stsz = this.one(stbl, "stsz");
+    this.full(stsz, 12);
+    const sampleSize = this.u32(stsz.data + 4);
+    const samples = this.u32(stsz.data + 8);
+    this.tableEntries += samples;
+    requireValue(
+      samples > 0 &&
+        this.tableEntries <= 200_000 &&
+        stsz.end - stsz.data === 12 + (sampleSize ? 0 : samples * 4),
+    );
+    const stts = this.one(stbl, "stts");
+    const timingCount = this.table(stts, 8);
+    let countedSamples = 0;
+    let ticks = 0;
+    const durations: number[] = [];
+    for (let i = 0; i < timingCount; i++) {
+      const count = this.u32(stts.data + 8 + i * 8);
+      const delta = this.u32(stts.data + 12 + i * 8);
+      requireValue(count > 0 && delta > 0);
+      countedSamples += count;
+      ticks += count * delta;
+      requireValue(Number.isSafeInteger(ticks));
+      if (editStart !== undefined) {
+        requireValue(countedSamples <= samples);
+        for (let j = 0; j < count; j++) durations.push(delta);
+      }
+    }
+    requireValue(countedSamples === samples && ticks === mdhdTicks);
+    if (editStart !== undefined && !stbl.some((box) => box.type === "ctts")) {
+      // ffmpeg writes a unit-rate edit list for video even without a B-frame
+      // delay (`-bf 0`, baseline, zerolatency, ultrafast, mpeg4): its media time
+      // is 0 and the file has no ctts box. Such an edit delays nothing. Each
+      // sample presents as it decodes, and the timing loop above has shown those
+      // decode intervals run exactly from 0 to mdhdTicks, which is the whole
+      // edit. Any other start would skip leading media that nothing offsets.
+      requireValue(editStart === 0);
+    } else if (editStart !== undefined) {
+      const ctts = this.one(stbl, "ctts");
+      const entries = this.table(ctts, 8);
+      requireValue(this.u32(ctts.data) === 0 && entries > 0);
+      const presentation: { start: number; end: number }[] = [];
+      let sample = 0,
+        decode = 0;
+      for (let i = 0; i < entries; i++) {
+        const count = this.u32(ctts.data + 8 + i * 8);
+        const offset = this.u32(ctts.data + 12 + i * 8);
+        requireValue(count > 0 && sample + count <= samples);
+        for (let j = 0; j < count; j++) {
+          const delta = durations[sample++];
+          const start = decode + offset,
+            end = start + delta;
+          requireValue(Number.isSafeInteger(end));
+          presentation.push({ start, end });
+          decode += delta;
+        }
+      }
+      requireValue(sample === samples);
+      presentation.sort((a, b) => a.start - b.start);
+      let next = editStart;
+      for (const interval of presentation) {
+        requireValue(interval.start === next);
+        next = interval.end;
+      }
+      requireValue(
+        Number.isSafeInteger(next) && next === editStart + mdhdTicks,
+      );
+    }
+    const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
+    requireValue(offsets.length === 1);
+    const offsetBox = offsets[0];
+    const wide = offsetBox.type === "co64";
+    const chunks = this.table(offsetBox, wide ? 8 : 4);
+    const stsc = this.one(stbl, "stsc");
+    const mappings = this.table(stsc, 12);
+    requireValue(chunks > 0 && mappings > 0);
+    const map: { first: number; count: number }[] = [];
+    for (let i = 0; i < mappings; i++) {
+      const at = stsc.data + 8 + i * 12;
+      const first = this.u32(at);
+      const count = this.u32(at + 4);
+      requireValue(
+        first <= chunks &&
+          (i === 0 ? first === 1 : first > map[i - 1].first) &&
+          count > 0 &&
+          count <= samples &&
+          this.u32(at + 8) === 1,
+      );
+      map.push({ first, count });
+    }
+    let sample = 0;
+    let mapping = 0;
+    for (let chunk = 1; chunk <= chunks; chunk++) {
+      if (mapping + 1 < map.length && chunk === map[mapping + 1].first)
+        mapping++;
+      const count = map[mapping].count;
+      requireValue(sample + count <= samples);
+      let size = 0;
+      for (let i = 0; i < count; i++) {
+        const length = sampleSize || this.u32(stsz.data + 12 + sample * 4);
+        requireValue(length > 0);
+        size += length;
+        sample++;
+      }
+      const at = offsetBox.data + 8 + (chunk - 1) * (wide ? 8 : 4);
+      const start = wide ? this.u64(at) : this.u32(at);
+      const end = start + size;
+      requireValue(
+        Number.isSafeInteger(end) &&
+          mdats.some((mdat) => start >= mdat.data && end <= mdat.end),
+      );
+      this.occupied.push({ start, end });
+    }
+    requireValue(sample === samples);
+  }
+  inspect(): Measurement {
+    const top = this.boxes(0, this.bytes.length);
+    requireValue(
+      top[0]?.type === "ftyp" && !top.some((box) => box.type === "moof"),
+    );
+    const ftyp = this.one(top, "ftyp");
+    requireValue(ftyp.end - ftyp.data >= 8 && (ftyp.end - ftyp.data) % 4 === 0);
+    const brands = [ascii(this.bytes, ftyp.data, 4)];
+    for (let at = ftyp.data + 8; at < ftyp.end; at += 4)
+      brands.push(ascii(this.bytes, at, 4));
+    requireValue(
+      [
+        "isom",
+        "iso2",
+        "iso3",
+        "iso4",
+        "iso5",
+        "iso6",
+        "mp41",
+        "mp42",
+        "avc1",
+      ].includes(brands[0]) &&
+        !brands.some((brand) =>
+          /^(avif|avis|mif1|msf1|heic|heix|hevc|hevx)$/.test(brand),
+        ),
+    );
+    const mdats = top.filter(
+      (box) => box.type === "mdat" && box.end > box.data,
+    );
+    requireValue(mdats.length > 0);
+    const moov = this.one(top, "moov");
+    const movie = this.boxes(moov.data, moov.end);
+    requireValue(!movie.some((box) => box.type === "mvex"));
+    const movieTime = this.time(this.one(movie, "mvhd"), true);
+    const tracks = movie.filter((box) => box.type === "trak");
+    requireValue(tracks.length > 0 && tracks.length <= 16);
+    let video: { width: number; height: number } | undefined;
+    let longestTrack = 0;
+    for (const track of tracks) {
+      const children = this.boxes(track.data, track.end);
+      const edits = children.filter((box) => box.type === "edts");
+      requireValue(
+        edits.length <= 1,
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+      const tkhd = this.one(children, "tkhd");
+      const version = this.full(tkhd, 4, [0, 1]);
+      this.full(tkhd, version ? 96 : 84, [version]);
+      const trackTicks = version
+        ? this.u64(tkhd.data + 28)
+        : this.u32(tkhd.data + 20);
+      requireValue(trackTicks > 0 && trackTicks <= movieTime.ticks);
+      longestTrack = Math.max(longestTrack, trackTicks);
+      const mdia = this.one(children, "mdia");
+      const media = this.boxes(mdia.data, mdia.end);
+      const mediaTime = this.time(this.one(media, "mdhd"), false);
+      requireValue(
+        Math.abs(
+          trackTicks -
+            (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
+        ) <= 1,
+      );
+      let editStart: number | undefined;
+      if (edits.length) {
+        const entries = this.boxes(edits[0].data, edits[0].end);
+        requireValue(entries.length === 1 && entries[0].type === "elst");
+        const edit = entries[0];
+        this.full(edit, 20);
+        editStart = this.view.getInt32(edit.data + 12);
+        const numerator = BigInt(mediaTime.ticks) * BigInt(movieTime.timescale);
+        const divisor = BigInt(mediaTime.timescale);
+        const roundedUp = (numerator + divisor - 1n) / divisor;
+        requireValue(
+          edit.end - edit.data === 20 &&
+            this.u32(edit.data) === 0 &&
+            this.u32(edit.data + 4) === 1 &&
+            this.u32(edit.data + 8) === trackTicks &&
+            editStart >= 0 &&
+            this.u32(edit.data + 16) === 0x10000 &&
+            BigInt(trackTicks) === roundedUp,
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+      }
+      const handler = this.one(media, "hdlr");
+      this.full(handler, 24);
+      const kind = ascii(this.bytes, handler.data + 8, 4);
+      requireValue(kind === "vide" || kind === "soun");
+      requireValue(editStart === undefined || kind === "vide");
+      const minf = this.one(media, "minf");
+      const info = this.boxes(minf.data, minf.end);
+      const dinf = this.one(info, "dinf");
+      const dref = this.one(this.boxes(dinf.data, dinf.end), "dref");
+      this.full(dref, 8);
+      const references = this.boxes(dref.data + 8, dref.end);
+      requireValue(this.u32(dref.data + 4) === 1 && references.length === 1);
+      const self = references[0];
+      requireValue(
+        self.type === "url " &&
+          self.end - self.data === 4 &&
+          this.u32(self.data) === 1,
+      );
+      const stbl = this.one(info, "stbl");
+      const tables = this.boxes(stbl.data, stbl.end);
+      const stsd = this.one(tables, "stsd");
+      this.full(stsd, 8);
+      const descriptions = this.boxes(stsd.data + 8, stsd.end);
+      requireValue(this.u32(stsd.data + 4) === 1 && descriptions.length === 1);
+      const entry = descriptions[0];
+      requireValue(
+        entry.end - entry.data >= 8 &&
+          this.view.getUint16(entry.data + 6) === 1,
+      );
+      if (kind === "vide") {
+        requireValue(!video && (this.u32(tkhd.data) & 1) === 1);
+        requireValue(entry.end - entry.data >= 78);
+        const configs: Record<string, string> = {
+          avc1: "avcC",
+          avc3: "avcC",
+          hvc1: "hvcC",
+          hev1: "hvcC",
+          mp4v: "esds",
+          av01: "av1C",
+          vp09: "vpcC",
+        };
+        requireValue(Object.hasOwn(configs, entry.type));
+        const details = this.boxes(entry.data + 78, entry.end);
+        const config = this.one(details, configs[entry.type]);
+        requireValue(
+          config.end - config.data >=
+            (config.type === "hvcC" ? 23 : config.type === "avcC" ? 7 : 4),
+        );
+        if (config.type === "avcC" || config.type === "hvcC")
+          requireValue(this.bytes[config.data] === 1);
+        const pixelAspect = details.filter((box) => box.type === "pasp");
+        requireValue(
+          pixelAspect.length <= 1 &&
+            pixelAspect.every(
+              (box) =>
+                box.end - box.data === 8 &&
+                this.u32(box.data) > 0 &&
+                this.u32(box.data) === this.u32(box.data + 4),
+            ) &&
+            !details.some((box) => box.type === "clap"),
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+        const dimensions = imageDimensions(
+          this.view.getUint16(entry.data + 24),
+          this.view.getUint16(entry.data + 26),
+        );
+        const matrix = tkhd.data + (version ? 52 : 40);
+        const identityMatrix = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
+        requireValue(
+          identityMatrix.every(
+            (value, i) => this.u32(matrix + i * 4) === value,
+          ),
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+        const at = tkhd.data + (version ? 88 : 76);
+        requireValue(
+          this.u32(at) === dimensions.width * 65536 &&
+            this.u32(at + 4) === dimensions.height * 65536,
+        );
+        video = dimensions;
+      }
+      this.samples(tables, mediaTime.ticks, mdats, editStart);
+    }
+    requireValue(video && longestTrack === movieTime.ticks);
+    this.occupied.sort((a, b) => a.start - b.start);
+    requireValue(
+      this.occupied.every(
+        (range, i) => i === 0 || range.start >= this.occupied[i - 1].end,
+      ),
+    );
+    const duration = movieTime.ticks / movieTime.timescale;
+    requireValue(Number.isFinite(duration) && duration > 0);
+    return { mime_type: "video/mp4", ...video, duration_seconds: duration };
+  }
+}
+
+function measure(bytes: Uint8Array): Measurement {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes);
+  if (bytes[0] === 137 && ascii(bytes, 1, 3) === "PNG") return png(bytes);
+  if (ascii(bytes, 0, 4) === "RIFF") return webp(bytes);
+  if (bytes.length >= 8 && ascii(bytes, 4, 4) === "ftyp")
+    return new Mp4Inspection(bytes).inspect();
+  throw new SocialMediaError("SOCIAL_MEDIA_FORMAT_UNSUPPORTED", 415);
+}
+
+/** Shared actual-byte inspection for original generation import and social export.
+ * Values come from validated container bytes, never requested ratio/duration. */
+export const inspectGeneratedMediaBytes = measure;
+
+/** undefined: serve the whole snapshot; null: 416. Only one byte range is served.
+ * Another range unit (MUST be ignored, RFC 9110 section 14.2) or several ranges
+ * leave the field ignored rather than answering 416 to satisfiable ranges. */
+function selectedRange(header: string, size: number) {
+  if (!/^bytes=[^,]*$/.test(header)) return undefined;
+  const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
+  if (!match || (!match[1] && !match[2])) return null;
+  const start = match[1] ? Number(match[1]) : null;
+  const end = match[2] ? Number(match[2]) : null;
+  if (
+    (start !== null && !Number.isSafeInteger(start)) ||
+    (end !== null && !Number.isSafeInteger(end))
+  )
+    return null;
+  if (start === null) {
+    if (!end || end < 1) return null;
+    return { start: Math.max(0, size - end), end: size - 1 };
+  }
+  if (start >= size || (end !== null && end < start)) return null;
+  return { start, end: Math.min(end ?? size - 1, size - 1) };
+}
+
+function privateHeaders() {
+  return new Headers({
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+  });
+}
+
+export class ImmutableMediaExporter {
+  private readonly origin: string;
+  private readonly maxBytes: number;
+  private readonly now: () => number;
+  private readonly reader: OwnedMediaPort;
+  private readonly bucket: SocialMediaBucket;
+  private readonly beforeExport?: (
+    receipt: SocialExportReceipt,
+  ) => Promise<void>;
+  private readonly afterExport?: (
+    receipt: SocialExportReceipt,
+  ) => Promise<void>;
+  constructor(options: {
+    reader: OwnedMediaPort;
+    bucket: SocialMediaBucket;
+    origin: string;
+    maxBytes?: number;
+    now?: () => number;
+    beforeExport?: (receipt: SocialExportReceipt) => Promise<void>;
+    afterExport?: (receipt: SocialExportReceipt) => Promise<void>;
+  }) {
+    let url: URL;
+    try {
+      url = new URL(options.origin);
+    } catch {
+      throw new SocialMediaError("SOCIAL_MEDIA_EXPORT_ORIGIN_INVALID", 503);
+    }
+    requireValue(
+      url.protocol === "https:" &&
+        !url.username &&
+        !url.password &&
+        url.pathname === "/" &&
+        !url.search &&
+        !url.hash,
+      "SOCIAL_MEDIA_EXPORT_ORIGIN_INVALID",
+      503,
+    );
+    const configured = options.maxBytes ?? INLINE_MAX_BYTES;
+    requireValue(
+      Number.isSafeInteger(configured) && configured > 0,
+      "SOCIAL_MEDIA_EXPORT_LIMIT_INVALID",
+      503,
+    );
+    this.origin = url.origin;
+    this.maxBytes = Math.min(configured, INLINE_MAX_BYTES);
+    this.now = options.now ?? Date.now;
+    this.reader = options.reader;
+    this.bucket = options.bucket;
+    this.beforeExport = options.beforeExport;
+    this.afterExport = options.afterExport;
+  }
+  async prepare(
+    scope: SocialScope,
+    ref: ArtifactRef,
+    retainUntilMs: number,
+  ): Promise<ExportedMedia> {
+    requireValue(
+      scope && identity(scope.owner_id) && identity(scope.project_id),
+      "SOCIAL_MEDIA_SCOPE_INVALID",
+      403,
+    );
+    const ownedScope = Object.freeze({
+      owner_id: scope.owner_id,
+      project_id: scope.project_id,
+    });
+    const pinned = Object.freeze(snapshotRef(ref));
+    requireValue(
+      Number.isSafeInteger(retainUntilMs) &&
+        retainUntilMs > this.now() &&
+        retainUntilMs <= 8.64e15,
+      "SOCIAL_MEDIA_LEASE_INVALID",
+    );
+    let source: Awaited<ReturnType<OwnedMediaPort["read"]>>;
+    try {
+      source = await this.reader.read(ownedScope, pinned);
+    } catch (error) {
+      if (error instanceof SocialMediaError) throw error;
+      throw new SocialMediaError("SOCIAL_MEDIA_SOURCE_UNAVAILABLE", 503);
+    }
+    requireValue(
+      source &&
+        source.owner_id === ownedScope.owner_id &&
+        source.project_id === ownedScope.project_id &&
+        source.artifact_id === pinned.artifact_id,
+      "SOCIAL_MEDIA_OWNERSHIP_MISMATCH",
+      403,
+    );
+    for (const field of PIN_FIELDS)
+      requireValue(
+        source[field] === pinned[field],
+        "SOCIAL_MEDIA_ROOM_PIN_MISMATCH",
+        409,
+      );
+    requireValue(
+      typeof source.content_sha256 === "string" &&
+        HASH.test(source.content_sha256) &&
+        hashHex(source.content_sha256) === hashHex(pinned.content_sha256),
+      "SOCIAL_MEDIA_INTEGRITY_FAILED",
+      409,
+    );
+    requireValue(
+      source.bytes instanceof Uint8Array &&
+        Number.isSafeInteger(source.size_bytes) &&
+        source.size_bytes > 0 &&
+        source.size_bytes === source.bytes.byteLength,
+      "SOCIAL_MEDIA_INTEGRITY_FAILED",
+      409,
+    );
+    requireValue(
+      source.size_bytes <= this.maxBytes,
+      "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
+      413,
+    );
+    requireValue(
+      MIMES.has(source.mime_type),
+      "SOCIAL_MEDIA_FORMAT_UNSUPPORTED",
+      415,
+    );
+    requireValue(
+      typeof source.is_aigc === "boolean",
+      "SOCIAL_MEDIA_PROVENANCE_INVALID",
+    );
+    const isAigc = source.is_aigc;
+    const declaredMime = source.mime_type;
+    const provenance = provenanceSnapshot(source.provenance);
+    // Copy before hashing/awaiting storage so the source cannot mutate the export.
+    const bytes = new Uint8Array(source.bytes);
+    const measured = measure(bytes);
+    requireValue(
+      measured.mime_type === declaredMime,
+      "SOCIAL_MEDIA_MIME_MISMATCH",
+      409,
+    );
+    const checksum = await digest(bytes);
+    requireValue(
+      checksum === hashHex(pinned.content_sha256),
+      "SOCIAL_MEDIA_INTEGRITY_FAILED",
+      409,
+    );
+    const provenanceHash = await digest(new TextEncoder().encode(provenance));
+    requireValue(retainUntilMs > this.now(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
+    const token = Array.from(
+      crypto.getRandomValues(new Uint8Array(32)),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const key =
+      STORAGE_PREFIX + (await digest(new TextEncoder().encode(token)));
+    const metadata: Record<string, string> = {
+      schema: SCHEMA,
+      owner_id: ownedScope.owner_id,
+      project_id: ownedScope.project_id,
+      artifact_id: pinned.artifact_id,
+      content_sha256: checksum,
+      provenance_sha256: provenanceHash,
+      is_aigc: String(isAigc),
+      size_bytes: String(bytes.byteLength),
+      expires_at_ms: String(retainUntilMs),
+      width: String(measured.width),
+      height: String(measured.height),
+    };
+    for (const field of PIN_FIELDS) {
+      if (pinned[field] !== undefined) metadata[field] = String(pinned[field]);
+    }
+    if (measured.duration_seconds !== undefined)
+      metadata.duration_seconds = String(measured.duration_seconds);
+    const receipt: SocialExportReceipt = {
+      key,
+      url: this.origin + FETCH_PREFIX + token,
+      scope: ownedScope,
+      artifact_id: pinned.artifact_id,
+      content_sha256: checksum,
+      expires_at_ms: retainUntilMs,
+    };
+    // Persist the exact cleanup authority and its durable wake BEFORE storage.
+    // A crash/lost response cannot leave a newly written snapshot untracked.
+    await this.beforeExport?.(receipt);
+    requireValue(retainUntilMs > this.now(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
+    let stored: R2Object | null;
+    try {
+      stored = await this.bucket.put(key, bytes, {
+        onlyIf: { etagDoesNotMatch: "*" },
+        sha256: checksum,
+        httpMetadata: {
+          contentType: measured.mime_type,
+          cacheControl: "private, no-store",
+          contentDisposition: "inline",
+        },
+        customMetadata: metadata,
+      });
+    } catch {
+      throw new SocialMediaError(
+        "SOCIAL_MEDIA_EXPORT_STORAGE_UNAVAILABLE",
+        503,
+      );
+    }
+    requireValue(stored, "SOCIAL_MEDIA_EXPORT_IMMUTABILITY_CONFLICT", 503);
+    requireValue(
+      stored.size === bytes.byteLength &&
+        this.validObject(stored) &&
+        stored.httpMetadata?.contentType === measured.mime_type &&
+        Object.entries(metadata).every(
+          ([field, value]) => stored.customMetadata?.[field] === value,
+        ),
+      "SOCIAL_MEDIA_EXPORT_INTEGRITY_FAILED",
+      503,
+    );
+    await this.afterExport?.(receipt);
+    return {
+      ...measured,
+      size_bytes: bytes.byteLength,
+      content_sha256: pinned.content_sha256,
+      is_aigc: isAigc,
+      expires_at: new Date(retainUntilMs).toISOString(),
+      artifact: { ...pinned },
+      url: receipt.url,
+    };
+  }
+  private validObject(object: R2Object): boolean {
+    const meta = object.customMetadata;
+    if (!meta || meta.schema !== SCHEMA) return false;
+    const expires = Number(meta.expires_at_ms);
+    const checksum = object.checksums.sha256;
+    return (
+      identity(meta.owner_id) &&
+      identity(meta.project_id) &&
+      identity(meta.artifact_id) &&
+      /^[a-f0-9]{64}$/.test(meta.content_sha256) &&
+      /^[a-f0-9]{64}$/.test(meta.provenance_sha256) &&
+      (meta.is_aigc === "true" || meta.is_aigc === "false") &&
+      Number.isSafeInteger(expires) &&
+      expires > this.now() &&
+      Number.isSafeInteger(object.size) &&
+      object.size > 0 &&
+      object.size <= this.maxBytes &&
+      meta.size_bytes === String(object.size) &&
+      MIMES.has(object.httpMetadata?.contentType ?? "") &&
+      !!checksum &&
+      Array.from(new Uint8Array(checksum), (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join("") === meta.content_sha256
+    );
+  }
+  async serve(request: Request): Promise<Response> {
+    const headers = privateHeaders();
+    const missing = () =>
+      new Response(null, { status: 404, headers: privateHeaders() });
+    const unavailable = () =>
+      new Response(null, { status: 503, headers: privateHeaders() });
+    const url = new URL(request.url);
+    const match = /^\/_social\/media\/([a-f0-9]{64})$/.exec(url.pathname);
+    if (url.origin !== this.origin || url.search || !match) return missing();
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      headers.set("Allow", "GET, HEAD");
+      return new Response(null, { status: 405, headers });
+    }
+    const key =
+      STORAGE_PREFIX + (await digest(new TextEncoder().encode(match[1])));
+    let head: R2Object | null;
+    try {
+      head = await this.bucket.head(key);
+    } catch {
+      return unavailable();
+    }
+    if (!head || !this.validObject(head)) return missing();
+    headers.set("Content-Type", head.httpMetadata!.contentType!);
+    headers.set("Accept-Ranges", "bytes");
+    const rangeHeader = request.headers.get("Range");
+    const range =
+      rangeHeader === null ? undefined : selectedRange(rangeHeader, head.size);
+    if (range === null) {
+      headers.set("Content-Range", `bytes */${head.size}`);
+      return new Response(null, { status: 416, headers });
+    }
+    const length = range ? range.end - range.start + 1 : head.size;
+    headers.set("Content-Length", String(length));
+    if (range)
+      headers.set(
+        "Content-Range",
+        `bytes ${range.start}-${range.end}/${head.size}`,
+      );
+    if (request.method === "HEAD")
+      return new Response(null, { status: range ? 206 : 200, headers });
+    let object: R2ObjectBody | R2Object | null;
+    try {
+      object = await this.bucket.get(key, {
+        onlyIf: { etagMatches: head.etag },
+        ...(range ? { range: { offset: range.start, length } } : {}),
+      });
+    } catch {
+      return unavailable();
+    }
+    if (
+      !object ||
+      !("body" in object) ||
+      !this.validObject(head) ||
+      !this.validObject(object) ||
+      object.etag !== head.etag ||
+      object.version !== head.version ||
+      object.httpMetadata?.contentType !== head.httpMetadata?.contentType ||
+      Object.entries(head.customMetadata!).some(
+        ([field, value]) => object.customMetadata?.[field] !== value,
+      ) ||
+      (range
+        ? !object.range ||
+          !("offset" in object.range) ||
+          !("length" in object.range) ||
+          ("suffix" in object.range && object.range.suffix !== undefined) ||
+          object.range.offset !== range.start ||
+          object.range.length !== length
+        : object.range !== undefined &&
+          (!("offset" in object.range) ||
+            !("length" in object.range) ||
+            ("suffix" in object.range && object.range.suffix !== undefined) ||
+            object.range.offset !== 0 || object.range.length !== head.size))
+    ) {
+      if (object && "body" in object) {
+        try {
+          await object.body.cancel();
+        } catch {
+          /* A failed body remains private. */
+        }
+      }
+      return missing();
+    }
+    return new Response(object.body, { status: range ? 206 : 200, headers });
+  }
+}
+
+/** Public route seam for a persisted lease; it never reads an owned source. */
+export function serveSocialMedia(
+  request: Request,
+  bucket: R2Bucket,
+  origin: string,
+): Promise<Response> {
+  const reader: OwnedMediaPort = {
+    async read() {
+      throw new SocialMediaError("SOCIAL_MEDIA_SOURCE_UNAVAILABLE", 503);
+    },
+  };
+  return new ImmutableMediaExporter({ reader, bucket, origin }).serve(request);
+}

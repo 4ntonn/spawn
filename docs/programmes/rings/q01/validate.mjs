@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { realpathSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -6,13 +6,31 @@ const directory = dirname(fileURLToPath(import.meta.url));
 const schema = JSON.parse(readFileSync(join(directory, 'schema.json'), 'utf8'));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const UTC_ISO_SECONDS = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/;
+function parseUtcTimestamp(value) {
+  const m = UTC_ISO_SECONDS.exec(value);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s] = m.map(Number);
+  const ms = Date.UTC(y, mo - 1, d, h, mi, s);
+  if (!Number.isFinite(ms)) return null;
+  const dt = new Date(ms);
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() + 1 !== mo ||
+    dt.getUTCDate() !== d ||
+    dt.getUTCHours() !== h ||
+    dt.getUTCMinutes() !== mi ||
+    dt.getUTCSeconds() !== s
+  ) return null;
+  return ms;
+}
 
 function shape(value, rule, path, errors) {
   if (rule.$ref) return shape(value, schema.$defs[rule.$ref.split('/').at(-1)], path, errors);
   if ('const' in rule && !same(value, rule.const)) errors.push(`${path}: unexpected constant`);
   if (rule.enum && !rule.enum.some((candidate) => same(candidate, value))) errors.push(`${path}: unsupported value`);
   const types = rule.type ? [].concat(rule.type) : [];
-  const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : typeof value === type;
+  const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type;
   if (types.length && !types.some(isType)) { errors.push(`${path}: wrong type`); return; }
   if (typeof value === 'string') {
     if (rule.minLength && value.length < rule.minLength) errors.push(`${path}: empty value`);
@@ -21,7 +39,9 @@ function shape(value, rule, path, errors) {
   if (typeof value === 'number' && rule.minimum !== undefined && value < rule.minimum) errors.push(`${path}: below minimum`);
   if (Array.isArray(value)) {
     if (rule.minItems && value.length < rule.minItems) errors.push(`${path}: missing records`);
-    if (rule.items) value.forEach((item, i) => shape(item, rule.items, `${path}[${i}]`, errors));
+    if (rule.items) {
+      for (let i = 0; i < value.length; i++) shape(value[i], rule.items, `${path}[${i}]`, errors);
+    }
   }
   if (record(value) && rule.properties) {
     for (const key of rule.required ?? []) if (!Object.hasOwn(value, key)) errors.push(`${path}.${key}: missing field`);
@@ -55,6 +75,7 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
     unique(repository.prs.map((pr) => pr.number), `${repository.repository} pull requests`);
     for (const pr of repository.prs) {
       check(pr.url === `https://github.com/${repository.repository}/pull/${pr.number}`, `${repository.repository}#${pr.number}: pull request URL mismatch`);
+      check(parseUtcTimestamp(pr.updated_at) !== null, `${repository.repository}#${pr.number}: invalid updated_at timestamp`);
       unique(pr.files, `${repository.repository}#${pr.number} changed files`);
     }
   }
@@ -62,7 +83,10 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
   check(data.source_refs.some((source) => source.id === data.room_kinds.source_ref), 'room kinds: unknown source reference');
   unique(data.room_kinds.declared, 'room kinds');
   check(data.room_kinds.declared.length === 6, 'room kinds: declared kind set differs');
-  check(Date.parse(data.observed_window.started_at) <= Date.parse(data.observed_window.ended_at), 'observation window: invalid ordering');
+  const startedAt = parseUtcTimestamp(data.observed_window.started_at);
+  const endedAt = parseUtcTimestamp(data.observed_window.ended_at);
+  check(startedAt !== null && endedAt !== null, 'observation window: invalid timestamp');
+  if (startedAt !== null && endedAt !== null) check(startedAt <= endedAt, 'observation window: invalid ordering');
   const ownerValid = (owner, name) => check(owner.state === 'assigned' ? typeof owner.identity === 'string' && owner.identity.trim().length > 0 : owner.identity === null, `${name}: owner state and identity disagree`);
   for (const unit of data.units) {
     check(new RegExp(`^https://github\\.com/${unit.repository}/issues/[1-9]\\d*$`).test(unit.issue_url), `${unit.id}: canonical issue repository mismatch`);
@@ -89,7 +113,10 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
     check(handoffs.has(row.canonical_work.handoff_id), `${row.id}: unknown canonical handoff`);
     check(row.current_requirement.state === 'unresolved' ? row.current_requirement.decision_ref === null : typeof row.current_requirement.decision_ref === 'string' && row.current_requirement.decision_ref.trim().length > 0, `${row.id}: requirement decision is missing or inconsistent`);
     check(row.canonical_work.state === 'public_issue' ? /^https:\/\/github\.com\/Spawn-Backrooms\/[^/]+\/issues\/[1-9]\d*$/.test(row.canonical_work.public_issue_url ?? '') : row.canonical_work.public_issue_url === null, `${row.id}: canonical work state and URL disagree`);
-    if (['fulfilled', 'not_applicable'].includes(row.residual_acceptance.state)) check(row.residual_acceptance.evidence_refs.length > 0, `${row.id}: residual acceptance has no evidence`);
+    if (['fulfilled', 'not_applicable'].includes(row.residual_acceptance.state)) {
+      check(row.residual_acceptance.evidence_refs.length > 0 && row.residual_acceptance.evidence_refs.every((ref) => typeof ref === 'string' && ref.trim().length > 0), `${row.id}: residual acceptance has no evidence`);
+      unique(row.residual_acceptance.evidence_refs, `${row.id} residual acceptance evidence`);
+    }
   }
   for (const group of data.linked_acceptance_groups) unique(group, 'linked acceptance group');
   for (const handoff of data.handoffs) {
@@ -99,7 +126,10 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
   const firstWaveIds = ['Q02', 'Q03', 'Q05', 'K01', 'E03'];
   unique(data.first_wave.map((wave) => wave.unit_id), 'first wave');
   check(data.first_wave.length === firstWaveIds.length && firstWaveIds.every((id) => data.first_wave.some((wave) => wave.unit_id === id)), 'first wave: incomplete or unexpected set');
-  for (const wave of data.first_wave) for (const id of wave.handoff_ids) check(handoffs.has(id), `${wave.unit_id}: unknown preparation handoff`);
+  for (const wave of data.first_wave) {
+    unique(wave.handoff_ids, `${wave.unit_id} preparation handoffs`);
+    for (const id of wave.handoff_ids) check(handoffs.has(id), `${wave.unit_id}: unknown preparation handoff`);
+  }
   check(!/github\.com\/(?!Spawn-Backrooms\/(?:spawn|backroom-rings)(?:\/|["\s]))|chatgpt\.com\/|libfile_|\/workspace\//i.test(JSON.stringify(data)), 'public boundary: restricted reference');
   const unresolvedHistorical = data.historical_records.filter((row) => row.current_requirement.state === 'unresolved' || row.accountable_owner.state !== 'assigned' || row.canonical_work.state === 'unresolved' || row.residual_acceptance.state === 'unreconciled').length;
   const unresolvedHandoffs = data.handoffs.filter((handoff) => handoff.state !== 'reconciled').length;
@@ -110,7 +140,16 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
   return { valid: errors.length === 0, errors, summary };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
+ * comparison skipped the CLI body for a checkout reached through a symlinked directory (macOS
+ * TMPDIR, a linked worktree) and exited 0, which reads as a passing validation. */
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   const args = process.argv.slice(2);
   const requireReconciled = args.includes('--require-reconciled');
   const files = args.filter((arg) => arg !== '--require-reconciled');

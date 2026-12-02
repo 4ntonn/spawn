@@ -1,6 +1,7 @@
-import { cp, mkdir, readFile, writeFile, realpath } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { cp, lstat, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
 import { dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const template = resolve(dirname(fileURLToPath(import.meta.url)), "spawn");
 export function registeredAppMapping(appId) {
@@ -24,13 +25,32 @@ export function registeredAppMapping(appId) {
  * which otherwise prevents packaging into a new nested output directory.
  */
 async function canonicalPath(path) {
+  const MAX_SYMLINK_HOPS = 40;
   let remaining = [];
   let current = resolve(path);
+  let hops = 0;
   for (;;) {
     try {
       return resolve(await realpath(current), ...remaining.reverse());
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
+      let linkStat = null;
+      try {
+        linkStat = await lstat(current);
+      } catch (lstatError) {
+        if (lstatError.code !== "ENOENT") throw lstatError;
+      }
+      if (linkStat?.isSymbolicLink()) {
+        if (++hops > MAX_SYMLINK_HOPS) {
+          throw Object.assign(new Error("Too many symbolic links while resolving output path"), {
+            code: "ELOOP",
+          });
+        }
+        const linkTarget = await readlink(current);
+        current = resolve(dirname(current), linkTarget, ...remaining.reverse());
+        remaining = [];
+        continue;
+      }
       const parent = dirname(current);
       if (parent === current) throw error;
       remaining.push(basename(current));
@@ -56,6 +76,8 @@ export function isOutsideTemplate(
 /** Package only: does not install, register, authenticate or change host settings. */
 export async function prepareRegistered(appId, outputDirectory) {
   const mapping = registeredAppMapping(appId);
+  if (typeof outputDirectory !== "string" || !outputDirectory.trim())
+    throw new Error("Output directory must be a non-empty path");
   const output = resolve(outputDirectory);
   const canonicalTemplate = await canonicalPath(template);
   const canonicalOutput = await canonicalPath(output);
@@ -79,10 +101,18 @@ export async function prepareRegistered(appId, outputDirectory) {
   };
 }
 
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(process.argv[1]);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+
+if (isCliEntry()) {
   try {
     if (process.argv.length !== 4)
       throw new Error(

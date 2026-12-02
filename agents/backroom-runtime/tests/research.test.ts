@@ -8,7 +8,8 @@ import {
   NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH, nativeResearchConversation, nativeResearchSystem,
   type NativeResearchAuthority, type NativeResearchBinding, type NativeResearchModelReply,
 } from '../src/native-research-contract.ts';
-import { canonicalJson, sha256 } from '../src/contracts.ts';
+import { canonicalJson, modelResultSchema, sha256 } from '../src/contracts.ts';
+import * as v from 'valibot';
 import { nativeExecutionInstrumentation } from '../src/execution-context.ts';
 import { NativeResearchBridge } from '../src/research-bridge.ts';
 import { parseResearchBinding } from '../src/research-contracts.ts';
@@ -216,4 +217,87 @@ test('research bridge read and abort refuse a resolved binding for a different s
   await assert.rejects(bridge.read(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
   await assert.rejects(bridge.abort(requested), /NATIVE_RESEARCH_SCOPE_MISMATCH/);
   assert.deepEqual(sideEffects, []);
+});
+
+test('research contracts and model results reject unsafe integer deadlines, ordinals, and overflowing token sums', async () => {
+  const f = await setup(1e25);
+  await assert.rejects(parseResearchBinding(f.binding));
+
+  const valid = await setup();
+  for (const tokens of [
+    { input_tokens: 1e308, output_tokens: 1e308 },
+    { input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 1 },
+  ]) {
+    valid.native.executeModel = async () => ({ ...valid.reply, ...tokens });
+    const rejected = await valid.invoke();
+    assert.equal(rejected.stopReason, 'error');
+    assert.equal(rejected.errorMessage, 'NATIVE_RESEARCH_PROVIDER_FAILED');
+  }
+
+  assert.throws(() => v.parse(modelResultSchema, {
+    protocol: 'spawn.openrouter-flue-chat.v1',
+    request_key: valid.binding.binding_hash,
+    wire_sha256: valid.binding.wire_sha256,
+    operation_id: 'op_unsafe_ordinal',
+    operation_ordinal: 1e25,
+    hold_ref: 'hold_1',
+    state: 'unknown',
+    accounting: 'held',
+  }));
+});
+
+test('research bridge validates selector before resolve and forwards verified binding.selector to admission and stop', async () => {
+  const f = await setup();
+  let resolveCalls = 0;
+  f.native.resolve = async () => {
+    resolveCalls++;
+    return f.binding;
+  };
+  const bridge = new NativeResearchBridge(f.native, () => ({
+    dispatch: async () => { throw new Error('unexpected dispatch'); },
+    read: async () => ({ text: 'ok' }),
+    abort: async () => {},
+  }));
+
+  // Malformed selector (tilde injection / extra field / accessor) must fail before hitting native.resolve
+  await assert.rejects(bridge.read({ owner_id: 'native_owner', project_id: 'native_project', run_id: 'bad~run' }));
+  await assert.rejects(bridge.abort({ ...f.binding.selector, extra: 'nope' } as never));
+  let getterReads = 0;
+  const getterSelector = { owner_id: 'native_owner', project_id: 'native_project' };
+  Object.defineProperty(getterSelector, 'run_id', {
+    enumerable: true,
+    get() {
+      getterReads++;
+      return 'native_run';
+    },
+  });
+  await assert.rejects(bridge.send(getterSelector as never), /NATIVE_JSON_ACCESSOR/);
+  assert.equal(getterReads, 0);
+  assert.equal(resolveCalls, 0);
+
+  // Mutating caller selector after resolve must not divert admission() or stop()
+  const mutableReadSelector = { ...f.binding.selector };
+  let admittedSelector: unknown;
+  f.native.resolve = async () => {
+    mutableReadSelector.run_id = 'mutated_after_resolve';
+    return f.binding;
+  };
+  f.native.admission = async sel => {
+    admittedSelector = structuredClone(sel);
+    return { submissionId: 'original_submission', acceptedAt: '2026-11-12T00:00:00.000Z', uid: 'original_uid' };
+  };
+  await bridge.read(mutableReadSelector);
+  assert.deepEqual(admittedSelector, f.binding.selector);
+
+  const mutableAbortSelector = { ...f.binding.selector };
+  let stoppedSelector: unknown;
+  f.native.resolve = async () => {
+    mutableAbortSelector.run_id = 'mutated_after_resolve';
+    return f.binding;
+  };
+  f.native.stop = async sel => {
+    stoppedSelector = structuredClone(sel);
+  };
+  await bridge.abort(mutableAbortSelector);
+  assert.deepEqual(stoppedSelector, f.binding.selector);
 });

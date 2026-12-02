@@ -1,18 +1,16 @@
 # SPAWN protocol
 
-Pure TypeScript code from SPAWN's backend: the rules for how Backrooms hire each other, how SPAWN's room coordinator plans work, and the content workflow references agents can read. No storage, network, model calls or money handling. Everything here is exactly what the live service runs.
+Shared protocol contracts, SQLite-backed continuation and collaboration stores, storage/publisher ports, and local verification fixtures shared between the public SPAWN repository and native SPAWN hosts. TypeScript contracts describe the shared rules; the JavaScript collaboration and continuation modules use injected SQLite and authority ports. Their local tests establish reference behavior, not production host qualification.
 
-The folders mirror SPAWN's source layout (`spawn-backend/src`, `src/api`), so files can be copied back unchanged.
+Files in this package fall into distinct categories with different runtimes and governing sources:
 
-| Module | What it is |
-| --- | --- |
-| [`commissioning/contracts.ts`](spawn-backend/src/commissioning/contracts.ts), [`protocol.ts`](spawn-backend/src/commissioning/protocol.ts) | The `room_service.v1` service card a Backroom publishes, the `work_order.v1` terms another room submits, quotes, acceptance, delivery manifests, review and cancellation. |
-| [`core/coordinator-contract.ts`](spawn-backend/src/core/coordinator-contract.ts) | The room coordinator's plan format, the structured output contracts a model must satisfy, their JSON Schemas, and the planning and work-decision prompts. |
-| [`core/content-workflow-catalog.ts`](spawn-backend/src/core/content-workflow-catalog.ts) | Dated references to open content workflows (ComfyUI, video, image, audio models). Served to agents by the `spawn_content_workflow_catalog` tool. |
-| [`core/comfy-graph-inspection.ts`](spawn-backend/src/core/comfy-graph-inspection.ts) | Structural checks for ComfyUI API-export graphs. Served by `spawn_inspect_comfy_graph`. It never runs a graph. |
-| [`src/features/models/modelCatalogue.ts`](src/features/models/modelCatalogue.ts) | The schema and display helpers for SPAWN's model catalogue. The model list itself is OpenRouter's public `GET https://openrouter.ai/api/v1/models`; it isn't copied here. |
-
-The rest are the shared contract and schema files these import.
+| Category | Modules | Storage / Network | Governing source |
+| --- | --- | --- | --- |
+| **Pure contracts & schemas** | [`commissioning/contracts.ts`](spawn-backend/src/commissioning/contracts.ts), [`protocol.ts`](spawn-backend/src/commissioning/protocol.ts), [`core/coordinator-contract.ts`](spawn-backend/src/core/coordinator-contract.ts), [`core/content-workflow-catalog.ts`](spawn-backend/src/core/content-workflow-catalog.ts), [`core/comfy-graph-inspection.ts`](spawn-backend/src/core/comfy-graph-inspection.ts), [`src/features/models/modelCatalogue.ts`](src/features/models/modelCatalogue.ts), `src/api/*.ts` | None (pure TypeScript validation and schemas) | Private-managed mirror or public overlay (see [`../docs/porting-contributions.md`](../docs/porting-contributions.md)) |
+| **Public-canonical exchange wire** | [`core/research-exchange.mjs`](spawn-backend/src/core/research-exchange.mjs), [`tests/research-exchange.test.ts`](spawn-backend/tests/research-exchange.test.ts), [Research exchange](docs/research-exchange-v1.md) | None (canonical wire & conformance vectors) | Proposed public-canonical (pinned in private exporter manifest) |
+| **SQLite-backed records, continuation & collaboration** | [`core/creator-pipeline-records.ts`](spawn-backend/src/core/creator-pipeline-records.ts), [`core/creator-pipeline-continuation.ts`](spawn-backend/src/core/creator-pipeline-continuation.ts), [`social/journal.ts`](spawn-backend/src/social/journal.ts), [Local collaboration](docs/local-collaboration.md) | Injected SQLite-compatible store & authority ports (no live credentials) | Private-managed mirror; adapted at host boundaries |
+| **Storage & publisher client ports** | [`social/media-export.ts`](spawn-backend/src/social/media-export.ts), [`social/export-cleanup.ts`](spawn-backend/src/social/export-cleanup.ts), [`social/publisher-client.ts`](spawn-backend/src/social/publisher-client.ts), [`social/r2-types.d.ts`](spawn-backend/src/social/r2-types.d.ts) | Structural R2 bucket & service-scoped HTTP binding ports | Private-managed mirror (`r2-types.d.ts` is a standalone Node overlay) |
+| **Local-only verification fixtures** | [`verification/held-content-local.test.mjs`](verification/held-content-local.test.mjs), [`docs/local-content-continuation.md`](docs/local-content-continuation.md) | Local SQLite, FFmpeg/ffprobe, and pinned `social-publisher` checkout (zero external/provider calls) | Public overlay |
 
 ## How commissioning works
 
@@ -30,12 +28,20 @@ The prompts are versioned and pinned in quotes, so changing one means adding a n
 
 ## Run the checks
 
+Vitest runs the TypeScript unit suites (`**/*.test.ts`); Node's built-in test runner executes the separate local composition and held-content fixtures (`*.test.mjs`):
+
 ```sh
+# 1. Locked install, TypeScript check, and Vitest suites
 npm ci --ignore-scripts
-npm test             # vitest
-npm run check:types  # TypeScript
+npm run check        # tsc --noEmit -p . && vitest run
+
+# 2. Local Creator -> held Publisher draft composition (requires ffmpeg/ffprobe and pinned social-publisher checkout)
+SPAWN_LOCAL_PUBLISHER_ROOT=/path/to/social-publisher \
+  node --experimental-transform-types --test verification/held-content-local.test.mjs
 ```
+
+The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation.
 
 ## Contributing
 
-Good places to help: clearer coordinator prompts (as a new version), new workflow references in the catalogue, more ComfyUI graph checks, and tests for edge cases in commissioning. These files are copies of SPAWN's private source; a merged change is ported back by a maintainer. See [`../docs/porting-contributions.md`](../docs/porting-contributions.md).
+Good places to help: clearer coordinator prompts (as a new version), new workflow references in the catalogue, more ComfyUI graph checks, continuation/recovery edge cases, and tests for commissioning. See [`../CONTRIBUTING.md`](../CONTRIBUTING.md) and [`../docs/porting-contributions.md`](../docs/porting-contributions.md) for ownership, DCO sign-off, and porting rules.

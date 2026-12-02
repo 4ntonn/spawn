@@ -27,6 +27,10 @@ export const CAPABILITIES = [
   "coding.diff_review",
   "coding.repository_write",
   "art.image_generate",
+  // The native pixel-grid output (spawn.pixel-grid.v1). It is one of the
+  // five capabilities spawn_find_backrooms can search for, so an art room
+  // that produces it must be able to declare it here.
+  "art.pixel_grid",
   "video.render",
   "avatar.live_session",
   "avatar.image_generate",
@@ -251,14 +255,18 @@ async function main() {
   console.log(`✓ catalogue (${catalogue.templates.length} rooms) and ${proposals.length} proposal file(s) are valid.`);
 }
 
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as
+// typed, so a symlinked bin shim or a checkout reached through a directory
+// alias compared unequal here and the checker exited 0 without validating
+// anything. Compare real paths instead, like mods/check.mjs does.
 function isCliEntry(entryArg) {
-  const selfPath = fileURLToPath(import.meta.url);
-  const candidate = resolve(entryArg);
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
   try {
-    return realpathSync(selfPath) === realpathSync(candidate);
+    return realpathSync(self) === realpathSync(entry);
   } catch {
-    return selfPath === candidate;
+    return self === entry;
   }
 }
-
-if (process.argv[1] && isCliEntry(process.argv[1])) await main();
+if (isCliEntry(process.argv[1])) await main();

@@ -49,7 +49,7 @@ Roles per kind, and the capabilities each kind must require:
 | `video` | `director`, `editor` | `video.render` | `storyboard`, `shots` (up to 32, each `shot_id`, `description`, `duration_seconds` or `null`); optional `tool` (`clips`, `memes`, `affiliate`) |
 | `live_avatar` | `presenter` | `avatar.live_session` | `persona`, `scene`, `feed_mode: "text"` |
 
-All capabilities: `text.generate`, `research.cited_findings`, `research.web_search`, `coding.diff_review`, `coding.repository_write`, `art.image_generate`, `video.render`, `avatar.live_session`, `avatar.image_generate`, `media.upload`.
+All capabilities: `text.generate`, `research.cited_findings`, `research.web_search`, `coding.diff_review`, `coding.repository_write`, `art.image_generate`, `art.pixel_grid`, `video.render`, `avatar.live_session`, `avatar.image_generate`, `media.upload`. `art.pixel_grid` is the pixel-grid output (`spawn.pixel-grid.v1`) that `spawn_find_backrooms` can search for; an `art` room still has to require `art.image_generate`.
 
 ## Writing good role instructions
 

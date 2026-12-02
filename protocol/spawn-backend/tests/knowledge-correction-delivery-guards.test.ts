@@ -1,0 +1,132 @@
+import { expect, test } from "vitest";
+import {
+  correctionFenceAllows,
+  deliverCorrection,
+  mapCorrection,
+  type CorrectionDeliveryPort,
+  type CorrectionScope,
+  type CurrentCorrectionStatus,
+  type LineageRecord,
+  type ReuseFence,
+} from "../src/backroom-privacy/knowledge-correction-delivery";
+
+const SCOPE: CorrectionScope = {
+  ownerId: "owner_1",
+  projectId: "project_1",
+  childId: "child_1",
+};
+const DIGEST_A = "a".repeat(64);
+const DIGEST_B = "b".repeat(64);
+const DIGEST_C = "c".repeat(64);
+
+test("correctionFenceAllows rejects sparse source arrays and non-array inputs", () => {
+  const status: CurrentCorrectionStatus = {
+    scope: SCOPE,
+    candidate: DIGEST_A,
+    epoch: 1,
+    sources: [DIGEST_A, DIGEST_B],
+    state: "current",
+  };
+
+  // All-holes sparse array of matching length must never pass Array.prototype.every
+  const allHoles = new Array<string>(2);
+  const sparseFence: ReuseFence = {
+    scope: SCOPE,
+    candidate: DIGEST_A,
+    epoch: 1,
+    sources: allHoles,
+  };
+  expect(correctionFenceAllows(sparseFence, status)).toBe(false);
+
+  // Trailing hole after a valid prefix must fail closed
+  const trailingHole = new Array<string>(2);
+  trailingHole[0] = DIGEST_A;
+  expect(
+    correctionFenceAllows({ ...sparseFence, sources: trailingHole }, status),
+  ).toBe(false);
+
+  // Sparse status.sources must also fail closed
+  const sparseStatusSources = new Array<string>(2);
+  sparseStatusSources[0] = DIGEST_A;
+  expect(
+    correctionFenceAllows(
+      { scope: SCOPE, candidate: DIGEST_A, epoch: 1, sources: [DIGEST_A, DIGEST_B] },
+      { ...status, sources: sparseStatusSources },
+    ),
+  ).toBe(false);
+
+  // Malformed expected/sources types must return false instead of throwing
+  expect(
+    correctionFenceAllows(null as unknown as ReuseFence, status),
+  ).toBe(false);
+  expect(
+    correctionFenceAllows(
+      { ...sparseFence, sources: "not-an-array" as unknown as string[] },
+      status,
+    ),
+  ).toBe(false);
+});
+
+test("deliverCorrection routes retained claims with missing or non-object packet to hold", async () => {
+  let held = 0;
+  let dispatched = 0;
+  const port: CorrectionDeliveryPort = {
+    async claim() {
+      return { fence: "fence_1", packet: null } as unknown as Awaited<
+        ReturnType<CorrectionDeliveryPort["claim"]>
+      >;
+    },
+    async dispatch() {
+      dispatched++;
+      return null;
+    },
+    async authenticate() {
+      return false;
+    },
+    async complete() {
+      return false;
+    },
+    async retry() {
+      return false;
+    },
+    async hold() {
+      held++;
+      return true;
+    },
+  };
+
+  await expect(deliverCorrection(port)).resolves.toBe("held");
+  expect(held).toBe(1);
+  expect(dispatched).toBe(0);
+});
+
+test("mapCorrection fails closed with unknown on sparse or malformed lineage records", () => {
+  const sparseRecords = new Array<LineageRecord>(2);
+  sparseRecords[0] = { revision: DIGEST_A, aliases: [], dependsOn: [] };
+  expect(mapCorrection(sparseRecords, DIGEST_A)).toEqual({ state: "unknown" });
+
+  const sparseAliases = new Array<string>(2);
+  sparseAliases[0] = DIGEST_B;
+  expect(
+    mapCorrection(
+      [{ revision: DIGEST_A, aliases: sparseAliases, dependsOn: [] }],
+      DIGEST_A,
+    ),
+  ).toEqual({ state: "unknown" });
+
+  const sparseDepends = new Array<string>(2);
+  sparseDepends[0] = DIGEST_A;
+  expect(
+    mapCorrection(
+      [
+        { revision: DIGEST_A, aliases: [], dependsOn: [] },
+        { revision: DIGEST_C, aliases: [], dependsOn: sparseDepends },
+      ],
+      DIGEST_A,
+    ),
+  ).toEqual({ state: "unknown" });
+
+  expect(
+    mapCorrection(null as unknown as LineageRecord[], DIGEST_A),
+  ).toEqual({ state: "unknown" });
+});

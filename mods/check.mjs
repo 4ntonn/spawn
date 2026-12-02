@@ -6,8 +6,9 @@
 //
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { realpathSync } from "node:fs";
+import { lstat, readdir, readFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -15,7 +16,14 @@ export const KINDS = ["caption-style", "clip-recipe"];
 export const LICENSES = ["Apache-2.0", "MIT", "CC0-1.0", "CC-BY-4.0"];
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
-const SECRET = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bsk-[A-Za-z0-9_-]{20,}/, /\bgh[pousr]_[A-Za-z0-9]{30,}/, /api[-_]?key=[A-Za-z0-9-]{16,}/i];
+const SECRET = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bsk-[A-Za-z0-9_-]{20,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
+  /api[-_]?key=[A-Za-z0-9-]{16,}/i,
+];
 
 function exact(errors, at, value, keys) {
   if (!value || typeof value !== "object" || Array.isArray(value)) { errors.push(`${at}: must be an object`); return false; }
@@ -27,7 +35,7 @@ const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 function text(errors, at, value, max) {
   if (typeof value !== "string" || !value.trim()) return errors.push(`${at}: must be non-empty text`);
-  if (value.trim().length > max) errors.push(`${at}: at most ${max} characters`);
+  if (value.length > max) errors.push(`${at}: at most ${max} characters`);
   if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
@@ -57,13 +65,14 @@ function clipRecipe(errors, at, c) {
   // One recipe clip becomes one Creator clip node, and the pipeline caps clip
   // nodes at 4 (CREATOR_LIMITS.clips in protocol/src/api/creatorPipelineSchemas.ts).
   if (!Array.isArray(c.clips) || c.clips.length < 1 || c.clips.length > 4) return errors.push(`${at}.clips: 1 to 4 clips`);
-  c.clips.forEach((clip, i) => {
+  for (let i = 0; i < c.clips.length; i++) {
+    const clip = c.clips[i];
     const where = `${at}.clips[${i}]`;
-    if (!exact(errors, where, clip, ["length_ms", "aspect", "framing"])) return;
+    if (!exact(errors, where, clip, ["length_ms", "aspect", "framing"])) continue;
     if (!int(clip.length_ms, 3000, 60000)) errors.push(`${where}.length_ms: a whole number of milliseconds from 3000 to 60000`);
     if (!["9:16", "1:1", "16:9"].includes(clip.aspect)) errors.push(`${where}.aspect: "9:16", "1:1" or "16:9"`);
     if (!["contain", "cover"].includes(clip.framing)) errors.push(`${where}.framing: "contain" or "cover"`);
-  });
+  }
 }
 
 /** Validate one manifest object. Returns a list of problems (empty when valid). */
@@ -83,31 +92,53 @@ export function checkManifest(m, at = "mod.json") {
   return errors;
 }
 
-async function manifests() {
+async function manifests(errors) {
   const out = [];
-  for (const entry of await readdir(here)) {
-    const path = join(here, entry, "mod.json");
-    if ((await stat(join(here, entry))).isDirectory()) out.push(path);
+  for (const entry of await readdir(here, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      errors.push(`${entry.name}: symlinks are not allowed in mods/`);
+      continue;
+    }
+    if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
   }
   return out.sort();
 }
 async function main() {
-  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests();
   const errors = [];
+  const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests(errors);
   const ids = new Set();
   for (const file of files) {
-    const at = relative(here, file);
+    const fullPath = resolve(file);
+    const dir = dirname(fullPath);
+    const at = relative(here, fullPath);
+    if (basename(fullPath) !== "mod.json") {
+      errors.push(`${at}: mod manifest must be named "mod.json"`);
+      continue;
+    }
+    let stat;
+    try { stat = await lstat(fullPath); } catch (error) { errors.push(`${at}: cannot read manifest (${error.message})`); continue; }
+    if (stat.isSymbolicLink()) {
+      errors.push(`${at}: symlinks are not allowed`);
+      continue;
+    }
+    if (!stat.isFile()) {
+      errors.push(`${at}: mod manifest must be a regular file`);
+      continue;
+    }
     let manifest;
-    try { manifest = JSON.parse(await readFile(file, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
+    try { manifest = JSON.parse(await readFile(fullPath, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
     errors.push(...checkManifest(manifest, at));
     // A non-object JSON value is already reported by checkManifest. The
     // field checks below assume an object and would throw on null/[]/42.
     if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) continue;
-    if (basename(dirname(file)) !== manifest.id) errors.push(`${at}: the folder name must be the mod id "${manifest.id}"`);
-    if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
-    ids.add(manifest.id);
-    for (const entry of await readdir(dirname(file)))
-      if (!["mod.json", "preview.png", "preview.webp"].includes(entry)) errors.push(`${relative(here, join(dirname(file), entry))}: v1 mods contain only mod.json and an optional preview image`);
+    if (typeof manifest.id === "string" && ID.test(manifest.id)) {
+      if (basename(dir) !== manifest.id) errors.push(`${at}: the folder name must be the mod id "${manifest.id}"`);
+      if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
+      ids.add(manifest.id);
+    }
+    for (const entry of await readdir(dir, { withFileTypes: true }))
+      if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
+        errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);
   }
   if (errors.length) {
     console.error(errors.map((e) => "✗ " + e).join("\n") + `\n\n${errors.length} problem(s).`);
@@ -116,4 +147,14 @@ async function main() {
   }
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
+function isCliEntry() {
+  if (!process.argv[1]) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(process.argv[1]);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+if (isCliEntry()) await main();

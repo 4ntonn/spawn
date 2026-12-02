@@ -47,6 +47,35 @@ describe('finalized official fee receipt reconciliation',()=>{
   const plan=await distribution();
   expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:{Custom:1},slot:50}))).toEqual({status:'inconclusive',reason:'NON_FINALIZED_ERROR'});
  });
+ it('rejects stale or invalid status slots before returning confirmed or failed',async()=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:null,slot:-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:null,slot:plan.observed_slot-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:{Custom:1},slot:plan.observed_slot-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+ });
+ it('rejects missing or undefined status.err and transaction.meta_err and validates transaction slot before meta_err',async()=>{
+  const plan=await distribution();
+  const tx=await observation(plan);
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',slot:50}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:undefined,slot:50}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  const {meta_err:_omitted,...withoutMetaErr}=tx;
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(withoutMetaErr))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc({...tx,meta_err:undefined}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc({...tx,slot:51,meta_err:{Custom:1}}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+ });
+ it('emits the captured verified statusSlot even if the adapter mutates its cached status object during getFeeTransaction',async()=>{
+  const plan=await distribution();
+  const tx=await observation(plan);
+  const cachedStatus={confirmation_status:'finalized' as const,err:null,slot:50};
+  const mutatingRpc={
+   getGenesisHash:async()=>b.genesis_hash,
+   getSignatureStatus:async()=>cachedStatus,
+   getFeeTransaction:async()=>{cachedStatus.slot=999;return tx;},
+  };
+  const result=await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,mutatingRpc);
+  expect(result.status).toBe('finalized');
+  expect(result.receipt.slot).toBe(50);
+ });
 });
 
 describe('existing configured RPC adapter',()=>{
@@ -62,4 +91,11 @@ describe('existing configured RPC adapter',()=>{
  it('treats unsafe RPC numeric balances as unavailable instead of rounded amounts',async()=>{const {Transaction,SystemProgram}=await import('@solana/web3.js');const message=new Transaction({feePayer:new PublicKey(WALLET),recentBlockhash:MINT}).add(SystemProgram.transfer({fromPubkey:new PublicKey(WALLET),toPubkey:new PublicKey(PLATFORM),lamports:1})).compileMessage();const connection={getTransaction:async()=>({slot:50,transaction:{message,signatures:[SIG]},meta:{err:null,fee:5000,preBalances:message.accountKeys.map((_,i)=>i===0?Number.MAX_SAFE_INTEGER+1:1),postBalances:message.accountKeys.map(()=>1),innerInstructions:[]}})};await expect(api.createEconomyRpcAdapter!(connection).getFeeTransaction(SIG)).rejects.toThrow('UNSAFE_RPC_LAMPORT_AMOUNT');});
 });
 
-describe('provider sharing-config status',()=>{it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});});
+describe('provider sharing-config status',()=>{
+ it('refuses a paused fee-sharing config',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,status:'paused'}}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_NOT_ACTIVE');});
+ it('refuses non-v2 sharing configs and missing sharing_config on distribution',async()=>{
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,admin_revoked:false,version:3}}),req('setup_fee_sharing'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,version:3}}),req('distribute_creator_fees'))).rejects.toThrow('UNSUPPORTED_SHARING_CONFIG_VERSION');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({sharing_config:undefined}),req('distribute_creator_fees'))).rejects.toThrow('SHARING_CONFIG_REQUIRED');
+ });
+});

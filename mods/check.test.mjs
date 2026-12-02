@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkManifest } from "./check.mjs";
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -139,6 +139,181 @@ test("a non-object manifest is reported as a validation error", () => {
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /must be an object/);
     assert.doesNotMatch(result.stderr, /TypeError/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI accepts a relative mod.json path inside a matching mod folder", () => {
+  const result = spawnSync(process.execPath, [join(here, "check.mjs"), "mod.json"], {
+    cwd: join(here, "neon-karaoke"),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /1 mod\(s\) are valid/);
+});
+
+test("CLI rejects a subdirectory named preview.png inside a mod folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    mkdirSync(join(modDir, "preview.png"));
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /preview\.png: v1 mods contain only/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI does not report bogus undefined folder or duplicate-id errors when id is missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
+  try {
+    const files = [];
+    for (const name of ["first-mod", "second-mod"]) {
+      const modDir = join(dir, name);
+      mkdirSync(modDir);
+      const manifest = structuredClone(validStyle);
+      delete manifest.id;
+      const file = join(modDir, "mod.json");
+      writeFileSync(file, JSON.stringify(manifest));
+      files.push(file);
+    }
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), ...files], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /missing "id"/);
+    assert.doesNotMatch(result.stderr, /"undefined"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI runs when invoked through a symlinked directory path", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-symlink-"));
+  try {
+    const linkDir = join(dir, "mods-link");
+    symlinkSync(here, linkDir);
+    const result = spawnSync(process.execPath, [join(linkDir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\d+ mod\(s\) are valid\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI default scan rejects broken symlinks and symlinked directories instead of crashing or skipping", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-scan-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const outsideDir = mkdtempSync(join(tmpdir(), "mods-check-outside-"));
+    try {
+      writeFileSync(join(outsideDir, "mod.json"), JSON.stringify({ bad: 1 }));
+      const modDir = join(dir, validStyle.id);
+      mkdirSync(modDir);
+      writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+      symlinkSync(join(dir, "does-not-exist"), join(dir, "broken-link"));
+      symlinkSync(outsideDir, join(dir, "dir-symlink"));
+      const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /broken-link: symlinks are not allowed in mods\//);
+      assert.match(result.stderr, /dir-symlink: symlinks are not allowed in mods\//);
+      assert.doesNotMatch(result.stderr, /ENOENT/);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("enforces raw max length on name (60) and description (200) including exact boundary", () => {
+  const exact = structuredClone(validStyle);
+  exact.name = "a".repeat(60);
+  exact.description = "b".repeat(200);
+  assert.deepEqual(checkManifest(exact), []);
+
+  const padded = structuredClone(validStyle);
+  padded.name = " ".repeat(60) + "ok";
+  padded.description = " ".repeat(200) + "ok";
+  const errors = checkManifest(padded);
+  assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
+});
+
+test("rejects sparse clip arrays in clip-recipe manifests", () => {
+  const sparse = {
+    ...validStyle,
+    kind: "clip-recipe",
+    content: {
+      base: "clip-one",
+      clips: new Array(2),
+    },
+  };
+  const errors = checkManifest(sparse);
+  assert.ok(errors.some((e) => e.includes(".content.clips[0]: must be an object")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".content.clips[1]: must be an object")), JSON.stringify(errors));
+});
+
+test("rejects github_pat_ and Bearer tokens without false positives on English prose", () => {
+  const pat = structuredClone(validStyle);
+  pat.description = `Use github_pat_${"a".repeat(22)}_${"b".repeat(30)}`;
+  assert.ok(checkManifest(pat).some((e) => e.includes("looks like it contains a secret")));
+
+  const jwtBearer = structuredClone(validStyle);
+  jwtBearer.description = "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890";
+  assert.ok(checkManifest(jwtBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  const hexBearer = structuredClone(validStyle);
+  hexBearer.description = "Authorization: Bearer 0123456789abcdef";
+  assert.ok(checkManifest(hexBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  for (const prose of [
+    "Standard-bearer internationalization",
+    "Ring-bearer responsibilities captions",
+    "A bearer extraordinaire-level karaoke",
+  ]) {
+    const clean = structuredClone(validStyle);
+    clean.description = prose;
+    assert.deepEqual(checkManifest(clean), [], `unexpected secret false positive for: ${prose}`);
+  }
+});
+
+test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenames", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-explicit-"));
+  try {
+    const outside = join(dir, "outside.json");
+    writeFileSync(outside, JSON.stringify(validStyle));
+
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const linkFile = join(modDir, "mod.json");
+    symlinkSync(outside, linkFile);
+
+    const linkRes = spawnSync(process.execPath, [join(here, "check.mjs"), linkFile], {
+      encoding: "utf8",
+    });
+    assert.equal(linkRes.status, 1, linkRes.stdout);
+    assert.match(linkRes.stderr, /symlinks are not allowed/);
+
+    const otherDir = join(dir, "other-dir");
+    mkdirSync(otherDir);
+    const wrongName = join(otherDir, "manifest.json");
+    writeFileSync(wrongName, JSON.stringify({ ...validStyle, id: "other-dir" }));
+    const nameRes = spawnSync(process.execPath, [join(here, "check.mjs"), wrongName], {
+      encoding: "utf8",
+    });
+    assert.equal(nameRes.status, 1, nameRes.stdout);
+    assert.match(nameRes.stderr, /must be named "mod\.json"/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

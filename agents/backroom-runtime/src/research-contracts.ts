@@ -5,8 +5,44 @@ import {
 } from './native-research-contract.ts';
 import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const LEGACY_DATE_LABEL_PATTERN = /^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/;
+const DATE_LABEL_PATTERN = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9][0-9]?), ([0-9]{4})$/;
+
+function utcDateFor(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
+function isValidCalendarDateLabel(value: string): boolean {
+  const match = DATE_LABEL_PATTERN.exec(value);
+  if (!match) return false;
+  const [, weekday, month, dayText, yearText] = match;
+  const monthIndex = MONTHS.indexOf(month as typeof MONTHS[number]);
+  const day = Number(dayText);
+  const year = Number(yearText);
+  const date = utcDateFor(year, monthIndex, day);
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === monthIndex &&
+    date.getUTCDate() === day &&
+    WEEKDAYS[date.getUTCDay()] === weekday;
+}
+
+function isValidIsoCalendarDate(value: string): boolean {
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  const date = utcDateFor(year, month - 1, day);
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
+const nonNegativeSafeInteger = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 export const researchSelectorSchema = v.strictObject({ owner_id: identifier, project_id: identifier, run_id: identifier });
 export const researchBindingSchema = v.strictObject({
   version: v.literal('spawn.native-research-binding.v2'), selector: researchSelectorSchema,
@@ -16,24 +52,54 @@ export const researchBindingSchema = v.strictObject({
   normalization_version: v.literal(NATIVE_RESEARCH_NORMALIZATION), transport: v.literal('synthetic_native'),
   system_instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(32768)),
   message: v.pipe(v.string(), v.minLength(1), v.maxLength(131072)),
-  date_label: v.pipe(v.string(), v.regex(/^[A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$/)),
+  date_label: v.pipe(v.string(), v.check(isValidCalendarDateLabel)),
   wire_sha256: digest, max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
-  deadline_ms: v.pipe(v.number(), v.integer(), v.minValue(0)),
+  deadline_ms: nonNegativeSafeInteger,
+});
+export const retainedResearchBindingSchema = v.strictObject({
+  ...researchBindingSchema.entries,
+  date_label: v.pipe(v.string(), v.regex(LEGACY_DATE_LABEL_PATTERN)),
 });
 export const researchAdmissionSchema = v.strictObject({
-  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp()), uid: identifier,
+  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isValidIsoCalendarDate)), uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
-export const researchReplySchema = v.strictObject({
-  version: v.literal('spawn.native-research-model-result.v2'), binding_hash: digest,
-  wire_sha256: digest, operation_id: identifier, provenance: v.literal('synthetic_native'),
-  output: v.pipe(v.string(), v.minLength(1), v.maxLength(65536)), output_hash: digest, capture_hash: digest,
-  input_tokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  output_tokens: v.pipe(v.number(), v.integer(), v.minValue(0)),
-  accounting: v.picklist(['settled', 'held']),
-});
-export async function parseResearchBinding(value: unknown): Promise<NativeResearchBinding> {
-  const binding = v.parse(researchBindingSchema, value);
+export const researchReplySchema = v.pipe(
+  v.strictObject({
+    version: v.literal('spawn.native-research-model-result.v2'), binding_hash: digest,
+    wire_sha256: digest, operation_id: identifier, provenance: v.literal('synthetic_native'),
+    output: v.pipe(v.string(), v.minLength(1), v.maxLength(65536)), output_hash: digest, capture_hash: digest,
+    input_tokens: nonNegativeSafeInteger,
+    output_tokens: nonNegativeSafeInteger,
+    accounting: v.picklist(['settled', 'held']),
+  }),
+  v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens)),
+);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export async function parseResearchBinding(
+  value: unknown,
+  options?: { allowLegacyDateLabel?: boolean },
+): Promise<NativeResearchBinding> {
+  let allowLegacyDateLabel = false;
+  if (options !== undefined) {
+    requireCondition(isPlainObject(options), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    const optionKeys = Object.keys(options);
+    requireCondition(optionKeys.every(key => key === 'allowLegacyDateLabel'), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    if (Object.prototype.hasOwnProperty.call(options, 'allowLegacyDateLabel') && options.allowLegacyDateLabel !== undefined) {
+      requireCondition(typeof options.allowLegacyDateLabel === 'boolean', 'NATIVE_RESEARCH_BINDING_CHANGED');
+      allowLegacyDateLabel = options.allowLegacyDateLabel;
+    } else {
+      requireCondition(!('allowLegacyDateLabel' in options), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    }
+  }
+  requireCondition(isPlainObject(value) && Object.prototype.hasOwnProperty.call(value, 'selector') && isPlainObject(value.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  const schema = allowLegacyDateLabel ? retainedResearchBindingSchema : researchBindingSchema;
+  const binding = v.parse(schema, value);
   const { binding_hash, wire_sha256: _wire, ...basis } = binding;
   requireCondition(binding_hash === await sha256(canonicalJson(basis)) &&
     binding.conversation_id === nativeResearchConversation(binding.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');

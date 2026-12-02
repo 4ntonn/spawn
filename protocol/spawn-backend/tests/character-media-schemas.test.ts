@@ -1,0 +1,213 @@
+import { describe, expect, it } from "vitest";
+import {
+  characterCapabilities,
+  characterConsent,
+  characterCreate,
+  characterRecipe,
+  characterRequest,
+  characterReview,
+  characterSettings,
+  characterSharedBudget,
+} from "../../src/api/characterMediaSchemas";
+
+describe("characterSettings model-kind gate", () => {
+  it.each([
+    { kind: "image", model: "openai/gpt-6.1-sol", aspect_ratio: "1:1", quality: "auto" },
+    { kind: "video", model: "openai/gpt-6.1-sol", duration: 4, resolution: "720p", aspect_ratio: "16:9", generate_audio: false },
+    { kind: "image", model: "runway/gen-4.5", aspect_ratio: "16:9", quality: "auto" },
+    { kind: "image", model: "bytedance/seedance-2.5", aspect_ratio: "16:9", quality: "auto" },
+    { kind: "image", model: "gen4.5", aspect_ratio: "9:16", quality: "low" },
+    { kind: "video", model: "openai/gpt-image-2.5-sunburst", duration: 4, resolution: "720p", aspect_ratio: "16:9", generate_audio: false },
+    { kind: "video", model: "openai/gpt-image-2.5-flare", duration: 4, resolution: "720p", aspect_ratio: "16:9", generate_audio: false },
+    { kind: "video", model: "gpt_image_2_5_sunburst", duration: 2, resolution: "720p", aspect_ratio: "9:16", generate_audio: false },
+    { kind: "video", model: "gpt_image_2_5_flare", duration: 2, resolution: "720p", aspect_ratio: "9:16", generate_audio: false },
+  ])("rejects unsupported model/kind combination %j", (input) => {
+    const parsed = characterSettings.safeParse(input);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues.some((issue) => issue.message === "Model does not support this media kind")).toBe(true);
+    }
+  });
+
+  it("still accepts valid image and video settings", () => {
+    expect(characterSettings.safeParse({
+      kind: "image", model: "openai/gpt-image-2.5-sunburst", aspect_ratio: "1:1", quality: "auto",
+    }).success).toBe(true);
+    expect(characterSettings.safeParse({
+      kind: "video", model: "bytedance/seedance-2.5", duration: 4, resolution: "720p", aspect_ratio: "16:9", generate_audio: false,
+    }).success).toBe(true);
+    expect(characterSettings.safeParse({
+      kind: "video", model: "runway/gen-4.5", duration: 4, resolution: "720p", aspect_ratio: "16:9", generate_audio: false,
+    }).success).toBe(true);
+  });
+});
+
+describe("characterMediaSchemas validation guards", () => {
+  const validSha = "a".repeat(64);
+  const validConsent = {
+    mode: "live" as const,
+    allow_media_calls: true as const,
+    max_budget_micro_usd: "100000",
+    max_generation_micro_usd: "50000",
+    allow_reference_disclosure: false,
+    allow_result_access: true as const,
+  };
+  const validRequest = {
+    kind: "image" as const,
+    model: "openai/gpt-image-2.5-sunburst",
+    aspect_ratio: "1:1",
+    quality: "auto" as const,
+    prompt: "Portrait in warm studio light.",
+  };
+
+  it("rejects whitespace-only prompts for OpenRouter image and video requests", () => {
+    expect(characterRequest.safeParse({ ...validRequest, prompt: "   \n\t  " }).success).toBe(false);
+    expect(
+      characterRequest.safeParse({
+        kind: "video",
+        model: "bytedance/seedance-2.5",
+        duration: 4,
+        resolution: "720p",
+        aspect_ratio: "16:9",
+        generate_audio: false,
+        prompt: "   ",
+      }).success,
+    ).toBe(false);
+    expect(characterRequest.safeParse(validRequest).success).toBe(true);
+  });
+
+  it("rejects characterConsent when max_generation_micro_usd exceeds max_budget_micro_usd", () => {
+    expect(characterConsent.safeParse(validConsent).success).toBe(true);
+    expect(
+      characterConsent.safeParse({
+        ...validConsent,
+        max_budget_micro_usd: "100000",
+        max_generation_micro_usd: "100000",
+      }).success,
+    ).toBe(true);
+    expect(
+      characterConsent.safeParse({
+        ...validConsent,
+        max_budget_micro_usd: "100000",
+        max_generation_micro_usd: "100001",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("enforces strict model_recommendations and matching reference pin artifact_id in characterCapabilities", () => {
+    const baseCapabilities = {
+      version: "character-room-capabilities-v1" as const,
+      available: true,
+      reason: null,
+      reference_transport: "private_inline_images" as const,
+      live_avatar_available: false as const,
+      recipes: [],
+      model_recommendations: {
+        image: { recommended_model_id: "openai/gpt-image-2.5-sunburst", alternative_model_ids: [] },
+      },
+      references: [
+        {
+          artifact_id: "art_1",
+          title: "Headshot",
+          pin: {
+            artifact_id: "art_1",
+            owner_id: "owner_1",
+            project_id: "proj_1",
+            sha256: validSha,
+            mime_type: "image/png" as const,
+          },
+        },
+      ],
+    };
+    expect(characterCapabilities.safeParse(baseCapabilities).success).toBe(true);
+
+    expect(
+      characterCapabilities.safeParse({
+        ...baseCapabilities,
+        model_recommendations: {
+          ...baseCapabilities.model_recommendations,
+          unexpected_key: true,
+        },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      characterCapabilities.safeParse({
+        ...baseCapabilities,
+        references: [
+          {
+            ...baseCapabilities.references[0],
+            artifact_id: "art_1",
+            pin: { ...baseCapabilities.references[0].pin, artifact_id: "art_2" },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects duplicate reference_types, context_ids, review input_artifact_ids, and shared budget room_ids", () => {
+    const validRecipe = {
+      recipe_id: "recipe_1",
+      request: { kind: "image" as const, model: "openai/gpt-image-2.5-sunburst", aspect_ratio: "1:1", quality: "auto" as const },
+      max_references: 2,
+      reference_types: ["image" as const, "video" as const],
+      max_frame_images: 0,
+      upper_bound_micro_usd: "10000",
+      available: true,
+      reason: null,
+    };
+    expect(characterRecipe.safeParse(validRecipe).success).toBe(true);
+    expect(characterRecipe.safeParse({ ...validRecipe, reference_types: ["image", "image"] }).success).toBe(false);
+
+    const validCreate = {
+      expected_room_revision: 1,
+      role_id: "role_1",
+      client_key: "key_1",
+      request: validRequest,
+      consent: validConsent,
+      context_ids: ["ctx_1", "ctx_2"],
+      input_artifact_ids: ["art_1"],
+    };
+    expect(characterCreate.safeParse(validCreate).success).toBe(true);
+    expect(characterCreate.safeParse({ ...validCreate, context_ids: ["ctx_1", "ctx_1"] }).success).toBe(false);
+
+    const validReview = {
+      workflow: {
+        workflow_id: "wf_1",
+        room_id: "room_1",
+        revision: 1,
+        kind: "image" as const,
+        state: "running" as const,
+        execution_mode: "live" as const,
+        job_id: null,
+        stopped: false,
+        result_access_allowed: true,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+      request: validRequest,
+      consent: validConsent,
+      room_revision: 1,
+      role_snapshot: {
+        role_id: "role_1",
+        role: "artist" as const,
+        agent_id: "agent_1",
+        agent_version: 1,
+        assigned_at: "2026-12-01T00:00:00Z",
+      },
+      context_snapshot: [],
+      input_artifact_ids: ["art_1", "art_2"],
+    };
+    expect(characterReview.safeParse(validReview).success).toBe(true);
+    expect(characterReview.safeParse({ ...validReview, input_artifact_ids: ["art_1", "art_1"] }).success).toBe(false);
+
+    const validSharedBudget = {
+      budget_id: "budget_1",
+      name: "Team budget",
+      room_ids: ["room_1", "room_2"],
+      limit_micro_usd: "500000",
+    };
+    expect(characterSharedBudget.safeParse(validSharedBudget).success).toBe(true);
+    expect(characterSharedBudget.safeParse({ ...validSharedBudget, room_ids: ["room_1", "room_1"] }).success).toBe(false);
+  });
+});

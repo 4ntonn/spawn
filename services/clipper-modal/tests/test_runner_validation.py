@@ -1,0 +1,135 @@
+import math
+import unittest
+
+from spawn_clipper import runner
+
+
+class RunnerInputValidationTest(unittest.TestCase):
+    def test_transcript_handles_non_dict_payload_non_list_segments_and_bool_times(self):
+        self.assertEqual(runner._transcript(["not-a-dict"], 10_000), {"language": "unknown", "segments": []})
+        self.assertEqual(runner._transcript({"segments": {"bad": 1}, "language": "en"}, 10_000), {"language": "en", "segments": []})
+        result = runner._transcript(
+            {
+                "language": "en",
+                "segments": [
+                    {"start": False, "end": True, "text": "bool timestamps"},
+                    {
+                        "start": 1.0,
+                        "end": 3.0,
+                        "text": "valid segment",
+                        "words": [
+                            {"word": "valid", "start": True, "end": 2.0},
+                            {"word": "segment", "start": 2.0, "end": 3.0},
+                        ],
+                    },
+                ],
+            },
+            10_000,
+        )
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertEqual(result["segments"][0]["text"], "valid segment")
+        self.assertNotIn("words", result["segments"][0])
+
+    def test_from_shorts_skips_non_dict_nonfinite_and_bool_timestamps(self):
+        job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        clips = runner._from_shorts(
+            [
+                "not-a-dict",
+                None,
+                {"start": float("inf"), "end": 5.0, "title": "inf start"},
+                {"start": 1.0, "end": float("nan"), "title": "nan end"},
+                {"start": False, "end": True, "title": "bool clip"},
+                {"start": 2.0, "end": 8.0, "title": "good clip"},
+            ],
+            transcript,
+            job,
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual(len(clips), 1)
+        self.assertEqual(clips[0]["in_ms"], 2000)
+        self.assertEqual(clips[0]["out_ms"], 8000)
+        self.assertEqual(clips[0]["title"], "good clip")
+
+    def test_from_shorts_enforces_bounded_scan_window(self):
+        transcript = {"language": "en", "segments": []}
+        frame = {"width": 1920, "height": 1080}
+        valid = {"start": 2.0, "end": 8.0, "title": "after malformed"}
+
+        # Valid entries following malformed entries inside the scan window are still returned.
+        within = ["bad"] * 7 + [valid]
+        clips = runner._from_shorts(within, transcript, {"duration_ms": 30_000, "max_clips": 1, "aspect": "9:16"}, frame)
+        self.assertEqual([c["title"] for c in clips], ["after malformed"])
+
+        # Entries past min(MAX_SHORTS_SCAN, max_clips * 8) are not scanned.
+        past_scaled_window = ["bad"] * 8 + [valid]
+        clips_past = runner._from_shorts(
+            past_scaled_window, transcript, {"duration_ms": 30_000, "max_clips": 1, "aspect": "9:16"}, frame
+        )
+        self.assertEqual(clips_past, [])
+
+        # Hard ceiling MAX_SHORTS_SCAN caps work even when max_clips is large.
+        past_hard_cap = ["bad"] * runner.MAX_SHORTS_SCAN + [valid]
+        clips_capped = runner._from_shorts(
+            past_hard_cap, transcript, {"duration_ms": 30_000, "max_clips": 100, "aspect": "9:16"}, frame
+        )
+        self.assertEqual(clips_capped, [])
+
+    def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
+        ass = runner._ass(
+            [
+                "not-a-dict",
+                {"text": "nan start", "from_ms": math.nan, "to_ms": 1000},
+                {"text": "inf end", "from_ms": 0, "to_ms": math.inf},
+                {"text": "bool timing", "from_ms": False, "to_ms": True},
+                {"text": "valid line", "from_ms": 500, "to_ms": 1500},
+            ],
+            duration_ms=5000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("valid line", dialogues[0])
+
+    def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
+        huge = 10**400
+        transcript = runner._transcript(
+            {
+                "language": "en",
+                "segments": [
+                    {"start": huge, "end": 2.0, "text": "huge segment"},
+                    {
+                        "start": 1.0,
+                        "end": 3.0,
+                        "text": "valid segment",
+                        "words": [{"word": "huge", "start": huge, "end": 2.0}],
+                    },
+                ],
+            },
+            10_000,
+        )
+        self.assertEqual(len(transcript["segments"]), 1)
+        self.assertNotIn("words", transcript["segments"][0])
+
+        clips = runner._from_shorts(
+            [{"start": huge, "end": 2.0, "title": "huge"}, {"start": 1.0, "end": 4.0, "title": "ok"}],
+            {"language": "en", "segments": []},
+            {"duration_ms": 10_000, "max_clips": 2, "aspect": "9:16"},
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual([clip["title"] for clip in clips], ["ok"])
+
+        ass = runner._ass(
+            [
+                {"text": "huge start", "from_ms": huge, "to_ms": 1000},
+                {"text": "huge end", "from_ms": 0, "to_ms": huge},
+                {"text": "valid line", "from_ms": 500, "to_ms": 1500},
+            ],
+            duration_ms=5000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("valid line", dialogues[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
