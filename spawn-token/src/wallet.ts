@@ -34,7 +34,7 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
     requireCondition(Number.isSafeInteger(blockHeight) && blockHeight>=0 && blockHeight <= launch.last_valid_block_height,'EXPIRED_TRANSACTION');
     requireCondition(await rpc.getFeeForMessage(launch.unsigned_message_base64) === launch.quote.network_fee_lamports,'STALE_QUOTE_NETWORK_FEE');
     const simulation=await rpc.simulateAndQuote(Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64')));
-    requireCondition(simulation.err === null && simulation.account_rent_lamports === launch.quote.account_rent_lamports && simulation.rent_source === 'simulation_account_allocations','STALE_QUOTE_RENT_OR_SIMULATION');
+    requireCondition(simulation !== null && typeof simulation === 'object' && !Array.isArray(simulation) && simulation.err === null && simulation.account_rent_lamports === launch.quote.account_rent_lamports && simulation.rent_source === 'simulation_account_allocations','STALE_QUOTE_RENT_OR_SIMULATION');
     requireCondition(lamports(simulation.wallet_balance_lamports)>=lamports(launch.quote.estimated_total_lamports),'INSUFFICIENT_WALLET_BALANCE');
     abort(signal);
   }
