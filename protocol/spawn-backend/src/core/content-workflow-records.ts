@@ -16,6 +16,11 @@ type RecordRow = {
   body: string;
   body_hash: string;
 };
+/** One set of checks serves both paths: a stored row that fails is corrupt
+ * (500), a caller's record that fails is invalid (422) and is never stored. */
+type Refusal = readonly [code: string, status: number];
+const CORRUPT: Refusal = ["CONTENT_WORKFLOW_RECORD_CORRUPT", 500];
+const INVALID: Refusal = ["CONTENT_WORKFLOW_RECORD_INVALID", 422];
 
 /** Immutable, bounded procedural knowledge. The caller owns the same-SQL
  * session transaction; this store never schedules work or admits inference. */
@@ -32,56 +37,55 @@ export class ContentWorkflowRecords {
     );
   }
 
-  private decode<T>(schema: z.ZodType<T>, row: RecordRow): T {
+  private decode<T>(schema: z.ZodType<T>, row: RecordRow, [code, status]: Refusal): T {
     assert(
       bytes(row.body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
-      "CONTENT_WORKFLOW_RECORD_CORRUPT",
-      500,
+      code,
+      status,
     );
     let value: unknown;
     try {
       value = JSON.parse(row.body);
     } catch {
-      assert(false, "CONTENT_WORKFLOW_RECORD_CORRUPT", 500);
+      assert(false, code, status);
     }
     assert(
       hash(value) === row.body_hash,
-      "CONTENT_WORKFLOW_RECORD_CORRUPT",
-      500,
+      code,
+      status,
     );
     const parsed = schema.safeParse(value);
-    assert(parsed.success, "CONTENT_WORKFLOW_RECORD_CORRUPT", 500);
+    assert(parsed.success, code, status);
     return parsed.data;
   }
 
-  private entry(row: RecordRow): ContentWorkflowEntry {
-    const value = this.decode(contentWorkflowEntry, row);
+  private entry(row: RecordRow, refusal: Refusal = CORRUPT): ContentWorkflowEntry {
+    const value = this.decode(contentWorkflowEntry, row, refusal);
     assert(
       value.workflow_id === row.id &&
         value.workflow_id === row.workflow &&
         value.room_id === row.room &&
         hash(value.definition) === value.definition_hash,
-      "CONTENT_WORKFLOW_RECORD_CORRUPT",
-      500,
+      ...refusal,
     );
     return value;
   }
 
-  private evaluation(row: RecordRow): ContentWorkflowEvaluation {
-    const value = this.decode(contentWorkflowEvaluation, row);
+  private evaluation(
+    row: RecordRow,
+    refusal: Refusal = CORRUPT,
+  ): ContentWorkflowEvaluation {
+    const value = this.decode(contentWorkflowEvaluation, row, refusal);
+    // The schema alone decides result against scores: manual_pass needs every
+    // dimension at 3 or more, while needs_revision is valid at any score.
     assert(
       value.evaluation_id === row.id &&
         value.workflow_id === row.workflow &&
         value.room_id === row.room &&
         value.run_id === value.source.run_id &&
         value.run_revision === value.source.run_revision &&
-        value.reviewer.owner_id === this.scope.owner_id &&
-        value.result ===
-          (Object.values(value.scores).every((score) => score >= 3)
-            ? "manual_pass"
-            : "needs_revision"),
-      "CONTENT_WORKFLOW_RECORD_CORRUPT",
-      500,
+        value.reviewer.owner_id === this.scope.owner_id,
+      ...refusal,
     );
     return value;
   }
@@ -149,6 +153,12 @@ export class ContentWorkflowRecords {
       "CONTENT_WORKFLOW_RECORD_TOO_LARGE",
       422,
     );
+    const body_hash = hash(value);
+    // The reader's checks run on the row before it is stored, so nothing the
+    // store would later report as corrupt is ever written.
+    const record: RecordRow = { id, room, workflow, body, body_hash };
+    if (kind === "workflow") this.entry(record, INVALID);
+    else this.evaluation(record, INVALID);
     // No UPDATE or replacement path: source evidence and reviews remain exact.
     this.sql.exec(
       "INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)",
@@ -159,7 +169,7 @@ export class ContentWorkflowRecords {
       room,
       workflow,
       body,
-      hash(value),
+      body_hash,
     );
   }
 
