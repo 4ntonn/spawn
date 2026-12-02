@@ -220,7 +220,6 @@ export function researchGitRevocation(sql,params,invalidate=false) {
   // itself is damaged, exactly like the corrupt-row sites in the sibling
   // cross-workspace module.
   let recipient; try { recipient=JSON.parse(row.recipient); } catch { throw Error('RESEARCH_GIT_CORRUPT'); }
-  need(recipient!==null&&typeof recipient==='object'&&!Array.isArray(recipient),'RESEARCH_GIT_CORRUPT');
   return {ref:row.ref,state:'revoked',recipient,expires_at_ms:row.expires};
 }
 
