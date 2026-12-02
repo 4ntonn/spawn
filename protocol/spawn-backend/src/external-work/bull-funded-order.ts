@@ -1,0 +1,566 @@
+import { z } from "zod";
+import { assert, hash, rows, type SqlLike } from "../common";
+import {
+  bullHireChains,
+  bullHireInput,
+  bullTermsHash,
+  prepareBullHire,
+} from "./bull-hire";
+import type { AgentConversationStore } from "./agent-conversations";
+import {
+  verifyBaseBullFunding,
+  verifyBaseBullSettlement,
+  type BullBaseRpc,
+} from "./bull-base-funding";
+import { idSchema } from "./contracts";
+
+const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const evmHash = z.string().regex(/^0x[a-f0-9]{64}$/);
+const uint = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+
+export const bullFundingInput = bullHireInput.extend({
+  chain: z.literal("base"),
+  service_revision: digest,
+  expires_at_seconds: seconds,
+  max_protocol_fee_wei: uint,
+  max_gas_cost_wei: uint,
+});
+
+export function prepareBullFundedOrder(
+  conversation: ReturnType<AgentConversationStore["read"]>,
+  input: z.infer<typeof bullFundingInput>,
+) {
+  const plan = prepareBullHire(
+    conversation,
+    conversation.opened_by.installation_id,
+    input,
+  );
+  assert(
+    conversation.target.kind === "installation",
+    "BULL_NAMED_INSTALLATION_REQUIRED",
+    409,
+  );
+  const config = bullHireChains.base;
+  const selected = {
+    schema: "spawn.bull-funded-order.v1",
+    provider: "bull",
+    template: "arbiter_escrow",
+    order_id: input.draft_id,
+    conversation_id: input.conversation_id,
+    transcript_hash: input.transcript_hash,
+    buyer_installation: conversation.opened_by.installation_id,
+    seller_installation: conversation.target.installation_id,
+    service_revision: input.service_revision,
+    deliverable_digest: hash(conversation.draft!.proposal.deliverable),
+    criteria_digest: hash(conversation.draft!.proposal.acceptance_criteria),
+    chain: "base",
+    chain_id: config.id,
+    contract: config.agreement,
+    token: config.token,
+    currency: config.asset,
+    amount_micro: plan.micro,
+    payer: plan.request.payer,
+    payee: plan.request.payee,
+    arbiter: plan.request.arbiter,
+    preview_commitment: plan.request.terms,
+    expires_at_seconds: input.expires_at_seconds,
+    max_protocol_fee_wei: input.max_protocol_fee_wei,
+    max_gas_cost_wei: input.max_gas_cost_wei,
+  } as const;
+  const commitment = hash(selected);
+  return {
+    ...selected,
+    commitment,
+    terms_hash: bullTermsHash("base", commitment),
+  } as const;
+}
+
+export type BullFundedTerms = ReturnType<typeof prepareBullFundedOrder>;
+const approval = z
+  .object({
+    role: z.enum(["buyer", "seller"]),
+    owner_id: idSchema,
+    installation_id: idSchema,
+    wallet: z.string(),
+    order_digest: digest,
+    receipt_id: idSchema,
+  })
+  .strict();
+export type BullApproval = z.infer<typeof approval>;
+const chainReceipt = z
+  .object({
+    transaction_hash: evmHash,
+    block_hash: evmHash,
+    block_number: z.number().int().nonnegative().safe(),
+    agreement_id: uint,
+  })
+  .strict();
+export type BullLockReceipt = z.infer<typeof chainReceipt>;
+const deliverySchema = z
+  .object({
+    revision: z.number().int().positive().safe(),
+    artifact_hash: digest,
+    receipt_id: idSchema,
+  })
+  .strict();
+export type BullDelivery = z.infer<typeof deliverySchema>;
+const reviewSchema = z
+  .object({
+    delivery: deliverySchema,
+    order_digest: digest,
+    arbiter: z.string(),
+    owner_id: idSchema,
+    decision: z.enum(["accept", "reject"]),
+    receipt_id: idSchema,
+  })
+  .strict();
+export type BullReview = z.infer<typeof reviewSchema>;
+export type BullSettlementKind = "release" | "refund";
+const terminalSchema = chainReceipt.extend({
+  kind: z.enum(["release", "refund"]),
+  recipient: z.string(),
+  amount_micro: uint,
+  token: z.string(),
+  contract: z.string(),
+});
+
+export interface BullOrder {
+  terms: BullFundedTerms;
+  order_digest: string;
+  approvals: { buyer: BullApproval; seller: BullApproval };
+  status:
+    | "funding_intent"
+    | "funding_submitted"
+    | "funded_expired"
+    | "funded"
+    | "delivered"
+    | "reviewed"
+    | "settlement_intent"
+    | "released"
+    | "refunded";
+  job_id: string | null;
+  funding_tx: string | null;
+  lock: BullLockReceipt | null;
+  delivery: BullDelivery | null;
+  review: BullReview | null;
+  settlement_intent: {
+    kind: BullSettlementKind;
+    transaction_hash: string;
+    review_receipt_id: string | null;
+  } | null;
+  terminal: z.infer<typeof terminalSchema> | null;
+  settlement_check:
+    | "awaiting_evidence"
+    | "verification_failed"
+    | "evidence_mismatch"
+    | "confirmed"
+    | null;
+}
+
+export interface BullFundingVerifier {
+  /** Read the originally recorded transaction and independently verify the finalized contract state and transfers. */
+  (
+    terms: BullFundedTerms,
+    transactionHash: string,
+  ): Promise<BullLockReceipt | null>;
+}
+
+/** Host-side journal. Approval, artifact, decision and finalized chain evidence are trusted host inputs.
+ * No caller-supplied HTTP payload or provider webhook may stand in for a verifier. */
+export class BullFundedOrderStore {
+  constructor(
+    private sql: SqlLike,
+    private tx: <T>(fn: () => T) => T,
+    private now = Date.now,
+  ) {
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_funded_orders(
+      order_id TEXT PRIMARY KEY, chain TEXT NOT NULL, funding_tx TEXT, agreement_id TEXT, terminal_tx TEXT, body TEXT NOT NULL,
+      UNIQUE(chain,funding_tx), UNIQUE(chain,agreement_id), UNIQUE(chain,terminal_tx))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_order_work_receipts(
+      order_id TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+      PRIMARY KEY(order_id,revision,kind))`);
+  }
+
+  read(orderId: string): BullOrder | null {
+    const row = rows<{ body: string }>(
+      this.sql,
+      "SELECT body FROM bull_funded_orders WHERE order_id=?",
+      orderId,
+    )[0];
+    return row ? (JSON.parse(row.body) as BullOrder) : null;
+  }
+
+  workHistory(orderId: string): Array<{
+    kind: "delivery" | "review";
+    receipt: BullDelivery | BullReview;
+  }> {
+    const history = rows<{ kind: "delivery" | "review"; body: string }>(
+      this.sql,
+      "SELECT kind,body FROM bull_order_work_receipts WHERE order_id=? ORDER BY revision,kind",
+      orderId,
+    );
+    return history.map((row) => ({
+      kind: row.kind,
+      receipt: JSON.parse(row.body),
+    }));
+  }
+
+  private must(orderId: string) {
+    const order = this.read(orderId);
+    assert(order, "BULL_ORDER_NOT_FOUND", 404);
+    return order;
+  }
+
+  reserve(
+    terms: BullFundedTerms,
+    approvals: BullOrder["approvals"],
+  ): BullOrder {
+    return this.tx(() => {
+      const { commitment, terms_hash, ...selected } = terms;
+      assert(
+        terms.chain === "base" &&
+          terms.provider === "bull" &&
+          commitment === hash(selected) &&
+          terms_hash === bullTermsHash("base", commitment),
+        "BULL_FUNDED_TERMS_MISMATCH",
+        409,
+      );
+      const orderDigest = hash(terms);
+      for (const role of ["buyer", "seller"] as const) {
+        const item = approval.parse(approvals[role]);
+        const buyer = role === "buyer";
+        assert(
+          item.role === role &&
+            item.installation_id ===
+              (buyer ? terms.buyer_installation : terms.seller_installation) &&
+            item.wallet === (buyer ? terms.payer : terms.payee) &&
+            item.order_digest === orderDigest,
+          "BULL_ORDER_APPROVAL_MISMATCH",
+          403,
+        );
+      }
+      assert(
+        approvals.buyer.owner_id !== approvals.seller.owner_id,
+        "BULL_DISTINCT_OWNERS_REQUIRED",
+        403,
+      );
+      const existing = this.read(terms.order_id);
+      if (existing) {
+        assert(
+          existing.order_digest === orderDigest &&
+            hash(existing.approvals) === hash(approvals),
+          "BULL_ORDER_CONFLICT",
+          409,
+        );
+        return existing;
+      }
+      assert(
+        terms.expires_at_seconds * 1000 > this.now(),
+        "BULL_ORDER_EXPIRED",
+        409,
+      );
+      const order: BullOrder = {
+        terms,
+        order_digest: orderDigest,
+        approvals,
+        status: "funding_intent",
+        job_id: null,
+        funding_tx: null,
+        lock: null,
+        delivery: null,
+        review: null,
+        settlement_intent: null,
+        terminal: null,
+        settlement_check: null,
+      };
+      this.sql.exec(
+        "INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)",
+        terms.order_id,
+        terms.chain,
+        JSON.stringify(order),
+      );
+      return order;
+    });
+  }
+
+  /** Pin the signed transaction hash before any broadcast, including on a retry. */
+  bindFundingTransaction(orderId: string, hashToBroadcast: string) {
+    const txHash = evmHash.parse(hashToBroadcast);
+    return this.change(orderId, (order) => {
+      if (order.funding_tx === txHash) return;
+      assert(
+        order.status === "funding_intent",
+        "BULL_ORIGINAL_FUNDING_REQUIRED",
+        409,
+      );
+      assert(
+        order.terms.expires_at_seconds * 1000 > this.now(),
+        "BULL_ORDER_EXPIRED",
+        409,
+      );
+      order.funding_tx = txHash;
+      order.status = "funding_submitted";
+    });
+  }
+
+  confirmBaseFunding(orderId: string, rpc: BullBaseRpc) {
+    return this.confirmFunding(orderId, (terms, txHash) =>
+      verifyBaseBullFunding(
+        terms,
+        txHash,
+        rpc,
+        this.now() >= terms.expires_at_seconds * 1000
+          ? "recover_expired_open"
+          : "admit",
+      ),
+    );
+  }
+
+  async confirmFunding(orderId: string, verify: BullFundingVerifier) {
+    const original = this.must(orderId);
+    if (original.lock) return original;
+    assert(original.funding_tx, "BULL_FUNDING_INTENT_REQUIRED", 409);
+    const observed = await verify(original.terms, original.funding_tx);
+    if (!observed) return this.must(orderId);
+    const receipt = chainReceipt.parse(observed);
+    return this.change(orderId, (order) => {
+      assert(
+        receipt.transaction_hash === order.funding_tx,
+        "BULL_ORIGINAL_FUNDING_REQUIRED",
+        409,
+      );
+      if (order.lock) {
+        assert(hash(order.lock) === hash(receipt), "BULL_LOCK_CONFLICT", 409);
+        return;
+      }
+      assert(
+        order.status === "funding_submitted",
+        "BULL_FUNDING_INTENT_REQUIRED",
+        409,
+      );
+      order.lock = receipt;
+      order.status =
+        this.now() >= order.terms.expires_at_seconds * 1000
+          ? "funded_expired"
+          : "funded";
+    });
+  }
+
+  /** The callback must enroll the job in this same transactional SQL authority. It must
+   * never dispatch network work directly. The returned original survives a lost reply. */
+  admitWork(
+    orderId: string,
+    createJob: (terms: BullFundedTerms, lock: BullLockReceipt) => string,
+  ) {
+    return this.change(orderId, (order) => {
+      if (order.job_id) return;
+      assert(
+        order.status === "funded" && order.lock && !order.settlement_intent,
+        "BULL_LOCK_REQUIRED",
+        409,
+      );
+      assert(
+        order.terms.expires_at_seconds * 1000 > this.now(),
+        "BULL_ORDER_EXPIRED",
+        409,
+      );
+      order.job_id = idSchema.parse(createJob(order.terms, order.lock));
+    });
+  }
+
+  /** Call from the host's authorized, byte-verified delivery path. */
+  recordDelivery(orderId: string, value: BullDelivery) {
+    const delivery = deliverySchema.parse(value);
+    return this.change(orderId, (order) => {
+      if (hash(order.delivery) === hash(delivery)) return;
+      assert(
+        order.job_id &&
+          ["funded", "delivered", "reviewed"].includes(order.status) &&
+          !order.settlement_intent,
+        "BULL_ORDER_NOT_DELIVERABLE",
+        409,
+      );
+      assert(
+        order.terms.expires_at_seconds * 1000 > this.now(),
+        "BULL_ORDER_EXPIRED",
+        409,
+      );
+      assert(
+        delivery.revision > (order.delivery?.revision ?? 0),
+        "BULL_DELIVERY_REVISION_CONFLICT",
+        409,
+      );
+      this.sql.exec(
+        "INSERT INTO bull_order_work_receipts(order_id,revision,kind,body) VALUES(?,?,?,?)",
+        orderId,
+        delivery.revision,
+        "delivery",
+        JSON.stringify(delivery),
+      );
+      order.delivery = delivery;
+      order.review = null;
+      order.status = "delivered";
+    });
+  }
+
+  /** The host verifies the arbiter's authority and retrieves the decision for exactly these bytes. */
+  recordReview(orderId: string, value: BullReview) {
+    const review = reviewSchema.parse(value);
+    return this.change(orderId, (order) => {
+      if (hash(order.review) === hash(review)) return;
+      assert(
+        order.status === "delivered" &&
+          order.delivery &&
+          hash(order.delivery) === hash(review.delivery),
+        "BULL_CURRENT_DELIVERY_REQUIRED",
+        409,
+      );
+      assert(
+        review.order_digest === order.order_digest &&
+          review.arbiter === order.terms.arbiter &&
+          review.owner_id !== order.approvals.buyer.owner_id &&
+          review.owner_id !== order.approvals.seller.owner_id,
+        "BULL_ARBITER_APPROVAL_REQUIRED",
+        403,
+      );
+      this.sql.exec(
+        "INSERT INTO bull_order_work_receipts(order_id,revision,kind,body) VALUES(?,?,?,?)",
+        orderId,
+        review.delivery.revision,
+        "review",
+        JSON.stringify(review),
+      );
+      order.review = review;
+      order.status = "reviewed";
+    });
+  }
+
+  /** A host verifies the signed settlement transaction before using this atomic pre-broadcast pin. */
+  planSettlement(
+    orderId: string,
+    kind: BullSettlementKind,
+    hashToBroadcast: string,
+  ) {
+    const txHash = evmHash.parse(hashToBroadcast);
+    return this.change(orderId, (order) => {
+      if (order.settlement_intent) {
+        assert(
+          order.settlement_intent.kind === kind &&
+            order.settlement_intent.transaction_hash === txHash,
+          "BULL_ORIGINAL_SETTLEMENT_REQUIRED",
+          409,
+        );
+        return;
+      }
+      assert(order.lock && !order.terminal, "BULL_LOCK_REQUIRED", 409);
+      const expired = order.terms.expires_at_seconds * 1000 <= this.now();
+      if (kind === "release") {
+        assert(
+          !expired &&
+            order.status === "reviewed" &&
+            order.review?.decision === "accept",
+          "BULL_ACCEPTED_DELIVERY_REQUIRED",
+          409,
+        );
+      } else {
+        assert(kind === "refund" && expired, "BULL_REFUND_NOT_AVAILABLE", 409);
+      }
+      order.settlement_intent = {
+        kind,
+        transaction_hash: txHash,
+        review_receipt_id: order.review?.receipt_id ?? null,
+      };
+      order.status = "settlement_intent";
+      order.settlement_check = "awaiting_evidence";
+    });
+  }
+
+  confirmBaseSettlement(orderId: string, rpc: BullBaseRpc) {
+    return this.confirmSettlement(orderId, (order) => {
+      assert(
+        order.lock && order.settlement_intent,
+        "BULL_SETTLEMENT_INTENT_REQUIRED",
+        409,
+      );
+      return verifyBaseBullSettlement(
+        order.terms,
+        order.lock.agreement_id,
+        order.settlement_intent.kind,
+        order.settlement_intent.transaction_hash,
+        rpc,
+      );
+    });
+  }
+
+  async confirmSettlement(
+    orderId: string,
+    verify: (
+      order: BullOrder,
+    ) => Promise<z.infer<typeof terminalSchema> | null>,
+  ) {
+    const original = this.must(orderId);
+    if (original.terminal) return original;
+    assert(original.settlement_intent, "BULL_SETTLEMENT_INTENT_REQUIRED", 409);
+    let observed: z.infer<typeof terminalSchema> | null;
+    try {
+      observed = await verify(original);
+    } catch (error) {
+      this.change(orderId, (order) => {
+        if (!order.terminal) order.settlement_check = "verification_failed";
+      });
+      throw error;
+    }
+    if (!observed) return this.must(orderId);
+    const receipt = terminalSchema.parse(observed);
+    const intent = original.settlement_intent;
+    const order = original;
+    const matches =
+      intent &&
+      order.lock &&
+      receipt.agreement_id === order.lock.agreement_id &&
+      receipt.transaction_hash === intent.transaction_hash &&
+      receipt.kind === intent.kind &&
+      receipt.block_number >= order.lock.block_number &&
+      receipt.contract === order.terms.contract &&
+      receipt.token === order.terms.token &&
+      receipt.amount_micro === order.terms.amount_micro &&
+      receipt.recipient ===
+        (receipt.kind === "release" ? order.terms.payee : order.terms.payer);
+    if (!matches) {
+      this.change(orderId, (current) => {
+        if (!current.terminal) current.settlement_check = "evidence_mismatch";
+      });
+      assert(false, "BULL_TERMINAL_MISMATCH", 409);
+    }
+    return this.change(orderId, (order) => {
+      if (order.terminal) {
+        assert(
+          hash(order.terminal) === hash(receipt),
+          "BULL_TERMINAL_MISMATCH",
+          409,
+        );
+        return;
+      }
+      order.terminal = receipt;
+      order.settlement_check = "confirmed";
+      order.status = receipt.kind === "release" ? "released" : "refunded";
+    });
+  }
+
+  private change(orderId: string, update: (order: BullOrder) => void) {
+    return this.tx(() => {
+      const order = this.must(orderId);
+      update(order);
+      this.sql.exec(
+        "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
+        order.funding_tx,
+        order.lock?.agreement_id ?? null,
+        order.settlement_intent?.transaction_hash ?? null,
+        JSON.stringify(order),
+        orderId,
+      );
+      return order;
+    });
+  }
+}
