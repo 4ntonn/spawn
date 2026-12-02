@@ -117,3 +117,47 @@ describe("leased social media serve: Range header", () => {
     expect(await fetchMedia("bytes=5-2")).toMatchObject({ status: 416 });
   });
 });
+
+async function headMedia(range?: string) {
+  const headers = range === undefined ? undefined : { Range: range };
+  const response = await exporter().serve(
+    new Request(`${ORIGIN}/_social/media/${TOKEN}`, { method: "HEAD", headers }),
+  );
+  return {
+    status: response.status,
+    contentRange: response.headers.get("Content-Range"),
+    contentLength: response.headers.get("Content-Length"),
+    acceptRanges: response.headers.get("Accept-Ranges"),
+  };
+}
+
+const FULL_HEAD = {
+  status: 200,
+  contentRange: null,
+  contentLength: "16",
+  acceptRanges: "bytes",
+};
+
+describe("leased social media serve: Range on HEAD", () => {
+  it("ignores Range on HEAD and describes the whole snapshot", async () => {
+    // RFC 9110 section 14.2: a server MUST ignore a Range header field received
+    // with a request method for which range handling is not defined; GET is
+    // the only such method.
+    expect(await headMedia()).toEqual(FULL_HEAD);
+    expect(await headMedia("bytes=2-5")).toEqual(FULL_HEAD);
+    expect(await headMedia("bytes=-4")).toEqual(FULL_HEAD);
+  });
+
+  it("does not answer 416 to HEAD for a range GET could not satisfy", async () => {
+    expect(await headMedia("bytes=16-")).toEqual(FULL_HEAD);
+    expect(await headMedia("bytes=5-2")).toEqual(FULL_HEAD);
+  });
+
+  it("keeps the GET range answers for the same fields", async () => {
+    expect(await fetchMedia("bytes=2-5")).toMatchObject({
+      status: 206,
+      contentRange: "bytes 2-5/16",
+    });
+    expect(await fetchMedia("bytes=16-")).toMatchObject({ status: 416 });
+  });
+});

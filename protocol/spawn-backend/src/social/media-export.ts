@@ -1137,7 +1137,10 @@ export class ImmutableMediaExporter {
     if (!head || !this.validObject(head)) return missing();
     headers.set("Content-Type", head.httpMetadata!.contentType!);
     headers.set("Accept-Ranges", "bytes");
-    const rangeHeader = request.headers.get("Range");
+    // RFC 9110 section 14.2: range handling is defined only for GET; a server
+    // MUST ignore Range on other methods, so HEAD describes the whole snapshot.
+    const rangeHeader =
+      request.method === "GET" ? request.headers.get("Range") : null;
     const range =
       rangeHeader === null ? undefined : selectedRange(rangeHeader, head.size);
     if (range === null) {
