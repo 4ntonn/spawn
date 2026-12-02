@@ -98,11 +98,14 @@ export function indexLocalResearchDelivery(sql,workspace,coordinator,packet,term
     throw Error('RESEARCH_CAPACITY_SCOPE');
   if(!terminal && (!nonEmpty(packet.delivery_id)||!env.target||typeof env.target!=='object'||!nonEmpty(env.target.project_ref)||!nonEmpty(env.target.room_ref)||!env.grant||typeof env.grant!=='object'||!nonEmpty(env.grant.ref)))
     throw Error('RESEARCH_CAPACITY_SCOPE');
-  const rows=terminal?Array.from(sql.exec(`SELECT id,target,json_extract(packet,'$.envelope.grant.ref') AS ref
+  const rows=terminal?Array.from(sql.exec(`SELECT id,target,json_valid(packet) AS valid_json,
+    CASE WHEN json_valid(packet)=1 THEN json_extract(packet,'$.envelope.grant.ref') END AS ref
     FROM research_outbox_v1 WHERE ns=? AND thread=? LIMIT 66`,coordinator,env.thread_id)):
-    [{id:packet.delivery_id,target:JSON.stringify([env.target.project_ref,env.target.room_ref]),ref:env.grant.ref}];
+    [{id:packet.delivery_id,target:JSON.stringify([env.target.project_ref,env.target.room_ref]),valid_json:1,ref:env.grant.ref}];
   if(rows.length>65)throw Error('RESEARCH_WORKSPACE_THREAD_CORRUPT');
   for(const row of rows){
+    if(terminal&&(!row.valid_json||!nonEmpty(row.id)||!nonEmpty(row.target)||!nonEmpty(row.ref)))
+      throw Error('RESEARCH_WORKSPACE_THREAD_CORRUPT');
     indexRows(sql,'outbox',coordinator,'id=?',row.id);
     indexRows(sql,'inbox',row.target,'id=?',row.id);
     indexRows(sql,'consent',workspace,'ref=?',row.ref);

@@ -59,4 +59,27 @@ describe("research-local-capacity input and table guards", () => {
       db.close();
     }
   });
+
+  it("fails closed with RESEARCH_WORKSPACE_THREAD_CORRUPT on corrupt or missing-ref outbox packet during terminal indexing", () => {
+    for (const badPacket of ["{not-json", JSON.stringify({ envelope: {} })]) {
+      const { db, sql } = makeDb();
+      try {
+        db.exec(`
+          CREATE TABLE research_outbox_v1(ns TEXT NOT NULL, id TEXT NOT NULL, thread TEXT NOT NULL, seq INTEGER NOT NULL, target TEXT NOT NULL, packet TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL);
+          CREATE TABLE research_inbox_v1(ns TEXT NOT NULL, coordinator TEXT NOT NULL, id TEXT NOT NULL, thread TEXT NOT NULL, seq INTEGER NOT NULL, packet TEXT NOT NULL);
+          CREATE TABLE research_thread_v1(ns TEXT NOT NULL, thread TEXT NOT NULL, body TEXT NOT NULL);
+          CREATE TABLE research_workspace_consents_v1(ns TEXT NOT NULL, ref TEXT NOT NULL, decision TEXT NOT NULL, body TEXT NOT NULL);
+        `);
+        prepareLocalResearchCapacity(sql, []);
+        db.prepare(
+          "INSERT INTO research_outbox_v1(ns,id,thread,seq,target,packet,state,attempts) VALUES(?,?,?,?,?,?,?,?)",
+        ).run("coord", "del-1", "thread-1", 1, '["p","r"]', badPacket, "delivered", 1);
+        expect(() =>
+          indexLocalResearchDelivery(sql, "ws", "coord", { envelope: { thread_id: "thread-1" } }, true),
+        ).toThrow("RESEARCH_WORKSPACE_THREAD_CORRUPT");
+      } finally {
+        db.close();
+      }
+    }
+  });
 });
