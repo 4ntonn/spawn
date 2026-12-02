@@ -188,9 +188,9 @@ at its wallet and work lifecycle boundaries:
 2. Call `confirmBaseFunding` with an operator-selected Base RPC. It checks a
    finalized canonical receipt, the original payer's USDC transfer, the exact
    create event, and the current unexpired agreement with its sole arbiter.
-   `funding_submitted` still awaits confirmation. Use `admitWork` to create the original job in the same SQLite transaction.
-   Its callback receives the verified lock and immutable order. It returns the
-   job ID and leaves network dispatch to the ordinary job queue.
+   `funding_submitted` still awaits confirmation. Use `admitBaseWork` to recheck current open funds immediately before creating the job.
+   Its callback enrolls the exact original order ID as the job ID in the same
+   SQLite transaction and leaves network dispatch to the ordinary job queue.
 3. From the host's authenticated work paths, record the delivered artifact
    revision and hash and the independent named arbiter's current decision.
    A superseding delivery requires another review. The host must retrieve

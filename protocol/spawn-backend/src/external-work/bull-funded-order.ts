@@ -347,17 +347,42 @@ export class BullFundedOrderStore {
     });
   }
 
-  /** The callback must enroll the job in this same transactional SQL authority. It must
-   * never dispatch network work directly. The returned original survives a lost reply. */
-  admitWork(
+  admitBaseWork(
     orderId: string,
+    rpc: BullBaseRpc,
     createJob: (terms: BullFundedTerms, lock: BullLockReceipt) => string,
   ) {
+    return this.admitWork(
+      orderId,
+      (terms, txHash) => verifyBaseBullFunding(terms, txHash, rpc),
+      createJob,
+    );
+  }
+
+  /** Recheck current lock eligibility before first admission. The callback enrolls the
+   * exact order ID in this same SQL transaction, leaving network dispatch to its queue. */
+  async admitWork(
+    orderId: string,
+    verify: BullFundingVerifier,
+    createJob: (terms: BullFundedTerms, lock: BullLockReceipt) => string,
+  ) {
+    const original = this.must(orderId);
+    if (original.job_id) return original;
+    assert(
+      original.status === "funded" && original.lock && original.funding_tx,
+      "BULL_LOCK_REQUIRED",
+      409,
+    );
+    const current = await verify(original.terms, original.funding_tx);
     return this.change(orderId, (order) => {
       if (order.job_id) return;
       assert(
-        order.status === "funded" && order.lock && !order.settlement_intent,
-        "BULL_LOCK_REQUIRED",
+        order.status === "funded" &&
+          order.lock &&
+          !order.settlement_intent &&
+          current &&
+          hash(chainReceipt.parse(current)) === hash(order.lock),
+        "BULL_CURRENT_LOCK_REQUIRED",
         409,
       );
       assert(
@@ -365,7 +390,9 @@ export class BullFundedOrderStore {
         "BULL_ORDER_EXPIRED",
         409,
       );
-      order.job_id = idSchema.parse(createJob(order.terms, order.lock));
+      const jobId = createJob(order.terms, order.lock);
+      assert(jobId === order.terms.order_id, "BULL_ORIGINAL_JOB_REQUIRED", 409);
+      order.job_id = jobId;
     });
   }
 

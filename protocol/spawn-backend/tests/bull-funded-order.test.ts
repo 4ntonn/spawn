@@ -199,7 +199,11 @@ describe("funded Bull order through the scoped conversation router", () => {
       id = order.terms.order_id;
     journal.bindFundingTransaction(id, fundingTx);
     await journal.confirmFunding(id, async () => lock);
-    return journal.admitWork(id, () => "job-" + id);
+    return journal.admitWork(
+      id,
+      async () => lock,
+      () => id,
+    );
   }
   function terminal(order: BullOrder, kind: "release" | "refund") {
     return {
@@ -243,16 +247,56 @@ describe("funded Bull order through the scoped conversation router", () => {
       "BULL_ORDER_NOT_DELIVERABLE",
     );
     sql.exec("CREATE TABLE jobs(id TEXT PRIMARY KEY)");
-    const admission = journal.admitWork(id, (terms) => {
-      sql.exec("INSERT INTO jobs VALUES(?)", terms.order_id);
-      return "job-" + terms.order_id;
-    });
+    await expect(
+      journal.admitWork(
+        id,
+        async () => null,
+        () => id,
+      ),
+    ).rejects.toThrow("BULL_CURRENT_LOCK_REQUIRED");
+    await expect(
+      journal.admitWork(
+        id,
+        async () => {
+          throw Error("externally released");
+        },
+        () => id,
+      ),
+    ).rejects.toThrow("externally released");
+    expect(journal.read(id)?.job_id).toBeNull();
+    await expect(
+      journal.admitWork(
+        id,
+        async () => lock,
+        () => {
+          sql.exec("INSERT INTO jobs VALUES(?)", "other");
+          return "other";
+        },
+      ),
+    ).rejects.toThrow("BULL_ORIGINAL_JOB_REQUIRED");
+    expect([...sql.exec("SELECT id FROM jobs")]).toEqual([]);
+    const admission = await journal.admitWork(
+      id,
+      async () => lock,
+      (terms) => {
+        sql.exec("INSERT INTO jobs VALUES(?)", terms.order_id);
+        return terms.order_id;
+      },
+    );
     sql.db.close();
     reopen();
     expect(
-      journal.admitWork(id, () => {
-        throw Error("duplicate");
-      }).job_id,
+      (
+        await journal.admitWork(
+          id,
+          async () => {
+            throw Error("unneeded recheck");
+          },
+          () => {
+            throw Error("duplicate");
+          },
+        )
+      ).job_id,
     ).toBe(admission.job_id);
     expect([...sql.exec<{ id: string }>("SELECT id FROM jobs")]).toEqual([
       { id },
@@ -328,7 +372,13 @@ describe("funded Bull order through the scoped conversation router", () => {
     });
     expect(result.status).toBe("funded_expired");
     expect(result.lock).toEqual(lock);
-    expect(() => journal.admitWork(id, () => "late")).toThrow();
+    await expect(
+      journal.admitWork(
+        id,
+        async () => lock,
+        () => id,
+      ),
+    ).rejects.toThrow();
     expect(journal.planSettlement(id, "refund", releaseTx).status).toBe(
       "settlement_intent",
     );
