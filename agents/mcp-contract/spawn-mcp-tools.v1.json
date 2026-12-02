@@ -2703,6 +2703,10 @@
             "type": "string",
             "pattern": "^sha256:[a-f0-9]{64}$"
           },
+          "peer_request_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
           "expires_at_seconds": {
             "type": "integer",
             "exclusiveMinimum": 0,
@@ -3278,6 +3282,10 @@
             "const": true
           },
           "service_revision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "peer_request_digest": {
             "type": "string",
             "pattern": "^sha256:[a-f0-9]{64}$"
           },

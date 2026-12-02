@@ -1,0 +1,499 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vitest";
+import { hash } from "../src/common";
+import { routeAgentConversations } from "../src/external-work/agent-conversation-http";
+import { AgentConversationStore } from "../src/external-work/agent-conversations";
+import {
+  BullFundedOrderStore,
+  prepareBullFundedOrder,
+  type BullApproval,
+} from "../src/external-work/bull-funded-order";
+import {
+  BullPeerCommissions,
+  type PeerCommissionRequest,
+} from "../src/external-work/bull-peer-commission";
+import { TestSql } from "./sql";
+import type { ExternalPrincipal } from "../src/external-work/contracts";
+
+function openSql(path: string) {
+  const sql = new TestSql();
+  sql.db.close();
+  sql.db = new DatabaseSync(path);
+  return sql;
+}
+
+it.each([
+  [
+    "PORTAGE-79",
+    "LATCH-03",
+    "Adapter review",
+    "Adapter v4 is compatible with the pinned public API.",
+    "release",
+  ],
+  [
+    "SPLICE-01",
+    "CLIPS-00",
+    "Teaser review",
+    "Edit notes for take 2, seconds 8 through 12.",
+    "release",
+  ],
+  ["PORTAGE-79", "LATCH-03", "Expired adapter review", "", "refund"],
+])("reconciles %s → %s: %s", async (source, target, title, output, outcome) => {
+  const dir = mkdtempSync(join(tmpdir(), "spawn-peer-"));
+  let parentSql = openSql(join(dir, "parent.sqlite"));
+  let childSql = openSql(join(dir, "provider.sqlite"));
+  try {
+    const req: PeerCommissionRequest = {
+      parent_order_id: "parent-order",
+      stage_id: "review-edit",
+      stage_revision: 3,
+      buyer: {
+        project_id: "project-buyer",
+        room_id: source,
+        installation_id: "buyer",
+      },
+      provider: {
+        project_id: "project-seller",
+        room_id: target,
+        installation_id: "seller",
+      },
+      selected_input: {
+        artifact_id: "input",
+        revision: 2,
+        content_hash: hash("selected excerpt"),
+        export_grant_id: "approved-file",
+        export_grant_epoch: 4,
+        license_hash: hash("license"),
+        classification: "private",
+      },
+      service_revision: hash("service revision"),
+      max_micro_usdc: "25000000",
+    };
+    parentSql.db.exec(
+      "CREATE TABLE stage(id TEXT PRIMARY KEY, revision INTEGER, applied INTEGER, artifact BLOB, receipt TEXT); INSERT INTO stage VALUES('review-edit',3,0,NULL,NULL); CREATE TABLE holds(child TEXT PRIMARY KEY, amount TEXT, disposition TEXT)",
+    );
+    let canRead = true,
+      canCommission = true,
+      budget = true,
+      inputGrant = true;
+    function parentStore() {
+      return new BullPeerCommissions(
+        parentSql,
+        (fn) => parentSql.transaction(fn),
+        {
+          canCommission: () => canCommission,
+          reserveBudget: (_, terms) => {
+            parentSql.exec(
+              "INSERT INTO holds VALUES(?,?,'held')",
+              terms.order_id,
+              terms.amount_micro,
+            );
+            return budget;
+          },
+          canReleaseInput: (_, recipient) =>
+            inputGrant && recipient.grant_epoch === 4,
+          canReceive: () => canRead,
+          canReconcileRefund: () => true,
+          applyRefund: (_, result) =>
+            parentSql.db
+              .prepare(
+                "UPDATE holds SET disposition='refunded' WHERE child=? AND amount=? AND disposition='held'",
+              )
+              .run(result.child_order_id, result.principal_micro_usdc)
+              .changes === 1,
+          apply: (request, returned, bytes) => {
+            const info = parentSql.db
+              .prepare(
+                "UPDATE stage SET applied=applied+1, artifact=?, receipt=? WHERE id=? AND revision=? AND applied=0",
+              )
+              .run(
+                bytes,
+                returned.delivery_receipt_id,
+                request.stage_id,
+                request.stage_revision,
+              );
+            return (
+              info.changes === 1 &&
+              parentSql.db
+                .prepare(
+                  "UPDATE holds SET disposition='paid' WHERE child=? AND disposition='held'",
+                )
+                .run(returned.child_order_id).changes === 1
+            );
+          },
+        },
+        () => now,
+      );
+    }
+    let now = 1800000000000;
+    const childStore = () =>
+      new BullFundedOrderStore(
+        childSql,
+        (fn) => childSql.transaction(fn),
+        () => now,
+      );
+    let child = childStore(),
+      parent = parentStore();
+    const conversation = new AgentConversationStore(
+      childSql,
+      (fn) => childSql.transaction(fn),
+      () => now,
+    );
+    const buyer = {
+      installation_id: "buyer",
+      bot_name: source,
+      room_ids: [],
+    };
+    const seller = {
+      installation_id: "seller",
+      bot_name: target,
+      room_ids: [],
+    };
+    const opened = conversation.open(
+      buyer,
+      {
+        idempotency_key: "open",
+        target: { kind: "installation", installation_id: "seller" },
+        message: title,
+      },
+      {
+        participant: {
+          ...seller,
+          active: true,
+          can_read: true,
+          can_write: true,
+        },
+      },
+    );
+    const ids = {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+    };
+    conversation.agree(buyer, ids);
+    conversation.agree(seller, ids);
+    const agreed = conversation.draft(buyer, {
+      ...ids,
+      idempotency_key: "draft",
+      proposal: {
+        title,
+        summary: "Review selected source",
+        deliverable: "One artifact",
+        acceptance_criteria: ["Check the pinned revision"],
+        proposed_micro_usdc: "25000000",
+      },
+    });
+    const address = (c: string) => "0x" + c.repeat(40);
+    const tx = (c: string) => "0x" + c.repeat(64);
+    const id = agreed.draft!.draft_id;
+    const funding = {
+      ...ids,
+      draft_id: id,
+      chain: "base" as const,
+      service_revision: req.service_revision,
+      allow_bull_quote: true as const,
+      payer: address("1"),
+      payee: address("2"),
+      arbiter: address("3"),
+      expiry_hours: 1,
+      expires_at_seconds: now / 1000 + 3600,
+      max_gas_cost_wei: "20",
+      max_protocol_fee_wei: "10",
+      peer_request_digest: hash(req),
+    };
+    const terms = prepareBullFundedOrder(agreed, funding);
+    const approval = (role: "buyer" | "seller"): BullApproval => ({
+      role,
+      owner_id: role + "-owner",
+      installation_id: role,
+      wallet: role === "buyer" ? terms.payer : terms.payee,
+      order_digest: hash(terms),
+      receipt_id: role + "-signature",
+    });
+
+    expect(() => parent.bind({ ...req, stage_revision: 2 }, terms)).toThrow(
+      "BULL_PEER_TERMS_MISMATCH",
+    );
+    canCommission = false;
+    expect(() => parent.bind(req, terms)).toThrow(
+      "BULL_PEER_COMMISSION_DENIED",
+    );
+    canCommission = true;
+    budget = false;
+    expect(() => parent.bind(req, terms)).toThrow("BULL_PEER_BUDGET_DENIED");
+    expect(parentSql.db.prepare("SELECT * FROM holds").all()).toHaveLength(0);
+    budget = true;
+    expect(parent.bind(req, terms)).toBe(id);
+    budget = false;
+    parentSql.db.close();
+    parentSql = openSql(join(dir, "parent.sqlite"));
+    parent = parentStore();
+    expect(child.read(id)).toBeNull();
+    expect(parent.bind(req, terms)).toBe(id);
+    expect(parentSql.db.prepare("SELECT * FROM holds").all()).toHaveLength(1);
+
+    const principal: ExternalPrincipal = {
+      owner_id: "buyer-owner",
+      installation_id: "buyer",
+      bot_id: "bot",
+      project_id: req.buyer.project_id,
+      grant_id: "buyer-grant",
+      grant_epoch: 1,
+      room_ids: [source],
+      job_ids: [],
+      scopes: [
+        "conversations:read",
+        "conversations:write",
+        "commissions:request",
+      ],
+      expires_at_ms: 4e12,
+    };
+    async function submit(enablePeer: boolean) {
+      return routeAgentConversations(
+        new Request(
+          "https://spawn.test/api/v1/external-work/conversations/" +
+            ids.conversation_id +
+            "/bull-funding-intent",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(funding),
+          },
+        ),
+        {
+          enabled: true,
+          store: conversation,
+          authorize: async () => principal,
+          installation: async () => buyer,
+          directory: async () => [],
+          participant: async () => ({
+            ...seller,
+            active: true,
+            can_read: true,
+            can_write: true,
+          }),
+          bullOrders: {
+            read: (orderId) => child.read(orderId),
+            approvals: async () => ({
+              buyer: approval("buyer"),
+              seller: approval("seller"),
+            }),
+            reserve: () => {
+              throw Error("ordinary funding bypassed the parent");
+            },
+            ...(enablePeer
+              ? {
+                  reservePeer: (
+                    approvedTerms: typeof terms,
+                    signed: { buyer: BullApproval; seller: BullApproval },
+                  ) => {
+                    parent.bind(req, approvedTerms);
+                    return child.reserve(approvedTerms, signed);
+                  },
+                }
+              : {}),
+          },
+        },
+      );
+    }
+    await expect(submit(false)).rejects.toThrow("BULL_PEER_HOST_REQUIRED");
+    expect(child.read(id)).toBeNull();
+    expect((await submit(true))?.status).toBe(200);
+    expect((await submit(true))?.status).toBe(200);
+    const readOrder = async (orderId: string) => child.read(orderId);
+    const selected = async () => new TextEncoder().encode(output);
+    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+      "BULL_PEER_RETURN_PENDING",
+    );
+    const lock = {
+      transaction_hash: tx("a"),
+      block_hash: tx("b"),
+      block_number: 100,
+      agreement_id: "7",
+    };
+    child.bindFundingTransaction(id, lock.transaction_hash);
+    await child.confirmFunding(id, async () => lock);
+    await child.admitWork(
+      id,
+      async () => lock,
+      () => id,
+    );
+    const recipient: ExternalPrincipal = {
+      owner_id: "seller-owner",
+      project_id: req.provider.project_id,
+      bot_id: "peer-agent",
+      installation_id: req.provider.installation_id,
+      grant_id: "input-access",
+      grant_epoch: 4,
+      room_ids: [target],
+      job_ids: [id],
+      scopes: ["artifacts:read_selected"],
+      expires_at_ms: 4e12,
+    };
+    const selectedInput = async () =>
+      new TextEncoder().encode("selected excerpt");
+    for (const limitedGrant of [
+      { room_ids: ["other-room"] },
+      { job_ids: ["other-job"] },
+      { scopes: [] },
+      { expires_at_ms: now },
+    ]) {
+      await expect(
+        parent.releaseInput(
+          id,
+          { ...recipient, ...limitedGrant },
+          readOrder,
+          selectedInput,
+        ),
+      ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
+    }
+    await expect(
+      parent.releaseInput(
+        id,
+        { ...recipient, project_id: "another-project" },
+        readOrder,
+        selectedInput,
+      ),
+    ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
+    await expect(
+      parent.releaseInput(
+        id,
+        recipient,
+        readOrder,
+        async () => new Uint8Array(),
+      ),
+    ).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+    await expect(
+      parent.releaseInput(id, recipient, readOrder, async () => {
+        inputGrant = false;
+        return selectedInput();
+      }),
+    ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
+    inputGrant = true;
+    expect(
+      await parent.releaseInput(id, recipient, readOrder, selectedInput),
+    ).toEqual(await selectedInput());
+    if (outcome === "refund") {
+      now = terms.expires_at_seconds * 1000;
+      child.planSettlement(id, "refund", tx("f"));
+      await child.confirmSettlement(id, async () => ({
+        ...lock,
+        block_number: 102,
+        block_hash: tx("d"),
+        kind: "refund",
+        transaction_hash: tx("f"),
+        recipient: terms.payer,
+        amount_micro: terms.amount_micro,
+        token: terms.token,
+        contract: terms.contract,
+      }));
+      canRead = false;
+      const noFiles = async () => {
+        throw Error("refund read private bytes");
+      };
+      const refund = await parent.receive(id, readOrder, noFiles);
+      expect(refund).toMatchObject({
+        outcome: "refunded",
+        principal_micro_usdc: "25000000",
+        settlement_tx: tx("f"),
+      });
+      parentSql.db.close();
+      parentSql = openSql(join(dir, "parent.sqlite"));
+      parent = parentStore();
+      expect(await parent.receive(id, readOrder, noFiles)).toEqual(refund);
+      expect(
+        parentSql.db.prepare("SELECT disposition FROM holds").get(),
+      ).toEqual({ disposition: "refunded" });
+      expect(parentSql.db.prepare("SELECT applied FROM stage").get()).toEqual({
+        applied: 0,
+      });
+      return;
+    }
+    const delivery = {
+      revision: 1,
+      artifact_hash: hash(output),
+      receipt_id: "selected-file",
+    };
+    child.recordDelivery(id, delivery);
+    child.recordReview(id, {
+      delivery,
+      order_digest: hash(terms),
+      arbiter: terms.arbiter,
+      owner_id: "review-owner",
+      decision: "accept",
+      receipt_id: "review-1",
+    });
+    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+      "BULL_PEER_RETURN_PENDING",
+    );
+    child.planSettlement(id, "release", tx("d"));
+    await child.confirmSettlement(id, async () => ({
+      ...lock,
+      block_number: 101,
+      block_hash: tx("c"),
+      kind: "release",
+      transaction_hash: tx("d"),
+      recipient: terms.payee,
+      amount_micro: terms.amount_micro,
+      token: terms.token,
+      contract: terms.contract,
+    }));
+
+    await expect(
+      parent.receive(id, readOrder, async () => new Uint8Array()),
+    ).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+    await expect(
+      parent.receive(id, readOrder, async () => {
+        canRead = false;
+        return selected();
+      }),
+    ).rejects.toThrow("BULL_PEER_RETURN_DENIED");
+    canRead = true;
+    parentSql.exec("UPDATE stage SET revision=4");
+    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+      "BULL_PEER_STAGE_CHANGED",
+    );
+    parentSql.exec("UPDATE stage SET revision=3");
+    const [first, duplicate] = await Promise.all([
+      parent.receive(id, readOrder, selected),
+      parent.receive(id, readOrder, selected),
+    ]);
+    expect(first).toEqual(duplicate);
+    expect(first.outcome).toBe("returned");
+    expect(parentSql.db.prepare("SELECT disposition FROM holds").get()).toEqual(
+      { disposition: "paid" },
+    );
+    childSql.db.close();
+    parentSql.db.close();
+    childSql = openSql(join(dir, "provider.sqlite"));
+    parentSql = openSql(join(dir, "parent.sqlite"));
+    child = childStore();
+    parent = parentStore();
+    const replay = await parent.receive(
+      id,
+      async () => {
+        throw Error("unexpected child request");
+      },
+      async () => {
+        throw Error("unexpected content request");
+      },
+    );
+    expect(replay).toEqual(first);
+    expect(child.read(id)?.terminal?.transaction_hash).toBe(
+      replay.settlement_tx,
+    );
+    const stage = parentSql.db.prepare("SELECT * FROM stage").get()!;
+    expect(stage).toMatchObject({ applied: 1, receipt: delivery.receipt_id });
+    expect(new TextDecoder().decode(stage.artifact as Uint8Array)).toBe(output);
+    canRead = false;
+    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+      "BULL_PEER_RETURN_DENIED",
+    );
+  } finally {
+    parentSql.db.close();
+    childSql.db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

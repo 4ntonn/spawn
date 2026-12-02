@@ -22,6 +22,7 @@ const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const bullFundingInput = bullHireInput.extend({
   chain: z.literal("base"),
   service_revision: digest,
+  peer_request_digest: digest.optional(),
   expires_at_seconds: seconds,
   max_protocol_fee_wei: uint,
   max_gas_cost_wei: uint,
@@ -52,6 +53,7 @@ export function prepareBullFundedOrder(
     buyer_installation: conversation.opened_by.installation_id,
     seller_installation: conversation.target.installation_id,
     service_revision: input.service_revision,
+    ...(input.peer_request_digest ? { peer_request_digest: input.peer_request_digest } : {}),
     deliverable_digest: hash(conversation.draft!.proposal.deliverable),
     criteria_digest: hash(conversation.draft!.proposal.acceptance_criteria),
     chain: "base",

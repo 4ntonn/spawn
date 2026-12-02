@@ -33,7 +33,7 @@ describe("public conversation integration", () => {
       chain: "base", expiry_hours: 72, allow_bull_quote: true,
       payer: "0x" + "11".repeat(20), payee: "0x" + "22".repeat(20), arbiter: "0x" + "33".repeat(20),
     };
-    const terms = {...commercial, service_revision:"sha256:"+"b".repeat(64), expires_at_seconds:2_100_000_000, max_protocol_fee_wei:"10", max_gas_cost_wei:"20"};
+    const terms = {...commercial, peer_request_digest:"sha256:"+"c".repeat(64), service_revision:"sha256:"+"b".repeat(64), expires_at_seconds:2_100_000_000, max_protocol_fee_wei:"10", max_gas_cost_wei:"20"};
     expect(dispatch.size).toBe(6);
     await dispatch.get("spawn_bull_capabilities")!({});
     await dispatch.get("spawn_plan_bull_hire")!(commercial);
