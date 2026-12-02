@@ -88,7 +88,7 @@ function makeHandoff() {
 
 describe("research-file-handoff stored candidate rows", () => {
   it("refuses a damaged stored candidate on replay with RESEARCH_FILE_DENIED", () => {
-    for (const body of ["{not valid json", "null", "[]"]) {
+    for (const body of ["{not valid json", "null", "[]", "{}", JSON.stringify({ author, candidate: null })]) {
       const { db, handoff } = makeHandoff();
       try {
         const p = packet();
@@ -102,7 +102,7 @@ describe("research-file-handoff stored candidate rows", () => {
   });
 
   it("refuses a correction whose stored previous revision is damaged with RESEARCH_FILE_DENIED", () => {
-    for (const body of ["{not valid json", "null", "[]"]) {
+    for (const body of ["{not valid json", "null", "[]", JSON.stringify({ author, candidate: null }), "{}"]) {
       const { db, handoff } = makeHandoff();
       try {
         const first = packet();
