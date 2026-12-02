@@ -296,6 +296,23 @@ test("a directory ending in .json inside proposals/ is ignored instead of throwi
   }
 });
 
+test("a symlinked proposal or example is reported instead of being skipped", () => {
+  for (const folder of ["proposals", "examples"]) {
+    const dir = mkdtempSync(join(tmpdir(), "backrooms-check-link-"));
+    try {
+      cpSync(here, dir, { recursive: true });
+      // The target is not a template, so reading it would fail the check too.
+      writeFileSync(join(dir, "not-a-template.txt"), JSON.stringify({ not: "a template" }));
+      symlinkSync(join(dir, "not-a-template.txt"), join(dir, folder, "linked-room.json"));
+      const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, new RegExp(`${folder}/linked-room\\.json: symlinks are not allowed`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("invoking check.mjs through a symlinked directory alias still runs the CLI entrypoint", () => {
   const root = mkdtempSync(join(tmpdir(), "backrooms-check-symlink-"));
   try {

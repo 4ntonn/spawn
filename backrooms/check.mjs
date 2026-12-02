@@ -188,16 +188,23 @@ async function json(path) {
     throw new Error(`${path}: not valid JSON (${error.message})`);
   }
 }
-async function jsonFiles(dir) {
+async function jsonFiles(dir, errors) {
+  let entries;
   try {
-    return (await readdir(dir, { withFileTypes: true }))
-      .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
-      .map((entry) => entry.name)
-      .sort()
-      .map((name) => join(dir, name));
+    entries = await readdir(dir, { withFileTypes: true });
   } catch {
     return [];
   }
+  // A symlink is neither a file nor a directory here, so skipping it would
+  // pass the check without reading the proposal. Report it, like mods/check.mjs.
+  for (const entry of entries)
+    if (entry.isSymbolicLink() && entry.name.endsWith(".json"))
+      errors.push(`${relative(here, join(dir, entry.name))}: symlinks are not allowed`);
+  return entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => join(dir, name));
 }
 
 async function main() {
@@ -226,7 +233,7 @@ async function main() {
     });
   }
   const args = process.argv.slice(2);
-  const proposals = args.length ? args : [...(await jsonFiles(join(here, "examples"))), ...(await jsonFiles(join(here, "proposals")))];
+  const proposals = args.length ? args : [...(await jsonFiles(join(here, "examples"), errors)), ...(await jsonFiles(join(here, "proposals"), errors))];
   for (const rawPath of proposals) {
     const path = resolve(rawPath);
     const where = relative(here, path);
