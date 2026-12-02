@@ -111,6 +111,7 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [
 | CLIPS worker | `(cd services/clipper-modal && python -m pip install -r requirements-test.txt && python -m unittest discover -s tests -v)` | CPU worker policy, state transitions, and render fixtures (Python 3.11, FFmpeg, DejaVu fonts); not live Modal/GPU. |
 | Token SDK | `(cd spawn-token && npm ci --ignore-scripts && npm run check)` | Typechecks, synthetic transaction inputs, and build. npm publication is disabled; does not sign, fund, or launch a token. |
 | OpenAI registered installer | `node --test connectors/openai/prepare-registered.test.mjs` | Installer contract and normalization fixtures; no live OAuth. |
+| Knowledge release preview example | `(cd examples/knowledge-release-preview && npm test)` | Synthetic release-preview service state machine (release/review/accept/admit/reuse); zero-install, no live Rings checkout. |
 
 ## Cross-repository ownership
 
