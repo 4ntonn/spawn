@@ -191,6 +191,7 @@ type Stored = {
   schema_version: "spawn.agent-conversation.v1";
   conversation_id: string;
   pair_key: string;
+  bull_service_hire_id?: string;
   opened_by: { installation_id: string; bot_name: string };
   target: Target;
   messages: Message[];
@@ -323,6 +324,29 @@ export class AgentConversationStore {
         );
       return view(conversation);
     });
+  }
+
+  /** Called inside the registry's SQLite transaction. Each selected work order
+   * owns one bilateral conversation, distinct from ordinary installation chat. */
+  openServiceHire(
+    actor: ConversationActor,
+    hireId: string,
+    participant: ConversationParticipant,
+  ) {
+    idSchema.parse(hireId);
+    assert(
+      participant.can_read && participant.can_write,
+      "BULL_PROVIDER_UNAVAILABLE",
+      409,
+    );
+    const target = this.target(
+      actor,
+      { kind: "installation", installation_id: participant.installation_id },
+      { participant },
+    );
+    const pair = "service-hire:" + hireId;
+    const created = this.create(actor, target, pair, hireId);
+    return created.conversation_id;
   }
 
   send(actor: ConversationActor, raw: unknown) {
@@ -572,7 +596,9 @@ export class AgentConversationStore {
         name: book.name,
         room_kind: book.kind,
         room_id: this.publicCharacterRoomId,
-        address_binding: this.publicCharacterRoomId ? "public_character" : "public_alias",
+        address_binding: this.publicCharacterRoomId
+          ? "public_character"
+          : "public_alias",
       };
     const directory = resolve.directory;
     const bound =
@@ -594,6 +620,7 @@ export class AgentConversationStore {
     actor: ConversationActor,
     target: Target,
     pairKey: string,
+    hireId?: string,
   ): Stored {
     this.hit(actor.installation_id, "open", CONVERSATION_LIMITS.opens_per_hour);
     const count = rows<{ n: number }>(
@@ -611,6 +638,7 @@ export class AgentConversationStore {
       schema_version: "spawn.agent-conversation.v1",
       conversation_id: id("agent_conversation"),
       pair_key: pairKey,
+      ...(hireId ? { bull_service_hire_id: hireId } : {}),
       opened_by: {
         installation_id: actor.installation_id,
         bot_name: actor.bot_name,

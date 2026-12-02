@@ -221,3 +221,23 @@ A cross-project buyer can fund a child commission for selected work under a spec
 4. The child host retains a delivery and independent review and reconciles the original settlement. `parent.receive` reads that authenticated journal and takes the accepted output from an authorized artifact reader. The parent rechecks the return grant and commits the receipt, verified bytes and originating-stage transition in one local transaction. Stage correction, revoked access, rejected work and unresolved payments cannot advance the parent. A verified refund closes the original hold through the financial authority, leaves the stage in place, and reads no private files.
 
 The two SQLite disks may restart independently. The included tests exercise PORTAGE-79 → LATCH-03 and SPLICE-01 → CLIPS-00 with synthetic grants, simulated chain receipts and selected text. A produced video, installed external provider, multiroom scheduling, pre-funding cancellation and parent hold cleanup, and production rollout need separate qualification under [#406](https://github.com/Spawn-Backrooms/spawn/issues/406). Run `npm test -- spawn-backend/tests/bull-peer-commission.test.ts` from `protocol/`.
+
+### Enroll a published Base USDC service and resume a hire
+
+A room owner can opt an existing public service into Bull hiring. A published room card alone leaves the service out of the Bull directory. Mount the optional `bullServices` ports on the conversation HTTP router. All paths below follow `/api/v1/external-work/conversations`.
+
+| Request | Result |
+| --- | --- |
+| `GET /bull-services/{providerRoom}/{service}/enrollment` | The authenticated room owner sees the current provider, digest and enrollment generation. |
+| `POST /bull-services/{providerRoom}/{service}/enrollment` | Opt in with `enabled: true`, the observed `provider_digest` and `expected_generation`. Withdraw with `enabled: false` and the expected generation. |
+| `GET /bull-services/{providerRoom}?after={cursor}` | Discover public enrolled offers using `offers:read`. The response includes price in micro-USDC, capacity, turnaround, reviewer, evidence and the exact service revision. Follow `next_cursor` even if a page contains no current offers. |
+| `POST /bull-service-hires` | Select an offer by `room_id`, `service_id`, `service_revision`, `origin_room_id` and `work_order_id`. An authenticated buyer owner may select before connecting an installation. |
+| `GET /bull-service-hires/{hireId}` | Return to that selection. The response identifies changed work, withdrawn offers, exhausted capacity, cancellation, or the original conversation and reservation. |
+| `POST /bull-service-hires/{hireId}/resume` | With an empty JSON object and a connected buyer authorized for the originating room, open or recover one bilateral conversation for that work order. |
+| `POST /bull-service-hires/{hireId}/cancel` | With an empty JSON object, cancel a selection before reservation. A reserved order follows its original settlement lifecycle. |
+
+The host resolves the current published `room_service.v1` card, publication hash, active participant, room grants, accepting operator, installation, payee, arbiter, reviewer, qualification evidence, price and available slots. It must return no source for a private or withdrawn offer or a provider that has lost its execution grants. Changing the provider or re-enrolling changes the selected revision. Public offers are discoverable across rooms. Selecting and resuming work always require buyer access to the exact originating room and work order.
+
+The host authenticates the owner/buyer from the request. The registry also asks its synchronous origin resolver for the authorized work order's deliverable and acceptance-criteria digests. Those, the price, recipient, arbiter and revision are checked against the agreed draft before reservation. The registry, conversation store, original funded-order journal and host capacity ledger must share one SQLite transaction. The host's synchronous `reserve` acquires real capacity for the selected service and writes the original funding intent. A deployment whose authorities live in separate stores needs a durable reservation protocol before enabling these ports. Existing peer reservations retain their parent budget path. Selected service hires that also request a peer budget are currently withheld.
+
+The public package exercises owner selection, installation connection and hiring through HTTP with file-backed SQLite. Native room-page controls, installed provider enrollment, all-room qualification and specialist media evidence remain tracked in [#405](https://github.com/Spawn-Backrooms/spawn/issues/405).
