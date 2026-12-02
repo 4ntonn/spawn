@@ -76,12 +76,14 @@ export function createEconomyLedger(binding:EconomyBinding,policy:EconomyPolicy)
 export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeReceipt):Readonly<EconomyLedger>{
  requireLedger(ledger);
  requireReceiptRecord(receipt,ledger.binding);
- requireCondition(receipt.policy_version===ledger.policy.version,'FEE_IDENTITY_MISMATCH');
+ // A receipt already admitted under an earlier policy version replays
+ // idempotently: only a new receipt is compared with the policy now in force.
  const previous=ledger.receipts.find(item=>item.receipt_id===receipt.receipt_id);
  if(previous){
   requireCondition(canonicalJson(previous)===canonicalJson(receipt),'FEE_RECEIPT_CONFLICT');
   return isNormalizedLedger(ledger)?ledger:frozen({binding:structuredClone(ledger.binding),policy:structuredClone(ledger.policy),receipts:ledger.receipts.map(item=>frozen(structuredClone(item)))});
  }
+ requireCondition(receipt.policy_version===ledger.policy.version,'FEE_IDENTITY_MISMATCH');
  requireReceiptAmounts(receipt);
  requireCondition(!ledger.receipts.some(item=>sourceCoordinate(item)===sourceCoordinate(receipt)),'FEE_SOURCE_ALREADY_ACCOUNTED');
  return frozen({binding:structuredClone(ledger.binding),policy:structuredClone(ledger.policy),receipts:[...ledger.receipts.map(item=>frozen(structuredClone(item))),frozen(structuredClone(receipt))]});

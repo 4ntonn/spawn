@@ -180,6 +180,15 @@ describe('economy ledger binding, slot, isolation, and treasury report invariant
   expect(()=>reconcileEconomyFee(rotated,next)).toThrow('FEE_IDENTITY_MISMATCH');
  });
 
+ it('a stored receipt replays idempotently after the policy moves on',()=>{
+  const ledger=reconcileEconomyFee(createEconomyLedger(validBinding,validPolicy),makeFee());
+  const rotated={...JSON.parse(JSON.stringify(ledger)),policy:{...validPolicy,version:2}} as EconomyLedger;
+  expect(reconcileEconomyFee(rotated,makeFee()).receipts).toHaveLength(1);
+  expect(()=>reconcileEconomyFee(rotated,makeFee({eligible_received_lamports:'101'}))).toThrow('FEE_RECEIPT_CONFLICT');
+  const next=makeFee({receipt_id:'r2',transaction_signature:'sig-r2',event_index:1});
+  expect(()=>reconcileEconomyFee(rotated,next)).toThrow('FEE_IDENTITY_MISMATCH');
+ });
+
  it('economyTreasuryReport rejects non-array audit or malformed ledger with LaunchError',()=>{
   const ledger=createEconomyLedger(validBinding,validPolicy);
   expect(()=>economyTreasuryReport(ledger,null as any)).toThrow(LaunchError);
