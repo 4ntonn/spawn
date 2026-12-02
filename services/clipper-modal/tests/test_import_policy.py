@@ -676,7 +676,8 @@ class FfmpegProtocolWhitelistTest(unittest.TestCase):
             framing._whole_frame(Path("source.mp4"), Path("out.mp4"))
         self.assert_whitelisted_before_input(list(run.call_args[0][0]))
 
-        probe = mock.Mock(stdout="128x72", returncode=0)
+        # _probe_size reads ffprobe's JSON (a CSV line would be RENDER_FAILED).
+        probe = mock.Mock(stdout=json.dumps({"streams": [{"width": 128, "height": 72}]}), returncode=0)
         with mock.patch.object(runner.subprocess, "run", return_value=probe) as run:
             self.assertEqual(runner._probe_size(Path("source.mp4")), (128, 72))
         self.assert_whitelisted_before_input(list(run.call_args[0][0]))
