@@ -557,18 +557,22 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         cut = Path(output).with_suffix(".cut.mp4")
         reframed = Path(output).with_suffix(".framed.mp4")
         try:
+            # Every encode pins 8-bit 4:2:0: libx264 otherwise keeps a 10-bit or
+            # 4:2:2/4:4:4 source's format and delivers High 10, High 4:2:2 or
+            # High 4:4:4 clips, which browsers, phones and social platforms do
+            # not decode. Colour tags (HDR transfer, primaries) are kept.
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}",
                 "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
                 "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
-                "-preset", "veryfast", "-crf", "18", "-c:a", "aac", str(cut),
+                "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", str(cut),
             ], check=True, capture_output=True, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
             print(f"SPAWN clip framing: {actual}", flush=True)
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(reframed),
                 "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
                 "-movflags", "+faststart", str(output),
             ], check=True, capture_output=True, timeout=180)
@@ -582,7 +586,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         [
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
-            "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", str(output),
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
         ],
         check=True, capture_output=True,
     )
