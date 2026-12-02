@@ -175,7 +175,10 @@ export class PublisherClient {
     }
     if (bytes.length < 32 || !this.config.issuer || !this.config.audience)
       throw new PublisherFailure("SOCIAL_SIGNING_KEY_UNCONFIGURED", 503);
-    const issued = Math.floor(this.now() / 1000);
+    const now = this.now();
+    if (!Number.isSafeInteger(now) || now <= 0 || now > 8.64e15)
+      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    const issued = Math.floor(now / 1000);
     // Tenant = verified project, subject = verified SPAWN owner. Browser never sets either.
     const value =
       encode({ alg: "HS256", typ: "JWT" }) +
