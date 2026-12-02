@@ -702,12 +702,23 @@ class Mp4Inspection {
       const mdia = this.one(children, "mdia");
       const media = this.boxes(mdia.data, mdia.end);
       const mediaTime = this.time(this.one(media, "mdhd"), false);
-      requireValue(
-        Math.abs(
-          trackTicks -
-            (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
-        ) <= 1,
-      );
+      const handler = this.one(media, "hdlr");
+      this.full(handler, 24);
+      const kind = ascii(this.bytes, handler.data + 8, 4);
+      requireValue(kind === "vide" || kind === "soun");
+      // ffmpeg trims the priming samples of an AAC encode with one edit on the
+      // audio track. It starts at the delay and ends at the last sample, so it
+      // hides nothing to hear, and the measured duration stays the movie's. ffmpeg
+      // 4 keeps the whole media duration in tkhd; 7 and later write the edit's
+      // own duration there.
+      const trimmedAudio = edits.length > 0 && kind === "soun";
+      if (!trimmedAudio)
+        requireValue(
+          Math.abs(
+            trackTicks -
+              (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
+          ) <= 1,
+        );
       let editStart: number | undefined;
       if (edits.length) {
         const entries = this.boxes(edits[0].data, edits[0].end);
@@ -715,26 +726,44 @@ class Mp4Inspection {
         const edit = entries[0];
         this.full(edit, 20);
         editStart = this.view.getInt32(edit.data + 12);
-        const numerator = BigInt(mediaTime.ticks) * BigInt(movieTime.timescale);
+        const segment = BigInt(this.u32(edit.data + 8));
+        const movieTicks = BigInt(movieTime.timescale);
+        const numerator = BigInt(mediaTime.ticks) * movieTicks;
         const divisor = BigInt(mediaTime.timescale);
         const roundedUp = (numerator + divisor - 1n) / divisor;
-        requireValue(
+        const oneEdit =
           edit.end - edit.data === 20 &&
-            this.u32(edit.data) === 0 &&
-            this.u32(edit.data + 4) === 1 &&
-            this.u32(edit.data + 8) === trackTicks &&
-            editStart >= 0 &&
-            this.u32(edit.data + 16) === 0x10000 &&
-            BigInt(trackTicks) === roundedUp,
-          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
-          415,
-        );
+          this.u32(edit.data) === 0 &&
+          this.u32(edit.data + 4) === 1 &&
+          editStart >= 0 &&
+          this.u32(edit.data + 16) === 0x10000;
+        if (trimmedAudio) {
+          // The edit has to end at the last media sample: a shorter one hides
+          // audio, a longer one presents media the track does not have. The
+          // track duration is the edit's (7 and later) or the whole media's
+          // (4), to within the movie tick each of them is rounded to.
+          const duration = BigInt(trackTicks);
+          const near = (a: bigint, b: bigint) => a - 1n <= b && b <= a + 1n;
+          const presented =
+            (numerator - BigInt(editStart) * movieTicks + divisor - 1n) /
+            divisor;
+          requireValue(
+            oneEdit &&
+              presented >= 1n &&
+              near(segment, presented) &&
+              (near(duration, segment) || near(duration, roundedUp)),
+            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+            415,
+          );
+        } else
+          requireValue(
+            oneEdit &&
+              segment === BigInt(trackTicks) &&
+              BigInt(trackTicks) === roundedUp,
+            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+            415,
+          );
       }
-      const handler = this.one(media, "hdlr");
-      this.full(handler, 24);
-      const kind = ascii(this.bytes, handler.data + 8, 4);
-      requireValue(kind === "vide" || kind === "soun");
-      requireValue(editStart === undefined || kind === "vide");
       const minf = this.one(media, "minf");
       const info = this.boxes(minf.data, minf.end);
       const dinf = this.one(info, "dinf");
@@ -813,7 +842,14 @@ class Mp4Inspection {
         );
         video = dimensions;
       }
-      this.samples(tables, mediaTime.ticks, mdats, editStart);
+      // The audio edit skips leading priming only, which the check above bounds;
+      // the presentation check below is for a video delay.
+      this.samples(
+        tables,
+        mediaTime.ticks,
+        mdats,
+        trimmedAudio ? undefined : editStart,
+      );
     }
     requireValue(video && longestTrack === movieTime.ticks);
     this.occupied.sort((a, b) => a.start - b.start);
