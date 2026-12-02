@@ -225,6 +225,42 @@ tests use file-backed SQLite, two owner identities and an independent reviewer.
 Production hosts must qualify their wallet approvals, payout scanner and
 actual submission path. [Public lifecycle](https://github.com/Spawn-Backrooms/spawn/issues/399)
 
+### Base buyer wallet and original signed transactions
+
+For a new hosted quote, call `prepareBaseBullOrderQuote(conversation, input)` and
+send the returned request to Bull's template endpoint. This input omits
+`expires_at_seconds`. Bull selects the absolute expiry from its own clock.
+Pass its complete response to `acceptBaseBullOrderQuote` before collecting
+either owner's approval. The function checks the approval and payable call,
+full conditions, amount, expiry, fee and Bull's EIP-191 signature against
+the immutable Base v5 fee signer. The signed quote and exact expiry become
+part of both owners' order digest. The onchain terms hash commits the original
+work and limits, with the contract binding the expiry separately. Previously
+reserved v1 orders retain their existing digest and signing path.
+
+Instantiate `BullBaseBuyerWalletJournal` alongside `BullFundedOrderStore` in
+the same synchronous SQLite transaction authority. Pass only a trusted operator
+mandate and Base node. For each necessary buyer step (`approve`, `fund`),
+`prepare` saves the exact unsigned request, nonce, expiration and fee hold.
+`sign` asks the wallet to sign or recover those same bytes. Funding requires
+the exact USDC allowance. Once a signature is verified, the journal persists
+it and atomically binds the funding hash to the original order. `submit`
+first looks up that hash, then checks the pending allowance, simulates the
+exact call, refreshes authorization and submits the original bytes through
+the mandate. A lost response can be recovered by the original hash, including
+after quote expiry. Keep raw signed bytes private to the wallet authority.
+A new signature or nonce for an unresolved action requires separate, proven
+no-effect recovery. If a quote expires before reservation, obtain a fresh quote
+and both exact approvals. An already reserved order keeps its original identity.
+
+The cumulative gas budget covers the sum of every held step's maximum L2
+execution cost and its explicit additional-fee allowance. Base also charges
+L1 data fees and may charge an operator fee. Deployments must supply a wallet
+that enforces that allowance at submission. A gas estimate from a Base node
+does not cap those charges. This package supplies the buyer signing journal.
+Live custody, a fee-enforcing broadcaster and arbiter attestation, release
+and refund signing are tracked under #415. [Verified Base v5 contract](https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=abi,sources) · [OP Stack transaction fees](https://specs.optimism.io/protocol/exec-engine.html)
+
 ## Returning paid peer work to a parent stage
 
 A cross-project buyer can fund a child commission for selected work under a specific parent stage. Use the public `BullPeerCommissions` host API with the ordinary conversation funding route. The host needs a parent-side transactional store and an authenticated connection to the child order journal.

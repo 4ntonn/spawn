@@ -15,6 +15,7 @@ import {
   type BullBaseRpc,
 } from "./bull-base-funding";
 import { idSchema } from "./contracts";
+import type { BullFeeQuote } from "./bull-base-signed";
 
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const evmHash = z.string().regex(/^0x[a-f0-9]{64}$/);
@@ -30,9 +31,13 @@ export const bullFundingInput = bullHireInput.extend({
   max_gas_cost_wei: uint,
 });
 
-export function prepareBullFundedOrder(
+export const bullOrderQuoteInput = bullFundingInput.omit({
+  expires_at_seconds: true,
+});
+
+export function selectBullOrderQuote(
   conversation: ReturnType<AgentConversationStore["read"]>,
-  input: z.infer<typeof bullFundingInput>,
+  input: z.infer<typeof bullOrderQuoteInput>,
 ) {
   const plan = prepareBullHire(
     conversation,
@@ -55,7 +60,9 @@ export function prepareBullFundedOrder(
     buyer_installation: conversation.opened_by.installation_id,
     seller_installation: conversation.target.installation_id,
     service_revision: input.service_revision,
-    ...(input.peer_request_digest ? { peer_request_digest: input.peer_request_digest } : {}),
+    ...(input.peer_request_digest
+      ? { peer_request_digest: input.peer_request_digest }
+      : {}),
     deliverable_digest: hash(conversation.draft!.proposal.deliverable),
     criteria_digest: hash(conversation.draft!.proposal.acceptance_criteria),
     chain: "base",
@@ -68,10 +75,21 @@ export function prepareBullFundedOrder(
     payee: plan.request.payee,
     arbiter: plan.request.arbiter,
     preview_commitment: plan.request.terms,
-    expires_at_seconds: input.expires_at_seconds,
     max_protocol_fee_wei: input.max_protocol_fee_wei,
     max_gas_cost_wei: input.max_gas_cost_wei,
   } as const;
+  return { selected, request: plan.request };
+}
+
+export function prepareBullFundedOrder(
+  conversation: ReturnType<AgentConversationStore["read"]>,
+  input: z.infer<typeof bullFundingInput>,
+) {
+  const selection = selectBullOrderQuote(conversation, input);
+  const selected = {
+    ...selection.selected,
+    expires_at_seconds: input.expires_at_seconds,
+  };
   const commitment = hash(selected);
   return {
     ...selected,
@@ -80,7 +98,17 @@ export function prepareBullFundedOrder(
   } as const;
 }
 
-export type BullFundedTerms = ReturnType<typeof prepareBullFundedOrder>;
+export type BullFundedTerms = ReturnType<typeof prepareBullFundedOrder> & {
+  quote_commitment?: string;
+  fee_quote?: BullFeeQuote;
+};
+
+export function baseBullQuoteCommitment(
+  selection: ReturnType<typeof selectBullOrderQuote>["selected"],
+) {
+  return hash({ schema: "spawn.bull-order-quote-request.v1", selection });
+}
+
 const approval = z
   .object({
     role: z.enum(["buyer", "seller"]),
@@ -229,11 +257,26 @@ export class BullFundedOrderStore {
   ): BullOrder {
     return this.tx(() => {
       const { commitment, terms_hash, ...selected } = terms;
+      const { expires_at_seconds, quote_commitment, fee_quote, ...selection } =
+        selected;
+      const providerCommitment = quote_commitment ?? commitment;
+      assert(
+        (quote_commitment === undefined && fee_quote === undefined) ||
+          (quote_commitment === baseBullQuoteCommitment(selection) &&
+            fee_quote &&
+            seconds.safeParse(expires_at_seconds).success &&
+            seconds.safeParse(fee_quote.expires_at_seconds).success &&
+            uint.safeParse(fee_quote.fee_wei).success &&
+            BigInt(fee_quote.fee_wei) <= BigInt(terms.max_protocol_fee_wei) &&
+            /^0x[0-9a-f]{130}$/.test(fee_quote.signature)),
+        "BULL_FUNDED_TERMS_MISMATCH",
+        409,
+      );
       assert(
         terms.chain === "base" &&
           terms.provider === "bull" &&
           commitment === hash(selected) &&
-          terms_hash === bullTermsHash("base", commitment),
+          terms_hash === bullTermsHash("base", providerCommitment),
         "BULL_FUNDED_TERMS_MISMATCH",
         409,
       );
@@ -267,7 +310,9 @@ export class BullFundedOrderStore {
         return existing;
       }
       assert(
-        terms.expires_at_seconds * 1000 > this.now(),
+        terms.expires_at_seconds * 1000 > this.now() &&
+          (!terms.fee_quote ||
+            terms.fee_quote.expires_at_seconds * 1000 > this.now()),
         "BULL_ORDER_EXPIRED",
         409,
       );

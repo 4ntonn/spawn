@@ -17,11 +17,17 @@
   "dependencies": {
     "@noble/hashes": "2.2.0",
     "bs58": "6.0.0",
+    "ethers": "6.17.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.1.2",
     "typescript": "7.0.2",
     "vitest": "5.0.3"
+  },
+  "overrides": {
+    "ethers": {
+      "ws": "8.23.1"
+    }
   }
 }
