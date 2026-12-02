@@ -213,7 +213,14 @@ export function researchGitRevocation(sql,params,invalidate=false) {
   need(dig(exchange_id) && (ref===undefined || dig(ref)), 'RESEARCH_GIT_COMMAND');
   if (invalidate) sql.exec('UPDATE research_git_consents_v1 SET revoked=1 WHERE exchange_id=?',exchange_id);
   const row=firstRow(sql,'SELECT ref,recipient,expires FROM research_git_consents_v1 WHERE exchange_id=? AND revoked=1',exchange_id);
-  return row && (!ref || row.ref===ref) ? {ref:row.ref,state:'revoked',recipient:JSON.parse(row.recipient),expires_at_ms:row.expires} : null;
+  if(!row || (ref && row.ref!==ref)) return null;
+  // A damaged stored row must fail with the module's own code, not a raw
+  // SyntaxError: the recipient is written by researchGitConsent as
+  // canonical JSON, so an unparsable (or non-object) value means the store
+  // itself is damaged, exactly like the corrupt-row sites in the sibling
+  // cross-workspace module.
+  let recipient; try { recipient=JSON.parse(row.recipient); } catch { throw Error('RESEARCH_GIT_CORRUPT'); }
+  return {ref:row.ref,state:'revoked',recipient,expires_at_ms:row.expires};
 }
 
 function gitStore(sql) {
