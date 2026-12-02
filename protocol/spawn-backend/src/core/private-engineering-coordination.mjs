@@ -53,6 +53,7 @@ export class PrivateEngineeringCoordination {
       (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');return r;
   }
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
+  #clock(){const t=this.now();need(nat(t),'PRIVATE_ENGINEERING_CLOCK');return t}
   #terms(raw){
     const t=this.#copy(raw),e=t?.engineering;
     const fields=['version','task_ref','engineering','coordinator','executor','repository','commit','brief_sha256','delivery_ms','expires_at_ms'];
@@ -64,24 +65,26 @@ export class PrivateEngineeringCoordination {
       need(isReviewAutomation(t.review_automation,t),'PRIVATE_ENGINEERING_TERMS');
       fields.push('review_automation');
     }
+    const repoParts=typeof t?.repository==='string'?t.repository.split('/'):[];
     need(keys(t,fields)&&t.version===VERSION&&id(t.task_ref)&&
       keys(e,['owner_id','project_id','room_id','room_revision'])&&[e.owner_id,e.project_id,e.room_id].every(id)&&nat(e.room_revision)&&
       pin(t.coordinator)&&pin(t.executor)&&!same(e,t.coordinator)&&same(e,t.executor)&&e.room_id===t.executor.room_id&&
       t.coordinator.installation_id!==t.executor.installation_id&&t.coordinator.bot_id!==t.executor.bot_id&&
-      typeof t.repository==='string'&&/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(t.repository)&&
+      repoParts.length===2&&repoParts.every(seg=>/^[A-Za-z0-9_.-]{1,100}$/.test(seg)&&seg!=='.'&&seg!=='..')&&
       typeof t.commit==='string'&&/^[a-f0-9]{40}$/.test(t.commit)&&digest(t.brief_sha256)&&nat(t.delivery_ms)&&t.delivery_ms>=60000&&t.delivery_ms<=MAX_LIFE&&nat(t.expires_at_ms),
       'PRIVATE_ENGINEERING_TERMS');return t;
   }
   #owner(subject,expected){const o=this.ports.owner(subject);need(same(o,expected),'PRIVATE_ENGINEERING_OWNER');return o}
   #installation(p,scopes,expiry){
     const i=this.ports.installation(scope(p),p.installation_id);
+    const now=this.#clock();
     need(i&&i.state==='active'&&same(i,p)&&['installation_id','bot_id','client_id','grant_epoch'].every(k=>i[k]===p[k])&&
-      (i.room_policy_revision??0)===p.room_policy_revision&&i.expires_at_ms>=expiry&&i.expires_at_ms>this.now()&&
+      (i.room_policy_revision??0)===p.room_policy_revision&&nat(i.expires_at_ms)&&i.expires_at_ms>=expiry&&i.expires_at_ms>now&&
       Array.isArray(i.room_ids)&&i.room_ids.includes(p.room_id)&&Array.isArray(i.scopes)&&scopes.every(s=>i.scopes.includes(s)),
       'PRIVATE_ENGINEERING_INSTALLATION');return i;
   }
   #live(t){
-    need(t.expires_at_ms>this.now(),'PRIVATE_ENGINEERING_EXPIRED');
+    need(t.expires_at_ms>this.#clock(),'PRIVATE_ENGINEERING_EXPIRED');
     const e=t.engineering,room=this.ports.room(scope(e),e.room_id);
     need(room&&same(room,e)&&room.room_id===e.room_id&&room.revision===e.room_revision&&room.visibility==='private'&&room.kind==='coding','PRIVATE_ENGINEERING_ROOM');
     this.#installation(t.coordinator,[SCOPE],t.expires_at_ms);
@@ -89,9 +92,9 @@ export class PrivateEngineeringCoordination {
   }
   #active(r){need(r.state!=='revoked','PRIVATE_ENGINEERING_REVOKED');need(['approved','requested','dispatched'].includes(r.state),'PRIVATE_ENGINEERING_BILATERAL_REQUIRED');return this.#live(r.terms)}
   #coordinator(subject,r){
-    const p=this.ports.principal(subject),c=r.terms.coordinator;
+    const p=this.ports.principal(subject),c=r.terms.coordinator,now=this.#clock();
     need(p&&same(p,c)&&p.installation_id===c.installation_id&&p.grant_id===c.installation_id&&p.bot_id===c.bot_id&&p.grant_epoch===c.grant_epoch&&
-      (p.room_policy_revision??0)===c.room_policy_revision&&p.expires_at_ms>this.now()&&Array.isArray(p.scopes)&&p.scopes.includes(SCOPE)&&
+      (p.room_policy_revision??0)===c.room_policy_revision&&nat(p.expires_at_ms)&&p.expires_at_ms>now&&Array.isArray(p.scopes)&&p.scopes.includes(SCOPE)&&
       Array.isArray(p.room_ids)&&p.room_ids.includes(c.room_id)&&Array.isArray(p.job_ids)&&p.job_ids.length===0,'PRIVATE_ENGINEERING_COORDINATOR');
     this.#active(r);
   }
@@ -118,7 +121,7 @@ export class PrivateEngineeringCoordination {
    * another workspace's task slot. Exact replay never renews the grant. */
   offer(subject,raw){return this.atomic(()=>{
     const t=this.#terms(raw);this.#owner(subject,t.engineering);
-    const now=this.now();need(t.expires_at_ms>now&&t.expires_at_ms-now<=MAX_LIFE,'PRIVATE_ENGINEERING_EXPIRY');this.#live(t);
+    const now=this.#clock();need(t.expires_at_ms>now&&t.expires_at_ms-now<=MAX_LIFE,'PRIVATE_ENGINEERING_EXPIRY');this.#live(t);
     const grant_id=this.#H(t),task=this.#taskKey(t),prior=this.#one(`SELECT id FROM ${table} WHERE task_key=?`,task);
     if(prior){need(prior.id===grant_id,'PRIVATE_ENGINEERING_TASK_CONFLICT');const r=this.#load(grant_id);need(r.state!=='revoked','PRIVATE_ENGINEERING_REVOKED');return this.#view(r)}
     need(t.delivery_ms<=t.expires_at_ms-now,'PRIVATE_ENGINEERING_EXPIRY');
@@ -142,7 +145,7 @@ export class PrivateEngineeringCoordination {
    * write, job creation, provider call or owner's session is available here. */
   request(subject,grantId){return this.atomic(()=>{
     const r=this.#load(grantId);this.#coordinator(subject,r);
-    if(r.state==='approved'){r.state='requested';r.requested_at_ms=this.now();this.#save(r)}
+    if(r.state==='approved'){r.state='requested';r.requested_at_ms=this.#clock();this.#save(r)}
     this.#coordinator(subject,r);return this.#view(r);
   })}
   /** The Engineering owner (not the remote coordinator) invokes the existing
@@ -154,7 +157,7 @@ export class PrivateEngineeringCoordination {
     need(['requested','dispatched'].includes(r.state),'PRIVATE_ENGINEERING_REQUEST_REQUIRED');
     need(typeof brief==='string'&&brief.trim()===brief&&brief.length>0&&briefBytes(brief)<=16384&&this.hash(brief)===t.brief_sha256,'PRIVATE_ENGINEERING_BRIEF_CHANGED');
     if(r.original){const retained=this.#checkAssignment(r,this.assignments.read(r.original.assignment_id));need(this.canonicalJson(retained)===this.canonicalJson(r.original),'PRIVATE_ENGINEERING_ASSIGNMENT_CHANGED');this.#owner(subject,e);this.#live(t);return this.#view(r)}
-    need(this.now()+t.delivery_ms<=t.expires_at_ms,'PRIVATE_ENGINEERING_EXPIRY');
+    need(this.#clock()+t.delivery_ms<=t.expires_at_ms,'PRIVATE_ENGINEERING_EXPIRY');
     const executorBrief = sourceHeader(t) + brief;
     need(briefBytes(executorBrief) <= 16384, 'PRIVATE_ENGINEERING_BRIEF_TOO_LARGE');
     const input={installation_id:t.executor.installation_id,expected_grant_epoch:t.executor.grant_epoch,room_id:e.room_id,expected_room_revision:e.room_revision,brief:executorBrief,delivery_ms:t.delivery_ms};

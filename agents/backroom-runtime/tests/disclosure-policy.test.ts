@@ -152,6 +152,8 @@ test('deny unenforced required parameters even when all three records agree', ()
 const tierCases = [
   // Endpoint tier, routine seconds, enforced ZDR, account setting, guardrail setting, expected result.
   ['retaining', 600, true,  'allow',    'allow',          'deny'],
+  ['retaining', 600, false, 'zdr_only', 'not_applicable', 'deny'],
+  ['retaining', 600, false, 'allow',    'zdr_only',       'deny'],
   ['safety',    600, true,  'allow',    'zdr_only',       'deny'],
   ['safety',    600, true,  'zdr_only', 'allow',          'deny'],
   ['safety',    600, false, 'zdr_only', 'not_applicable', 'deny'],

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -38,6 +39,7 @@ from spawn_clipper.policy import (
 )
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
+MAX_SHORTS_SCAN = 64
 
 
 def run_job(job: dict) -> dict:
@@ -56,12 +58,14 @@ def run_job(job: dict) -> dict:
             int(job["max_clips"]),
         )
         moment, audio_left = "transcript_windows_no_llm", False
+        # cv2 reports stored pixels; the crop is a share of the displayed picture.
+        sample_aspect = _sample_aspect_ratio(source) if frame else 1.0
         for clip in clips:
             clip["aspect"] = job["aspect"]
             clip["captions"] = _captions_between(transcript, clip["in_ms"], clip["out_ms"])
-            clip.setdefault("crop", _center_crop(frame, job["aspect"]))
+            clip.setdefault("crop", _center_crop(frame, job["aspect"], sample_aspect))
             clip.setdefault("face_track", None)
-        _attach_face_tracks(source, clips, frame)
+        _attach_face_tracks(source, clips, frame, sample_aspect)
         if job.get("render_clips"):
             _render(source, clips, job, work)
         else:
@@ -187,15 +191,46 @@ def _blocked(*_args, **_kwargs):
     raise PolicyError("URL_INGEST_DISABLED")
 
 
-def _transcript(raw: dict, duration_ms: int) -> dict:
+def _seconds_to_ms(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(seconds):
+        return None
+    scaled = seconds * 1000
+    if not math.isfinite(scaled):
+        return None
+    return int(round(scaled))
+
+
+def _coerce_ms(value: object) -> int | None:
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(numeric):
+        return None
+    return int(numeric)
+
+
+def _transcript(raw: object, duration_ms: int) -> dict:
+    payload = raw if isinstance(raw, dict) else {}
+    raw_segments = payload.get("segments")
+    segment_list = raw_segments if isinstance(raw_segments, list) else []
     segments = []
-    for segment in ((raw or {}).get("segments") or [])[:512]:
+    for segment in segment_list[:512]:
         if not isinstance(segment, dict):
             continue
-        try:
-            start = int(round(float(segment.get("start", 0)) * 1000))
-            end = int(round(float(segment.get("end", 0)) * 1000))
-        except (TypeError, ValueError, OverflowError):
+        start = _seconds_to_ms(segment.get("start", 0))
+        end = _seconds_to_ms(segment.get("end", 0))
+        if start is None or end is None:
             continue
         text = str(segment.get("text") or "").strip()
         if text and 0 <= start < end <= duration_ms:
@@ -204,7 +239,7 @@ def _transcript(raw: dict, duration_ms: int) -> dict:
             if words:
                 normalized["words"] = words
             segments.append(normalized)
-    language = str((raw or {}).get("language") or "unknown")[:32]
+    language = str(payload.get("language") or "unknown")[:32]
     return {"language": language, "segments": segments[:512]}
 
 
@@ -216,10 +251,11 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
     for word in raw:
         if not isinstance(word, dict) or not isinstance(word.get("word"), str):
             return []
-        try:
-            word_start = int(round(float(word["start"]) * 1000))
-            word_end = int(round(float(word["end"]) * 1000))
-        except (KeyError, TypeError, ValueError, OverflowError):
+        if "start" not in word or "end" not in word:
+            return []
+        word_start = _seconds_to_ms(word["start"])
+        word_end = _seconds_to_ms(word["end"])
+        if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
         if not text or len(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
@@ -245,14 +281,41 @@ def _frame(source: Path) -> dict | None:
     return {"width": width, "height": height}
 
 
+def _sample_aspect_ratio(source: Path) -> float:
+    """Width/height of one stored pixel; 1.0 when the source does not say."""
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0",
+            "-protocol_whitelist", "file,pipe", str(source),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    parts = (probe.stdout or "").strip().split(":")
+    try:
+        num, den = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return 1.0
+    return num / den if num > 0 and den > 0 else 1.0
+
+
 def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) -> list[dict]:
+    if not isinstance(shorts, list):
+        return []
     clips = []
     duration = int(job["duration_ms"])
-    for short in shorts[: int(job["max_clips"])]:
-        try:
-            start = int(round(float(short.get("start", 0)) * 1000))
-            end = int(round(float(short.get("end", 0)) * 1000))
-        except (TypeError, ValueError):
+    max_clips = int(job["max_clips"])
+    if max_clips <= 0:
+        return []
+    scan_limit = min(MAX_SHORTS_SCAN, max_clips * 8)
+    for short in shorts[:scan_limit]:
+        if len(clips) >= max_clips:
+            break
+        if not isinstance(short, dict):
+            continue
+        start = _seconds_to_ms(short.get("start", 0))
+        end = _seconds_to_ms(short.get("end", 0))
+        if start is None or end is None:
             continue
         end = min(end, start + 60_000, duration)
         if start < 0 or end <= start:
@@ -288,7 +351,7 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
     return captions
 
 
-def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None) -> None:
+def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sample_aspect: float = 1.0) -> None:
     """Best-effort MediaPipe sample. A missing model does not fail the suggestion."""
     if not frame:
         return
@@ -322,7 +385,7 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None) -> 
             }
             clip["face_track"] = [track]
             if clip["aspect"] == "9:16":
-                clip["crop"] = _crop_around(track, width / height)
+                clip["crop"] = _crop_around(track, width * sample_aspect / height)
     except Exception:
         return
     finally:
@@ -336,10 +399,11 @@ def _crop_around(face: dict, frame_aspect: float) -> dict:
     return {"x": x, "y": 0, "width": norm_w, "height": 1}
 
 
-def _center_crop(frame: dict | None, aspect: str) -> dict | None:
+def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) -> dict | None:
     if aspect != "9:16" or not frame:
         return {"x": 0, "y": 0, "width": 1, "height": 1} if aspect == "16:9" else None
-    ratio = frame["width"] / frame["height"]
+    # A 9:16 window of the picture as displayed, not of its stored pixel grid.
+    ratio = frame["width"] * sample_aspect / frame["height"]
     width = min(1.0, (9 / 16) / ratio)
     return {"x": (1 - width) / 2, "y": 0, "width": width, "height": 1}
 
@@ -364,6 +428,8 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
                 f"{start:.3f}",
                 "-to",
                 f"{end:.3f}",
+                "-protocol_whitelist",
+                "file,pipe",
                 "-i",
                 str(source),
                 "-c:v",
@@ -432,22 +498,40 @@ def render_chosen(job: dict, on_clip=None) -> dict:
 
 
 def _probe_size(source: Path) -> tuple[int, int]:
+    """Size of the frames ffmpeg actually decodes, for the normalized crop.
+
+    Read JSON rather than CSV: a stream with side data (a phone recording
+    carries a Display Matrix) makes the CSV writer append a section separator,
+    so ``1920x1080`` arrives as ``1920x1080x``. ffmpeg applies the display
+    matrix before any ``-vf`` filter, so a 90/270-degree source decodes to its
+    displayed width and height, swapped from the stored ones.
+
+    Select the whole ``stream_side_data_list`` section rather than its
+    ``rotation`` field: ffprobe only gave ``stream_side_data`` a selectable
+    name in 5.x, and the render image installs 4.4, which rejects the whole
+    ``-show_entries`` value and fails every render.
+    """
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", str(source),
+            "-show_entries", "stream=width,height:stream_side_data_list",
+            "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
         ],
         capture_output=True, text=True, check=False,
     )
-    parts = (probe.stdout or "").strip().split("x")
-    if probe.returncode != 0 or len(parts) != 2:
+    if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
-        width, height = int(parts[0]), int(parts[1])
-    except ValueError as error:
+        stream = json.loads(probe.stdout)["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        rotations = [float(side_data["rotation"]) for side_data in stream.get("side_data_list", []) if "rotation" in side_data]
+    except (ValueError, TypeError, KeyError, IndexError) as error:
         raise PolicyError("RENDER_FAILED") from error
     if width <= 0 or height <= 0:
         raise PolicyError("RENDER_FAILED")
+    # A 90- or 270-degree display matrix swaps the axes of the decoded frame.
+    if any(abs(abs(rotation) % 180 - 90) < 1 for rotation in rotations):
+        width, height = height, width
     return width, height
 
 
@@ -475,14 +559,14 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
         try:
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}",
-                "-t", f"{end - start:.3f}", "-i", str(source),
+                "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
                 "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
                 "-preset", "veryfast", "-crf", "18", "-c:a", "aac", str(cut),
             ], check=True, capture_output=True, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
             print(f"SPAWN clip framing: {actual}", flush=True)
             subprocess.run([
-                "ffmpeg", "-v", "error", "-y", "-i", str(reframed),
+                "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(reframed),
                 "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
@@ -492,10 +576,12 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             cut.unlink(missing_ok=True)
             reframed.unlink(missing_ok=True)
         return
+    # Like the contain path, deliver square pixels: the crop's share of the
+    # picture fills a true 9:16 frame even when the source stores wide pixels.
     subprocess.run(
         [
-            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-i", str(source),
-            "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,subtitles={captions}",
+            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
+            "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", str(output),
         ],
         check=True, capture_output=True,
@@ -525,11 +611,17 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         lines.extend(_karaoke_events(caption_words, style))
         return "\n".join(lines) + "\n"
     for caption in captions[:32]:
+        if not isinstance(caption, dict):
+            continue
         text = _ass_literal(str(caption.get("text") or "")[:240])
         if not text:
             continue
-        start = max(0, int(caption.get("from_ms") or 0))
-        end = min(duration_ms, int(caption.get("to_ms") or 0))
+        raw_start = _coerce_ms(caption.get("from_ms"))
+        raw_end = _coerce_ms(caption.get("to_ms"))
+        if raw_start is None or raw_end is None:
+            continue
+        start = max(0, raw_start)
+        end = min(duration_ms, raw_end)
         if end <= start:
             continue
         if caption_style is None:

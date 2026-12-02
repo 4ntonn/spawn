@@ -130,7 +130,33 @@ export const contentWorkflowEntry = z
     source: contentWorkflowSource,
     created_at: z.string(),
   })
-  .strict();
+  .strict()
+  .superRefine((entry, ctx) => {
+    const nodeKinds = new Map(
+      entry.definition.nodes.map((node) => [node.node_id, node.kind] as const),
+    );
+    for (let i = 0; i < entry.source.outputs.length; i++) {
+      const output = entry.source.outputs[i]!;
+      const nodeKind = nodeKinds.get(output.node_id);
+      if (!nodeKind) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["source", "outputs", i, "node_id"],
+          message: "Workflow source output references unknown definition node",
+        });
+        continue;
+      }
+      const expectedKind =
+        output.kind === "generated_artifacts" ? "generate_video" : "render_clip";
+      if (nodeKind !== expectedKind) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["source", "outputs", i, "kind"],
+          message: `Output kind ${output.kind} does not match ${nodeKind} node`,
+        });
+      }
+    }
+  });
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z
   .object({
@@ -168,7 +194,7 @@ export const contentWorkflowEvaluation = z
     reviewer: z
       .object({
         kind: z.literal("owner"),
-        owner_id: z.string().min(1).max(200),
+        owner_id: z.string().trim().min(1).max(200),
       })
       .strict(),
     evidence_class: z.literal("server_recorded_run_with_manual_review"),
@@ -240,7 +266,40 @@ export const comfyGraphInspection = z
       .max(CONTENT_WORKFLOW_LIMITS.graphIssues),
     limitations: z.array(z.string().max(500)).min(1).max(10),
   })
-  .strict();
+  .strict()
+  .superRefine((inspection, ctx) => {
+    if (
+      inspection.structurally_valid &&
+      inspection.issues.some((entry) => entry.severity === "error")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["structurally_valid"],
+        message: "structurally_valid cannot be true when error issues are present",
+      });
+    }
+    const seenClasses = new Set<string>();
+    let classNodeTotal = 0;
+    for (let i = 0; i < inspection.classes.length; i++) {
+      const entry = inspection.classes[i]!;
+      if (seenClasses.has(entry.class_type)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["classes", i, "class_type"],
+          message: "Duplicate class_type in inspection classes",
+        });
+      }
+      seenClasses.add(entry.class_type);
+      classNodeTotal += entry.node_count;
+    }
+    if (classNodeTotal > inspection.node_count) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["classes"],
+        message: "Sum of class node counts cannot exceed node_count",
+      });
+    }
+  });
 export type ComfyGraphInspection = z.infer<typeof comfyGraphInspection>;
 
 export const contentWorkflowCatalog = z

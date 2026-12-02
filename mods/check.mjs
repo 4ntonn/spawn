@@ -7,7 +7,7 @@
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
 import { realpathSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +16,14 @@ export const KINDS = ["caption-style", "clip-recipe"];
 export const LICENSES = ["Apache-2.0", "MIT", "CC0-1.0", "CC-BY-4.0"];
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
-const SECRET = [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bsk-[A-Za-z0-9_-]{20,}/, /\bgh[pousr]_[A-Za-z0-9]{30,}/, /api[-_]?key=[A-Za-z0-9-]{16,}/i];
+const SECRET = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bsk-[A-Za-z0-9_-]{20,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{30,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
+  /api[-_]?key=[A-Za-z0-9-]{16,}/i,
+];
 
 function exact(errors, at, value, keys) {
   if (!value || typeof value !== "object" || Array.isArray(value)) { errors.push(`${at}: must be an object`); return false; }
@@ -58,13 +65,14 @@ function clipRecipe(errors, at, c) {
   // One recipe clip becomes one Creator clip node, and the pipeline caps clip
   // nodes at 4 (CREATOR_LIMITS.clips in protocol/src/api/creatorPipelineSchemas.ts).
   if (!Array.isArray(c.clips) || c.clips.length < 1 || c.clips.length > 4) return errors.push(`${at}.clips: 1 to 4 clips`);
-  c.clips.forEach((clip, i) => {
+  for (let i = 0; i < c.clips.length; i++) {
+    const clip = c.clips[i];
     const where = `${at}.clips[${i}]`;
-    if (!exact(errors, where, clip, ["length_ms", "aspect", "framing"])) return;
+    if (!exact(errors, where, clip, ["length_ms", "aspect", "framing"])) continue;
     if (!int(clip.length_ms, 3000, 60000)) errors.push(`${where}.length_ms: a whole number of milliseconds from 3000 to 60000`);
     if (!["9:16", "1:1", "16:9"].includes(clip.aspect)) errors.push(`${where}.aspect: "9:16", "1:1" or "16:9"`);
     if (!["contain", "cover"].includes(clip.framing)) errors.push(`${where}.framing: "contain" or "cover"`);
-  });
+  }
 }
 
 /** Validate one manifest object. Returns a list of problems (empty when valid). */
@@ -103,6 +111,20 @@ async function main() {
     const fullPath = resolve(file);
     const dir = dirname(fullPath);
     const at = relative(here, fullPath);
+    if (basename(fullPath) !== "mod.json") {
+      errors.push(`${at}: mod manifest must be named "mod.json"`);
+      continue;
+    }
+    let stat;
+    try { stat = await lstat(fullPath); } catch (error) { errors.push(`${at}: cannot read manifest (${error.message})`); continue; }
+    if (stat.isSymbolicLink()) {
+      errors.push(`${at}: symlinks are not allowed`);
+      continue;
+    }
+    if (!stat.isFile()) {
+      errors.push(`${at}: mod manifest must be a regular file`);
+      continue;
+    }
     let manifest;
     try { manifest = JSON.parse(await readFile(fullPath, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
     errors.push(...checkManifest(manifest, at));

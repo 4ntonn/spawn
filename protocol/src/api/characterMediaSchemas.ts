@@ -5,7 +5,8 @@ import { modelRecommendationSchema } from "../features/models/modelCatalogue";
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const characterAmount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
-const positiveAmount = characterAmount.refine((value) => BigInt(value) > 0n);
+const POSITIVE_AMOUNT_PATTERN = /^[1-9][0-9]{0,17}$/;
+const positiveAmount = z.string().regex(POSITIVE_AMOUNT_PATTERN);
 const openRouterModel = z
   .string()
   .max(160)
@@ -293,13 +294,21 @@ export const characterConsent = z
       .optional(),
   })
   .strict()
-  .refine(
-    (value) =>
-      value.max_generation_micro_usd === undefined ||
-      BigInt(value.max_generation_micro_usd) <=
-        BigInt(value.max_budget_micro_usd),
-    "Per-generation cap must not exceed workflow budget",
-  );
+  .superRefine((value, ctx) => {
+    if (
+      value.max_generation_micro_usd !== undefined &&
+      POSITIVE_AMOUNT_PATTERN.test(value.max_generation_micro_usd) &&
+      POSITIVE_AMOUNT_PATTERN.test(value.max_budget_micro_usd) &&
+      BigInt(value.max_generation_micro_usd) >
+        BigInt(value.max_budget_micro_usd)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_generation_micro_usd"],
+        message: "Per-generation cap must not exceed workflow budget",
+      });
+    }
+  });
 export const characterRecipe = z
   .object({
     recipe_id: id,

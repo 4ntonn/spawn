@@ -47,18 +47,21 @@ export function readPortableAgentDefinition(value: unknown): PortableAgentDefini
 function cleanText(value: unknown, check: (text:string)=>boolean): boolean {
   if (typeof value === 'string') return check(value);
   if (Array.isArray(value)) return value.every(v=>cleanText(v,check));
-  if (value && typeof value === 'object') return Object.values(value).every(v=>cleanText(v,check));
+  if (value && typeof value === 'object') return Object.entries(value).every(([k,v])=>check(k) && cleanText(v,check));
   return true;
 }
 function checkWorkflow(definition: TransferableCreator): void {
   // Same restricted Creator subset as native import: never rewrite donor refs.
-  requireImport(definition.preset_id === null && definition.sources.length === 0 && definition.nodes.every(node=>node.kind === 'generate_video' ? node.role_id === null && node.recipe_id === null && node.reference_artifact_id === null && (node.input_mode === undefined || node.input_mode === 'text') : node.kind === 'render_clip' && node.source.kind === 'node'));
+  requireImport(!!definition && typeof definition === 'object' && definition.preset_id === null && Array.isArray(definition.sources) && definition.sources.length === 0 && Array.isArray(definition.nodes) && definition.nodes.every(node=>!!node && typeof node === 'object' && (node.kind === 'generate_video' ? node.role_id === null && node.recipe_id === null && node.reference_artifact_id === null && (node.input_mode === undefined || node.input_mode === 'text') : node.kind === 'render_clip' && !!node.source && typeof node.source === 'object' && node.source.kind === 'node')));
 }
 export function decodeRetainedDefinition<T extends TransferableCreator>(deps: DefinitionCodec<T>, object: RetainedDefinition): { kind:'workflow'; definition:T } | { kind:'agent_definition'; definition:PortableAgentDefinition } {
-  requireImport(opaque(object.selectionId) && hex(object.sha256) && object.bytes instanceof Uint8Array && object.bytes.length === object.sizeBytes && object.sizeBytes > 0 && object.sizeBytes <= 32768);
-  const bytes = new Uint8Array(object.bytes), text = decoder.decode(bytes);
+  requireImport(!!object && typeof object === 'object' && opaque(object.selectionId) && hex(object.sha256) && object.bytes instanceof Uint8Array && object.bytes.length === object.sizeBytes && object.sizeBytes > 0 && object.sizeBytes <= 32768);
+  const bytes = new Uint8Array(object.bytes);
+  let text: string;
+  try { text = decoder.decode(bytes); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   requireImport(deps.hash(text) === 'sha256:' + object.sha256);
-  const value:unknown = JSON.parse(text);
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   if (object.kind === 'agent_definition') {
     const definition = readPortableAgentDefinition(value);
     requireImport(deps.canonical(definition) === text && cleanText(definition,deps.noSecrets));
@@ -75,11 +78,11 @@ export function decodeRetainedDefinition<T extends TransferableCreator>(deps: De
  * leave, never the library entry or its run, review, output or payer metadata. */
 export async function captureWorkflowDefinition<T extends TransferableCreator>(readers: WorkflowSourceReaders<T>, deps: DefinitionCodec<T>, input: WorkflowSelection): Promise<{mediaType:'application/json';bytes:Uint8Array;sha256:string}> {
   const s = structuredClone(input);
-  requireImport(opaque(s.room.owner_id) && opaque(s.room.project_id) && opaque(s.room.room_id) && opaque(s.libraryId) && /^sha256:[a-f0-9]{64}$/.test(s.definitionHash));
+  requireImport(!!s && typeof s === 'object' && !!s.room && typeof s.room === 'object' && opaque(s.room.owner_id) && opaque(s.room.project_id) && opaque(s.room.room_id) && opaque(s.libraryId) && /^sha256:[a-f0-9]{64}$/.test(s.definitionHash));
   await readers.assertReleaseCurrent(structuredClone(s));
   const load = () => {
     const entry = readers.workflowsForRoom(structuredClone(s.room)).get(s.room.room_id,s.libraryId);
-    requireImport(entry.record_version === 1 && entry.room_id === s.room.room_id && entry.workflow_id === s.libraryId && entry.definition_hash === s.definitionHash);
+    requireImport(!!entry && typeof entry === 'object' && entry.record_version === 1 && entry.room_id === s.room.room_id && entry.workflow_id === s.libraryId && entry.definition_hash === s.definitionHash);
     const definition = deps.parseCreatorDefinition(entry.definition);
     checkWorkflow(definition);
     requireImport(cleanText(definition,deps.noSecrets));

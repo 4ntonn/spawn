@@ -30,7 +30,7 @@ function shape(value, rule, path, errors) {
   if ('const' in rule && !same(value, rule.const)) errors.push(`${path}: unexpected constant`);
   if (rule.enum && !rule.enum.some((candidate) => same(candidate, value))) errors.push(`${path}: unsupported value`);
   const types = rule.type ? [].concat(rule.type) : [];
-  const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : typeof value === type;
+  const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type;
   if (types.length && !types.some(isType)) { errors.push(`${path}: wrong type`); return; }
   if (typeof value === 'string') {
     if (rule.minLength && value.length < rule.minLength) errors.push(`${path}: empty value`);
@@ -39,7 +39,9 @@ function shape(value, rule, path, errors) {
   if (typeof value === 'number' && rule.minimum !== undefined && value < rule.minimum) errors.push(`${path}: below minimum`);
   if (Array.isArray(value)) {
     if (rule.minItems && value.length < rule.minItems) errors.push(`${path}: missing records`);
-    if (rule.items) value.forEach((item, i) => shape(item, rule.items, `${path}[${i}]`, errors));
+    if (rule.items) {
+      for (let i = 0; i < value.length; i++) shape(value[i], rule.items, `${path}[${i}]`, errors);
+    }
   }
   if (record(value) && rule.properties) {
     for (const key of rule.required ?? []) if (!Object.hasOwn(value, key)) errors.push(`${path}.${key}: missing field`);
@@ -111,7 +113,10 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
     check(handoffs.has(row.canonical_work.handoff_id), `${row.id}: unknown canonical handoff`);
     check(row.current_requirement.state === 'unresolved' ? row.current_requirement.decision_ref === null : typeof row.current_requirement.decision_ref === 'string' && row.current_requirement.decision_ref.trim().length > 0, `${row.id}: requirement decision is missing or inconsistent`);
     check(row.canonical_work.state === 'public_issue' ? /^https:\/\/github\.com\/Spawn-Backrooms\/[^/]+\/issues\/[1-9]\d*$/.test(row.canonical_work.public_issue_url ?? '') : row.canonical_work.public_issue_url === null, `${row.id}: canonical work state and URL disagree`);
-    if (['fulfilled', 'not_applicable'].includes(row.residual_acceptance.state)) check(row.residual_acceptance.evidence_refs.length > 0, `${row.id}: residual acceptance has no evidence`);
+    if (['fulfilled', 'not_applicable'].includes(row.residual_acceptance.state)) {
+      check(row.residual_acceptance.evidence_refs.length > 0 && row.residual_acceptance.evidence_refs.every((ref) => typeof ref === 'string' && ref.trim().length > 0), `${row.id}: residual acceptance has no evidence`);
+      unique(row.residual_acceptance.evidence_refs, `${row.id} residual acceptance evidence`);
+    }
   }
   for (const group of data.linked_acceptance_groups) unique(group, 'linked acceptance group');
   for (const handoff of data.handoffs) {

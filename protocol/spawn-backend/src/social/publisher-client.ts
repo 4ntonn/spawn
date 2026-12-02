@@ -109,14 +109,19 @@ export async function boundedJSON(
   try {
     while (true) {
       const item = await reader.read();
+      if (signal?.aborted) throw uncertainRequest();
       if (item.done) break;
       size += item.value.byteLength;
       if (size > 2 * 1024 * 1024) {
-        await reader.cancel();
+        cancel();
         throw new PublisherFailure("PUBLISHER_RESPONSE_TOO_LARGE", 502);
       }
       parts.push(item.value);
     }
+  } catch (error) {
+    if (error instanceof PublisherFailure) throw error;
+    if (signal?.aborted) throw uncertainRequest();
+    throw error;
   } finally {
     signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
@@ -137,7 +142,12 @@ export class PublisherClient {
   readonly origin: string;
   private now: () => number;
   constructor(private config: PublisherClientOptions) {
-    const origin = new URL(config.origin);
+    let origin: URL;
+    try {
+      origin = new URL(config.origin);
+    } catch {
+      throw new PublisherFailure("SOCIAL_ORIGIN_UNCONFIGURED", 503);
+    }
     if (
       origin.protocol !== "https:" ||
       origin.origin !== config.origin ||
@@ -255,7 +265,10 @@ export class PublisherClient {
             const error = (
               data as { error?: string | { code?: string; message?: string } }
             )?.error;
-            const structured = typeof error === "object" ? error : undefined;
+            const structured =
+              error !== null && typeof error === "object" && !Array.isArray(error)
+                ? error
+                : undefined;
             let failureCategory: PublisherFailureCategory | undefined;
             if (response.status === 503) {
               // Closed controller/Go boundary labels only; never copy arbitrary errors.
@@ -270,10 +283,19 @@ export class PublisherClient {
               else if (structured?.code === "admission_unavailable")
                 failureCategory = "admission_unavailable";
             }
+            const errorCode =
+              typeof structured?.code === "string" && structured.code.length > 0
+                ? structured.code
+                : "PUBLISHER_UNAVAILABLE";
+            const errorMessage =
+              typeof structured?.message === "string" &&
+              structured.message.length > 0
+                ? structured.message
+                : "Publisher unavailable.";
             throw new PublisherFailure(
-              structured?.code ?? "PUBLISHER_UNAVAILABLE",
+              errorCode,
               response.status,
-              structured?.message ?? "Publisher unavailable.",
+              errorMessage,
               response.headers.get("retry-after") ?? undefined,
               failureCategory,
             );

@@ -65,7 +65,16 @@ export function createServiceCard(
     "CAPABILITY_MISMATCH",
     409,
   );
+  assert(
+    typeof offer.enabled === "boolean" && typeof capability.available === "boolean",
+    "COMMISSION_CONTRACT_INVALID",
+    422,
+  );
   const available = offer.enabled && capability.available;
+  const capabilityReason =
+    typeof capability.reason === "string" && capability.reason.trim().length > 0
+      ? capability.reason
+      : "CAPABILITY_UNAVAILABLE";
   // Pick fields explicitly: even a trusted object with extra fields cannot leak them.
   return parse(serviceCardSchema, {
     schema_version: "room_service.v1",
@@ -89,7 +98,7 @@ export function createServiceCard(
       ? null
       : !offer.enabled
         ? "OFFER_DISABLED"
-        : (capability.reason ?? "CAPABILITY_UNAVAILABLE"),
+        : capabilityReason,
   });
 }
 
@@ -371,16 +380,38 @@ export function validateCommissionReview(
   return review;
 }
 
+const POST_DISPATCH_PHASES = new Set<string>([
+  "queued",
+  "executing",
+  "running",
+  "input_pending",
+  "approval_pending_execution",
+  "review_pending",
+  "revision_requested",
+  "delivering",
+  "cancel_pending",
+]);
+
 /** Local cancellation never claims a remote revoke, provider undo, or financial refund. */
 export function cancellationStatus(
   status: CommissionStatus,
   dispatchCommitted: boolean,
 ): CommissionStatus {
+  assert(
+    isPlainRecord(status) &&
+      typeof status.phase === "string" &&
+      status.phase.trim().length > 0 &&
+      typeof status.budget === "string" &&
+      status.budget.trim().length > 0 &&
+      typeof dispatchCommitted === "boolean",
+    "COMMISSION_CONTRACT_INVALID",
+    422,
+  );
   assert(status.phase !== "delivered", "ALREADY_DELIVERED", 409);
   if (["cancelled", "rejected", "expired", "failed"].includes(status.phase))
     return { ...status };
   const budget = status.budget;
-  const postDispatch = dispatchCommitted || status.phase === "cancel_pending";
+  const postDispatch = dispatchCommitted || POST_DISPATCH_PHASES.has(status.phase);
   return {
     ...status,
     phase: postDispatch ? "cancel_pending" : "cancelled",

@@ -436,7 +436,19 @@ def api():
         if not claimed:
             # Same SPAWN job id is already queued or finished. Do not start another GPU run.
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        process.spawn(payload)
+        try:
+            process.spawn(payload)
+        except Exception:
+            if not _cancelled(jobs, payload["job_id"]):
+                latest = jobs.get(payload["job_id"]) or {}
+                if latest.get("state") == "queued":
+                    jobs[payload["job_id"]] = {
+                        **latest,
+                        "state": "failed",
+                        "suggestion_sha256": None,
+                        "error": "CLIP_SPAWN_FAILED",
+                    }
+            raise
         return JSONResponse(_view(payload["job_id"]), status_code=202)
 
     @web.post("/v1/renders")
@@ -455,7 +467,20 @@ def api():
         )
         if not claimed:
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        process_render.spawn(payload)
+        try:
+            process_render.spawn(payload)
+        except Exception:
+            if not _cancelled(jobs, payload["job_id"]):
+                latest = jobs.get(payload["job_id"]) or {}
+                if latest.get("state") == "queued":
+                    jobs[payload["job_id"]] = {
+                        **latest,
+                        "state": "failed",
+                        "suggestion_sha256": None,
+                        "renders": latest.get("renders") or [],
+                        "error": "CLIP_SPAWN_FAILED",
+                    }
+            raise
         return JSONResponse(_view(payload["job_id"]), status_code=202)
 
     @web.post("/v1/imports")
@@ -472,7 +497,11 @@ def api():
         ):
             # Same SPAWN import id. Do not fetch the link a second time.
             return JSONResponse({**_import_view(payload["job_id"]), "duplicate": True}, status_code=202)
-        call = process_import.spawn(payload)
+        try:
+            call = process_import.spawn(payload)
+        except Exception:
+            _finish_import(payload["job_id"], {"state": "failed", "error": "IMPORT_SPAWN_FAILED"})
+            raise
         # Kept beside the row so a fast worker's state write is never overwritten here.
         imports[f"call:{payload['job_id']}"] = call.object_id
         view = _import_view(payload["job_id"])

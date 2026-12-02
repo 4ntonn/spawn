@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { type Api, type Model, type TranscriptContext } from '@earendil-works/pi-ai';
+import {
+  MODEL_ID, PROVIDER_ID, RUNTIME_VERSION, TOOL_VERSION, WIRE_PROTOCOL,
+  sha256, type NativeWorkBinding,
+} from '../src/contracts.ts';
+import { prepareModelRequest } from '../src/wire.ts';
+
+const model = {
+  id: MODEL_ID,
+  name: MODEL_ID,
+  api: WIRE_PROTOCOL,
+  provider: PROVIDER_ID,
+  baseUrl: 'https://native.invalid',
+  reasoning: false,
+  input: ['text'],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: 16_384,
+  maxTokens: 2048,
+} as unknown as Model<Api>;
+
+async function makeBinding(): Promise<{ binding: NativeWorkBinding; hash: string }> {
+  const digest = await sha256('wire-toolcall-replay-fixture');
+  const binding: NativeWorkBinding = {
+    version: 'spawn.native-runtime-binding.v1',
+    binding_ref: 'binding_wire_replay',
+    tenant_id: 'tenant_1',
+    room_id: 'room_1',
+    work_id: 'work_1',
+    command_id: 'command_1',
+    actor_id: 'actor_1',
+    authority_ref: 'authority_1',
+    accepted_plan_hash: digest,
+    accepted_quote_hash: digest,
+    budget_root_id: 'budget_1',
+    runtime_version: RUNTIME_VERSION,
+    tool_version: TOOL_VERSION,
+    transport: 'synthetic',
+    gateway_protocol: WIRE_PROTOCOL,
+    model_id: MODEL_ID,
+    max_output_tokens: 512,
+    deadline_ms: Date.now() + 60_000,
+    message: 'Run bounded check.',
+  };
+  return { binding, hash: digest };
+}
+
+test('prepareModelRequest validates assistant toolCall id, uniqueness, name, and object arguments on replay', async () => {
+  const { binding, hash } = await makeBinding();
+
+  const validContext = {
+    messages: [
+      { role: 'user', content: 'Hi', timestamp: 0 },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: { path: 'a.txt' } },
+        ],
+        timestamp: 0,
+      },
+    ],
+  } as unknown as TranscriptContext;
+  const req = await prepareModelRequest(binding, hash, 'root', model, validContext);
+  assert.ok(req.wire_text.includes('"call_1"'));
+
+  for (const badId of ['', ' ', 'bad id', '../call']) {
+    const ctx = {
+      messages: [
+        { role: 'assistant', content: [{ type: 'toolCall', id: badId, name: 'native_read_v1', arguments: {} }], timestamp: 0 },
+      ],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model, ctx),
+      /NATIVE_TOOL_CALL_ID_INVALID/,
+    );
+  }
+
+  const dupIdCtx = {
+    messages: [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'call_dup', name: 'native_read_v1', arguments: {} },
+          { type: 'toolCall', id: 'call_dup', name: 'native_read_v1', arguments: {} },
+        ],
+        timestamp: 0,
+      },
+    ],
+  } as unknown as TranscriptContext;
+  await assert.rejects(
+    prepareModelRequest(binding, hash, 'root', model, dupIdCtx),
+    /NATIVE_TOOL_CALL_ID_INVALID/,
+  );
+
+  for (const badName of ['', '1invalid', 'bad-name', 'a'.repeat(65)]) {
+    const ctx = {
+      messages: [
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'call_1', name: badName, arguments: {} }], timestamp: 0 },
+      ],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model, ctx),
+      /NATIVE_TOOL_NAME_INVALID/,
+    );
+  }
+
+  for (const badArgs of [null, [], 'raw', 42, true]) {
+    const ctx = {
+      messages: [
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: badArgs }], timestamp: 0 },
+      ],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model, ctx),
+      /NATIVE_TOOL_ARGUMENTS_INVALID/,
+    );
+  }
+});
+
+test('prepareModelRequest fails closed with NATIVE_MESSAGE_ROLE_NOT_QUALIFIED on null or sparse messages', async () => {
+  const { binding, hash } = await makeBinding();
+
+  const nullMsgCtx = {
+    messages: [{ role: 'user', content: 'Hi', timestamp: 0 }, null],
+  } as unknown as TranscriptContext;
+  await assert.rejects(
+    prepareModelRequest(binding, hash, 'root', model, nullMsgCtx),
+    /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
+  );
+
+  const sparseMessages = new Array(2);
+  sparseMessages[0] = { role: 'user', content: 'Hi', timestamp: 0 };
+  await assert.rejects(
+    prepareModelRequest(binding, hash, 'root', model, { messages: sparseMessages } as unknown as TranscriptContext),
+    /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
+  );
+});

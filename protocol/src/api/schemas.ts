@@ -80,7 +80,11 @@ export const run = z
       .optional(),
   })
   .transform((value) => {
-    const attempt = value.attempts?.at(-1);
+    const attempt = value.attempts?.length
+      ? value.attempts.reduce((latest, item) =>
+          item.number >= latest.number ? item : latest,
+        )
+      : undefined;
     return {
       ...value,
       attempt_id: value.attempt_id ?? attempt?.attempt_id,
@@ -93,9 +97,9 @@ export const run = z
               message: attempt.error_code.replaceAll("_", " ").toLowerCase(),
             }
           : null),
-      usage: value.usage ?? {
-        spent_micro_usd: value.spent_micro_usd,
-        held_micro_usd: value.held_micro_usd,
+      usage: {
+        spent_micro_usd: value.usage?.spent_micro_usd ?? value.spent_micro_usd,
+        held_micro_usd: value.usage?.held_micro_usd ?? value.held_micro_usd,
       },
     };
   });

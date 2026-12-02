@@ -12,17 +12,20 @@ const same=(a,b)=>endpointKey(a)===endpointKey(b);
 // Explicit local fixture identities, no bearer token or real host permission.
 // Each subject is an opaque object; identity is resolved by the host closure.
 export function openFixtureWorkbench(dir,options={}){
+  if(options===null||typeof options!=='object'||Array.isArray(options))throw Error('FIXTURE_OPTIONS');
   const subjects=new Map(),identities=new Map();
   const scopes=[A,B,C],open=new Map();let control,worker;const limit=options.capacity??8;
   for(const [i,scope] of scopes.entries()){
     const who={owner:'owner-'+i,scope,actor:'actor-'+i,user:Object.freeze({}),service:Object.freeze({}),seal:Object.freeze({})};
     for(const kind of ['user','service','seal'])subjects.set(who[kind],{...who,kind});identities.set(endpointKey(scope),who);
   }
-  const who=scope=>identities.get(endpointKey(scope));
-  const ws=s=>open.get(endpointKey(s));
+  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+  const key=scope=>{if(!obj(scope)||typeof scope.project_ref!=='string'||typeof scope.room_ref!=='string')return null;try{return endpointKey(scope);}catch{return null;}};
+  const who=scope=>{const k=key(scope);return k===null?undefined:identities.get(k);};
+  const ws=s=>{const k=key(s);return k===null?undefined:open.get(k);};
   // The fixture clock is durable and only moves forward. The owner consent
   // flags are stored in each independent workspace, not in process memory.
-  const now=()=>{const value=Number(control.getMeta('fixture-time'));if(!Number.isSafeInteger(value)||value<1000)throw Error('FIXTURE_CLOCK');return value;};
+  const now=()=>{if(!control)throw Error('FIXTURE_CLOCK');const raw=control.getMeta('fixture-time');if(typeof raw!=='string'||!/^[1-9][0-9]*$/.test(raw))throw Error('FIXTURE_CLOCK');const value=Number(raw);if(!Number.isSafeInteger(value)||value<1000)throw Error('FIXTURE_CLOCK');return value;};
   function flags(name,resolve){
     const store=key=>{const identity=resolve(key),w=identity&&ws(identity.scope);if(!w)throw Error('FIXTURE_SCOPE');return w.store;};
     const meta='fixture-flag:'+name;
@@ -37,7 +40,7 @@ export function openFixtureWorkbench(dir,options={}){
   // Every direction is an explicitly enrolled synthetic fixture pair. The
   // local store is independent; actual deployment must provide its own grants.
   const authority=local=>({conversation(action,s,r){
-    if(!who(r.source)||!who(r.target)||r.actor!==who(r.source).actor)return false;
+    if(!obj(r)||!who(r.source)||!who(r.target)||r.actor!==who(r.source).actor)return false;
     if(action==='enqueue'||action==='cancel'||action==='request_seal')return same(local,r.source)&&authentic(s,r.source,'user')&&(action==='enqueue'?allowed(r):true);
     if(action==='replay'||action==='status')return same(local,r.source)&&authentic(s,r.source,'user');
     if(action==='dispatch')return same(local,r.source)&&authentic(s,r.source,'service')&&allowed(r);
@@ -52,18 +55,19 @@ export function openFixtureWorkbench(dir,options={}){
       // attempted/cancelled original. This local read is not a remote proof.
       const db=ws(r.source).store.db, intent=db.prepare('SELECT ref FROM offline_conversation_seal_requests_v1 WHERE id=?').get(r.original_id);
       const original=db.prepare('SELECT packet,cancelled,attempts FROM offline_conversation_outbox_v1 WHERE id=?').get(r.original_id);
-      return intent?.ref===wire.canonicalJson(r)&&original?.cancelled===1&&original.attempts>0&&wire.canonicalJson(JSON.parse(original.packet).reference)===intent.ref;
+      if(intent?.ref!==wire.canonicalJson(r)||original?.cancelled!==1||!(original.attempts>0))return false;
+      try{const parsed=JSON.parse(original.packet);return obj(parsed)&&wire.canonicalJson(parsed.reference)===intent.ref;}catch{return false;}
     }
     if(action==='read')return same(local,r.target)&&authentic(s,r.target,'user')&&recipientAllowed(r);
     return false;
-  },research(action,s,p){const e=p.envelope;if(!who(e.source)||!who(e.target)||e.actor.principal_ref!==who(e.source).actor)return false;
+  },research(action,s,p){const e=obj(p)?p.envelope:null;if(!obj(e)||!who(e.source)||!who(e.target)||!obj(e.actor)||e.actor.principal_ref!==who(e.source).actor)return false;
     if(['append','retry','specialist','append_replay','status'].includes(action))return same(local,p.coordinator)&&authentic(s,e.source,'user')&&(['append_replay','status'].includes(action)||allowed(e));
     if(action==='dispatch')return same(local,p.coordinator)&&authentic(s,p.coordinator,'service')&&allowed(e);
     if(action==='receive'||action==='receive_replay')return same(local,e.target)&&authentic(s,p.coordinator,'service')&&(action==='receive_replay'||recipientAllowed(e));
     if(action==='ack')return same(local,p.coordinator)&&authentic(s,e.target,'service');
     if(action==='read')return same(local,e.target)&&authentic(s,e.target,'user')&&recipientAllowed(e);
     return false;
-  },researchObservation(action,s,r){return authentic(s,r.coordinator,'service')&&same(local,action==='request'?r.coordinator:r.target)&&!!who(r.target);}});
+  },researchObservation(action,s,r){return obj(r)&&!!who(r.coordinator)&&!!who(r.target)&&authentic(s,r.coordinator,'service')&&same(local,action==='request'?r.coordinator:r.target);}});
   const close=()=>{for(const w of open.values())w.close();open.clear();if(control){control.close();control=undefined;}};
   // The control manifest binds exact independent store generations. Losing or
   // substituting a whole file must not recreate an empty queue under its old
@@ -118,5 +122,5 @@ export function openFixtureWorkbench(dir,options={}){
   reopen();
   const msg=(source,target,key,thread='chat',reply_to=null,text='Hello '+key)=>({version:CONVERSATION_VERSION,source,target,actor:who(source).actor,thread,original_key:key,grant:{ref:grant(source,target),epoch:1},expires_at_ms:now()+99000,text,reply_to});
   const research=(source,target,thread)=>{const payload={kind:'request',purpose:'research',question_sha256:hash('question'),input:null,capability:null,budget:{mode:'external_self',payer_ref:who(source).actor,cap_micro_usd:null,authorization_ref:null},parent_thread:null};return {version:wire.VERSION,assignment:{agenda_id:'agenda',question_id:'q',assignment_id:thread},source,target,actor:{principal_ref:who(source).actor,installation_ref:null,agent_ref:null},message_id:thread+'-1',thread_id:thread,reply_to:null,sequence:1,original_key:thread+'-1',grant:{ref:grant(source,target),epoch:1},disclosure:{decision_ref:'fixture-decision',policy_sha256:hash('policy'),purpose:'research',recipient:target},expires_at_ms:1000000,payload,payload_sha256:hash(payload)};};
-  return {ws,who,msg,research,reopen,close,revoked,withdrawn,unavailable,advance:n=>control.atomic(()=>{const next=now()+n;if(!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(next)||next>Number.MAX_SAFE_INTEGER-86400000)throw Error('FIXTURE_CLOCK');control.setMeta('fixture-time',String(next));}),now,get worker(){return worker;}};
+  return {ws,who,msg,research,reopen,close,revoked,withdrawn,unavailable,advance:n=>{if(!control)throw Error('FIXTURE_CLOCK');return control.atomic(()=>{const next=now()+n;if(!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(next)||next>Number.MAX_SAFE_INTEGER-86400000)throw Error('FIXTURE_CLOCK');control.setMeta('fixture-time',String(next));});},now,get worker(){return worker;}};
 }

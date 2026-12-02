@@ -207,7 +207,7 @@ export function projectActionIssues(
       : "other",
     path: issue.path.slice(0, 3).map((segment) =>
       typeof segment === "number"
-        ? Number.isInteger(segment) && segment >= 0 && segment <= 999 ? segment : "item"
+        ? Number.isInteger(segment) && segment >= 0 && segment <= 999 ? (segment === 0 ? 0 : segment) : "item"
         : typeof segment === "string" && (actionIssueFields as readonly string[]).includes(segment)
           ? segment as typeof actionIssueFields[number]
           : "field",
@@ -223,21 +223,32 @@ export function projectContentFormat(content: unknown): DiagnosticUpdate {
       ? kind as NonNullable<ModelDiagnostic["response_content_type"]> : "other",
     response_content_utf8_bytes: typeof content === "string" ? bytes(content) : null,
     response_content_wrapper: text === null ? "non_string" : text === "" ? "empty"
-      : /^```json\r?\n[\s\S]*\r?\n```$/.test(text) ? "fenced_json"
+      : /^```json[ \t]*\r?\n[\s\S]*\r?\n```$/i.test(text) ? "fenced_json"
         : text.startsWith("{") || text.startsWith("[") ? "json_like" : "other",
   };
 }
 export function projectJsonParseError(error: unknown, sourceLength: number, source?: string): NonNullable<ModelDiagnostic["output_json_error"]> {
   if (!(error instanceof SyntaxError)) return { category: "other", offset_utf16: null };
   const message = error.message;
-  const end = message === "Unexpected end of JSON input" || message.startsWith("Unterminated string in JSON");
+  const boundedLength = typeof source === "string"
+    ? Math.min(sourceLength, source.length)
+    : sourceLength;
+  const safeLength = Number.isSafeInteger(boundedLength) && boundedLength >= 0
+    ? (boundedLength === 0 ? 0 : boundedLength)
+    : null;
   // V8's numeric suffix is safe to project; runtimes without it report an unknown offset.
   const suffix = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message);
-  const position = suffix ? Number(suffix[1]) : end ? sourceLength : null;
+  const rawPosition = suffix ? Number(suffix[1]) : null;
+  const truncatedExpected = rawPosition !== null && safeLength !== null && rawPosition === safeLength && message.startsWith("Expected ");
+  const end = message === "Unexpected end of JSON input" || message.startsWith("Unterminated string in JSON") || truncatedExpected;
+  const position = rawPosition !== null ? rawPosition : end ? safeLength : null;
+  const normalizedPosition = position !== null && safeLength !== null && Number.isSafeInteger(position) && position >= 0 && position <= safeLength
+    ? (position === 0 ? 0 : position)
+    : null;
   const projection: NonNullable<ModelDiagnostic["output_json_error"]> = {
     category: end ? "unexpected_end" : message.startsWith("Unexpected token") ? "unexpected_token"
       : message.startsWith("Unexpected non-whitespace character after JSON") ? "trailing_content" : "syntax",
-    offset_utf16: position !== null && Number.isSafeInteger(position) && position >= 0 && position <= sourceLength ? position : null,
+    offset_utf16: normalizedPosition,
   };
   if (projection.category === "trailing_content" && projection.offset_utf16 !== null && typeof source === "string") {
     const digests: string[] = [];
