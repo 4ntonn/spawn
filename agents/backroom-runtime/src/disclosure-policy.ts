@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { canonicalJson } from './contracts.ts';
 
 // On an unknown surface the host must stop discovery and deny the operation.
 const inferenceSurfaces = ['inference', 'fallback_inference', 'nested_inference', 'media_generation'] as const;
@@ -93,6 +94,12 @@ function routeQualified(e: Edge, q: Qualification, hostMode: DisclosureContext['
  * Inputs are decoded JSON; the return value carries no authority and performs no dispatch.
  */
 export function checkDisclosurePlan(context: unknown, snapshot: unknown, observed: unknown): DisclosureDecision {
+  // valibot reads inherited fields, so every input must be plain JSON data of its own fields.
+  try {
+    for (const input of [context, snapshot, observed]) canonicalJson(input);
+  } catch {
+    return { status: 'deny', reason: 'invalid_input' };
+  }
   const c = v.safeParse(contextSchema, context);
   const s = v.safeParse(snapshotSchema, snapshot);
   const o = v.safeParse(planSchema, observed);
