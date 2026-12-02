@@ -355,3 +355,23 @@ test("the checker runs through a symlinked directory alias", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("fine-grained GitHub tokens and Bearer credentials are rejected like in mods/check.mjs", () => {
+  for (const secret of [
+    `github_pat_${"a".repeat(22)}_${"b".repeat(30)}`,
+    "Authorization: Bearer 0123456789abcdef",
+    "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890",
+  ]) {
+    const template = artTemplate(["art.image_generate"]);
+    template.input_brief = `Draw [reference]. ${secret}`;
+    assert.ok(
+      checkTemplate(template, "test", "proposed").includes("test.input_brief: looks like it contains a secret"),
+      secret,
+    );
+  }
+  for (const prose of ["Standard-bearer of the old guild.", "The ring-bearer walks the conduit."]) {
+    const template = artTemplate(["art.image_generate"]);
+    template.description = prose;
+    assert.deepEqual(checkTemplate(template, "test", "proposed"), [], prose);
+  }
+});
