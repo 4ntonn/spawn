@@ -53,7 +53,10 @@ export class NativeResearchBridge {
   }
   async read(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'read');
-    const receipt = v.parse(researchAdmissionSchema, await this.native.admission({ ...binding.selector }));
+    // The authority answers null for a run it never admitted.
+    const admission = await this.native.admission({ ...binding.selector });
+    requireCondition(admission !== null && admission !== undefined, 'NATIVE_RESEARCH_ADMISSION_NOT_RECORDED');
+    const receipt = v.parse(researchAdmissionSchema, admission);
     return this.openConversation(binding.conversation_id).read(receipt.submissionId);
   }
   async abort(selector: NativeResearchSelector) {
