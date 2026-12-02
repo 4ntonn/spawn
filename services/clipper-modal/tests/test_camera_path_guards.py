@@ -1,0 +1,33 @@
+import unittest
+from spawn_clipper.camera_path import _interpolate_boxes, frame_aligned_commands
+
+
+class CameraPathGuardsTest(unittest.TestCase):
+    def test_frame_aligned_commands_rejects_malformed_or_injectable_target(self):
+        for bad_target in [
+            "",
+            "   ",
+            "crop@c x 0;\n0.00000000 evil",
+            "crop@c;evil",
+            "crop c",
+            None,
+            123,
+        ]:
+            with self.assertRaises(ValueError, msg=f"accepted bad target: {bad_target!r}"):
+                frame_aligned_commands([100], 30.0, target=bad_target)  # type: ignore[arg-type]
+
+    def test_frame_aligned_commands_rejects_negative_camera_positions(self):
+        with self.assertRaises(ValueError):
+            frame_aligned_commands([-1], 30.0)
+        with self.assertRaises(ValueError):
+            frame_aligned_commands([100, -50], 30.0)
+
+    def test_interpolate_boxes_normalizes_list_boxes_to_float_tuples(self):
+        out = _interpolate_boxes([[10, 20, 30, 40], (10.0, 20.0, 30.0, 40.0), [20, 20, 30, 40]])
+        self.assertEqual(out, [(10.0, 20.0, 30.0, 40.0), (15.0, 20.0, 30.0, 40.0), (20.0, 20.0, 30.0, 40.0)])
+        for box in out:
+            self.assertIsInstance(box, tuple)
+
+
+if __name__ == "__main__":
+    unittest.main()
