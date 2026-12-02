@@ -217,7 +217,9 @@ export class BullPeerCommissions {
           order.order_digest === link.digest &&
           hash(order.terms) === link.digest &&
           order.job_id === childOrderId &&
-          order.status === "funded" &&
+          (order.status === "funded" ||
+            order.status === "delivered" ||
+            (order.status === "reviewed" && order.review?.decision === "reject")) &&
           order.terms.expires_at_seconds * 1000 > this.now() &&
           order.approvals.seller.owner_id === recipient.owner_id,
         "BULL_PEER_JOB_NOT_ACTIVE",

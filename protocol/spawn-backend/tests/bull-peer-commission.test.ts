@@ -411,8 +411,29 @@ it.each([
       });
       return;
     }
-    const delivery = {
+    const firstDelivery = {
       revision: 1,
+      artifact_hash: hash("incomplete result"),
+      receipt_id: "first-delivery",
+    };
+    child.recordDelivery(id, firstDelivery);
+    expect(await parent.releaseInput(id, recipient, readOrder, selectedInput))
+      .toEqual(await selectedInput());
+    child.recordReview(id, {
+      delivery: firstDelivery,
+      order_digest: hash(terms),
+      arbiter: terms.arbiter,
+      owner_id: "review-owner",
+      decision: "reject",
+      receipt_id: "review-1",
+    });
+    childSql.db.close();
+    childSql = openSql(join(dir, "provider.sqlite"));
+    child = childStore();
+    expect(await parent.releaseInput(id, recipient, readOrder, selectedInput))
+      .toEqual(await selectedInput());
+    const delivery = {
+      revision: 2,
       artifact_hash: hash(output),
       receipt_id: "selected-file",
     };
@@ -423,12 +444,16 @@ it.each([
       arbiter: terms.arbiter,
       owner_id: "review-owner",
       decision: "accept",
-      receipt_id: "review-1",
+      receipt_id: "review-2",
     });
+    await expect(parent.releaseInput(id, recipient, readOrder, selectedInput))
+      .rejects.toThrow("BULL_PEER_JOB_NOT_ACTIVE");
     await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_RETURN_PENDING",
     );
     child.planSettlement(id, "release", tx("d"));
+    await expect(parent.releaseInput(id, recipient, readOrder, selectedInput))
+      .rejects.toThrow("BULL_PEER_JOB_NOT_ACTIVE");
     await child.confirmSettlement(id, async () => ({
       ...lock,
       block_number: 101,
