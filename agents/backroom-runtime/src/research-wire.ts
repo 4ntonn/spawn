@@ -13,6 +13,14 @@ const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const DATE_LABEL_PATTERN = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([1-9][0-9]?), ([0-9]{4})$/;
 
+// Date.UTC reads years 0-99 as 1900-1999; setUTCFullYear keeps the year as
+// written, matching the date_label check in research-contracts.ts.
+function utcDateFor(year: number, monthIndex: number, day: number): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(year, monthIndex, day);
+  return date;
+}
+
 function isValidCalendarDateLabel(value: string): boolean {
   const match = DATE_LABEL_PATTERN.exec(value);
   if (!match) return false;
@@ -20,7 +28,7 @@ function isValidCalendarDateLabel(value: string): boolean {
   const monthIndex = MONTHS.indexOf(month as typeof MONTHS[number]);
   const day = Number(dayText);
   const year = Number(yearText);
-  const date = new Date(Date.UTC(year, monthIndex, day));
+  const date = utcDateFor(year, monthIndex, day);
   return date.getUTCFullYear() === year &&
     date.getUTCMonth() === monthIndex &&
     date.getUTCDate() === day &&
