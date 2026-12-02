@@ -110,6 +110,21 @@ describe('verifyEconomyFeeReceipt slot and status shape guards',()=>{
   expect(res).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
  });
 
+ it.each(['bogus','Finalized',123,{},undefined])('rejects unknown confirmation_status %j with INVALID_SIGNATURE_STATUS instead of AWAITING_FINALITY',async(badStatus)=>{
+  const plan=await makePlan(45);
+  const res=await verifyEconomyFeeReceipt(baseBinding,policy,plan,SIG,makeRpc(await makeTx(plan,50),{confirmation_status:badStatus,err:null,slot:50}));
+  expect(res).toEqual({status:'rejected',reason:'INVALID_SIGNATURE_STATUS'});
+ });
+
+ it('keeps the known confirmation_status values on their existing paths',async()=>{
+  const plan=await makePlan(45);
+  const verify=(confirmation_status:unknown)=>verifyEconomyFeeReceipt(baseBinding,policy,plan,SIG,makeRpc(null,{confirmation_status,err:null,slot:50}));
+  expect(await verify('confirmed')).toEqual({status:'confirmed',reason:'AWAITING_FINALITY'});
+  expect(await verify('processed')).toEqual({status:'inconclusive',reason:'AWAITING_FINALITY'});
+  expect(await verify(null)).toEqual({status:'inconclusive',reason:'AWAITING_FINALITY'});
+  expect(await verify('finalized')).toEqual({status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'});
+ });
+
  it('rejects non-array transaction.signatures with SUBMISSION_IDENTITY_MISMATCH',async()=>{
   const plan=await makePlan(45);
   const tx={...(await makeTx(plan,50)),signatures:null as unknown as string[]};

@@ -38,6 +38,7 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   requireCondition(Object.hasOwn(status,'err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   const statusErr=status.err;requireCondition(statusErr!==undefined,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   const confirmationStatus=status.confirmation_status;
+  requireCondition(confirmationStatus===null||confirmationStatus==='processed'||confirmationStatus==='confirmed'||confirmationStatus==='finalized','INVALID_SIGNATURE_STATUS');
   if(confirmationStatus!=='finalized'){
    if(statusErr!==null)return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
    return confirmationStatus==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
