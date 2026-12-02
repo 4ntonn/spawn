@@ -89,6 +89,10 @@ const PIN_FIELDS = [
   "room_content_hash",
 ] as const;
 
+// The bounds SocialJournal and SocialExportCleanup apply to the same injected clock.
+const validClock = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 8.64e15;
+
 function requireValue(
   valid: unknown,
   code = "SOCIAL_MEDIA_INVALID",
@@ -939,7 +943,7 @@ export class ImmutableMediaExporter {
     const pinned = Object.freeze(snapshotRef(ref));
     requireValue(
       Number.isSafeInteger(retainUntilMs) &&
-        retainUntilMs > this.now() &&
+        retainUntilMs > this.clock() &&
         retainUntilMs <= 8.64e15,
       "SOCIAL_MEDIA_LEASE_INVALID",
     );
@@ -1011,7 +1015,7 @@ export class ImmutableMediaExporter {
       409,
     );
     const provenanceHash = await digest(new TextEncoder().encode(provenance));
-    requireValue(retainUntilMs > this.now(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
+    requireValue(retainUntilMs > this.clock(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
     const token = Array.from(
       crypto.getRandomValues(new Uint8Array(32)),
       (byte) => byte.toString(16).padStart(2, "0"),
@@ -1047,7 +1051,7 @@ export class ImmutableMediaExporter {
     // Persist the exact cleanup authority and its durable wake BEFORE storage.
     // A crash/lost response cannot leave a newly written snapshot untracked.
     await this.beforeExport?.(receipt);
-    requireValue(retainUntilMs > this.now(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
+    requireValue(retainUntilMs > this.clock(), "SOCIAL_MEDIA_LEASE_EXPIRED", 409);
     let stored: R2Object | null;
     try {
       stored = await this.bucket.put(key, bytes, {
@@ -1088,7 +1092,14 @@ export class ImmutableMediaExporter {
       url: receipt.url,
     };
   }
+  private clock(): number {
+    const now = this.now();
+    requireValue(validClock(now), "SOCIAL_CLOCK_INVALID", 500);
+    return now;
+  }
   private validObject(object: R2Object): boolean {
+    const now = this.now();
+    if (!validClock(now)) return false;
     const meta = object.customMetadata;
     if (!meta || meta.schema !== SCHEMA) return false;
     const expires = Number(meta.expires_at_ms);
@@ -1101,7 +1112,7 @@ export class ImmutableMediaExporter {
       /^[a-f0-9]{64}$/.test(meta.provenance_sha256) &&
       (meta.is_aigc === "true" || meta.is_aigc === "false") &&
       Number.isSafeInteger(expires) &&
-      expires > this.now() &&
+      expires > now &&
       Number.isSafeInteger(object.size) &&
       object.size > 0 &&
       object.size <= this.maxBytes &&
@@ -1126,6 +1137,8 @@ export class ImmutableMediaExporter {
       headers.set("Allow", "GET, HEAD");
       return new Response(null, { status: 405, headers });
     }
+    // A lease's expiry cannot be judged without a valid clock.
+    if (!validClock(this.now())) return unavailable();
     const key =
       STORAGE_PREFIX + (await digest(new TextEncoder().encode(match[1])));
     let head: R2Object | null;
