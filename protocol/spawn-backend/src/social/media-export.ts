@@ -450,14 +450,23 @@ interface Box {
   end: number;
 }
 
-/** The most media an AAC-LC priming trim skips, in media ticks: ffmpeg's
- * encoder delays 1024 samples, fdk-aac 2048 and Apple's 2112. */
-const AAC_PRIMING_TICKS = 2112;
+/** AAC-LC sampling rates by AudioSpecificConfig index (ISO 14496-3), 0 to 12.
+ * Indexes 13 and 14 are reserved and 15 an explicit rate; none is read. */
+const AAC_SAMPLE_RATES = [
+  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000,
+  11025, 8000, 7350,
+];
+
+/** The most media an AAC-LC priming trim skips, in samples: ffmpeg's encoder
+ * delays 1024 samples, fdk-aac 2048 and Apple's 2112. An audio media tick is
+ * a sample (the track's timescale is its sampling rate), so this bounds the
+ * edit's start in ticks too. */
+const AAC_PRIMING_SAMPLES = 2112;
 
 /** Deliberately supports progressive, self-contained MP4 with one video track.
  * A single unit-rate composition-delay edit must preserve every sample interval,
- * and on an audio track it may only skip AAC-LC priming. Other edits, fragments,
- * transforms and unbounded tables remain unsupported. */
+ * and on an audio track it may only skip AAC-LC priming, timed in samples.
+ * Other edits, fragments, transforms and unbounded tables remain unsupported. */
 class Mp4Inspection {
   private readonly view: DataView;
   private boxCount = 0;
@@ -530,17 +539,18 @@ class Mp4Inspection {
     );
     return count;
   }
-  /** Whether an audio sample entry is MPEG-4 AAC-LC (ISO 14496-3 audio object
-   * type 2), read from its `esds`; false for any other codec or an unreadable one. */
-  private aacLowComplexity(entry: Box) {
-    if (entry.type !== "mp4a" || entry.end - entry.data < 28) return false;
+  /** The sampling rate of an MPEG-4 AAC-LC sample entry (ISO 14496-3 audio
+   * object type 2), read from the AudioSpecificConfig in its `esds`; undefined
+   * for any other codec, a rate it does not read or an unreadable config. */
+  private aacSamplingRate(entry: Box) {
+    if (entry.type !== "mp4a" || entry.end - entry.data < 28) return undefined;
     const configs = this.boxes(entry.data + 28, entry.end).filter(
       (box) => box.type === "esds",
     );
-    if (configs.length !== 1) return false;
+    if (configs.length !== 1) return undefined;
     const config = configs[0];
     if (config.end - config.data < 4 || this.u32(config.data) !== 0)
-      return false;
+      return undefined;
     // ISO 14496-1 descriptors: a one-byte tag, then a size of up to four
     // 7-bit groups, most significant first, each but the last flagged 0x80.
     const descriptor = (at: number, end: number) => {
@@ -562,23 +572,29 @@ class Mp4Inspection {
     const stream = descriptor(config.data + 4, config.end);
     // The ES_Descriptor's flags byte follows its 2-byte ID; a URL flag would
     // add a string with no set length.
-    if (stream?.tag !== 0x03 || stream.end - stream.start < 3) return false;
+    if (stream?.tag !== 0x03 || stream.end - stream.start < 3) return undefined;
     const flags = this.bytes[stream.start + 2];
-    if (flags & 0x40) return false;
+    if (flags & 0x40) return undefined;
     const decoder = descriptor(
       stream.start + 3 + (flags & 0x80 ? 2 : 0) + (flags & 0x20 ? 2 : 0),
       stream.end,
     );
     // objectTypeIndication 0x40 is MPEG-4 Audio; its 13 fixed bytes precede
-    // the DecoderSpecificInfo, whose first five bits are the audio object type.
+    // the DecoderSpecificInfo, whose first five bits are the audio object type
+    // and next four the sampling rate index.
     if (decoder?.tag !== 0x04 || this.bytes[decoder.start] !== 0x40)
-      return false;
+      return undefined;
     const specific = descriptor(decoder.start + 13, decoder.end);
-    return (
-      specific?.tag === 0x05 &&
-      specific.start < specific.end &&
-      this.bytes[specific.start] >> 3 === 2
-    );
+    if (
+      specific?.tag !== 0x05 ||
+      specific.end - specific.start < 2 ||
+      this.bytes[specific.start] >> 3 !== 2
+    )
+      return undefined;
+    return AAC_SAMPLE_RATES[
+      ((this.bytes[specific.start] & 0x07) << 1) |
+        (this.bytes[specific.start + 1] >> 7)
+    ];
   }
   private samples(
     stbl: Box[],
@@ -761,71 +777,6 @@ class Mp4Inspection {
       this.full(handler, 24);
       const kind = ascii(this.bytes, handler.data + 8, 4);
       requireValue(kind === "vide" || kind === "soun");
-      let edit: Box | undefined;
-      let editStart = 0;
-      if (edits.length) {
-        const entries = this.boxes(edits[0].data, edits[0].end);
-        requireValue(entries.length === 1 && entries[0].type === "elst");
-        edit = entries[0];
-        this.full(edit, 20);
-        editStart = this.view.getInt32(edit.data + 12);
-      }
-      // An edit that starts past media time 0 skips leading media. On an audio
-      // track that is the priming trim ffmpeg writes for every AAC encode: it
-      // skips only the samples the encoder delayed, so it hides nothing to
-      // hear, and the measured duration stays the movie's. ffmpeg 4 keeps the
-      // whole media duration in tkhd; 7 and later write the edit's own there.
-      // An edit from media time 0 delays nothing, whatever the track.
-      const trimmedAudio = kind === "soun" && editStart > 0;
-      if (!trimmedAudio)
-        requireValue(
-          Math.abs(
-            trackTicks -
-              (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
-          ) <= 1,
-        );
-      if (edit) {
-        const segment = BigInt(this.u32(edit.data + 8));
-        const movieTicks = BigInt(movieTime.timescale);
-        const numerator = BigInt(mediaTime.ticks) * movieTicks;
-        const divisor = BigInt(mediaTime.timescale);
-        const roundedUp = (numerator + divisor - 1n) / divisor;
-        const oneEdit =
-          edit.end - edit.data === 20 &&
-          this.u32(edit.data) === 0 &&
-          this.u32(edit.data + 4) === 1 &&
-          editStart >= 0 &&
-          this.u32(edit.data + 16) === 0x10000;
-        if (trimmedAudio) {
-          // The edit has to be the encoder's priming trim: it starts within the
-          // samples an AAC-LC encoder delays (a later start hides leading
-          // audio) and ends at the last media sample (a shorter one hides
-          // trailing audio, a longer one presents media the track does not
-          // have). The track duration is the edit's (7 and later) or the whole
-          // media's (4), to within the movie tick each of them is rounded to.
-          const duration = BigInt(trackTicks);
-          const near = (a: bigint, b: bigint) => a - 1n <= b && b <= a + 1n;
-          const presented =
-            (numerator - BigInt(editStart) * movieTicks + divisor - 1n) /
-            divisor;
-          requireValue(
-            oneEdit &&
-              editStart <= AAC_PRIMING_TICKS &&
-              presented >= 1n &&
-              near(segment, presented) &&
-              (near(duration, segment) || near(duration, roundedUp)),
-            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
-            415,
-          );
-        } else
-          requireValue(
-            oneEdit &&
-              segment === BigInt(trackTicks) &&
-              BigInt(trackTicks) === roundedUp,
-            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
-            415,
-          );
-      }
       const minf = this.one(media, "minf");
       const info = this.boxes(minf.data, minf.end);
       const dinf = this.one(info, "dinf");
@@ -850,6 +801,86 @@ class Mp4Inspection {
         entry.end - entry.data >= 8 &&
           this.view.getUint16(entry.data + 6) === 1,
       );
+      let edit: Box | undefined;
+      let editStart = 0;
+      if (edits.length) {
+        const entries = this.boxes(edits[0].data, edits[0].end);
+        requireValue(entries.length === 1 && entries[0].type === "elst");
+        edit = entries[0];
+        this.full(edit, 20);
+        editStart = this.view.getInt32(edit.data + 12);
+      }
+      // An edit that starts past media time 0 skips leading media. On an audio
+      // track that is the priming trim ffmpeg writes for every AAC encode: it
+      // skips only the samples the encoder delayed, so it hides nothing to
+      // hear, and the measured duration stays the movie's. ffmpeg 4 keeps the
+      // whole media duration in tkhd; 7 and later write the edit's own there.
+      // An edit from media time 0 delays nothing, whatever the track.
+      const trimmedAudio = kind === "soun" && editStart > 0;
+      if (!trimmedAudio)
+        requireValue(
+          Math.abs(
+            trackTicks -
+              (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
+          ) <= 1,
+        );
+      if (trimmedAudio)
+        // The priming bound is in samples (see AAC_PRIMING_SAMPLES) and fits
+        // AAC-LC alone; a leading trim on any other codec is not measured.
+        // A tick is a sample only because the track's timescale is the codec's
+        // sampling rate, which is what ffmpeg writes: on a coarser clock the
+        // same number of ticks would be seconds of audio.
+        requireValue(
+          this.aacSamplingRate(entry) === mediaTime.timescale,
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+      if (edit) {
+        const segment = BigInt(this.u32(edit.data + 8));
+        const movieTicks = BigInt(movieTime.timescale);
+        const numerator = BigInt(mediaTime.ticks) * movieTicks;
+        const divisor = BigInt(mediaTime.timescale);
+        const roundedUp = (numerator + divisor - 1n) / divisor;
+        const oneEdit =
+          edit.end - edit.data === 20 &&
+          this.u32(edit.data) === 0 &&
+          this.u32(edit.data + 4) === 1 &&
+          editStart >= 0 &&
+          this.u32(edit.data + 16) === 0x10000;
+        if (trimmedAudio) {
+          // The edit has to be the encoder's priming trim: it starts within the
+          // samples an AAC-LC encoder delays (a later start hides leading
+          // audio) and presents at least one sample. Its end, `segment` movie
+          // ticks later, is within one movie tick's worth of samples of the
+          // media's end (a shorter one hides trailing audio, a longer one
+          // presents media the track does not have); ffmpeg rounds the edit and
+          // the track duration separately, so that much slack is real. The
+          // track duration is the edit's (7 and later) or the whole media's
+          // (4), to within the movie tick each of them is rounded to.
+          const duration = BigInt(trackTicks);
+          const near = (a: bigint, b: bigint) => a - 1n <= b && b <= a + 1n;
+          const tick = BigInt(mediaTime.timescale);
+          const end =
+            segment * tick - BigInt(mediaTime.ticks - editStart) * movieTicks;
+          requireValue(
+            oneEdit &&
+              editStart <= AAC_PRIMING_SAMPLES &&
+              mediaTime.ticks > editStart &&
+              end >= -tick &&
+              end <= tick &&
+              (near(duration, segment) || near(duration, roundedUp)),
+            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+            415,
+          );
+        } else
+          requireValue(
+            oneEdit &&
+              segment === BigInt(trackTicks) &&
+              BigInt(trackTicks) === roundedUp,
+            "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+            415,
+          );
+      }
       if (kind === "vide") {
         requireValue(!video && (this.u32(tkhd.data) & 1) === 1);
         requireValue(entry.end - entry.data >= 78);
@@ -904,14 +935,6 @@ class Mp4Inspection {
         );
         video = dimensions;
       }
-      if (trimmedAudio)
-        // The priming bound fits AAC-LC alone (see AAC_PRIMING_TICKS); a
-        // leading trim on any other codec is not measured.
-        requireValue(
-          this.aacLowComplexity(entry),
-          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
-          415,
-        );
       // The audio trim is bounded as AAC-LC priming; the presentation check
       // in samples() is for a video delay.
       this.samples(

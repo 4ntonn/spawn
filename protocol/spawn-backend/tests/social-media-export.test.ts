@@ -21,7 +21,8 @@ const AUDIO_SAMPLE_BYTES = 40;
 const AUDIO_PRIMING = 1024;
 // An AAC-LC, 44.1 kHz stereo `esds` (ISO 14496-14) in one-byte descriptor
 // sizes; byte 11 is the objectTypeIndication and byte 26 the AudioSpecificConfig,
-// whose first five bits are the audio object type.
+// whose first five bits are the audio object type and next four the sampling
+// rate index.
 const ESDS = Buffer.from(
   "000000000319000000041440150000000001f4000001f40005021210060102",
   "hex",
@@ -67,10 +68,16 @@ interface Fixture {
   ctts?: [number, number][];
   /** Omit for no audio track. */
   audio?: Audio;
+  /** mvhd timescale, which every duration below is in; defaults to 1000. */
+  movieTimescale?: number;
 }
 interface Audio {
   /** elst media_time in audio ticks: the encoder delay the edit skips. */
   delay: number;
+  /** Audio mdhd timescale; defaults to the sampling rate, 44100, which is what
+   * ffmpeg writes. The stts deltas scale with it: the same 1024-sample frames
+   * timed on that clock. */
+  timescale?: number;
   /** elst segment_duration in movie ticks; defaults to the video track's duration. */
   segment?: number;
   /** tkhd duration in movie ticks; defaults to `segment`, as ffmpeg 7 and later write it. */
@@ -82,12 +89,15 @@ interface Audio {
   /** elst media_rate_integer. */
   rate?: number;
   /** The sample entry: its type and the boxes after its 28 fixed bytes. Defaults
-   * to ffmpeg's `mp4a` with an AAC-LC `esds`. */
+   * to ffmpeg's `mp4a` with an AAC-LC `esds`. The entry's own rate field always
+   * says 44.1 kHz; the inspector reads the rate from the `esds`. */
   entry?: { type: string; description?: Buffer };
 }
 
-function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
+function mp4({ edit, ctts, audio, movieTimescale = TIMESCALE }: Fixture = {}): Uint8Array {
   const duration = SAMPLES * SAMPLE_TICKS;
+  // The video track's duration in movie ticks: 2 seconds.
+  const videoDuration = (duration * movieTimescale) / TIMESCALE;
   const sizes = Array.from({ length: SAMPLES }, (_, i) => 60 + (i % 7) * 10);
   const chunks: number[] = [];
   let end = 8 + 20 + 8; // ftyp box, then the mdat header; samples start here.
@@ -96,30 +106,32 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
     for (let j = i; j < i + CHUNK_SAMPLES; j++) end += sizes[j];
   }
   const audioChunk = end;
-  const segment = audio?.segment ?? duration;
+  const segment = audio?.segment ?? videoDuration;
+  const audioTimescale = audio?.timescale ?? AUDIO_TIMESCALE;
   const audioMedia = audio
-    ? audio.mediaTicks ?? audio.delay + (segment * AUDIO_TIMESCALE) / TIMESCALE
+    ? audio.mediaTicks ?? audio.delay + (segment * audioTimescale) / movieTimescale
     : 0;
-  const audioSamples = audio ? Math.ceil(audioMedia / AAC_FRAME_TICKS) : 0;
+  const frameTicks = audio ? Math.round((AAC_FRAME_TICKS * audioTimescale) / AUDIO_TIMESCALE) : 0;
+  const audioSamples = audio ? Math.ceil(audioMedia / frameTicks) : 0;
   const audioSizes = Array<number>(audioSamples).fill(AUDIO_SAMPLE_BYTES);
   const audioTimingTicks = audio?.timingTicks ?? audioMedia;
-  const audioFrames = Math.floor(audioTimingTicks / AAC_FRAME_TICKS);
-  const audioRemainder = audioTimingTicks % AAC_FRAME_TICKS;
+  const audioFrames = Math.floor(audioTimingTicks / frameTicks);
+  const audioRemainder = audioTimingTicks % frameTicks;
   end += audioSamples * AUDIO_SAMPLE_BYTES;
   const ftyp = box("ftyp", text("isom"), u32(0), text("iso2avc1mp41"));
   const mdat = box("mdat", Buffer.alloc(end - 8 - 20 - 8));
   // ffmpeg 4 writes the whole audio media duration into the audio tkhd, which
   // then sets the movie duration; ffmpeg 7 and later write the edit's own duration.
-  const movieDuration = audio ? Math.max(duration, audio.trackDuration ?? segment) : duration;
+  const movieDuration = audio ? Math.max(videoDuration, audio.trackDuration ?? segment) : videoDuration;
   const mvhd = box(
     "mvhd",
-    u32(0, 0, 0, TIMESCALE, movieDuration, 0x10000, 0x01000000, 0, 0),
+    u32(0, 0, 0, movieTimescale, movieDuration, 0x10000, 0x01000000, 0, 0),
     u32(...MATRIX),
     u32(0, 0, 0, 0, 0, 0, 2),
   );
   const tkhd = box(
     "tkhd",
-    u32(1 /* enabled */, 0, 0, 1, 0, duration),
+    u32(1 /* enabled */, 0, 0, 1, 0, videoDuration),
     u32(0, 0, 0, 0),
     u32(...MATRIX),
     u32(WIDTH << 16, HEIGHT << 16),
@@ -127,7 +139,7 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
   const edts =
     edit === undefined
       ? []
-      : [box("edts", box("elst", u32(0, 1, duration, edit.mediaTime, (edit.rate ?? 1) << 16)))];
+      : [box("edts", box("elst", u32(0, 1, videoDuration, edit.mediaTime, (edit.rate ?? 1) << 16)))];
   const avc1 = box(
     "avc1",
     u32(0),
@@ -182,7 +194,7 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
         box("edts", box("elst", u32(0, 1, segment, audio.delay, (audio.rate ?? 1) << 16))),
         box(
           "mdia",
-          box("mdhd", u32(0, 0, 0, AUDIO_TIMESCALE, audioMedia), u16(0x55c4, 0)),
+          box("mdhd", u32(0, 0, 0, audioTimescale, audioMedia), u16(0x55c4, 0)),
           box("hdlr", u32(0, 0), text("soun"), u32(0, 0, 0)),
           box(
             "minf",
@@ -207,7 +219,7 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
               box(
                 "stts",
                 u32(0, audioRemainder ? 2 : 1),
-                u32(audioFrames, AAC_FRAME_TICKS),
+                u32(audioFrames, frameTicks),
                 ...(audioRemainder ? [u32(1, audioRemainder)] : []),
               ),
               box(
@@ -346,9 +358,36 @@ describe("MP4 audio edit-list measurement", () => {
     );
   });
 
+  it("refuses an audio edit that claims more than a movie tick past the last sample", () => {
+    // The edit ends `segment` movie ticks after it starts, and in samples that
+    // end is within one movie tick of the media's own, whichever way ffmpeg
+    // rounded it. Counted in movie ticks from the rounded-up length instead,
+    // the slack was nearly two: 2002 ms is 1.6 ms past the 2000.385 ms of
+    // audio, one tick past the rounded 2001, and it measured. On a movie
+    // clock of one tick a second that let an edit claim 4 s for 2.1 s of
+    // audio, and with it the movie, 2 s of video, measured 4 s long.
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, segment: 2002, trackDuration: 2002, mediaTicks: 89241 } }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, movieTimescale: 1, audio: { delay: DELAY, segment: 4, trackDuration: 4, mediaTicks: 93634 } }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    // The rounding itself stays, as it does for a video track: 2.9 s of audio
+    // on that clock is 2 ticks to within the tick.
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, movieTimescale: 1, audio: { delay: DELAY, segment: 2, mediaTicks: 128914 } }),
+      ),
+    ).toEqual(MEASURED);
+  });
+
   it("refuses an audio edit that starts at the last sample", () => {
     // The edit presents nothing: within the priming bound, it starts where
-    // the media ends, and its one tick is within the rounding of nothing.
+    // the media ends, so not one sample follows it.
     refusal(
       mp4({ edit: { mediaTime: 0 }, audio: { delay: 2112, mediaTicks: 2112, segment: 1 } }),
       "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
@@ -357,7 +396,8 @@ describe("MP4 audio edit-list measurement", () => {
   });
 
   it("accepts the most priming an AAC-LC encoder skips, and nothing more", () => {
-    // 2112 ticks is Apple's encoder; fdk-aac skips 2048 and ffmpeg's 1024.
+    // 2112 samples is Apple's encoder; fdk-aac skips 2048 and ffmpeg's 1024.
+    // The media tick is a sample, as the next test holds.
     expect(
       inspectGeneratedMediaBytes(mp4({ edit: { mediaTime: 0 }, audio: { delay: 2112 } })),
     ).toEqual(MEASURED);
@@ -381,19 +421,93 @@ describe("MP4 audio edit-list measurement", () => {
       );
   });
 
+  it("refuses an audio edit timed on a clock that is not the sampling rate", () => {
+    // The priming bound counts samples, and a media tick is one only while
+    // the track's timescale is the codec's sampling rate, as ffmpeg writes
+    // it. On a coarser clock the same 2112 ticks are seconds of audio. Both
+    // files are real ones, retimed by hand: 26 seconds of frames on a 100 Hz
+    // clock, which the edit enters 2042 ticks in, 20 seconds of audio later,
+    // and 2 seconds of them on a 1000 Hz clock, entered 1985 ticks in, with
+    // 2 seconds skipped and 19 ms presented. Each measured as a 2 s clip
+    // until the clock was tied to the rate; ffmpeg's own files all keep it.
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { timescale: 100, delay: 2042, mediaTicks: 2242 } }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    refusal(
+      mp4({
+        edit: { mediaTime: 0 },
+        audio: { timescale: 1000, delay: 1985, mediaTicks: 2004, segment: 19, trackDuration: 19 },
+      }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+  });
+
+  it("reads the sampling rate from the AudioSpecificConfig", () => {
+    // The four bits after the audio object type select it (ISO 14496-3): 7 is
+    // 22050 Hz. That is the rate the decoder uses, so it is the one compared
+    // to the timescale; the sample entry's own rate field says 44100 here and
+    // is not consulted.
+    const aac22050 = Buffer.from(ESDS);
+    aac22050[26] = 0x13;
+    aac22050[27] = 0x90;
+    const entry = { type: "mp4a", description: box("esds", aac22050) };
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, timescale: 22050, entry } }),
+      ),
+    ).toEqual(MEASURED);
+    // The same track on a 44.1 kHz clock.
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, entry } }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+    // Reserved indexes 13 and 14, and 15, whose rate is spelled out after it.
+    for (const [first, second] of [
+      [0x16, 0x90],
+      [0x17, 0x10],
+      [0x17, 0x90],
+    ]) {
+      const unread = Buffer.from(ESDS);
+      unread[26] = first;
+      unread[27] = second;
+      refusal(
+        mp4({
+          edit: { mediaTime: 0 },
+          audio: { delay: DELAY, entry: { type: "mp4a", description: box("esds", unread) } },
+        }),
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+    }
+  });
+
   it("refuses an audio edit on a track that is not AAC-LC", () => {
     // The bound fits AAC-LC alone. ffmpeg writes an edit list for every audio
     // codec it delays, so the handler does not say which codec's priming, or
     // whether any, the edit skips: here SBR (audio object type 5), MPEG-1
     // audio (objectTypeIndication 0x6b), an encrypted entry, an entry with no
-    // `esds` at all, and an `esds` that carries a URL or another version.
+    // `esds` at all, an `esds` that carries a URL or another version, and one
+    // whose AudioSpecificConfig is too short to hold a rate.
+    // The first byte holds the audio object type and the first three bits of
+    // the rate index: 0x2a is object type 5 at the same 44.1 kHz, so the codec
+    // alone refuses it.
     const sbr = Buffer.from(ESDS);
-    sbr[26] = 0x28;
+    sbr[26] = 0x2a;
     const mpeg1 = Buffer.from(ESDS);
     mpeg1[11] = 0x6b;
     const url = Buffer.from(ESDS_FFMPEG);
     url[11] = 0x40;
     const versioned = Buffer.concat([u32(1), ESDS.subarray(4)]);
+    // A DecoderSpecificInfo of one byte: the rate index needs two. Its size
+    // byte and the two sizes around it shrink by the byte that is dropped.
+    const truncated = Buffer.concat([ESDS.subarray(0, 27), ESDS.subarray(28)]);
+    truncated[5] = 0x18;
+    truncated[10] = 0x13;
+    truncated[25] = 0x01;
     for (const entry of [
       { type: "mp4a", description: box("esds", sbr) },
       { type: "mp4a", description: box("esds", mpeg1) },
@@ -401,6 +515,7 @@ describe("MP4 audio edit-list measurement", () => {
       { type: ".mp3" },
       { type: "mp4a", description: box("esds", url) },
       { type: "mp4a", description: box("esds", versioned) },
+      { type: "mp4a", description: box("esds", Buffer.from(truncated)) },
     ])
       refusal(
         mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, entry } }),
