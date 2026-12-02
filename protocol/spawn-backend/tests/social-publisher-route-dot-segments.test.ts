@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { PublisherClient } from "../src/social/publisher-client";
+
+const HMAC_KEY = Buffer.alloc(32, 7).toString("base64");
+const SCOPE = { owner_id: "owner_1", project_id: "project_1" };
+const ORIGIN = "https://publisher.example.com";
+
+function client(fetched: string[]) {
+  return new PublisherClient({
+    binding: {
+      fetch: async (request: Request) => {
+        fetched.push(request.url);
+        return new Response("{}");
+      },
+    },
+    hmacKey: HMAC_KEY,
+    issuer: "spawn",
+    audience: "publisher",
+    origin: ORIGIN,
+    now: () => 1_700_000_000_000,
+  });
+}
+
+// Each of these starts with /v1/ and contains no "..", "#" or "\", but the
+// URL parser resolves it to a different path, mostly outside /v1/.
+const ESCAPES = [
+  "/v1/posts/%2e%2e/%2e%2e/admin",
+  "/v1/%2E%2E/admin",
+  "/v1/.%2e/admin",
+  "/v1/%2e./admin",
+  "/v1/.\t./admin",
+  "/v1/.\n./admin",
+  "/v1/posts/abc/%2e",
+];
+
+describe("PublisherClient route", () => {
+  for (const path of ESCAPES) {
+    it(`refuses ${JSON.stringify(path)} before signing or fetching`, async () => {
+      const fetched: string[] = [];
+      await expect(client(fetched).request(SCOPE, path)).rejects.toMatchObject({
+        code: "SOCIAL_ROUTE_INVALID",
+        status: 400,
+      });
+      expect(fetched).toEqual([]);
+    });
+  }
+
+  it("still sends ordinary /v1/ routes unchanged", async () => {
+    const fetched: string[] = [];
+    const publisher = client(fetched);
+    for (const path of ["/v1/posts/abc", "/v1/posts/abc?cursor=2", "/v1/posts/a%2eb", "/v1/posts/abc/"])
+      await publisher.request(SCOPE, path);
+    expect(fetched).toEqual([
+      ORIGIN + "/v1/posts/abc",
+      ORIGIN + "/v1/posts/abc?cursor=2",
+      ORIGIN + "/v1/posts/a%2eb",
+      ORIGIN + "/v1/posts/abc/",
+    ]);
+  });
+});
