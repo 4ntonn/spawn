@@ -156,3 +156,37 @@ test("verifyAutomaticCandidate throws ENGINEERING_REVIEW_AUTOMATION_EVIDENCE on 
     "ENGINEERING_REVIEW_AUTOMATION_EVIDENCE",
   );
 });
+
+test("planAutomaticReview rejects non-object selection or malformed selection.terms with ENGINEERING_REVIEW_AUTOMATION_CONFLICT", () => {
+  const { root, source } = fixture();
+  const offer = planAutomaticReview({
+    root,
+    source,
+    selection: null,
+    reviewAssignment: null,
+    now: 100_000,
+    hash,
+    canonicalJson,
+  });
+  expect(offer.state).toBe("action");
+  const reviewId = hash(canonicalJson((offer as { command: { terms: unknown } }).command.terms));
+
+  for (const badSelection of [
+    "corrupt-selection",
+    [],
+    { id: reviewId, state: "offered", terms: undefined },
+    { id: reviewId, state: "offered", terms: { invalid: Number.NaN } },
+  ]) {
+    expect(() =>
+      planAutomaticReview({
+        root,
+        source,
+        selection: badSelection,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_CONFLICT");
+  }
+});

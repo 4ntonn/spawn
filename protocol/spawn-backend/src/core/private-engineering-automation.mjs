@@ -61,8 +61,11 @@ export function planAutomaticReview({root,source,selection,reviewAssignment,now,
   const terms={version:'spawn.private-engineering-review.v1',root_id:root.id,source:root.original,candidate,reviewer:p.reviewer,delivery_ms:p.delivery_ms,expires_at_ms:t.expires_at_ms};
   const reviewId=hash(canonicalJson(terms));
   if(!selection){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'offer_review',terms}};}
+  need(typeof selection==='object'&&!Array.isArray(selection),'CONFLICT');
   if(selection.state==='revoked')return {state:'stopped'};
-  need(selection.id===reviewId&&canonicalJson(selection.terms)===canonicalJson(terms),'CONFLICT');
+  need(selection.id===reviewId&&selection.terms&&typeof selection.terms==='object'&&!Array.isArray(selection.terms),'CONFLICT');
+  let selectionTermsJson;try{selectionTermsJson=canonicalJson(selection.terms);}catch{need(false,'CONFLICT');}
+  need(selectionTermsJson===canonicalJson(terms),'CONFLICT');
   if(selection.state==='released')return {state:'complete'};
   if(selection.state==='offered'){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'accept_review',review_id:reviewId}};}
   need(selection.state==='reviewing'&&matches(reviewAssignment,selection.review,p.reviewer),'ORIGINAL');
