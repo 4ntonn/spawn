@@ -133,7 +133,8 @@ export async function boundedJSON(
     offset += part.byteLength;
   }
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    // Fatal: a lossy decode would hand U+FFFD-substituted ids and URLs to callers as valid data.
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
   }
