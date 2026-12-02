@@ -60,14 +60,26 @@ export class ResearchThreadTransport {
     require(id===raw.delivery_id,'RESEARCH_PACKET_DIGEST');
     return {coordinator,delivery_id:id,previous_delivery_id:raw.previous_delivery_id,envelope_sha256:h,envelope:e};
   }
+  #stored(text) {
+    let raw;
+    try { raw=JSON.parse(text); } catch { throw new Error('RESEARCH_PACKET'); }
+    return this.#packet(raw);
+  }
   #receipt(p) { return {delivery_id:p.delivery_id,envelope_sha256:p.envelope_sha256}; }
-  #getThread(id) { const r=this.#one('SELECT body FROM research_thread_v1 WHERE ns=? AND thread=?',this.#ns,id); return r ? JSON.parse(r.body) : null; }
+  #getThread(id) {
+    const r=this.#one('SELECT body FROM research_thread_v1 WHERE ns=? AND thread=?',this.#ns,id);
+    if(!r) return null;
+    let t;
+    try { t=JSON.parse(r.body); } catch { throw new Error('RESEARCH_THREAD_CORRUPT'); }
+    require(t!==null && typeof t==='object' && !Array.isArray(t),'RESEARCH_THREAD_CORRUPT');
+    return t;
+  }
   append(raw,subject) {
     const e=this.#envelope(raw), h=this.#hash(this.#wire.canonicalJson(e));
     const original=this.#hash(this.#wire.originalScope(e));
     return this.#atomic(()=>{
       const prior=this.#one('SELECT packet FROM research_outbox_v1 WHERE ns=? AND original=?',this.#ns,original);
-      if(prior){ const p=this.#packet(JSON.parse(prior.packet)); this.#gate('append_replay',subject,p); require(p.envelope_sha256===h,'RESEARCH_ORIGINAL_CONFLICT'); return this.#receipt(p); }
+      if(prior){ const p=this.#stored(prior.packet); this.#gate('append_replay',subject,p); require(p.envelope_sha256===h,'RESEARCH_ORIGINAL_CONFLICT'); return this.#receipt(p); }
       const kind=e.payload.kind, stop=stopsWork(kind);
       // Never link a stop to a packet we can prove never left this sequencer.
       const prev=this.#one('SELECT id FROM research_outbox_v1 WHERE ns=? AND thread=? AND target=? AND (?=0 OR attempts>0) ORDER BY seq DESC LIMIT 1',this.#ns,e.thread_id,key(e.target),Number(stop));
@@ -116,11 +128,11 @@ export class ResearchThreadTransport {
           if(kind==='review_request'){
             require(forward&&!selected,'RESEARCH_REVIEW_SELECTION');
             const root=this.#one('SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND seq=1',this.#ns,e.thread_id);
-            require(root?.state==='delivered'&&this.#packet(JSON.parse(root.packet)).envelope.payload.input!==null,'RESEARCH_REVIEW_SELECTION');
+            require(root?.state==='delivered'&&this.#stored(root.packet).envelope.payload.input!==null,'RESEARCH_REVIEW_SELECTION');
           }else{
-            require(reverse&&selected?.state==='delivered'&&this.#packet(JSON.parse(selected.packet)).envelope.payload.candidate_sha256===e.payload.candidate_sha256,'RESEARCH_REVIEW_SELECTION');
+            require(reverse&&selected?.state==='delivered'&&this.#stored(selected.packet).envelope.payload.candidate_sha256===e.payload.candidate_sha256,'RESEARCH_REVIEW_SELECTION');
             const accepted=this.#one("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='accept' LIMIT 1",this.#ns,e.thread_id);
-            require(accepted?.state==='delivered'&&this.#wire.canonicalJson(this.#packet(JSON.parse(accepted.packet)).envelope.actor)===this.#wire.canonicalJson(e.actor),'RESEARCH_REVIEW_SELECTION');
+            require(accepted?.state==='delivered'&&this.#wire.canonicalJson(this.#stored(accepted.packet).envelope.actor)===this.#wire.canonicalJson(e.actor),'RESEARCH_REVIEW_SELECTION');
             require(!this.#one("SELECT id FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='review' LIMIT 1",this.#ns,e.thread_id),'RESEARCH_REVIEW_SELECTION');
           }
         }
@@ -149,7 +161,7 @@ export class ResearchThreadTransport {
       const pending=Array.from(id===null?this.#sql.exec(select+' ORDER BY thread,seq',this.#ns,this.#clock()):
         this.#sql.exec(select+' AND id=?',this.#ns,this.#clock(),id));
       for(const r of pending){
-        const p=this.#packet(JSON.parse(r.packet));
+        const p=this.#stored(r.packet);
         // A denied worker cannot mutate another room's pending records.
         if(this.#authorize('dispatch',subject,p)!==true) continue;
         if(p.previous_delivery_id!==null){
@@ -181,7 +193,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,state,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,id);
       require(r&&r.state==='blocked'&&r.max_attempts===MAX_ATTEMPTS,'RESEARCH_RETRY');
-      const p=this.#packet(JSON.parse(r.packet));this.#gate('retry',subject,p);
+      const p=this.#stored(r.packet);this.#gate('retry',subject,p);
       const state=this.#getThread(p.envelope.thread_id)?.state;
       require(!stopsWork(state)||p.envelope.payload.kind===state,'RESEARCH_THREAD_CLOSED');
       require(p.envelope.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
@@ -194,7 +206,7 @@ export class ResearchThreadTransport {
     require(shape(raw,['delivery_id','envelope_sha256']) && validDigest(raw.delivery_id)&&validDigest(raw.envelope_sha256),'RESEARCH_ACK');
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,attempts,state FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,raw.delivery_id);
-      require(r&&r.attempts>0,'RESEARCH_ACK');const p=this.#packet(JSON.parse(r.packet));
+      require(r&&r.attempts>0,'RESEARCH_ACK');const p=this.#stored(r.packet);
       require(raw.envelope_sha256===p.envelope_sha256,'RESEARCH_ACK');this.#gate('ack',subject,p);
       this.#sql.exec("UPDATE research_outbox_v1 SET state='delivered' WHERE ns=? AND id=?",this.#ns,p.delivery_id);
       return this.#receipt(p);
@@ -205,7 +217,7 @@ export class ResearchThreadTransport {
     require(same(e.target,this.#scope),'RESEARCH_RECIPIENT');
     return this.#atomic(()=>{
       const old=this.#one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.#ns,p.delivery_id);
-      if(old){this.#gate('receive_replay',subject,p);require(JSON.stringify(this.#packet(JSON.parse(old.packet)))===JSON.stringify(p),'RESEARCH_INBOX_CONFLICT');return this.#receipt(p);}
+      if(old){this.#gate('receive_replay',subject,p);require(JSON.stringify(this.#stored(old.packet))===JSON.stringify(p),'RESEARCH_INBOX_CONFLICT');return this.#receipt(p);}
       this.#gate('receive',subject,p);require(e.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
       const last=this.#one("SELECT id,seq,json_extract(packet,'$.envelope.payload.kind') AS kind FROM research_inbox_v1 WHERE ns=? AND coordinator=? AND thread=? ORDER BY seq DESC LIMIT 1",this.#ns,key(p.coordinator),e.thread_id);
       require((last?.id??null)===p.previous_delivery_id && (!last||last.seq<e.sequence),'RESEARCH_INBOX_ORDER');
@@ -224,7 +236,7 @@ export class ResearchThreadTransport {
     require(validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,state,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,id);
-      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#packet(JSON.parse(r.packet));this.#gate('status',subject,p);
+      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#stored(r.packet);this.#gate('status',subject,p);
       return {...this.#receipt(p),state:r.state,attempts:r.attempts,max_attempts:r.max_attempts};
     });
   }
@@ -232,7 +244,7 @@ export class ResearchThreadTransport {
     require(validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.#ns,id);
-      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#packet(JSON.parse(r.packet));this.#gate('read',subject,p);return p.envelope;
+      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#stored(r.packet);this.#gate('read',subject,p);return p.envelope;
     });
   }
 }
