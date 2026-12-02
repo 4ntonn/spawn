@@ -434,22 +434,35 @@ def render_chosen(job: dict, on_clip=None) -> dict:
 
 
 def _probe_size(source: Path) -> tuple[int, int]:
+    """Size of the frames ffmpeg actually decodes, for the normalized crop.
+
+    Read JSON rather than CSV: a stream with side data (a phone recording
+    carries a Display Matrix) makes the CSV writer append a section separator,
+    so ``1920x1080`` arrives as ``1920x1080x``. ffmpeg applies the display
+    matrix before any ``-vf`` filter, so a 90/270-degree source decodes to its
+    displayed width and height, swapped from the stored ones.
+    """
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", "-protocol_whitelist", "file,pipe", str(source),
+            "-show_entries", "stream=width,height:stream_side_data=rotation",
+            "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
         ],
         capture_output=True, text=True, check=False,
     )
-    parts = (probe.stdout or "").strip().split("x")
-    if probe.returncode != 0 or len(parts) != 2:
+    if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
-        width, height = int(parts[0]), int(parts[1])
-    except ValueError as error:
+        stream = json.loads(probe.stdout)["streams"][0]
+        width, height = int(stream["width"]), int(stream["height"])
+        rotations = [float(side_data["rotation"]) for side_data in stream.get("side_data_list", []) if "rotation" in side_data]
+    except (ValueError, TypeError, KeyError, IndexError) as error:
         raise PolicyError("RENDER_FAILED") from error
     if width <= 0 or height <= 0:
         raise PolicyError("RENDER_FAILED")
+    # A 90- or 270-degree display matrix swaps the axes of the decoded frame.
+    if any(abs(abs(rotation) % 180 - 90) < 1 for rotation in rotations):
+        width, height = height, width
     return width, height
 
 
