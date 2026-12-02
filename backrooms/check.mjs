@@ -26,6 +26,10 @@ export const CAPABILITIES = [
   "coding.diff_review",
   "coding.repository_write",
   "art.image_generate",
+  // The native pixel-grid output (spawn.pixel-grid.v1). It is one of the
+  // five capabilities spawn_find_backrooms can search for, so an art room
+  // that produces it must be able to declare it here.
+  "art.pixel_grid",
   "video.render",
   "avatar.live_session",
   "avatar.image_generate",
