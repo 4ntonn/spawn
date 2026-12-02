@@ -10,6 +10,9 @@ export type CreatorContinuation = {
   next_at: number;
 };
 
+// A clock read outside the ECMAScript Date range cannot become updated_at.
+const MAX_TIME_MS = 8.64e15;
+
 const exists = (sql: SqlLike) =>
   rows(
     sql,
@@ -38,7 +41,7 @@ export function creatorContinuations(
 ): CreatorContinuation[] {
   if (!exists(sql)) return [];
   assert(
-    Number.isSafeInteger(now) && now >= 0,
+    Number.isSafeInteger(now) && now >= 0 && now <= MAX_TIME_MS,
     "CREATOR_CONTINUATION_TIME",
     500,
   );
@@ -93,7 +96,7 @@ export function recordCreatorContinuationFailure(
   now: number,
 ) {
   assert(
-    Number.isSafeInteger(now) && now >= 0,
+    Number.isSafeInteger(now) && now >= 0 && now <= MAX_TIME_MS,
     "CREATOR_CONTINUATION_TIME",
     500,
   );
