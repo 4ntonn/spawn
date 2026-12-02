@@ -138,6 +138,15 @@ export function expectedRevocationAck(
   };
 }
 
+/** A stored fence that no longer parses is corruption, not caller input. */
+function storedValue<T>(parse: () => T): T {
+  try {
+    return parse();
+  } catch {
+    assert(false, "SESSION_FENCE_CORRUPT", 500);
+  }
+}
+
 interface FenceRow {
   binding: CoreSessionBinding;
   activation_id: string | null;
@@ -218,7 +227,7 @@ export class WorkspaceSessionFence {
       500,
     );
     const raw = parsed as FenceRow;
-    const binding = sessionBinding(raw.binding);
+    const binding = storedValue(() => sessionBinding(raw.binding));
     assert(
       binding.session_ref === ref &&
         Number.isSafeInteger(raw.epoch) &&
@@ -235,7 +244,7 @@ export class WorkspaceSessionFence {
         500,
       );
     } else {
-      const intent = revocationIntent(raw.revocation);
+      const intent = storedValue(() => revocationIntent(raw.revocation));
       assert(
         hash(intent.binding) === hash(binding) &&
           raw.epoch === intent.successor_epoch,
