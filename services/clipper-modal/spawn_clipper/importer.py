@@ -417,8 +417,12 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
     maps = ["-map", video_map] + (["-map", audio_map] if audio else [])
     common = ["-map_metadata", "-1", "-dn", "-sn", "-movflags", "+faststart", "-f", "mp4"]
     copied = root / "copy.mp4"
+    # A 10-bit (High 10) or 4:2:2/4:4:4 H.264 stream is still "h264", but
+    # browsers and phones do not decode it. Only 8-bit 4:2:0 is copied as is;
+    # anything else takes the re-encode below, which pins yuv420p.
     if (
         video.get("codec_name") == "h264"
+        and video.get("pix_fmt") in ("yuv420p", "yuvj420p")
         and (not audio or audio.get("codec_name") == "aac")
         and source.stat().st_size <= max_bytes
     ):
