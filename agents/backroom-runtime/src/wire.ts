@@ -74,6 +74,8 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   requireCondition(opts?.temperature === undefined ||
     (Number.isFinite(opts.temperature) && opts.temperature >= 0 && opts.temperature <= 2),
   'NATIVE_TEMPERATURE_INVALID');
+  requireCondition(opts?.toolChoice === undefined || opts.toolChoice === 'auto' || opts.toolChoice === 'none',
+    'NATIVE_TOOL_CHOICE_INVALID');
   requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
   const transcriptMessages = readDenseParts(context.messages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
