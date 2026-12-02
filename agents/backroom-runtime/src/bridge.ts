@@ -21,7 +21,17 @@ export class NativeRuntimeBridge {
   private conversation: (id: string) => RuntimeConversation;
 
   constructor(native: NativeAuthority, conversation: (id: string) => RuntimeConversation) {
-    requireCondition(native !== null && typeof native === 'object' && !Array.isArray(native), 'NATIVE_AUTHORITY_UNAVAILABLE');
+    requireCondition(
+      native !== null &&
+        typeof native === 'object' &&
+        !Array.isArray(native) &&
+        typeof native.resolveWork === 'function' &&
+        typeof native.prepareDispatch === 'function' &&
+        typeof native.recordAdmission === 'function' &&
+        typeof native.readAdmission === 'function' &&
+        typeof native.stop === 'function',
+      'NATIVE_AUTHORITY_UNAVAILABLE',
+    );
     requireCondition(typeof conversation === 'function', 'NATIVE_CONVERSATION_UNAVAILABLE');
     this.native = native;
     this.conversation = conversation;
@@ -30,7 +40,7 @@ export class NativeRuntimeBridge {
   private openConversation(id: string): RuntimeConversation {
     const conv = this.conversation(id);
     requireCondition(
-      conv !== null && typeof conv === 'object' &&
+      conv !== null && typeof conv === 'object' && !Array.isArray(conv) &&
       typeof conv.dispatch === 'function' && typeof conv.read === 'function' && typeof conv.abort === 'function',
       'NATIVE_CONVERSATION_UNAVAILABLE',
     );
