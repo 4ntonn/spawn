@@ -47,8 +47,8 @@ export class PrivateEngineeringCoordination {
   #H(v){return this.hash(this.canonicalJson(v))}
   #load(id){
     need(digest(id));const row=this.#one(`SELECT body,state FROM ${table} WHERE id=?`,id);
-    need(row,'PRIVATE_ENGINEERING_NOT_FOUND');const r=JSON.parse(row.body);
-    need(this.#H(r.terms)===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
+    need(row,'PRIVATE_ENGINEERING_NOT_FOUND');let r;try{r=JSON.parse(row.body)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
+    need(r!==null&&typeof r==='object'&&!Array.isArray(r)&&this.#H(r.terms)===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
       (r.state==='dispatched'?!!r.original:r.state==='revoked'||r.original===null)&&
       (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');return r;
   }
