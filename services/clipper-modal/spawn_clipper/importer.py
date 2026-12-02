@@ -8,6 +8,7 @@ directory that is deleted before it returns. The output is always one MP4
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -16,6 +17,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
@@ -90,6 +92,50 @@ def resolve_public(host: str) -> list[str]:
     addresses = list(dict.fromkeys(info[4][0] for info in infos))
     assert_public_addresses(addresses)
     return addresses
+
+
+_getaddrinfo_guard_lock = threading.Lock()
+_getaddrinfo_guard_depth = 0
+_getaddrinfo_saved = None
+
+
+@contextlib.contextmanager
+def _public_dns_guard():
+    """Refuse non-public DNS answers for the duration of a platform fetch.
+
+    yt-dlp resolves hosts and follows redirects inside its own HTTP stack,
+    so the check-then-pin used for direct downloads cannot be applied to it.
+    While this guard is active, every ``socket.getaddrinfo`` answer is run
+    through the same public-address policy at connect time: a rebinding
+    answer or a redirect hop to a private address is refused when the
+    connection is attempted, not only when the format URLs were checked.
+    The patch is process-wide (yt-dlp downloads fragments on threads) and
+    refcounted, so overlapping fetches restore the original resolver once.
+    Fetches yt-dlp makes through libcurl (TLS impersonation) resolve outside
+    Python and are not covered; the entry host is still pre-resolved.
+    """
+    global _getaddrinfo_guard_depth, _getaddrinfo_saved
+    with _getaddrinfo_guard_lock:
+        if _getaddrinfo_guard_depth == 0:
+            _getaddrinfo_saved = socket.getaddrinfo
+            saved = _getaddrinfo_saved
+
+            def guarded(host, port, family=0, type=0, proto=0, flags=0):
+                infos = saved(host, port, family, type, proto, flags)
+                if host:
+                    assert_public_addresses([info[4][0] for info in infos])
+                return infos
+
+            socket.getaddrinfo = guarded
+        _getaddrinfo_guard_depth += 1
+    try:
+        yield
+    finally:
+        with _getaddrinfo_guard_lock:
+            _getaddrinfo_guard_depth -= 1
+            if _getaddrinfo_guard_depth == 0:
+                socket.getaddrinfo = _getaddrinfo_saved
+                _getaddrinfo_saved = None
 
 
 def pinned_target(url: str) -> tuple[str, str]:
@@ -286,8 +332,12 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
         "writeinfojson": False,
         "check_formats": False,
     }
+    # The entry host is resolved and checked before yt-dlp sees the URL, and
+    # the guard keeps checking every later resolution (redirect hops,
+    # manifests, fragments) at connect time.
+    resolve_public((urlparse(url).hostname or "").lower().rstrip("."))
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with _public_dns_guard(), yt_dlp.YoutubeDL(options) as ydl:
             # Resolves short links with the same extractor list and picks formats. Nothing is downloaded yet.
             info = ydl.extract_info(url, download=False)
             check_platform_info(info, max_duration_ms)
