@@ -54,6 +54,7 @@ export interface KnowledgeForkPort {
 
 const opaque = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 const hex = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const record = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value);
 export const MAX_FORK_OBJECT_BYTES = 16 * 1024 * 1024;
 export const MAX_FORK_TOTAL_BYTES = 64 * 1024 * 1024;
 
@@ -102,6 +103,7 @@ function checkedReply(reply: ForkReply, reservation: ForkReservation): ForkReply
 export async function coordinateKnowledgeFork(
   port: KnowledgeForkPort, scope: ForkScope, request: ForkRequest,
 ): Promise<ForkReply> {
+  if (!record(scope) || !record(request)) return refused("invalid_selection");
   const recipient = Object.freeze({ ownerId: scope.ownerId, projectId: scope.projectId });
   const original = Object.freeze({ releaseId: request.releaseId, manifestSha256: request.manifestSha256 });
   if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) ||
@@ -219,6 +221,7 @@ function sameObjects(a: readonly ForkObject[], b: readonly ForkObject[]): boolea
 export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: VerifiedForkHost): KnowledgeForkPort {
   return {
     async reserveOrRead(scope, request) {
+      if (!record(scope) || !record(request)) return invalid;
       const recipient = Object.freeze({ ownerId: scope.ownerId, projectId: scope.projectId });
       const original = Object.freeze({ releaseId: request.releaseId, manifestSha256: request.manifestSha256 });
       if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) || !opaque(original.releaseId) || !hex(original.manifestSha256)) return invalid;
