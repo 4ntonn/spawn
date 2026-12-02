@@ -203,11 +203,18 @@ export async function verifyEnvelope(raw, sha256) {
   const envelope_sha256=await sha256(canonicalJson(envelope)); digest(envelope_sha256);
   return {envelope,envelope_sha256};
 }
+function ownData(v, key) {
+  check(Object.hasOwn(v, key));
+  const d = Object.getOwnPropertyDescriptor(v, key);
+  check(d && d.enumerable && "value" in d);
+  return d.value;
+}
 /** Idempotency is scoped to actor, source and assignment, not destination or
  * user-controlled message ID. Native authority must bind aliases to principals. */
 export function originalScope(v) {
-  check(v!==null&&typeof v==="object"&&!Array.isArray(v));
-  scope(v.assignment); endpoint(v.source); actor(v.actor); id(v.original_key);
-  return canonicalJson({version:VERSION,assignment:v.assignment,source:v.source,
-    principal_ref:v.actor.principal_ref,original_key:v.original_key});
+  check(v!==null&&typeof v==="object"&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v)));
+  const a=ownData(v,"assignment"),s=ownData(v,"source"),ac=ownData(v,"actor"),k=ownData(v,"original_key");
+  scope(a); endpoint(s); actor(ac); id(k);
+  return canonicalJson({version:VERSION,assignment:a,source:s,
+    principal_ref:ac.principal_ref,original_key:k});
 }
