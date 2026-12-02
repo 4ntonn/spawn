@@ -128,4 +128,44 @@ describe("offline-conversation guards", () => {
       store.close();
     }
   });
+
+  it("rejects null or non-object observations in settle with OFFLINE_OBSERVATION_CHANGED instead of TypeError", () => {
+    const store = new SqliteWorkbenchStore(":memory:", { project_ref: "proj-a", room_ref: "room-a" }, () => 1_000);
+    try {
+      const journal = new ConversationJournal(store, () => true);
+      const { original_id } = journal.enqueue(
+        {
+          version: "spawn.offline-conversation.v1",
+          source: { project_ref: "proj-a", room_ref: "room-a" },
+          target: { project_ref: "proj-b", room_ref: "room-b" },
+          actor: "actor-a",
+          thread: "thread-1",
+          original_key: "key-1",
+          grant: { ref: "grant-1", epoch: 1 },
+          expires_at_ms: 60_000,
+          text: "hello",
+          reply_to: null,
+        },
+        "sub",
+      );
+      expect(journal.claim("sub")).not.toBeNull();
+
+      for (const badObs of [null, undefined, 42, "bad", []]) {
+        let err: unknown;
+        try {
+          journal.settle(original_id, badObs as never, "sub");
+        } catch (e) {
+          err = e;
+        }
+        expect(err).not.toBeInstanceOf(TypeError);
+        expect((err as Error).message).toBe("OFFLINE_OBSERVATION_CHANGED");
+      }
+
+      // Structurally corrupt stored outbox packet must report OFFLINE_CORRUPT, not OFFLINE_INVALID.
+      store.sql.exec("UPDATE offline_conversation_outbox_v1 SET packet=? WHERE id=?", "{}", original_id);
+      expect(() => journal.status(original_id, "sub")).toThrow("OFFLINE_CORRUPT");
+    } finally {
+      store.close();
+    }
+  });
 });
