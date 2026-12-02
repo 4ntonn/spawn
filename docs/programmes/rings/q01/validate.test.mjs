@@ -218,6 +218,27 @@ test('rolled-over or impossible UTC calendar timestamps are rejected in observed
   rejects(bogusPrTime, /invalid updated_at timestamp/);
 });
 
+test('UTC timestamps in years 0000-0099 are read as written, not as 1900-1999', () => {
+  for (const [started, ended] of [['0000-02-29T00:00:00Z', '0000-03-01T00:00:00Z'], ['0050-01-01T00:00:00Z', '0099-12-31T23:59:59Z']]) {
+    const data = copy();
+    data.observed_window.started_at = started;
+    data.observed_window.ended_at = ended;
+    assert.deepEqual(validateProjection(data).errors, []);
+  }
+
+  const reversed = copy();
+  reversed.observed_window.started_at = '0099-01-01T00:00:00Z';
+  reversed.observed_window.ended_at = '0050-01-01T00:00:00Z';
+  rejects(reversed, /observation window: invalid ordering/);
+
+  const prTime = copy();
+  const repoWithPr = prTime.repositories.find((r) => r.prs.length > 0);
+  repoWithPr.prs[0].updated_at = '0001-01-01T00:00:00Z';
+  assert.deepEqual(validateProjection(prTime).errors, []);
+  repoWithPr.prs[0].updated_at = '0001-02-29T00:00:00Z';
+  rejects(prTime, /invalid updated_at timestamp/);
+});
+
 test('duplicate handoff_ids inside a first_wave entry are rejected', () => {
   const data = copy();
   data.first_wave[0].handoff_ids.push(data.first_wave[0].handoff_ids[0]);
