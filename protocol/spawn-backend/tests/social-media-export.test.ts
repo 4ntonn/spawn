@@ -19,9 +19,17 @@ const AUDIO_TIMESCALE = 44100;
 const AAC_FRAME_TICKS = 1024;
 const AUDIO_SAMPLE_BYTES = 40;
 const AUDIO_PRIMING = 1024;
-// An AAC-LC, 44.1 kHz stereo `esds` (ISO 14496-14); the inspector never reads it.
+// An AAC-LC, 44.1 kHz stereo `esds` (ISO 14496-14) in one-byte descriptor
+// sizes; byte 11 is the objectTypeIndication and byte 26 the AudioSpecificConfig,
+// whose first five bits are the audio object type.
 const ESDS = Buffer.from(
   "000000000319000000041440150000000001f4000001f40005021210060102",
+  "hex",
+);
+// The `esds` ffmpeg 8.0.1 writes for AAC-LC, 44.1 kHz stereo, with every
+// descriptor size in four 7-bit groups.
+const ESDS_FFMPEG = Buffer.from(
+  "000000000380808025000100048080801740150000000001f400000008c30580808005121056e500068080800102",
   "hex",
 );
 // Recorded from `ffmpeg -c:v libx264` (SPS/PPS only; never decoded here).
@@ -73,6 +81,9 @@ interface Audio {
   timingTicks?: number;
   /** elst media_rate_integer. */
   rate?: number;
+  /** The sample entry: its type and the boxes after its 28 fixed bytes. Defaults
+   * to ffmpeg's `mp4a` with an AAC-LC `esds`. */
+  entry?: { type: string; description?: Buffer };
 }
 
 function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
@@ -155,6 +166,9 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
   );
   // One AAC track whose only edit skips the encoder's priming samples, the way
   // ffmpeg writes every MP4 it encodes with AAC audio.
+  // ffmpeg's `mp4a` entry carries its config in an `esds`; a test can give
+  // another codec's entry its own type and boxes.
+  const description = audio?.entry ? audio.entry.description : box("esds", ESDS);
   const audioTrak = audio
     ? box(
         "trak",
@@ -180,14 +194,14 @@ function mp4({ edit, ctts, audio }: Fixture = {}): Uint8Array {
                 "stsd",
                 u32(0, 1),
                 box(
-                  "mp4a",
+                  audio.entry?.type ?? "mp4a",
                   u32(0),
                   u16(0, 1),
                   u32(0, 0),
                   u16(2, 16),
                   u16(0, 0),
                   u32(AUDIO_TIMESCALE << 16),
-                  box("esds", ESDS),
+                  ...(description ? [description] : []),
                 ),
               ),
               box(
@@ -333,11 +347,101 @@ describe("MP4 audio edit-list measurement", () => {
   });
 
   it("refuses an audio edit that starts at the last sample", () => {
+    // The edit presents nothing: within the priming bound, it starts where
+    // the media ends, and its one tick is within the rounding of nothing.
     refusal(
-      mp4({ edit: { mediaTime: 0 }, audio: { delay: 89224, mediaTicks: 89224, segment: 1 } }),
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: 2112, mediaTicks: 2112, segment: 1 } }),
       "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
       415,
     );
+  });
+
+  it("accepts the most priming an AAC-LC encoder skips, and nothing more", () => {
+    // 2112 ticks is Apple's encoder; fdk-aac skips 2048 and ffmpeg's 1024.
+    expect(
+      inspectGeneratedMediaBytes(mp4({ edit: { mediaTime: 0 }, audio: { delay: 2112 } })),
+    ).toEqual(MEASURED);
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: 2113 } }),
+      "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+      415,
+    );
+  });
+
+  it("refuses an audio edit that skips more than AAC-LC priming, though it ends at the last sample", () => {
+    // Each edit presents the whole 2000 movie ticks and stops at the last
+    // sample, so it differs from a priming trim only in where it starts: 8
+    // seconds in, 10 and 100. The end and the track duration alone cannot
+    // tell them apart, so the media before the edit would go unheard.
+    for (const delay of [353824, 441000, 4410000])
+      refusal(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay } }),
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+  });
+
+  it("refuses an audio edit on a track that is not AAC-LC", () => {
+    // The bound fits AAC-LC alone. ffmpeg writes an edit list for every audio
+    // codec it delays, so the handler does not say which codec's priming, or
+    // whether any, the edit skips: here SBR (audio object type 5), MPEG-1
+    // audio (objectTypeIndication 0x6b), an encrypted entry, an entry with no
+    // `esds` at all, and an `esds` that carries a URL or another version.
+    const sbr = Buffer.from(ESDS);
+    sbr[26] = 0x28;
+    const mpeg1 = Buffer.from(ESDS);
+    mpeg1[11] = 0x6b;
+    const url = Buffer.from(ESDS_FFMPEG);
+    url[11] = 0x40;
+    const versioned = Buffer.concat([u32(1), ESDS.subarray(4)]);
+    for (const entry of [
+      { type: "mp4a", description: box("esds", sbr) },
+      { type: "mp4a", description: box("esds", mpeg1) },
+      { type: "enca", description: box("esds", ESDS) },
+      { type: ".mp3" },
+      { type: "mp4a", description: box("esds", url) },
+      { type: "mp4a", description: box("esds", versioned) },
+    ])
+      refusal(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, entry } }),
+        "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+        415,
+      );
+  });
+
+  it("still measures a non-AAC audio track whose edit delays nothing", () => {
+    // ffmpeg writes an edit from media time 0 for the audio codecs it does not
+    // delay (alac, PCM). Like a video one, it hides nothing, so it needs no codec.
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: 0, entry: { type: "alac" } } }),
+      ),
+    ).toEqual(MEASURED);
+  });
+
+  it("reads four-group descriptor sizes and the ES descriptor's optional references", () => {
+    // Recorded from ffmpeg 8 encoding 44.1 kHz stereo: it writes every
+    // descriptor size as four 7-bit groups.
+    const entry = { type: "mp4a", description: box("esds", ESDS_FFMPEG) };
+    expect(
+      inspectGeneratedMediaBytes(mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, entry } })),
+    ).toEqual(MEASURED);
+    // The same descriptors behind an ES descriptor that names a stream it
+    // depends on and one it is synchronised with: two flags and two 2-byte IDs.
+    const referenced = Buffer.concat([
+      ESDS_FFMPEG.subarray(0, 8), // version, ES_Descriptor tag and first size groups
+      Buffer.from([0x29]), // the last group: four bytes longer
+      Buffer.from([0x00, 0x01, 0x80 | 0x20, 0x00, 0x02, 0x00, 0x03]),
+      ESDS_FFMPEG.subarray(12), // from the DecoderConfigDescriptor on
+    ]);
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({
+          edit: { mediaTime: 0 },
+          audio: { delay: DELAY, entry: { type: "mp4a", description: box("esds", referenced) } },
+        }),
+      ),
+    ).toEqual(MEASURED);
   });
 
   it("refuses a non-unit audio edit rate", () => {
