@@ -16,6 +16,7 @@ export const KINDS = ["caption-style", "clip-recipe"];
 export const LICENSES = ["Apache-2.0", "MIT", "CC0-1.0", "CC-BY-4.0"];
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const SECRET = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bsk-[A-Za-z0-9_-]{20,}/,
@@ -126,7 +127,8 @@ async function main() {
       continue;
     }
     let manifest;
-    try { manifest = JSON.parse(await readFile(fullPath, "utf8")); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
+    // JSON text is UTF-8 (RFC 8259). A lossy decode would turn invalid bytes into U+FFFD and pass them.
+    try { manifest = JSON.parse(utf8.decode(await readFile(fullPath))); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
     errors.push(...checkManifest(manifest, at));
     // A non-object JSON value is already reported by checkManifest. The
     // field checks below assume an object and would throw on null/[]/42.

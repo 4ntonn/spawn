@@ -318,3 +318,24 @@ test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenam
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI rejects a mod.json with invalid UTF-8 bytes instead of reading them as U+FFFD", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-utf8-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const [before, after] = JSON.stringify({ ...validStyle, name: "Caption MARKER" }).split("MARKER");
+    const file = join(modDir, "mod.json");
+    writeFileSync(file, Buffer.concat([Buffer.from(before), Buffer.from([0xff, 0xfe]), Buffer.from(after)]));
+    const bad = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stdout);
+    assert.match(bad.stderr, /mod\.json: not valid JSON/);
+
+    writeFileSync(file, JSON.stringify({ ...validStyle, name: "Caption été \u{1F3A4}" }));
+    const good = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /1 mod\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
