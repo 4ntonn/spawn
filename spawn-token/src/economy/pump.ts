@@ -44,8 +44,10 @@ export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:Eco
   requireCondition(!state.sharing_config||state.sharing_config.admin_revoked===false,'SHARING_ADMIN_REVOKED');
   requireCondition(!state.sharing_config||state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');
   requireCondition(!state.sharing_config||state.sharing_config.version===2,'UNSUPPORTED_SHARING_CONFIG_VERSION');
-  const authority=state.sharing_config?.admin??binding.creator_public_key;requireCondition(authority===binding.creator_public_key,'SHARING_ADMIN_NOT_OWNER_CREATOR');
-  const current=state.sharing_config?.shareholders??[{address:binding.creator_public_key,share_bps:10000}];validateRecipients(current,10000);
+  // The creator and its 100% share are the defaults only when no sharing config exists yet. An observed
+  // config is read as it is, so a missing admin or shareholder list is refused instead of replaced.
+  const authority=state.sharing_config?state.sharing_config.admin:binding.creator_public_key;requireCondition(authority===binding.creator_public_key,'SHARING_ADMIN_NOT_OWNER_CREATOR');
+  const current=state.sharing_config?state.sharing_config.shareholders:[{address:binding.creator_public_key,share_bps:10000}];validateRecipients(current,10000);
   const result:TransactionInstruction[]=[];
   if(!state.sharing_config)result.push(await PUMP_SDK.createFeeSharingConfig({creator:new PublicKey(authority),mint,pool:state.phase==='graduated'?canonicalPumpPoolPda(mint):null}));
   result.push(await PUMP_SDK.updateFeeSharesV2({authority:new PublicKey(authority),mint,currentShareholders:current.map(recipient=>new PublicKey(recipient.address)),newShareholders:recipients.map(recipient=>({address:new PublicKey(recipient.address),shareBps:recipient.share_bps})),quoteMint:NATIVE_MINT,quoteTokenProgram:TOKEN_PROGRAM_ID}));
