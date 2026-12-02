@@ -67,7 +67,10 @@ export class NativeRuntimeBridge {
     assertIdentifier(submissionId, 'NATIVE_SUBMISSION_ID_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'read'), bindingRef);
     const intent = await bindingIdentity(binding);
-    const receipt = v.parse(receiptSchema, await this.native.readAdmission(binding.binding_ref));
+    // Work that was never admitted has no receipt to read, as in NativeResearchBridge.read.
+    const admission = await this.native.readAdmission(binding.binding_ref);
+    requireCondition(admission !== null && admission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
+    const receipt = v.parse(receiptSchema, admission);
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
     return this.openConversation(intent.conversation_id).read(receipt.submissionId);
   }
