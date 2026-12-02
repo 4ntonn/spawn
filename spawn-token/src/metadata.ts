@@ -20,7 +20,8 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
-    && !['localhost','local','internal','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
+    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names.
+    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
