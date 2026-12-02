@@ -318,6 +318,36 @@ it("requires affirmative owner enrollment and keeps reenrollment, withdrawal and
   source!.provider.grant_epoch++;
   expect((await call(servicePath)).offers).toEqual([]);
 });
+it.each(["same", "re-enrolled"])(
+  "selects the %s offer after cancellation and restart while retaining the old hire",
+  async (offer) => {
+    await enroll();
+    const original = await resume((await select()).hire_id);
+    const cancelPath = hiresPath + "/" + original.hire_id + "/cancel";
+    const cancelled = await call(cancelPath, {});
+    reopen();
+    if (offer === "re-enrolled") {
+      await call(enrolledPath, { enabled: false, expected_generation: 1 });
+      await enroll(2);
+    }
+    const replacement = await select();
+    expect(replacement).toMatchObject({
+      work_order_id: original.work_order_id,
+      status: "awaiting_connection",
+      conversation_id: null,
+    });
+    expect(replacement.hire_id).not.toBe(original.hire_id);
+    expect(replacement.service_revision === original.service_revision).toBe(
+      offer === "same",
+    );
+    reopen();
+    expect(await select()).toEqual(replacement);
+    expect(await call(cancelPath, {})).toEqual(cancelled);
+    await expect(resume(original.hire_id)).rejects.toThrow("BULL_HIRE_CANCELLED");
+    const connected = await resume(replacement.hire_id);
+    expect(connected.conversation_id).not.toBe(original.conversation_id);
+  },
+);
 it("retains the exact work order across connection, cancellation, access denial and restart", async () => {
   await enroll();
   const one = await select(),

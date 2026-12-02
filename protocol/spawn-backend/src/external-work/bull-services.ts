@@ -317,14 +317,29 @@ export class BullServiceRegistry {
       if (prior) {
         const hire = JSON.parse(prior.body) as Hire;
         assert(
-          hire.origin_room_id === selection.origin_room_id &&
-            hire.room_id === selection.room_id &&
-            hire.service_id === selection.service_id &&
-            hire.service_revision === selection.service_revision,
+          hire.origin_room_id === selection.origin_room_id,
           "BULL_HIRE_SELECTION_CONFLICT",
           409,
         );
-        return this.read(buyer, hire.hire_id);
+        if (!hire.cancelled || hire.funded_order_id) {
+          assert(
+            hire.room_id === selection.room_id &&
+              hire.service_id === selection.service_id &&
+              hire.service_revision === selection.service_revision,
+            "BULL_HIRE_SELECTION_CONFLICT",
+            409,
+          );
+          return this.read(buyer, hire.hire_id);
+        }
+        this.owned(buyer, hire.hire_id);
+        // Free the unique selection slot in this transaction. The slash keeps the
+        // historical key outside the work-order ID grammar; the original body
+        // and conversation remain addressable by hire ID.
+        this.sql.exec(
+          "UPDATE bull_service_hires SET work_order=? WHERE id=?",
+          "cancelled/" + hire.hire_id,
+          hire.hire_id,
+        );
       }
       const { p } = this.available(selection);
       assert(p.owner_id !== buyer.owner_id, "SELF_COMMISSION_NOT_ALLOWED", 409);
