@@ -441,11 +441,16 @@ def _probe_size(source: Path) -> tuple[int, int]:
     so ``1920x1080`` arrives as ``1920x1080x``. ffmpeg applies the display
     matrix before any ``-vf`` filter, so a 90/270-degree source decodes to its
     displayed width and height, swapped from the stored ones.
+
+    Select the whole ``stream_side_data_list`` section rather than its
+    ``rotation`` field: ffprobe only gave ``stream_side_data`` a selectable
+    name in 5.x, and the render image installs 4.4, which rejects the whole
+    ``-show_entries`` value and fails every render.
     """
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height:stream_side_data=rotation",
+            "-show_entries", "stream=width,height:stream_side_data_list",
             "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
         ],
         capture_output=True, text=True, check=False,
