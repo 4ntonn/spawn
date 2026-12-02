@@ -30,7 +30,9 @@ export class NativeResearchBridge {
   }
   private async resolveBinding(selector: NativeResearchSelector, operation: 'dispatch' | 'read' | 'abort') {
     const requestedJson = canonicalJson(selector);
-    const requested = v.parse(researchSelectorSchema, JSON.parse(requestedJson));
+    const parsed = v.safeParse(researchSelectorSchema, JSON.parse(requestedJson));
+    requireCondition(parsed.success, 'NATIVE_RESEARCH_SELECTOR_INVALID');
+    const requested = parsed.output;
     const binding = await parseResearchBinding(await this.native.resolve({ ...requested }, operation), {
       allowLegacyDateLabel: operation !== 'dispatch',
     });
