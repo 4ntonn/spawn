@@ -16,7 +16,7 @@ function requireReceiptAmounts(receipt:FinalizedFeeReceipt):void{
  const received=lamports(receipt.eligible_received_lamports),platform=lamports(receipt.platform_received_lamports),distributed=lamports(receipt.source_distributed_lamports),dust=lamports(receipt.source_dust_lamports);
  requireCondition(platform<=received&&received+dust===distributed,'INCONSISTENT_FEE_AMOUNTS');
 }
-function validateBinding(binding:unknown):EconomyBinding{
+export function validateBinding(binding:unknown):EconomyBinding{
  onlyFields(binding as object,['economy_id','agent_id','owner_id','launch_intent_id','network','genesis_hash','mint_address','creator_public_key','launch_signature','launch_slot'],'INVALID_ECONOMY_BINDING');
  const b=binding as EconomyBinding;
  for(const field of ['economy_id','agent_id','owner_id','launch_intent_id','genesis_hash','launch_signature'] as const)validateText(b[field],160,'INVALID_ECONOMY_BINDING');
