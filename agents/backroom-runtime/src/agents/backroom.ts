@@ -50,10 +50,15 @@ export function Backroom() {
     harness: true,
     durable: true,
     async run({ data: input, toolCallId, harness, step }) {
-      const output = await step.do('summarize-v1', () => withNativeCallSite('summary:0', async () => {
+      const validate = (value: unknown) => {
+        const result = v.parse(summaryResultSchema, value);
+        requireCondition(result.operation_id === toolCallId, 'NATIVE_TOOL_RESULT_MISMATCH');
+        return result;
+      };
+      const output = validate(await step.do('summarize-v1', () => withNativeCallSite('summary:0', async () => {
         const reply = await harness.prompt(input.text);
-        return { version: 'spawn.native-summary-result.v1' as const, operation_id: toolCallId, text: reply.text };
-      }));
+        return validate({ version: 'spawn.native-summary-result.v1' as const, operation_id: toolCallId, text: reply?.text });
+      })));
       return { output };
     },
   });

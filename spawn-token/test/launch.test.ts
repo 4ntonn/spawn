@@ -123,7 +123,10 @@ describe('strict monetary and hash limits',()=>{
   const tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
   expect(tx.instructions).toHaveLength(2);
  });
- it('rejects malformed blockhash and simulation RPC responses with LaunchError',async()=>{
+ it('validates rpc.getBlockHeight and malformed blockhash/simulation RPC responses with LaunchError',async()=>{
+  for(const badHeight of [-1,1.5,Number.NaN,Number.POSITIVE_INFINITY]){
+   await expect(api.prepareLaunch(input,rpc({getBlockHeight:async()=>badHeight}),clock)).rejects.toMatchObject({name:'LaunchError',code:'EXPIRED_TRANSACTION'});
+  }
   await expect(api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['getLatestBlockhash']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_BLOCKHASH'});
   await expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['simulateAndQuote']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'SIMULATION_FAILED'});
  });

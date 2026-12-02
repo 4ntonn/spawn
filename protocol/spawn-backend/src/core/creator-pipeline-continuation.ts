@@ -38,6 +38,11 @@ export function creatorContinuations(
 ): CreatorContinuation[] {
   if (!exists(sql)) return [];
   assert(
+    Number.isSafeInteger(now) && now >= 0,
+    "CREATOR_CONTINUATION_TIME",
+    500,
+  );
+  assert(
     Number.isSafeInteger(limit) && limit > 0 && limit <= 16,
     "CREATOR_CONTINUATION_LIMIT",
     500,
@@ -51,10 +56,18 @@ export function creatorContinuations(
     now,
     limit,
   ).map((row) => {
-    const stored = JSON.parse(row.body) as {
+    let stored: {
       run: CreatorRun;
       continuation_session: CoreSessionBinding;
     };
+    try {
+      stored = JSON.parse(row.body) as {
+        run: CreatorRun;
+        continuation_session: CoreSessionBinding;
+      };
+    } catch {
+      assert(false, "CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
     const session = sessionBinding(stored.continuation_session);
     assert(
@@ -79,6 +92,11 @@ export function recordCreatorContinuationFailure(
   error: unknown,
   now: number,
 ) {
+  assert(
+    Number.isSafeInteger(now) && now >= 0,
+    "CREATOR_CONTINUATION_TIME",
+    500,
+  );
   const row = rows<{ body: string; body_hash: string }>(
     sql,
     "SELECT body,body_hash FROM creator_records WHERE kind='run' AND id=? AND owner=? AND project=? AND room=?",
@@ -88,10 +106,18 @@ export function recordCreatorContinuationFailure(
     original.room_id,
   )[0];
   if (!row) return;
-  const stored = JSON.parse(row.body) as {
+  let stored: {
     run: CreatorRun;
     continuation_session?: CoreSessionBinding;
   };
+  try {
+    stored = JSON.parse(row.body) as {
+      run: CreatorRun;
+      continuation_session?: CoreSessionBinding;
+    };
+  } catch {
+    assert(false, "CREATOR_RECORD_CORRUPT", 500);
+  }
   assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
@@ -107,12 +133,17 @@ export function recordCreatorContinuationFailure(
       ))
   )
     return;
-  const failure = error as {
-    code?: string;
-    status?: number;
-    retryable?: boolean;
+  const failure = (
+    error !== null && typeof error === "object" ? error : {}
+  ) as {
+    code?: unknown;
+    status?: unknown;
+    retryable?: unknown;
   };
-  const code = failure?.code ?? "CREATOR_CONTINUATION_PENDING";
+  const code =
+    typeof failure.code === "string"
+      ? failure.code
+      : "CREATOR_CONTINUATION_PENDING";
   const authority =
     [
       "UNAUTHENTICATED",
@@ -139,14 +170,22 @@ export function recordCreatorContinuationFailure(
     "AFFILIATE_CHILD_MISMATCH",
     "AFFILIATE_OPENROUTER_REQUIRED",
   ].includes(code);
-  const attempts =
-    Number(
-      rows<{ attempts: number }>(
-        sql,
-        "SELECT attempts FROM creator_run_continuations WHERE run_id=?",
-        original.run_id,
-      )[0]?.attempts ?? 0,
-    ) + 1;
+  const rawAttempts =
+    rows<{ attempts: unknown }>(
+      sql,
+      "SELECT attempts FROM creator_run_continuations WHERE run_id=? AND owner=? AND project=?",
+      original.run_id,
+      scope.owner_id,
+      scope.project_id,
+    )[0]?.attempts ?? 0;
+  assert(
+    typeof rawAttempts === "number" &&
+      Number.isSafeInteger(rawAttempts) &&
+      rawAttempts >= 0,
+    "CREATOR_RECORD_CORRUPT",
+    500,
+  );
+  const attempts = rawAttempts + 1;
   const next =
     authority ||
     review ||
@@ -166,10 +205,13 @@ export function recordCreatorContinuationFailure(
   stored.run.revision++;
   stored.run.updated_at = new Date(now).toISOString();
   sql.exec(
-    "UPDATE creator_records SET body=?,body_hash=? WHERE kind='run' AND id=? AND body_hash=?",
+    "UPDATE creator_records SET body=?,body_hash=? WHERE kind='run' AND id=? AND owner=? AND project=? AND room=? AND body_hash=?",
     JSON.stringify(stored),
     hash(stored),
     original.run_id,
+    scope.owner_id,
+    scope.project_id,
+    original.room_id,
     row.body_hash,
   );
   if (next === null)

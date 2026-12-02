@@ -52,7 +52,12 @@ const revocationAckSchema = z
     successor_epoch: integer,
     state: z.literal("revoked"),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) =>
+      v.binding.session_epoch < Number.MAX_SAFE_INTEGER &&
+      v.successor_epoch === v.binding.session_epoch + 1,
+  );
 export type CoreSessionBinding = z.infer<typeof bindingSchema>;
 export type SessionEnrollmentIntent = z.infer<typeof enrollmentSchema>;
 export type SessionEnrollmentAck = z.infer<typeof enrollmentAckSchema>;
@@ -69,7 +74,11 @@ export function sessionData(value: unknown, depth = 0): unknown {
     return value;
   }
   if (typeof value === "number") {
-    assert(Number.isFinite(value), "INVALID_SESSION_INPUT", 422);
+    assert(
+      Number.isFinite(value) && !Object.is(value, -0),
+      "INVALID_SESSION_INPUT",
+      422,
+    );
     return value;
   }
   assert(
@@ -167,11 +176,13 @@ export class WorkspaceSessionFence {
         : "SESSION_REVOCATION_CONFLICT",
       409,
     );
-    assert(
-      hash(JSON.parse(prior[0].ack)) === hash(ack),
-      "SESSION_FENCE_CORRUPT",
-      500,
-    );
+    let parsedAck: unknown;
+    try {
+      parsedAck = JSON.parse(prior[0].ack);
+    } catch {
+      assert(false, "SESSION_FENCE_CORRUPT", 500);
+    }
+    assert(hash(parsedAck) === hash(ack), "SESSION_FENCE_CORRUPT", 500);
     return true;
   }
   private recordAction(
@@ -195,7 +206,18 @@ export class WorkspaceSessionFence {
       ref,
     );
     if (!found.length) return null;
-    const raw = JSON.parse(found[0].body) as FenceRow;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(found[0].body);
+    } catch {
+      assert(false, "SESSION_FENCE_CORRUPT", 500);
+    }
+    assert(
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+      "SESSION_FENCE_CORRUPT",
+      500,
+    );
+    const raw = parsed as FenceRow;
     const binding = sessionBinding(raw.binding);
     assert(
       binding.session_ref === ref &&
@@ -239,6 +261,11 @@ export class WorkspaceSessionFence {
       hash(intent.binding.scope) === hash(scope),
       "SESSION_SCOPE_MISMATCH",
       403,
+    );
+    assert(
+      Number.isSafeInteger(now) && now >= 0,
+      "INVALID_SESSION_INPUT",
+      422,
     );
     assert(intent.binding.expires_at_ms > now, "SESSION_EXPIRED", 401);
     const ack = expectedEnrollmentAck(intent);
@@ -338,6 +365,11 @@ export class WorkspaceSessionFence {
     now: number,
   ): void {
     assert(hash(binding.scope) === hash(scope), "SESSION_SCOPE_MISMATCH", 403);
+    assert(
+      Number.isSafeInteger(now) && now >= 0,
+      "INVALID_SESSION_INPUT",
+      422,
+    );
     assert(binding.expires_at_ms > now, "SESSION_EXPIRED", 401);
     this.assertUnrevoked(binding, scope);
   }

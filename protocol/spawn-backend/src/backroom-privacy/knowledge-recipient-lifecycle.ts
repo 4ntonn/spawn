@@ -47,7 +47,7 @@ export interface KnowledgeRecipientPort {
 const hex = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
 const opaque = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(x);
 const pinKey = (x: SourcePin) => `${x.releaseDigest}:${x.revisionDigest}`;
-const validPin = (x: SourcePin) => !!x && hex(x.releaseDigest) && hex(x.revisionDigest);
+const validPin = (x: SourcePin) => !!x && typeof x === "object" && !Array.isArray(x) && hex(x.releaseDigest) && hex(x.revisionDigest);
 const intersects = (a: readonly SourcePin[], b: readonly SourcePin[]) => {
   const keys = new Set(b.map(pinKey));
   return a.some(pin => keys.has(pinKey(pin)));
@@ -56,8 +56,14 @@ function union(a: readonly SourcePin[], b: readonly SourcePin[]): SourcePin[] {
   return [...new Map([...a, ...b].map(pin => [pinKey(pin), pin])).values()].sort((x,y) => pinKey(x) < pinKey(y) ? -1 : pinKey(x) > pinKey(y) ? 1 : 0);
 }
 function validSources(pins: readonly SourcePin[]): boolean {
-  return Array.isArray(pins) && pins.length <= 128 && pins.every(validPin) &&
-    pins.every((pin, i) => i === 0 || pinKey(pins[i - 1]!) < pinKey(pin));
+  if (!Array.isArray(pins) || pins.length > 128) return false;
+  for (let i = 0; i < pins.length; i++) {
+    if (!Object.hasOwn(pins, i)) return false;
+    const pin = pins[i]!;
+    if (!validPin(pin)) return false;
+    if (i > 0 && !(pinKey(pins[i - 1]!) < pinKey(pin))) return false;
+  }
+  return true;
 }
 function samePins(a: readonly SourcePin[], b: readonly SourcePin[]): boolean {
   return a.length === b.length && a.every((pin, i) => pinKey(pin) === pinKey(b[i]!));
@@ -84,10 +90,10 @@ function commandIdentity(command: RecipientCommand): [string,string] {
   return [`correction:${command.id}`, JSON.stringify([pinKey(command.target),command.noticeReceipt,command.authorityReceipt,command.correction,command.replacement && pinKey(command.replacement)])];
 }
 function validCommand(c: RecipientCommand): boolean {
-  if (!opaque(c.id)) return false;
+  if (!c || typeof c !== "object" || Array.isArray(c) || !opaque(c.id)) return false;
   if (c.kind === "review") {
     const r = c.review;
-    return hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
+    return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
   }
   if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt;
   return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) &&
@@ -122,7 +128,7 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
  * reply does not establish current usability. */
 export async function applyRecipientCommand(port: KnowledgeRecipientPort, scope: RecipientScope, input: RecipientCommand): Promise<RecipientReply> {
   const s = structuredClone(scope), c = structuredClone(input);
-  if (!opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
+  if (!s || typeof s !== "object" || Array.isArray(s) || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
   const [key,fingerprint] = commandIdentity(c);
   return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,c));
 }

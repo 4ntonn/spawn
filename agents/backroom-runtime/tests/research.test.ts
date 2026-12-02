@@ -245,3 +245,59 @@ test('research contracts and model results reject unsafe integer deadlines, ordi
     accounting: 'held',
   }));
 });
+
+test('research bridge validates selector before resolve and forwards verified binding.selector to admission and stop', async () => {
+  const f = await setup();
+  let resolveCalls = 0;
+  f.native.resolve = async () => {
+    resolveCalls++;
+    return f.binding;
+  };
+  const bridge = new NativeResearchBridge(f.native, () => ({
+    dispatch: async () => { throw new Error('unexpected dispatch'); },
+    read: async () => ({ text: 'ok' }),
+    abort: async () => {},
+  }));
+
+  // Malformed selector (tilde injection / extra field / accessor) must fail before hitting native.resolve
+  await assert.rejects(bridge.read({ owner_id: 'native_owner', project_id: 'native_project', run_id: 'bad~run' }));
+  await assert.rejects(bridge.abort({ ...f.binding.selector, extra: 'nope' } as never));
+  let getterReads = 0;
+  const getterSelector = { owner_id: 'native_owner', project_id: 'native_project' };
+  Object.defineProperty(getterSelector, 'run_id', {
+    enumerable: true,
+    get() {
+      getterReads++;
+      return 'native_run';
+    },
+  });
+  await assert.rejects(bridge.send(getterSelector as never), /NATIVE_JSON_ACCESSOR/);
+  assert.equal(getterReads, 0);
+  assert.equal(resolveCalls, 0);
+
+  // Mutating caller selector after resolve must not divert admission() or stop()
+  const mutableReadSelector = { ...f.binding.selector };
+  let admittedSelector: unknown;
+  f.native.resolve = async () => {
+    mutableReadSelector.run_id = 'mutated_after_resolve';
+    return f.binding;
+  };
+  f.native.admission = async sel => {
+    admittedSelector = structuredClone(sel);
+    return { submissionId: 'original_submission', acceptedAt: '2026-11-12T00:00:00.000Z', uid: 'original_uid' };
+  };
+  await bridge.read(mutableReadSelector);
+  assert.deepEqual(admittedSelector, f.binding.selector);
+
+  const mutableAbortSelector = { ...f.binding.selector };
+  let stoppedSelector: unknown;
+  f.native.resolve = async () => {
+    mutableAbortSelector.run_id = 'mutated_after_resolve';
+    return f.binding;
+  };
+  f.native.stop = async sel => {
+    stoppedSelector = structuredClone(sel);
+  };
+  await bridge.abort(mutableAbortSelector);
+  assert.deepEqual(stoppedSelector, f.binding.selector);
+});

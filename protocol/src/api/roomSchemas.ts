@@ -55,7 +55,7 @@ export const config = z.discriminatedUnion("kind", [
       z.object({
         shot_id: id,
         description: s,
-        duration_seconds: z.number().nullable(),
+        duration_seconds: z.number().finite().nonnegative().nullable(),
       }),
     ),
   }),
@@ -104,7 +104,7 @@ export const content = z.discriminatedUnion("type", [
       z.object({
         severity: z.enum(["info", "warning", "error"]),
         file: s.nullable(),
-        line: z.number().nullable(),
+        line: pos.nullable(),
         message: s,
       }),
     ),
@@ -162,6 +162,22 @@ export const artifact = z.object({
   }),
   created_at: s,
   updated_at: s,
+}).superRefine((value, ctx) => {
+  const validContent =
+    value.kind === "image"
+      ? value.content.type === "media" &&
+        value.content.mime_type.startsWith("image/")
+      : value.kind === "video"
+        ? value.content.type === "media" &&
+          value.content.mime_type.startsWith("video/")
+        : value.content.type === value.kind;
+  if (!validContent) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["content"],
+      message: `Artifact content does not match kind ${value.kind}`,
+    });
+  }
 });
 const attempt = z.enum([
   "queued",
@@ -246,11 +262,62 @@ export const room = z
     created_at: s,
     updated_at: s,
   })
-  .refine(
-    (value) =>
-      value.config.kind === value.kind &&
-      value.artifacts.every((a) => a.room_id === value.room_id),
-  );
+  .superRefine((value, ctx) => {
+    if (value.config.kind !== value.kind) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["config", "kind"],
+        message: "Room config.kind must match room kind",
+      });
+    }
+    const checkUnique = <T>(
+      items: readonly T[],
+      keyOf: (item: T) => string,
+      collection: string,
+      field: string,
+    ) => {
+      const seen = new Set<string>();
+      for (let i = 0; i < items.length; i++) {
+        const key = keyOf(items[i]!);
+        if (seen.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [collection, i, field],
+            message: `Duplicate ${field} in ${collection}`,
+          });
+        }
+        seen.add(key);
+      }
+    };
+    checkUnique(value.roles, (entry) => entry.role_id, "roles", "role_id");
+    checkUnique(
+      value.context,
+      (entry) => entry.context_id,
+      "context",
+      "context_id",
+    );
+    checkUnique(
+      value.artifacts,
+      (entry) => entry.artifact_id,
+      "artifacts",
+      "artifact_id",
+    );
+    checkUnique(
+      value.capabilities,
+      (entry) => entry.name,
+      "capabilities",
+      "name",
+    );
+    for (let i = 0; i < value.artifacts.length; i++) {
+      if (value.artifacts[i]!.room_id !== value.room_id) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["artifacts", i, "room_id"],
+          message: "Artifact room_id must match room_id",
+        });
+      }
+    }
+  });
 const execution = z.object({
   mode: z.enum(["injected_test", "live"]),
   max_budget_micro_usd: s.regex(/^[1-9]\d*$/),
@@ -306,18 +373,42 @@ export const workflow = z.object({
   reason: s.nullable(),
   created_at: s,
   updated_at: s,
-}).refine(
+}).superRefine((value, ctx) => {
   // A step runs by its role: role_snapshot is the roster the workflow
   // dispatches to, so a step naming a role outside the snapshot (never
   // assigned, or gone after the role left) has no agent to run it.
-  (value) => {
-    const snapshotIds = new Set(
-      value.role_snapshot.map((entry) => entry.role_id),
-    );
-    return value.steps.every((step) => snapshotIds.has(step.role_id));
-  },
-  { message: "workflow steps must reference a role in role_snapshot" },
-);
+  const snapshotIds = new Set<string>();
+  for (let i = 0; i < value.role_snapshot.length; i++) {
+    const roleId = value.role_snapshot[i]!.role_id;
+    if (snapshotIds.has(roleId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["role_snapshot", i, "role_id"],
+        message: "Duplicate role_id in role_snapshot",
+      });
+    }
+    snapshotIds.add(roleId);
+  }
+  const stepIds = new Set<string>();
+  for (let i = 0; i < value.steps.length; i++) {
+    const step = value.steps[i]!;
+    if (stepIds.has(step.step_id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "step_id"],
+        message: "Duplicate step_id in workflow steps",
+      });
+    }
+    stepIds.add(step.step_id);
+    if (!snapshotIds.has(step.role_id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "role_id"],
+        message: "workflow steps must reference a role in role_snapshot",
+      });
+    }
+  }
+});
 export const association = z
   .object({ room, task, association: taskLink })
   .refine(
@@ -365,7 +456,9 @@ export const publishedMetaTemplate = z.object({
 export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
   value.export_snapshot.template_version === value.template_version &&
   value.export_snapshot.launch_profile === value.launch_profile &&
-  value.export_snapshot.export_hash === value.export_hash);
+  value.export_snapshot.export_hash === value.export_hash &&
+  value.export_snapshot.source_identity.name === value.source_identity.name &&
+  value.export_snapshot.source_identity.symbol === value.source_identity.symbol);
 /** Public offer for a visitor fork. Never carries the brief or configuration. */
 export const publicForkSource = z
   .object({

@@ -2,7 +2,7 @@
 
 One public OAuth client serves every Cursor-hosted Grok Bot. Bots do not get a
 shared account. Each bot's owner signs in with their own wallet at
-`/connections/authorize`, and the resulting installation, token, and grant are
+`/connect/authorize`, and the resulting installation, token, and grant are
 bound to that owner and project.
 
 ## Connection
@@ -55,7 +55,7 @@ A Cursor Marketplace listing can, through its own `logo` field.
 1. In Cursor, add the MCP endpoint and client ID above. The authorization
    request uses PKCE S256, `response_type=code`, and the exact redirect URI for
    that Cursor surface.
-2. The owner opens `/connections/authorize`, signs in with the wallet for the
+2. The owner opens `/connect/authorize`, signs in with the wallet for the
    SPAWN account this bot should use, names the agent, and approves the scopes.
    That consent creates an installation for that owner only. Another bot using
    `grok-bot` gets its own installation when its owner consents.

@@ -20,7 +20,8 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/);
 const externalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
-const amount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
+const AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+const amount = z.string().regex(AMOUNT_PATTERN);
 export const creatorLocalSource = z
   .object({
     source_id: id,
@@ -235,7 +236,12 @@ export const creatorReview = z
             role_id: externalId,
             request: characterRequest,
             upper_bound_micro_usd: amount,
-            input_artifact_ids: z.array(externalId),
+            input_artifact_ids: z
+              .array(externalId)
+              .refine(
+                (items) => new Set(items).size === items.length,
+                "Duplicate input artifact ID",
+              ),
           })
           .strict(),
       )
@@ -245,7 +251,36 @@ export const creatorReview = z
         "Duplicate generation node ID",
       ),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const generationIds = new Set(
+      value.definition.nodes
+        .filter((node) => node.kind === "generate_video")
+        .map((node) => node.node_id),
+    );
+    let sum = 0n;
+    let allAmountsValid = AMOUNT_PATTERN.test(value.total_micro_usd);
+    for (let i = 0; i < value.generations.length; i++) {
+      const generation = value.generations[i];
+      if (!generationIds.has(generation.node_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["generations", i, "node_id"],
+          message: "Generation references unknown generate_video node",
+        });
+      if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
+        sum += BigInt(generation.upper_bound_micro_usd);
+      } else {
+        allAmountsValid = false;
+      }
+    }
+    if (allAmountsValid && BigInt(value.total_micro_usd) < sum)
+      ctx.addIssue({
+        code: "custom",
+        path: ["total_micro_usd"],
+        message: "Total micro USD cannot be less than generation upper bounds",
+      });
+  });
 export type CreatorReview = z.infer<typeof creatorReview>;
 export const creatorLocalOutput = z
   .object({
@@ -277,7 +312,12 @@ export const creatorNodeState = z.discriminatedUnion("state", [
       node_id: id,
       state: z.literal("completed"),
       workflow_id: externalId,
-      artifact_ids: z.array(externalId),
+      artifact_ids: z
+        .array(externalId)
+        .refine(
+          (items) => new Set(items).size === items.length,
+          "Duplicate completed artifact ID",
+        ),
     })
     .strict(),
   z.object({ node_id: id, state: z.literal("awaiting_local_export") }).strict(),
@@ -329,7 +369,33 @@ export const creatorRun = z
     created_at: z.string(),
     updated_at: z.string(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.pipeline_id !== value.review.pipeline_id)
+      ctx.addIssue({
+        code: "custom",
+        path: ["pipeline_id"],
+        message: "Run pipeline_id must match review",
+      });
+    if (value.room_id !== value.review.room_id)
+      ctx.addIssue({
+        code: "custom",
+        path: ["room_id"],
+        message: "Run room_id must match review",
+      });
+    const definedNodes = new Set(
+      value.review.definition.nodes.map((node) => node.node_id),
+    );
+    for (let i = 0; i < value.nodes.length; i++) {
+      const node = value.nodes[i];
+      if (!definedNodes.has(node.node_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "node_id"],
+          message: "Run node references unknown definition node",
+        });
+    }
+  });
 export type CreatorRun = z.infer<typeof creatorRun>;
 export const creatorRunPage = z
   .object({
@@ -359,7 +425,21 @@ export const creatorProposal = z
         model_route_id: z.string(),
         pricing_revision: z.string().nullable(),
       })
-      .strict(),
+      .strict()
+      .superRefine((quote, ctx) => {
+        if (
+          AMOUNT_PATTERN.test(quote.per_call_maximum_micro_usd) &&
+          AMOUNT_PATTERN.test(quote.max_budget_micro_usd) &&
+          BigInt(quote.per_call_maximum_micro_usd) >
+            BigInt(quote.max_budget_micro_usd)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["per_call_maximum_micro_usd"],
+            message: "Per-call maximum cannot exceed max budget",
+          });
+        }
+      }),
     definition: creatorDefinition.nullable(),
     error: z.string().nullable(),
   })

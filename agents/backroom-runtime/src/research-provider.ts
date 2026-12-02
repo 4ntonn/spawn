@@ -12,16 +12,33 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream(), execution = nativeExecutionContext();
     void (async () => {
+      requireCondition(typeof authority === 'function', 'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
         native !== null &&
           typeof native === 'object' &&
+          !Array.isArray(native) &&
           typeof native.resolveConversation === 'function' &&
           typeof native.executeModel === 'function',
         'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE',
       );
-      const eventId = execution.flue.eventContext?.id;
+      requireCondition(
+        execution.flue !== null && typeof execution.flue === 'object' && !Array.isArray(execution.flue),
+        'NATIVE_RESEARCH_CONTEXT_REQUIRED',
+      );
+      const eventContext = execution.flue.eventContext;
+      requireCondition(
+        eventContext === undefined ||
+          (eventContext !== null && typeof eventContext === 'object' && !Array.isArray(eventContext)),
+        'NATIVE_RESEARCH_CONTEXT_REQUIRED',
+      );
+      const eventId = eventContext?.id;
       const runtimeInstanceId = execution.flue.instanceId;
+      requireCondition(
+        (eventId === undefined || (typeof eventId === 'string' && eventId.trim().length > 0)) &&
+          (runtimeInstanceId === undefined || (typeof runtimeInstanceId === 'string' && runtimeInstanceId.trim().length > 0)),
+        'NATIVE_RESEARCH_CONTEXT_REQUIRED',
+      );
       requireCondition(
         eventId === undefined || runtimeInstanceId === undefined || eventId === runtimeInstanceId,
         'NATIVE_RESEARCH_CONTEXT_CHANGED',

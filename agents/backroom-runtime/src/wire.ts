@@ -74,6 +74,13 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   requireCondition(opts?.temperature === undefined ||
     (Number.isFinite(opts.temperature) && opts.temperature >= 0 && opts.temperature <= 2),
   'NATIVE_TEMPERATURE_INVALID');
+  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
+    'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+  const transcriptMessages = readDenseParts(context.messages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+  for (const item of transcriptMessages) {
+    requireCondition(item !== null && typeof item === 'object' && !Array.isArray(item),
+      'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+  }
   let rawTools: ReturnType<typeof getCurrentTools>;
   try {
     rawTools = getCurrentTools(context.messages);
@@ -82,7 +89,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   }
   const system = getCurrentSystemPrompt(context.messages);
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
-  for (const message of context.messages) {
+  for (const message of transcriptMessages as TranscriptContext['messages']) {
     if (message.role === 'system') continue;
     if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
     else if (message.role === 'toolResult') {
@@ -93,6 +100,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       const parts = readDenseParts(message.content, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
       const texts: string[] = [];
       const calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = [];
+      const callIds = new Set<string>();
       for (const part of parts) {
         requireCondition(part !== null && typeof part === 'object' && !Array.isArray(part),
           'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
@@ -112,6 +120,12 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
             nameDesc !== undefined && 'value' in nameDesc && typeof nameDesc.value === 'string' &&
             argsDesc !== undefined && 'value' in argsDesc,
           'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value),
+            'NATIVE_TOOL_CALL_ID_INVALID');
+          callIds.add(idDesc.value);
+          requireCondition(TOOL_NAME_PATTERN.test(nameDesc.value), 'NATIVE_TOOL_NAME_INVALID');
+          requireCondition(argsDesc.value !== null && typeof argsDesc.value === 'object' && !Array.isArray(argsDesc.value),
+            'NATIVE_TOOL_ARGUMENTS_INVALID');
           calls.push({
             id: idDesc.value,
             type: 'function',

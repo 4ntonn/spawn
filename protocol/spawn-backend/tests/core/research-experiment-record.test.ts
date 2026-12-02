@@ -333,4 +333,31 @@ describe("descriptive research resource accounting", () => {
     expect(summary.full_actual_external_micro_usd).toBe("1002000");
     expect(summary.amortized_actual_per_eligible_scheduled_attempt).toBeNull();
   });
+
+  it("rejects evidence attached to a not_evaluated analysis", () => {
+    const record = fixture("zero-cohorts");
+    record.analyses[0].evidence = {
+      ref: "fabricated-analysis-evidence",
+      sha256: "sha256:" + "a".repeat(64),
+      version: "v1",
+    };
+    expect(() => validateResearchExperimentRecord(record)).toThrow("RESEARCH_UNEVALUATED_HAS_RESULT");
+  });
+
+  it("rejects a recorded category backed only by a not_applicable money entry with empty usage", () => {
+    const record = fixture();
+    const proofCoverage = record.resources.coverage.find((item) => item.category === "proof")!;
+    proofCoverage.status = "recorded";
+    const hollowEntry = structuredClone(record.resources.entries[0]);
+    hollowEntry.entry_id = "proof-hollow-entry";
+    hollowEntry.economic_fact_id = "proof-hollow-fact";
+    hollowEntry.attempt_id = null;
+    hollowEntry.category = "proof";
+    hollowEntry.scope = "experiment";
+    hollowEntry.knowledge_artifact = null;
+    hollowEntry.usage = [];
+    hollowEntry.money = { kind: "not_applicable", reason: "No money recorded." };
+    record.resources.entries.push(hollowEntry);
+    expect(() => validateResearchExperimentRecord(record)).toThrow("RESEARCH_RECORDED_RESOURCE_MISSING");
+  });
 });
