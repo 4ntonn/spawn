@@ -422,7 +422,8 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
         _ffmpeg(
             [
                 "-i", str(source), *maps,
-                "-vf", f"scale=-2:'min({height},ih)'",
+                # libx264 with yuv420p needs an even height: round an odd source height down one row.
+                "-vf", f"scale=-2:'min({height},trunc(ih/2)*2)'",
                 "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",
                 *(["-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2"] if audio else []),
