@@ -112,7 +112,22 @@ export const reserveInput = z
       .refine((ids) => new Set(ids).size === ids.length),
   })
   .strict()
-  .refine((v) => v.finish_by >= v.dispatch_by);
+  .refine((v) => v.finish_by >= v.dispatch_by)
+  // Same bounds validateCommissionQuote applies to a quote: the charge fits the
+  // run limit and the provider cost is covered by the charge.
+  .refine((v) => {
+    if (
+      !isMicroUsd(v.run_limit_micro_usd) ||
+      !isMicroUsd(v.charge_max_micro_usd) ||
+      !isMicroUsd(v.cost_max_micro_usd)
+    ) {
+      return true;
+    }
+    return (
+      BigInt(v.charge_max_micro_usd) <= BigInt(v.run_limit_micro_usd) &&
+      BigInt(v.cost_max_micro_usd) <= BigInt(v.charge_max_micro_usd)
+    );
+  });
 export const settleInput = z
   .object({
     action: z.literal("settle"),
