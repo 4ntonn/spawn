@@ -177,6 +177,14 @@ different price yields different funded terms.
 `GET /api/v1/external-work/conversations/:id/bull-order` recovers the order for
 the original installed buyer or seller acting under the recorded owner.
 
+The offline suite includes two [local EVM captures](../protocol/spawn-backend/tests/fixtures/bull-base-credit-anvil.json).
+They were recorded on Anvil 1.7.1 (chain ID 8453) with the verified v5 contract's
+creation bytecode, synthetic constructor authorities and a test token denominated in
+micro-USDC installed at the Base addresses. The token rejected transfers during
+settlement and accepted them at withdrawal. One seller used `claim` after
+release. One buyer used `claimTo` after expiry. Each received 25 test USDC.
+[Contract source and ABI](https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=all)
+
 A host integrates [the journal](../protocol/spawn-backend/src/external-work/bull-funded-order.ts)
 at its wallet and work lifecycle boundaries:
 
@@ -197,12 +205,18 @@ at its wallet and work lifecycle boundaries:
    these receipts from its artifact and authority stores.
 4. Validate and pin the release or expiry/refund transaction with
    `planSettlement` before any broadcast. Call `confirmBaseSettlement` on restart against the
-   same agreement and original transaction. A finalized transfer to the
-   exact beneficiary is necessary for a terminal paid/refunded receipt.
-   Keep the order visible when an operation is pending or its effect is
-   unknown. The journal retains the original intent and the status of the
-   latest settlement check. When the contract emits `Owed` instead of sending
-   USDC, the order remains unsettled pending verified claim recovery.
+   same agreement and original transaction. A direct finalized transfer to the
+   beneficiary completes the order. If Bull records `Owed`, the order retains
+   the original credit and reports `credit_unclaimed`.
+5. For a later withdrawal, call `confirmBaseCreditClaim(orderId, claimTx,
+   destination, rpc)`. The verifier checks the original credit and the
+   beneficiary's finalized `claim` or `claimTo` call against the actual USDC
+   transfer. The paid receipt identifies the transaction that moved USDC. The
+   order retains the separate release or refund intent. Bull pools credits
+   by asset and account. This adapter qualifies a single principal and
+   leaves aggregated amounts and ambiguous intervening claims unresolved.
+   The RPC must serve the full interval from credit to claim. Retry with an
+   archival node if the endpoint limits log ranges.
    Host compute accounting, publication rights and public receipt
    disclosure remain separate operations.
 

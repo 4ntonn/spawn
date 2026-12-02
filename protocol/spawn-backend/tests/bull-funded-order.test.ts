@@ -14,6 +14,7 @@ import {
 } from "../src/external-work/bull-funded-order";
 import type { ExternalPrincipal } from "../src/external-work/contracts";
 import { TestSql } from "./sql";
+import { deferredPayment } from "./bull-credit-rpc";
 
 const buyer = "buyer",
   seller = "seller";
@@ -219,6 +220,121 @@ describe("funded Bull order through the scoped conversation router", () => {
       token: order.terms.token,
     };
   }
+
+  it.each(["release", "refund"] as const)(
+    "retains the original deferred %s, recovers the verified claim, and pays once across reopen",
+    async (kind) => {
+      const order = await funded(),
+        id = order.terms.order_id;
+      if (kind === "release") {
+        journal.recordDelivery(id, delivery);
+        journal.recordReview(id, review(order));
+      } else {
+        now = order.terms.expires_at_seconds * 1000 + 1;
+      }
+      const planned = journal.planSettlement(id, kind, releaseTx);
+      const destination = kind === "release" ? order.terms.payee : wallet("7");
+      const { rpc, claim, raw, paid, claimed, history } = deferredPayment(
+        planned,
+        kind,
+        destination,
+      );
+      await expect(
+        journal.confirmBaseSettlement(id, rpc),
+      ).resolves.toMatchObject({
+        status: "settlement_intent",
+        settlement_check: "credit_unclaimed",
+        terminal: null,
+        deferred_credit: { receipt: { transaction_hash: releaseTx, kind } },
+      });
+      sql.db.close();
+      reopen();
+      expect(
+        (await call(principal(buyer), order.terms.conversation_id))
+          .settlement_check,
+      ).toBe("credit_unclaimed");
+      await expect(
+        journal.confirmSettlement(id, async () => terminal(order, kind)),
+      ).rejects.toThrow("BULL_ORIGINAL_CLAIM_REQUIRED");
+      await expect(
+        journal.confirmBaseCreditClaim(id, claim, wallet("8"), rpc),
+      ).rejects.toThrow();
+      const signedBy = raw.from;
+      raw.from = wallet("9");
+      await expect(
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+      ).rejects.toThrow();
+      raw.from = signedBy;
+      const input = raw.input;
+      raw.input += "00";
+      await expect(
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+      ).rejects.toThrow();
+      raw.input = input;
+      const amount = paid.data;
+      paid.data = "0x" + "0".repeat(64);
+      await expect(
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+      ).rejects.toThrow();
+      paid.data = amount;
+      // A prior withdrawal to an alternate wallet could have consumed this exact credit.
+      history.unshift({
+        ...claimed,
+        transactionHash: evmHash("1"),
+        blockNumber: "0x21",
+        topics: [...claimed.topics.slice(0, 2), "0x" + "7".repeat(64)],
+      });
+      await expect(
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+      ).resolves.toMatchObject({
+        settlement_check: "credit_unclaimed",
+        terminal: null,
+      });
+      history.shift();
+      const missing = await journal.confirmBaseCreditClaim(
+        id,
+        evmHash("9"),
+        destination,
+        rpc,
+      );
+      expect(missing.terminal).toBeNull();
+      const [first, second] = await Promise.all([
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+        journal.confirmBaseCreditClaim(id, claim, destination, rpc),
+      ]);
+      expect(first).toEqual(second);
+      expect(first).toMatchObject({
+        status: kind === "release" ? "released" : "refunded",
+        settlement_intent: { transaction_hash: releaseTx },
+        deferred_credit: { receipt: { transaction_hash: releaseTx } },
+        terminal: {
+          transaction_hash: claim,
+          recipient: destination,
+          amount_micro: order.terms.amount_micro,
+        },
+      });
+      sql.db.close();
+      reopen();
+      expect(
+        await journal.confirmBaseCreditClaim(
+          id,
+          claim,
+          destination,
+          async () => {
+            throw new Error("unexpected network read");
+          },
+        ),
+      ).toEqual(first);
+      await expect(
+        journal.confirmBaseCreditClaim(id, evmHash("8"), destination, rpc),
+      ).rejects.toThrow("BULL_ORIGINAL_CLAIM_REQUIRED");
+      expect(
+        sql.db
+          .prepare("SELECT COUNT(*) AS n FROM bull_order_credit_claims")
+          .get(),
+      ).toEqual({ n: 1 });
+    },
+  );
 
   it("recovers a single original from a lost funding reply through delivery, review and release", async () => {
     const input = draft(),

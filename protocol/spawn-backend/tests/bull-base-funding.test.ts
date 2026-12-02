@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
+  observeBaseBullSettlement,
+  verifyBaseBullCreditClaim,
   verifyBaseBullFunding,
   verifyBaseBullSettlement,
   type BullBaseRpc,
@@ -404,3 +407,55 @@ describe("direct Base USDC settlement", () => {
     ).rejects.toThrow();
   });
 });
+
+interface CapturedCredit {
+  terms: import("../src/external-work/bull-base-funding").BaseBullFundingTerms;
+  kind: "release" | "refund";
+  agreement_id: string;
+  disposition_tx: string;
+  claim_tx: string;
+  destination: string;
+  calls: [string, unknown[], unknown][];
+}
+
+const evmCases: CapturedCredit[] = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/bull-base-credit-anvil.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+it.each(evmCases)(
+  "replays the verified v5 contract's deferred $kind and beneficiary withdrawal",
+  async (sample) => {
+    const rpc: BullBaseRpc = async (method, params) => {
+      const call = sample.calls.find(
+        ([m, p]) =>
+          m === method && JSON.stringify(p) === JSON.stringify(params),
+      );
+      if (!call) throw new Error("Unrecorded RPC " + method);
+      return call[2];
+    };
+    const credit = await observeBaseBullSettlement(
+      sample.terms,
+      sample.agreement_id,
+      sample.kind,
+      sample.disposition_tx,
+      rpc,
+    );
+    if (credit?.type !== "credit") throw new Error("Expected deferred credit");
+    expect(
+      await verifyBaseBullCreditClaim(
+        sample.terms,
+        credit,
+        sample.claim_tx,
+        sample.destination,
+        rpc,
+      ),
+    ).toMatchObject({
+      transaction_hash: sample.claim_tx,
+      amount_micro: "25000000",
+      recipient: sample.destination,
+    });
+  },
+);
