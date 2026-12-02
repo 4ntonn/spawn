@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "test": "node --experimental-strip-types --test tests/synthetic-service.node.test.mjs"
+    "test": "node --experimental-strip-types --test tests/synthetic-service.node.test.mjs tests/synthetic-service-guards.node.test.mjs"
   },
   "dependencies": {
     "react": "19.3.0",
