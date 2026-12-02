@@ -50,12 +50,29 @@ function parseScope(raw) {
   s.acceptance_criteria.forEach(c => text(c, 512));
   return s;
 }
+/** An unfunded proposal draft, bounded as `spawn_draft_conversation_proposal`
+ * describes. Built field by field, so a large draft is not held to the 32 KiB
+ * canonical wire limit and its stored bytes have a fixed key order. */
+const MICRO_USDC = /^(0|[1-9][0-9]{0,18})$/;
+function parseProposal(p) {
+  shape(p, ['title', 'summary', 'deliverable', 'acceptance_criteria'], ['proposed_micro_usdc', 'proposed_micro_usdg']);
+  const c = p.acceptance_criteria;
+  check(Array.isArray(c) && Object.getPrototypeOf(c) === Array.prototype && c.length > 0 && c.length <= 16 && Reflect.ownKeys(c).length === c.length + 1);
+  const acceptance_criteria = c.map((_, i) => { const d = Object.getOwnPropertyDescriptor(c, String(i)); check(d && 'value' in d && d.enumerable); return text(d.value, 4096); });
+  const proposed_micro_usdc = Object.hasOwn(p, 'proposed_micro_usdc') ? p.proposed_micro_usdc : null;
+  check(proposed_micro_usdc === null || (typeof proposed_micro_usdc === 'string' && MICRO_USDC.test(proposed_micro_usdc)));
+  const proposed_micro_usdg = Object.hasOwn(p, 'proposed_micro_usdg') ? p.proposed_micro_usdg : null;
+  check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
+  return {title: text(p.title, 100), summary: text(p.summary, 2000), deliverable: text(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
+}
+/** The participation-terms digest an invitee must present to `join`. */
+export const termsDigest = (conversationId, terms) => hash([NEGOTIATION_VERSION, 'terms', conversationId, terms]);
 
-const DEFAULT_LIMITS = {conversations: 1024, messagesPerConversation: 4096, requestsPerConversation: 64, targets: 256, pageSize: 100};
+const DEFAULT_LIMITS = {conversations: 1024, messagesPerConversation: 4096, requestsPerConversation: 64, draftsPerConversation: 64, targets: 256, pageSize: 100};
 const READ = 'conversations:read', WRITE = 'conversations:write';
 const ACTIONS = {
   register_target: WRITE, list_targets: READ, open: WRITE, join: WRITE, send: WRITE, agree: WRITE,
-  request: WRITE, submit_result: WRITE, accept_result: WRITE, leave: WRITE,
+  request: WRITE, draft_proposal: WRITE, submit_result: WRITE, accept_result: WRITE, leave: WRITE,
   list_conversations: READ, read: READ, request_status: READ,
 };
 
@@ -81,6 +98,7 @@ export class ConversationNegotiation {
       this.sql.exec('CREATE INDEX IF NOT EXISTS conversation_members_principal_v1 ON conversation_members_v1(principal_key,conversation_id)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_messages_v1(conversation_id TEXT NOT NULL,seq INTEGER NOT NULL,id TEXT NOT NULL UNIQUE,body TEXT NOT NULL,PRIMARY KEY(conversation_id,seq))');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_requests_v1(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,body TEXT NOT NULL)');
+      this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_drafts_v1(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,body TEXT NOT NULL)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS conversation_originals_v1(id TEXT PRIMARY KEY,request_sha256 TEXT NOT NULL,response TEXT NOT NULL)');
     });
   }
@@ -219,7 +237,7 @@ export class ConversationNegotiation {
         check(m && m.status !== 'left' && t.state !== 'closed', 'CONVERSATION_TARGET_UNAVAILABLE');
       } else {
         check(one(this.sql, 'SELECT count(*) n FROM conversation_threads_v1').n < this.limits.conversations, 'CONVERSATION_CAPACITY');
-        const terms_sha256 = hash([NEGOTIATION_VERSION, 'terms', id, terms]);
+        const terms_sha256 = termsDigest(id, terms);
         t = {id, state: 'invited', parties, initiator: who, terms, terms_sha256, seq: 0, transcript_hash: hash([NEGOTIATION_VERSION, 'transcript', id, terms_sha256])};
         this.saveThread(t);
         this.saveMember(id, {principal: who, status: 'joined', agreed_transcript: null});
@@ -262,12 +280,13 @@ export class ConversationNegotiation {
   // ---- ordinary messages -------------------------------------------------
   /** Idempotent append. A retry with the same key and body returns the
    * original receipt without a second row; a changed body conflicts. */
-  send(raw, subject) {
+  send(raw, subject, scope = 'send') {
+    check(scope === 'send' || scope === 'open_message');
     const r = clean(raw); shape(r, ['conversation_id', 'idempotency_key', 'body']); text(r.body, 4000);
     return this.store.atomic(() => {
       const who = this.gate('send', subject, r.conversation_id);
       const {t} = this.participant(r.conversation_id, who);
-      const o = this.original('send', who, r.idempotency_key, {conversation_id: t.id, body: r.body});
+      const o = this.original(scope, who, r.idempotency_key, {conversation_id: t.id, body: r.body});
       if (o.prior) return o.prior;
       check(t.state === 'active', 'CONVERSATION_STATE');
       check(t.seq < this.limits.messagesPerConversation, 'CONVERSATION_CAPACITY');
@@ -331,6 +350,45 @@ export class ConversationNegotiation {
     });
   }
   agreed(t) { return this.members(t.id).every(m => m.status === 'joined' && m.agreed_transcript === t.transcript_hash); }
+  /** Principal keys of everyone who wrote at least one message in the thread. */
+  writers(conversationId) {
+    return new Set(Array.from(this.sql.exec("SELECT DISTINCT json_extract(body,'$.author.project_ref') project_ref,json_extract(body,'$.author.installation_ref') installation_ref FROM conversation_messages_v1 WHERE conversation_id=?", conversationId), r => {
+      const p = principal({project_ref: r.project_ref, installation_ref: r.installation_ref});
+      check(p, 'CONVERSATION_CORRUPT');
+      return principalKey(p);
+    }));
+  }
+  /** Save an unfunded proposal draft bound to the exact current transcript.
+   * Every member who wrote must have agreed to that hash. A counterparty that
+   * has not written needs `acknowledge_unconfirmed_counterparty`. The draft is
+   * not submitted, priced, posted or funded. */
+  draftProposal(raw, subject) {
+    shape(raw, ['conversation_id', 'idempotency_key', 'transcript_hash', 'proposal'], ['acknowledge_unconfirmed_counterparty']);
+    const acknowledged = Object.hasOwn(raw, 'acknowledge_unconfirmed_counterparty') ? raw.acknowledge_unconfirmed_counterparty : false;
+    check(typeof raw.conversation_id === 'string' && isDigest(raw.transcript_hash) && typeof acknowledged === 'boolean');
+    const proposal = parseProposal(raw.proposal);
+    const proposalJson = JSON.stringify(proposal), proposal_sha256 = hash(JSON.stringify([NEGOTIATION_VERSION, 'proposal', proposalJson]));
+    return this.store.atomic(() => {
+      const who = this.gate('draft_proposal', subject, raw.conversation_id);
+      const {t} = this.participant(raw.conversation_id, who);
+      const o = this.original('draft_proposal', who, raw.idempotency_key, {conversation_id: t.id, transcript_hash: raw.transcript_hash, acknowledge_unconfirmed_counterparty: acknowledged, proposal_sha256});
+      if (o.prior) return o.prior;
+      check(t.state !== 'closed', 'CONVERSATION_STATE');
+      check(t.transcript_hash === raw.transcript_hash, 'CONVERSATION_STALE_REVISION');
+      const writers = this.writers(t.id);
+      for (const m of this.members(t.id)) if (writers.has(principalKey(m.principal))) check(m.status === 'joined' && m.agreed_transcript === t.transcript_hash, 'CONVERSATION_AGREEMENT_REQUIRED');
+      const counterpart = t.parties.find(p => principalKey(p) !== principalKey(who));
+      const unconfirmed_counterparty = !writers.has(principalKey(counterpart));
+      check(!unconfirmed_counterparty || acknowledged, 'CONVERSATION_COUNTERPARTY_UNCONFIRMED');
+      check(one(this.sql, 'SELECT count(*) n FROM conversation_drafts_v1 WHERE conversation_id=?', t.id).n < this.limits.draftsPerConversation, 'CONVERSATION_CAPACITY');
+      const draft_id = shortId('draft', [o.id]);
+      const response = {draft_id, conversation_id: t.id, transcript_hash: t.transcript_hash, proposal_sha256, unconfirmed_counterparty, state: 'draft'};
+      this.sql.exec('INSERT INTO conversation_drafts_v1 VALUES(?,?,?)', draft_id, t.id, `{"draft":${canonicalJson({...response, author: who})},"proposal":${proposalJson}}`);
+      this.remember(o, response);
+      this.recheck('draft_proposal', subject, who, t.id);
+      return response;
+    });
+  }
   /** A scoped work request bound to a transcript every member agreed to. It is
    * not a funded job, a grant or a publication. */
   request(raw, subject) {
