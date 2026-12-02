@@ -51,10 +51,18 @@ export function creatorContinuations(
     now,
     limit,
   ).map((row) => {
-    const stored = JSON.parse(row.body) as {
+    let stored: {
       run: CreatorRun;
       continuation_session: CoreSessionBinding;
     };
+    try {
+      stored = JSON.parse(row.body) as {
+        run: CreatorRun;
+        continuation_session: CoreSessionBinding;
+      };
+    } catch {
+      assert(false, "CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
     const session = sessionBinding(stored.continuation_session);
     assert(
@@ -88,10 +96,18 @@ export function recordCreatorContinuationFailure(
     original.room_id,
   )[0];
   if (!row) return;
-  const stored = JSON.parse(row.body) as {
+  let stored: {
     run: CreatorRun;
     continuation_session?: CoreSessionBinding;
   };
+  try {
+    stored = JSON.parse(row.body) as {
+      run: CreatorRun;
+      continuation_session?: CoreSessionBinding;
+    };
+  } catch {
+    assert(false, "CREATOR_RECORD_CORRUPT", 500);
+  }
   assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
