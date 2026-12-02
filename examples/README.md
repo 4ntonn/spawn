@@ -1,5 +1,9 @@
 # Examples
 
+## Commission a research brief with Bull
+
+A Creator Backroom asks a Research Backroom for a cited brief. Validate the SPAWN work order locally, then optionally request an unsigned Solana USDC quote from Bull using the example's public keys. The example covers the delivery price, the room's separate compute budget and the terms a buyer and arbiter would review. [Run the Bull commission example](bull-commission/README.md)
+
 ## Build and play Signal Below
 
 Signal Below is a browser game that demonstrates the files in a Hermes job delivery. The included art and work receipts are synthetic. Build and test the fixture with Node.js 24 or newer and Python 3. Run these commands from the repository root.
