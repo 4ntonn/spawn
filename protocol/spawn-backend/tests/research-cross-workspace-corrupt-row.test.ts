@@ -247,4 +247,53 @@ describe("research-cross-workspace corrupt stored rows", () => {
       h.close();
     }
   });
+
+  it("reports an unparsable stored accept packet as RESEARCH_CROSS_CORRUPT", async () => {
+    const h = setup();
+    try {
+      const id = await acceptedExchange(h);
+      // The accept packet is the seq-2 outbox row of a non-review exchange.
+      // On the pre-fix branch SQLite's json_extract scan throws `malformed
+      // JSON` on this row before parseStored() ever runs.
+      h.db
+        .prepare("UPDATE research_outbox_v1 SET packet='not json{' WHERE seq=2")
+        .run();
+      await expect(
+        h.call(h.sb, { operation: "participant_assignment", exchange_id: id }),
+      ).rejects.toThrow("RESEARCH_CROSS_CORRUPT");
+    } finally {
+      h.close();
+    }
+  });
+
+  it("reports an unparsable stored seq-1 packet on a non-review exchange as RESEARCH_CROSS_CORRUPT", async () => {
+    const h = setup();
+    try {
+      const id = await acceptedExchange(h);
+      // The json_extract scan reads every outbox row in the thread, so a
+      // corrupt seq-1 row also escaped as `malformed JSON` on a non-review
+      // exchange even though only the accept row is selected.
+      h.db
+        .prepare("UPDATE research_outbox_v1 SET packet='not json{' WHERE seq=1")
+        .run();
+      await expect(
+        h.call(h.sb, { operation: "participant_assignment", exchange_id: id }),
+      ).rejects.toThrow("RESEARCH_CROSS_CORRUPT");
+    } finally {
+      h.close();
+    }
+  });
+
+  it("still finds the accept row in a sound thread with more than two outbox rows", async () => {
+    const h = setup();
+    try {
+      const id = await acceptedExchange(h);
+      await h.call(h.sb, h.send(id, 3, "message-2", { kind: "progress", text: "Working" }));
+      const result = await h.call(h.sb, { operation: "participant_assignment", exchange_id: id });
+      expect(typeof (result as { acceptance_sha256: string }).acceptance_sha256).toBe("string");
+      expect((result as { acceptance_sha256: string }).acceptance_sha256.startsWith("sha256:")).toBe(true);
+    } finally {
+      h.close();
+    }
+  });
 });
