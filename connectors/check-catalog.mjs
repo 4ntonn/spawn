@@ -246,7 +246,7 @@ async function run() {
   requireCondition(process.argv.length === 3, 'usage_error');
   const captureBytes = await readRegularFileBounded(process.argv[2], MAX_BYTES);
   const contractBytes = await readFile(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url));
-  const utf8 = new TextDecoder('utf-8', { fatal: true });
+  const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let capture, contract;
   try { capture = JSON.parse(utf8.decode(captureBytes)); contract = JSON.parse(utf8.decode(contractBytes)); }
   catch { throw new Error('invalid_json'); }

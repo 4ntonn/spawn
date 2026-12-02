@@ -105,3 +105,25 @@ test('CLI rejects capture files containing invalid UTF-8 byte sequences with inv
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('CLI continues to reject UTF-8 BOM-prefixed capture files with invalid_json', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-catalog-bom-'));
+  try {
+    const capture = makeCapture();
+    const payload = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify(capture), 'utf8'),
+    ]);
+    const filePath = join(dir, 'bom-prefixed.json');
+    writeFileSync(filePath, payload);
+
+    const res = runCli(filePath);
+    assert.equal(res.status, 2);
+    assert.deepEqual(JSON.parse(res.stderr), {
+      status: 'comparison_refused',
+      reason: 'invalid_json',
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
