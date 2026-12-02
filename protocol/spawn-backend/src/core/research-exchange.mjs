@@ -204,7 +204,6 @@ export async function verifyEnvelope(raw, sha256) {
   return {envelope,envelope_sha256};
 }
 function ownData(v, key) {
-  check(Object.hasOwn(v, key));
   const d = Object.getOwnPropertyDescriptor(v, key);
   check(d && d.enumerable && "value" in d);
   return d.value;
@@ -213,8 +212,8 @@ function ownData(v, key) {
  * user-controlled message ID. Native authority must bind aliases to principals. */
 export function originalScope(v) {
   check(v!==null&&typeof v==="object"&&!Array.isArray(v)&&[Object.prototype,null].includes(Object.getPrototypeOf(v)));
-  const a=ownData(v,"assignment"),s=ownData(v,"source"),ac=ownData(v,"actor"),k=ownData(v,"original_key");
-  scope(a); endpoint(s); actor(ac); id(k);
-  return canonicalJson({version:VERSION,assignment:a,source:s,
-    principal_ref:ac.principal_ref,original_key:k});
+  const x=wire({assignment:ownData(v,"assignment"),source:ownData(v,"source"),actor:ownData(v,"actor"),original_key:ownData(v,"original_key")});
+  scope(x.assignment); endpoint(x.source); actor(x.actor); id(x.original_key);
+  return canonicalJson({version:VERSION,assignment:x.assignment,source:x.source,
+    principal_ref:x.actor.principal_ref,original_key:x.original_key});
 }

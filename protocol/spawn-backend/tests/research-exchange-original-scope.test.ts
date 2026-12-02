@@ -56,6 +56,59 @@ describe("originalScope own-data and prototype guards", () => {
     expect(() => originalScope(nonEnum as never)).toThrow("RESEARCH_INVALID");
   });
 
+  it("snapshots nested Proxy actor and assignment once so re-reads cannot smuggle unvalidated values", () => {
+    const valid = base();
+    const expected = originalScope(valid as never);
+
+    // Nested Proxy on actor that returns a valid principal_ref on validation read(s)
+    // and flips to an invalid value on subsequent reads.
+    let actorPrincipalReads = 0;
+    const proxyActor = new Proxy(valid.actor, {
+      get(target, prop, receiver) {
+        if (prop === "principal_ref") {
+          actorPrincipalReads++;
+          return actorPrincipalReads <= 1 ? target.principal_ref : "has space";
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        const d = Reflect.getOwnPropertyDescriptor(target, prop);
+        if (prop === "principal_ref" && d) {
+          actorPrincipalReads++;
+          return { ...d, value: actorPrincipalReads <= 1 ? target.principal_ref : "has space" };
+        }
+        return d;
+      },
+    });
+    expect(originalScope({ ...valid, actor: proxyActor } as never)).toBe(expected);
+
+    // Nested Proxy on actor that returns an invalid value on first read must be rejected.
+    const invalidFirstProxyActor = new Proxy(valid.actor, {
+      getOwnPropertyDescriptor(target, prop) {
+        const d = Reflect.getOwnPropertyDescriptor(target, prop);
+        if (prop === "principal_ref" && d) {
+          return { ...d, value: 42 };
+        }
+        return d;
+      },
+    });
+    expect(() => originalScope({ ...valid, actor: invalidFirstProxyActor } as never)).toThrow("RESEARCH_INVALID");
+
+    // Nested Proxy on assignment whose descriptor flips agenda_id after first read.
+    let agendaReads = 0;
+    const proxyAssignment = new Proxy(valid.assignment, {
+      getOwnPropertyDescriptor(target, prop) {
+        const d = Reflect.getOwnPropertyDescriptor(target, prop);
+        if (prop === "agenda_id" && d) {
+          agendaReads++;
+          return { ...d, value: agendaReads <= 1 ? target.agenda_id : "has space" };
+        }
+        return d;
+      },
+    });
+    expect(originalScope({ ...valid, assignment: proxyAssignment } as never)).toBe(expected);
+  });
+
   it("still accepts plain objects and null-prototype objects with extra envelope fields", () => {
     const withExtra = { ...base(), message_id: "m_1", sequence: 1 };
     const nullProto = Object.assign(Object.create(null), withExtra);
