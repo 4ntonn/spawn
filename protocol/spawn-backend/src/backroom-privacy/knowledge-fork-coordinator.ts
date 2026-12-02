@@ -135,8 +135,9 @@ export async function coordinateKnowledgeFork(
     Object.freeze(r);
     for (const selected of r.objects) {
       const loaded = await port.readSelected(r, selected);
+      if (!loaded || typeof loaded !== "object") return pending(r);
       if (loaded.state === "refused") return refused("not_authorized");
-      if (loaded.state === "pending") return pending(r);
+      if (loaded.state !== "available") return pending(r);
       if (!(loaded.bytes instanceof Uint8Array) || loaded.bytes.byteLength !== selected.bytes)
         return checkedReply(await port.refuseInvalid(r), r);
       // Snapshot before async hashing so a mutable object cannot change the
