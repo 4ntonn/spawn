@@ -559,7 +559,15 @@ class Mp4Inspection {
       }
     }
     requireValue(countedSamples === samples && ticks === mdhdTicks);
-    if (editStart !== undefined) {
+    if (editStart !== undefined && !stbl.some((box) => box.type === "ctts")) {
+      // ffmpeg writes a unit-rate edit list for video even without a B-frame
+      // delay (`-bf 0`, baseline, zerolatency, ultrafast, mpeg4): its media time
+      // is 0 and the file has no ctts box. Such an edit delays nothing. Each
+      // sample presents as it decodes, and the timing loop above has shown those
+      // decode intervals run exactly from 0 to mdhdTicks, which is the whole
+      // edit. Any other start would skip leading media that nothing offsets.
+      requireValue(editStart === 0);
+    } else if (editStart !== undefined) {
       const ctts = this.one(stbl, "ctts");
       const entries = this.table(ctts, 8);
       requireValue(this.u32(ctts.data) === 0 && entries > 0);
