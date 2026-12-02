@@ -25,7 +25,11 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
   const abort = (signal?:AbortSignal)=>requireCondition(!signal?.aborted,'USER_CANCELLED');
   async function freshness(launch:PreparedLaunch,signal?:AbortSignal):Promise<void> {
     abort(signal);
-    const now=clock.now().getTime();
+    // A malformed injected clock is a LaunchError, as in the frontend bridge; never a TypeError or a stale-quote verdict.
+    requireCondition(clock !== null && typeof clock === 'object' && typeof clock.now === 'function', 'INVALID_QUOTE_CLOCK');
+    const reading: unknown = clock.now();
+    requireCondition(reading !== null && typeof reading === 'object' && typeof (reading as Date).getTime === 'function' && Number.isFinite((reading as Date).getTime()), 'INVALID_QUOTE_CLOCK');
+    const now = (reading as Date).getTime();
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
     requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
     requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
