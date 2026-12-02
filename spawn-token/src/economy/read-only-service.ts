@@ -28,6 +28,7 @@ async function body(request:Request):Promise<Record<string,unknown>> {
  try {
   while(true) {
    const item=await reader.read();if(item.done)break;
+   if(!(item.value instanceof Uint8Array)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    length+=item.value.byteLength;
    if(length>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    chunks.push(item.value);
@@ -46,7 +47,9 @@ export function createEconomyReadOnlyService(connection:EconomyReadOnlyConnectio
  const rpc=createEconomyRpcAdapter(connection as Connection),resolver=createEconomyStateResolver(connection,genesisByNetwork);
  return {
   async fetch(request:Request):Promise<Response> {
-   const path=new URL(request.url).pathname;
+   if(!request||typeof request!=='object'||typeof request.url!=='string')return failure(404,'NOT_FOUND');
+   let path:string;
+   try {path=new URL(request.url).pathname;}catch{return failure(404,'NOT_FOUND');}
    if(request.method!=='POST'||!paths.has(path))return failure(404,'NOT_FOUND');
    let inputSignature:string|undefined,inputBinding:EconomyBinding|undefined;
    try {
