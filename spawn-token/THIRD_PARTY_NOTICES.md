@@ -144,8 +144,8 @@ Not the npm package `bigint-buffer@1.1.5`. See the repository file `docs/depende
 | `uuid@14.0.2` | MIT |
 | `webidl-conversions@3.0.1` | BSD-2-Clause |
 | `whatwg-url@5.0.0` | MIT |
-| `ws@7.5.13` | MIT |
-| `ws@8.22.0` | MIT |
+| `ws@7.5.14` | MIT |
+| `ws@8.23.1` | MIT |
 
 ## Development packages
 
