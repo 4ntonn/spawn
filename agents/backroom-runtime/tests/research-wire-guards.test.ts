@@ -121,6 +121,20 @@ test('selectResearchOriginal rejects impossible or weekday-mismatched calendar d
   assert.ok(await selectResearchOriginal(binding, 'root', model, makeContext(binding, 'Tue, Dec 1, 2026')));
 });
 
+test('selectResearchOriginal accepts framework dates in years 0000-0099 as written, like parseResearchBinding', async () => {
+  const binding = await makeBinding();
+  for (const date of ['Sat, Jan 1, 0050', 'Tue, Feb 29, 0000', 'Thu, Dec 31, 0099']) {
+    assert.ok(await selectResearchOriginal(binding, 'root', model, makeContext(binding, date)), date);
+  }
+  for (const badDate of ['Thu, Jan 1, 0050', 'Thu, Feb 29, 0001', 'Fri, Jan 1, 1950']) {
+    await assert.rejects(
+      selectResearchOriginal(binding, 'root', model, makeContext(binding, badDate)),
+      /NATIVE_RESEARCH_SYSTEM_CHANGED/,
+      badDate,
+    );
+  }
+});
+
 test('selectResearchOriginal guards null model, malformed/sparse context.messages, duplicate system messages, and transport overrides', async () => {
   const binding = await makeBinding();
   const baseCtx = makeContext(binding);
