@@ -76,6 +76,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev
       - run: npm run check
+      - run: npx tsc --noEmit --ignoreConfig --strict --module nodenext --moduleResolution nodenext --target es2022 workbench/typecheck.mts
       - run: npm run test:knowledge
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
