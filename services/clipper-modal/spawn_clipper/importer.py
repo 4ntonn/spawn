@@ -84,7 +84,10 @@ def resolve_public(host: str) -> list[str]:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError as error:
         raise PolicyError("IMPORT_FETCH_FAILED") from error
-    addresses = sorted({info[4][0] for info in infos})
+    # Keep the resolver's order without duplicates. getaddrinfo returns the
+    # RFC 6724 destination preference (for example, IPv6 answers last on a
+    # host with no IPv6 route), and pinned_target connects to the first one.
+    addresses = list(dict.fromkeys(info[4][0] for info in infos))
     assert_public_addresses(addresses)
     return addresses
 
