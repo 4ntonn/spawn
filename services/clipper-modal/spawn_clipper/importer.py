@@ -392,6 +392,15 @@ def _ffmpeg(args: list[str]) -> None:
 def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path:
     """Remux when the streams already fit; otherwise re-encode to a bitrate that fits the cap."""
     probe = _probe(source)
+    fmt = probe.get("format") if isinstance(probe, dict) else None
+    if isinstance(fmt, dict) and fmt.get("duration") is None:
+        # A WebM written while recording (browser MediaRecorder, live capture)
+        # has no Duration element and no index, so ffprobe reports none. A
+        # stream copy into a seekable Matroska file writes both; probe that.
+        indexed = root / "indexed.mkv"
+        _ffmpeg(["-i", str(source), "-map", "0:V", "-map", "0:a?", "-c", "copy", "-f", "matroska", str(indexed)])
+        source = indexed
+        probe = _probe(source)
     duration_ms = _duration_ms(probe)
     if duration_ms > max_duration_ms:
         raise PolicyError("IMPORT_TOO_LONG")
