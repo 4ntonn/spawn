@@ -72,7 +72,15 @@ class DisplayAspectCropTest(unittest.TestCase):
 
     def test_sample_aspect_ratio_reads_the_stream_tag(self):
         fake = lambda stdout: types.SimpleNamespace(stdout=stdout, returncode=0)
-        for text, expected in (("4:3\n", 4 / 3), ("1:1", 1), ("2:1", 2), ("N/A", 1), ("0:1", 1), ("", 1), ("wide", 1)):
+        tagged = lambda value: json.dumps({"streams": [{"sample_aspect_ratio": value}]})
+        for text, expected in ((tagged("4:3"), 4 / 3), (tagged("1:1"), 1), (tagged("2:1"), 2), (tagged("N/A"), 1),
+                               (tagged("0:1"), 1), (tagged("1:2:3"), 1), (tagged(4), 1), ('{"streams": [{}]}', 1),
+                               ('{"streams": []}', 1), ("", 1), ("4:3", 1), ("wide", 1),
+                               # A 90/270-degree display matrix stands the stored pixels on end.
+                               (json.dumps({"streams": [{"sample_aspect_ratio": "4:3",
+                                                         "side_data_list": [{"rotation": -90}]}]}), 3 / 4),
+                               (json.dumps({"streams": [{"sample_aspect_ratio": "4:3",
+                                                         "side_data_list": [{"rotation": 180}]}]}), 4 / 3)):
             with self.subTest(stdout=text), patch.object(runner.subprocess, "run", return_value=fake(text)) as run:
                 self.assertEqual(runner._sample_aspect_ratio(Path("source.mp4")), expected)
         argv = run.call_args[0][0]
@@ -101,6 +109,34 @@ class AnamorphicRenderTest(unittest.TestCase):
             # The source's display-space square stays square: no hidden squeeze.
             width, height = red_marker(out)
             self.assertAlmostEqual(width, height, delta=height * .02)
+
+    def test_sample_aspect_ratio_of_an_mpeg2_source(self):
+        # HDV and XDCAM store MPEG-2, whose stream carries CPB properties side
+        # data. ffprobe's CSV writer then printed "4:3," and the tag was lost.
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "source.mov"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=1440x1080:r=25:d=1,setsar=4/3",
+                "-c:v", "mpeg2video", "-b:v", "8M", str(source),
+            ], check=True, capture_output=True)
+            stream = video_stream(source)
+            self.assertEqual((stream["codec_name"], stream["sample_aspect_ratio"]), ("mpeg2video", "4:3"))
+            self.assertAlmostEqual(runner._sample_aspect_ratio(source), 4 / 3)
+            crop = runner._center_crop(ANAMORPHIC, "9:16", runner._sample_aspect_ratio(source))
+            self.assertAlmostEqual(crop["width"], STRIP)
+
+    def test_sample_aspect_ratio_of_a_rotated_source(self):
+        # cv2 measures the frame after the display matrix: 1440x1080 at 4:3
+        # turned 90 degrees is a 1080x1440 frame of 3:4 pixels, a 9:16 picture.
+        with tempfile.TemporaryDirectory() as d:
+            stored, rotated = Path(d) / "stored.mp4", Path(d) / "rotated.mp4"
+            anamorphic_source(stored)
+            if subprocess.run(["ffmpeg", "-v", "error", "-y", "-display_rotation", "90", "-i", str(stored),
+                               "-c", "copy", str(rotated)], capture_output=True).returncode != 0:
+                self.skipTest("FFmpeg 6 or newer required for -display_rotation")
+            self.assertAlmostEqual(runner._sample_aspect_ratio(rotated), 3 / 4)
+            crop = runner._center_crop({"width": 1080, "height": 1440}, "9:16", runner._sample_aspect_ratio(rotated))
+            self.assertAlmostEqual(crop["width"], 1)
 
     def test_manual_render_does_not_inherit_the_source_sample_aspect_ratio(self):
         # The fallback crop a clip carries when no suggestion supplied one.

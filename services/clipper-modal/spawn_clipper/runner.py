@@ -282,21 +282,33 @@ def _frame(source: Path) -> dict | None:
 
 
 def _sample_aspect_ratio(source: Path) -> float:
-    """Width/height of one stored pixel; 1.0 when the source does not say."""
+    """Width/height of one pixel of the decoded frame; 1.0 when the source does not say.
+
+    Read JSON, as ``_probe_size`` does: for a stream with side data the CSV
+    writer appends a section separator, so an MPEG-2 (HDV, XDCAM) stream, which
+    carries CPB properties, printed ``4:3,`` and was read as square pixels.
+    The frame is measured after its display matrix, so a 90/270-degree source's
+    pixels stand on end and the stored ratio inverts.
+    """
     probe = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0",
+            "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
             "-protocol_whitelist", "file,pipe", str(source),
         ],
         capture_output=True, text=True, check=False,
     )
-    parts = (probe.stdout or "").strip().split(":")
     try:
-        num, den = int(parts[0]), int(parts[1])
-    except (IndexError, ValueError):
+        stream = json.loads(probe.stdout)["streams"][0]
+        num, den = (int(part) for part in stream["sample_aspect_ratio"].split(":"))
+        rotations = [float(side_data["rotation"]) for side_data in stream.get("side_data_list", []) if "rotation" in side_data]
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         return 1.0
-    return num / den if num > 0 and den > 0 else 1.0
+    if num <= 0 or den <= 0:
+        return 1.0
+    if any(abs(abs(rotation) % 180 - 90) < 1 for rotation in rotations):
+        num, den = den, num
+    return num / den
 
 
 def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) -> list[dict]:
