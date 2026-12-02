@@ -1,17 +1,21 @@
 /** Export only the documented public workbench dependency closure. No npm,
  * network, Git, private runtime, or scratch databases are copied. */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root=realpathSync(fileURLToPath(new URL('../../',import.meta.url)));
 const [mode,destination,...extra]=process.argv.slice(2);
 if(!['--direct','--all'].includes(mode)||!destination||extra.length)throw Error('Usage: node protocol/workbench/bundle.mjs --direct|--all <new-directory>');
+const pathPresent=path=>{try{lstatSync(path);return true;}catch(error){if(error?.code==='ENOENT')return false;throw error;}};
 const within=(base,path)=>{const r=relative(base,path);return r===''||(!isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+sep));};
-const target=resolve(destination), parent=realpathSync(dirname(target));
+const target=resolve(destination);
+let parent;
+try{parent=realpathSync(dirname(target));}catch(error){if(error?.code==='ENOENT'||error?.code==='ENOTDIR')throw Error('Output parent directory must exist outside the source checkout');throw error;}
+if(!statSync(parent).isDirectory())throw Error('Output parent directory must exist outside the source checkout');
 const out=join(parent,basename(target));
-if(within(root,out)||existsSync(out))throw Error('Output must be a new directory outside the source checkout');
+if(within(root,out)||within(out,root)||pathPresent(out))throw Error('Output must be a new directory outside the source checkout');
 const manifest=JSON.parse(readFileSync(join(root,'protocol/workbench/upstream-pins.json'),'utf8'));
 const upstream=mode==='--all'?{...manifest.files,...manifest.fullFiles}:manifest.files;
 if(Object.keys(upstream).length!==(mode==='--all'?19:7))throw Error('Incomplete upstream inventory');
