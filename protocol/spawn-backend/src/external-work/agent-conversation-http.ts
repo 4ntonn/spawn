@@ -49,6 +49,11 @@ export async function routeAgentConversations(
         terms: BullFundedTerms,
         approvals: BullOrder["approvals"],
       ): BullOrder | Promise<BullOrder>;
+      /** Reserve the exact parent stage and its budget before opening the child liability. */
+      reservePeer?(
+        terms: BullFundedTerms,
+        approvals: BullOrder["approvals"],
+      ): BullOrder | Promise<BullOrder>;
       read(orderId: string): BullOrder | null | Promise<BullOrder | null>;
     };
   },
@@ -284,7 +289,12 @@ export async function routeAgentConversations(
           "BULL_CURRENT_BUYER_APPROVAL_REQUIRED",
           403,
         );
-        data = await ports.bullOrders.reserve(terms, approvals);
+        if (terms.peer_request_digest) {
+          assert(ports.bullOrders.reservePeer, "BULL_PEER_HOST_REQUIRED", 409);
+          data = await ports.bullOrders.reservePeer(terms, approvals);
+        } else {
+          data = await ports.bullOrders.reserve(terms, approvals);
+        }
       }
     } else if (path.endsWith("/proposal-draft")) {
       const id =
