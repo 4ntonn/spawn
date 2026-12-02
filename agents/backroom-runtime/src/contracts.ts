@@ -234,7 +234,15 @@ export async function bindingIdentity(binding: NativeWorkBinding): Promise<Nativ
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function parseBinding(raw: unknown, bindingRef?: string): NativeWorkBinding {
+  // valibot reads inherited fields, so a binding must be a plain object of its own fields.
+  requireCondition(isPlainObject(raw), 'NATIVE_BINDING_INVALID');
   const binding = v.parse(bindingSchema, raw);
   requireCondition(bindingRef === undefined || binding.binding_ref === bindingRef, 'NATIVE_BINDING_MISMATCH');
   return binding;
