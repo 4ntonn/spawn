@@ -84,3 +84,37 @@ describe("research-private-release stored rows", () => {
     expect(dest.observe(offer, "svc")).toMatchObject({ source_sha256: offer.source_sha256 });
   });
 });
+
+describe("research-private-release purge of stored rows", () => {
+  it("reports a malformed but selected destination row as PRIVATE_RELEASE_CORRUPT", () => {
+    // Valid JSON, matches the purge room + expiry filters, but the record
+    // shape #save needs is missing — before the fix purge returned
+    // {purged: 1} while the expired private text stayed in the row.
+    const malformedBodies = [
+      JSON.stringify({ offer: { recipient: { room_id: "room-b" }, expires_at_ms: 1000 }, state: "received" }),
+      JSON.stringify({ offer: { recipient: { owner_id: "owner-b", project_id: "proj-b", room_id: "room-b" }, expires_at_ms: 1000 }, state: "received" }),
+    ];
+    for (const body of malformedBodies) {
+      const sql = open();
+      const dest = new PrivateResearchDestination(sql, hash, ports, () => 5000);
+      dest.accept(offer, "owner-b");
+      sql.exec("UPDATE research_private_received_v1 SET body=?, selected_text=?", body, "secret text");
+      expect(() => dest.purge(offer.recipient, "owner-b")).toThrow("PRIVATE_RELEASE_CORRUPT");
+      expect(sql.exec("SELECT selected_text FROM research_private_received_v1")[0].selected_text).toBe("secret text");
+    }
+  });
+
+  it("still purges a sound expired row", () => {
+    const sql = open();
+    const expiredOffer = { ...offer, expires_at_ms: 2000 };
+    const setup = new PrivateResearchDestination(sql, hash, ports, () => 1000);
+    setup.accept(expiredOffer, "owner-b");
+    const permit = setup.permit(expiredOffer, "svc");
+    setup.receive(expiredOffer, permit, text, "svc");
+    const dest = new PrivateResearchDestination(sql, hash, ports, () => 5000);
+    expect(dest.purge(expiredOffer.recipient, "owner-b")).toEqual({ purged: 1 });
+    const row = sql.exec("SELECT selected_text, body FROM research_private_received_v1")[0];
+    expect(row.selected_text).toBeNull();
+    expect(JSON.parse(row.body).state).toBe("expired");
+  });
+});
