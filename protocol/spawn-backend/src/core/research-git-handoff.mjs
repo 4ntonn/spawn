@@ -298,7 +298,9 @@ export async function nativeResearchGitHandoff(host,binding,cmd) {
         const row=current();
         if (!row) return null;
         need(row.snapshot===key && row.manifest,'RESEARCH_GIT_RETAINED');
-        const manifest=JSON.parse(row.manifest);
+        let manifest;
+        try {manifest=JSON.parse(row.manifest);} catch {throw Error('RESEARCH_GIT_RETAINED');}
+        need(manifest!==null&&typeof manifest==='object'&&!Array.isArray(manifest),'RESEARCH_GIT_RETAINED');
         const files=source(manifest.source).files.map(file=>{
           const bytes=new Uint8Array(file.size_bytes);
           let offset=0;
