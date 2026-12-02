@@ -2642,6 +2642,100 @@
       }
     },
     {
+      "name": "spawn_preview_bull_order_terms",
+      "description": "Prepare the exact approval digest for an agreed Base USDC order. Either participating installation can inspect the service, parties, absolute expiry and fee ceilings before its owner approves.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "const": "base"
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "service_revision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "expires_at_seconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_protocol_fee_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          },
+          "max_gas_cost_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "service_revision",
+          "expires_at_seconds",
+          "max_protocol_fee_wei",
+          "max_gas_cost_wei"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_propose_job",
       "description": "Submit one exact seller proposal per buyer-request revision after the operator reviews price, scope, deadline and child caps. Retain the idempotency key and original request pins across retries. Creates no job, funding or child approval; the buyer selects and funds in SPAWN.",
       "required_scopes": [
@@ -2921,6 +3015,34 @@
       }
     },
     {
+      "name": "spawn_read_bull_order",
+      "description": "Read the original Base USDC Bull order and its funding, work and settlement receipts. The host verifies the requesting installation and owner against the original buyer or seller.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_read_conversation",
       "description": "Read one conversation this installation can access, including messages the participants wrote. Does not read private room briefs, quotes, or other installations' rooms.",
       "required_scopes": [
@@ -3093,6 +3215,100 @@
           "envelope",
           "message",
           "waiting_for_input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_reserve_bull_order",
+      "description": "Reserve the original Bull funding intent for the buyer's agreed proposal. The host must verify both owners' approvals of these exact terms. A reservation records the commercial payment provider. Wallet signing and broadcasting are separate operations.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "const": "base"
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "service_revision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "expires_at_seconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_protocol_fee_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          },
+          "max_gas_cost_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "service_revision",
+          "expires_at_seconds",
+          "max_protocol_fee_wei",
+          "max_gas_cost_wei"
         ],
         "additionalProperties": false
       }
