@@ -1,7 +1,7 @@
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
 import { PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
 import { TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { LaunchError, canonicalJson, sha256, requireCondition, validateText, validatePublicHttps } from './metadata.js';
+import { LaunchError, canonicalJson, cloneStructured, sha256, requireCondition, validateText, validatePublicHttps } from './metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch, Quote, LaunchReview, Lamports } from './types.js';
 export const OFFICIAL_PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 export const TOKEN_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -65,7 +65,7 @@ function quoteTime(clock:Clock):Date {
   return now as Date;
 }
 export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=SYSTEM_CLOCK):Promise<PreparedLaunch> {
-  input=structuredClone(input);
+  input=cloneStructured(input,'INVALID_LAUNCH_INPUT');
   validateLaunchInput(input);
   const now=quoteTime(clock); const expiry=Date.parse(input.expires_at);
   requireCondition(expiry > now.getTime() && expiry <= now.getTime()+QUOTE_TTL_MS,'EXPIRED_OR_STALE_QUOTE');
@@ -99,7 +99,7 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
 export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
   requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
-  launch=structuredClone(launch);
+  launch=cloneStructured(launch,'INVALID_LAUNCH_STATE');
   const input=launchInput(launch); validateLaunchInput(input);
   parsePublicKey(launch.blockhash, 'INVALID_BLOCKHASH');
   const expected=await buildUnsigned(input,launch.blockhash); const expectedMessage=expected.serializeMessage();
