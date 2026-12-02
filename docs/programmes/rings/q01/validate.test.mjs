@@ -223,3 +223,23 @@ test('duplicate handoff_ids inside a first_wave entry are rejected', () => {
   data.first_wave[0].handoff_ids.push(data.first_wave[0].handoff_ids[0]);
   rejects(data, /preparation handoffs: duplicate value/);
 });
+
+test('sparse arrays with empty slots cannot bypass rule.items validation', () => {
+  const data = copy();
+  const sparse = new Array(2);
+  sparse[0] = data.scope_limits[0];
+  data.scope_limits = sparse;
+  rejects(data, /\$\.scope_limits\[1\]: wrong type/);
+});
+
+test('fulfilled residual_acceptance rejects whitespace-only and duplicate evidence_refs', () => {
+  const blank = structurallyReconciledFixture();
+  blank.historical_records[0].residual_acceptance.state = 'fulfilled';
+  blank.historical_records[0].residual_acceptance.evidence_refs = ['   '];
+  rejects(blank, /residual acceptance has no evidence/);
+
+  const dup = structurallyReconciledFixture();
+  dup.historical_records[0].residual_acceptance.state = 'fulfilled';
+  dup.historical_records[0].residual_acceptance.evidence_refs = ['ref-1', 'ref-1'];
+  rejects(dup, /residual acceptance evidence: duplicate value/);
+});

@@ -75,9 +75,18 @@ with tempfile.TemporaryDirectory() as tmp:
         if bad_rev is None: c.pop('reviewer', None);c['review'].pop('reviewer', None)
         else: c['reviewer']=bad_rev;c['review']['reviewer']=bad_rev
         cases.append(v)
+    # Non-dict nested receipt sections must raise ValueError, not AttributeError.
+    for mut in (
+        lambda c: c.__setitem__('result', None),
+        lambda c: c.__setitem__('review', []),
+        lambda c: c.__setitem__('native', None),
+        lambda c: c['native'].__setitem__('pins', None),
+        lambda c: c['native']['pins'].__setitem__('origin', None),
+        lambda c: c.__setitem__('lifecycle', 'current'),
+    ):
+        v=copy.deepcopy(qr);mut(v['children'][0]);cases.append(v)
     # Empty step_id must be rejected even when matched across child, result and origin.
     v=copy.deepcopy(qr);c=v['children'][0];c['step_id']='';c['result']['step_id']='';c['result']['result_hash']=hash_json({k:val for k,val in c['result'].items() if k!='result_hash'});c['review']['result_hash']=c['result']['result_hash'];c['native']['pins']['origin']['step_id']='';signed_pins(c);cases.append(v)
-    # Signed non-dict origin must be rejected after pins_hash verification.
     v=copy.deepcopy(qr);c=v['children'][0];c['native']['pins']['origin']=None;signed_pins(c);cases.append(v)
     for invalid in cases:
         qrp.write_text(json.dumps(invalid))
@@ -101,6 +110,17 @@ with tempfile.TemporaryDirectory() as tmp:
     try:builder.validate_receipts(arp,qrp,art_source,art,source)
     except ValueError:pass
     else:raise AssertionError('boolean pixel_grid accepted via Python == coercion')
+    arp.write_text(json.dumps(ar));qrp.write_text(json.dumps(qr))
+    # A float pixel equal to an integer must also be rejected by canonical comparison.
+    ar_float_grid=copy.deepcopy(ar);float_grid=copy.deepcopy(art)
+    float_grid['frames'][0]['pixels'][0]=float(float_grid['frames'][0]['pixels'][0])
+    ar_float_grid['children'][0]['result']['pixel_grid']=float_grid
+    ar_float_grid['children'][0]['result']['result_hash']=hash_json({k:val for k,val in ar_float_grid['children'][0]['result'].items() if k!='result_hash'})
+    ar_float_grid['children'][0]['review']['result_hash']=ar_float_grid['children'][0]['result']['result_hash']
+    arp.write_text(json.dumps(ar_float_grid));qrp.write_text(json.dumps(qr))
+    try:builder.validate_receipts(arp,qrp,art_source,art,source)
+    except ValueError:pass
+    else:raise AssertionError('float pixel_grid accepted via Python == coercion')
     arp.write_text(json.dumps(ar));qrp.write_text(json.dumps(qr))
     for stale_source,stale_art in [(source+'\n',art_source),(source,art_source+'\n')]:
         try:builder.validate_receipts(arp,qrp,stale_art,art,stale_source)
@@ -156,4 +176,4 @@ with tempfile.TemporaryDirectory() as tmp:
         assert b'@@ ' in diff and b'-<html>x</html>' in diff and b'+<html>x</html>' in diff
         if not before.endswith('\n') or not after.endswith('\n'):assert b'\\ No newline at end of file' in diff
         if '\r\n' in before:assert b'-<html>x</html>\r\n' in diff
-print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and twenty provenance/argument rejection cases; no authenticity assertion')
+print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and expanded provenance/argument rejection cases; no authenticity assertion')

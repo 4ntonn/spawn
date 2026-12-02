@@ -17,6 +17,8 @@ const endpoint = x => keys(x,['project_ref','room_ref'])&&id(x.project_ref)&&id(
 const referenceKeys = ['version','source','target','actor','thread','original_key','grant','expires_at_ms','original_id','request_sha256'];
 const requestKeys = referenceKeys.slice(0,-2).concat(['text','reply_to']);
 const clean = raw => JSON.parse(canonicalJson(raw));
+function parseJson(raw,code='OFFLINE_CORRUPT'){try{return JSON.parse(raw);}catch{throw Error(code);}}
+function leaseId(lease){const orig=lease?.packet?.reference?.original_id;require(digest(orig),'OFFLINE_LEASE_STALE');return orig;}
 const originalId = r => hash([CONVERSATION_VERSION,r.source,r.actor,r.original_key]);
 function validateRef(r){
   require(keys(r,referenceKeys)&&r.version===CONVERSATION_VERSION&&endpoint(r.source)&&endpoint(r.target)&&!eq(r.source,r.target)&&id(r.actor)&&id(r.thread)&&id(r.original_key)&&keys(r.grant,['ref','epoch'])&&id(r.grant.ref)&&integer(r.grant.epoch)&&r.grant.epoch>0&&integer(r.expires_at_ms)&&r.expires_at_ms>0&&digest(r.original_id)&&digest(r.request_sha256)&&r.original_id===originalId(r));
@@ -47,10 +49,18 @@ function checkObservation(raw,r){
 }
 const final = state => state==='applied'||state==='no_effect';
 function retainedResult(x){
-  require(final(x.state)&&x.result!==null,'OFFLINE_CORRUPT');const r=x.p.reference,o=JSON.parse(x.result);
+  require(final(x.state)&&x.result!==null,'OFFLINE_CORRUPT');const r=x.p.reference,o=parseJson(x.result);
   if(x.state==='applied')require(eq(o,applied(r))&&x.attempts>0,'OFFLINE_CORRUPT');
   else require(eq(o,noEffect(r,x.attempts===0?'source':'recipient')),'OFFLINE_CORRUPT');
   return o;
+}
+function retainedObservation(x){
+  if(x.observation===null)return null;
+  const r=x.p.reference,o=parseJson(x.observation);
+  if(x.state==='no_effect'&&x.attempts===0){require(eq(o,noEffect(r,'source')),'OFFLINE_CORRUPT');return o;}
+  let checked;try{checked=checkObservation(o,r);}catch{throw Error('OFFLINE_CORRUPT');}
+  if(!final(x.state))require(checked.status!=='APPLIED'&&checked.status!=='ORIGINAL_NO_EFFECT','OFFLINE_CORRUPT');
+  return checked;
 }
 export class ConversationJournal {
   constructor(store,authorize,limits={}){
@@ -64,15 +74,15 @@ export class ConversationJournal {
     this.sql.exec('CREATE TABLE IF NOT EXISTS offline_conversation_seal_requests_v1(id TEXT PRIMARY KEY,ref TEXT NOT NULL)');
   }
   gate(action,subject,ref){require(this.authorize(action,subject,ref)===true,'OFFLINE_NOT_AUTHORIZED');}
-  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');const p=parsePacket(JSON.parse(r.packet));require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
-  inbox(ref){const r=one(this.sql,'SELECT * FROM offline_conversation_inbox_v1 WHERE id=?',ref.original_id);if(!r)return null;require(eq(JSON.parse(r.ref),ref),'OFFLINE_ORIGINAL_CONFLICT');const o=checkObservation(JSON.parse(r.result),ref);require(o.status==='APPLIED'?r.packet!==null&&eq(parsePacket(JSON.parse(r.packet)).reference,ref):o.status==='ORIGINAL_NO_EFFECT'&&r.packet===null,'OFFLINE_CORRUPT');return {...r,o};}
+  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');const p=parsePacket(parseJson(r.packet));require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
+  inbox(ref){const r=one(this.sql,'SELECT * FROM offline_conversation_inbox_v1 WHERE id=?',ref.original_id);if(!r)return null;require(eq(parseJson(r.ref),ref),'OFFLINE_ORIGINAL_CONFLICT');const o=checkObservation(parseJson(r.result),ref);require(o.status==='APPLIED'?r.packet!==null&&eq(parsePacket(parseJson(r.packet)).reference,ref):o.status==='ORIGINAL_NO_EFFECT'&&r.packet===null,'OFFLINE_CORRUPT');return {...r,o};}
   capacity(){return one(this.sql,"SELECT count(*) retained, sum(CASE WHEN state NOT IN ('applied','no_effect') THEN 1 ELSE 0 END) unresolved, sum(CASE WHEN state='unknown' OR (attempts>0 AND state='leased') THEN 1 ELSE 0 END) uncertain FROM offline_conversation_outbox_v1");}
   counts(){const c=this.capacity();return {retained:c.retained,unresolved:c.unresolved??0,uncertain:c.uncertain??0,charged:c.unresolved??0,capacity:this.limit,retention:this.retention};}
   enqueue(raw,subject){const p=conversationPacket(raw),r=p.reference;require(eq(r.source,this.scope));return this.store.atomic(()=>{
     const prior=one(this.sql,'SELECT packet FROM offline_conversation_outbox_v1 WHERE id=?',r.original_id);
-    if(prior){const old=parsePacket(JSON.parse(prior.packet));this.gate('replay',subject,old.reference);require(eq(old,p),'OFFLINE_ORIGINAL_CONFLICT');return binding(r);}
+    if(prior){const old=parsePacket(parseJson(prior.packet));this.gate('replay',subject,old.reference);require(eq(old,p),'OFFLINE_ORIGINAL_CONFLICT');return binding(r);}
     this.gate('enqueue',subject,r);const now=this.store.now();require(!this.store.draining()&&r.expires_at_ms>now&&r.expires_at_ms-now<=86400000,'OFFLINE_INTAKE_CLOSED');
-    if(p.reply_to!==null){const parent=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',p.reply_to);require(parent,'OFFLINE_REPLY_PARENT');const before=validateRef(JSON.parse(parent.ref));require(before.original_id===p.reply_to&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source)&&before.expires_at_ms>now,'OFFLINE_REPLY_PARENT');this.gate('read',subject,before);require(this.inbox(before)?.o.status==='APPLIED','OFFLINE_REPLY_PARENT');}
+    if(p.reply_to!==null){const parent=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',p.reply_to);require(parent,'OFFLINE_REPLY_PARENT');const before=validateRef(parseJson(parent.ref));require(before.original_id===p.reply_to&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source)&&before.expires_at_ms>now,'OFFLINE_REPLY_PARENT');this.gate('read',subject,before);require(this.inbox(before)?.o.status==='APPLIED','OFFLINE_REPLY_PARENT');}
     const c=this.counts();require(c.unresolved<this.limit&&c.retained<this.retention,'OFFLINE_CAPACITY');
     this.sql.exec('INSERT INTO offline_conversation_outbox_v1 VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',r.original_id,r.thread,canonicalJson(p),'queued',0,now,now,0);this.gate('enqueue',subject,r);return binding(r);
   });}
@@ -94,8 +104,8 @@ export class ConversationJournal {
       const o=noEffect(r,'recipient');this.sql.exec('INSERT INTO offline_conversation_inbox_v1 VALUES(?,?,NULL,?)',r.original_id,canonicalJson(r),canonicalJson(o));this.gate('seal',subject,r);return o;
     });
   }
-  read(id,subject){return this.store.atomic(()=>{const row=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',id);require(row,'OFFLINE_NOT_AUTHORIZED');const r=validateRef(JSON.parse(row.ref));this.gate('read',subject,r);const x=this.inbox(r);require(x?.o.status==='APPLIED'&&r.expires_at_ms>this.store.now(),'OFFLINE_NOT_AUTHORIZED');return parsePacket(JSON.parse(x.packet));});}
-  status(id,subject){return this.store.atomic(()=>{const x=this.out(id);this.gate('status',subject,x.p.reference);return {state:x.state,attempts:x.attempts,cancelled:!!x.cancelled,observation:x.observation?JSON.parse(x.observation):null,result:final(x.state)?retainedResult(x):null};});}
+  read(id,subject){return this.store.atomic(()=>{const row=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',id);require(row,'OFFLINE_NOT_AUTHORIZED');const r=validateRef(parseJson(row.ref));this.gate('read',subject,r);const x=this.inbox(r);require(x?.o.status==='APPLIED'&&r.expires_at_ms>this.store.now(),'OFFLINE_NOT_AUTHORIZED');return parsePacket(parseJson(x.packet));});}
+  status(id,subject){return this.store.atomic(()=>{const x=this.out(id);this.gate('status',subject,x.p.reference);return {state:x.state,attempts:x.attempts,cancelled:!!x.cancelled,observation:retainedObservation(x),result:final(x.state)?retainedResult(x):null};});}
   cancel(id,subject){return this.store.atomic(()=>{const x=this.out(id),r=x.p.reference;this.gate('cancel',subject,r);if(final(x.state))return retainedResult(x);
     if(x.attempts===0){const o=noEffect(r,'source');this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='no_effect',cancelled=1,result=?,observation=? WHERE id=?",canonicalJson(o),canonicalJson(o),id);return o;}
     const o=unknown(r,'EFFECT_PENDING');this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='unknown',cancelled=1,observation=?,observe_due=? WHERE id=?",canonicalJson(o),this.store.now(),id);return o;
@@ -114,8 +124,8 @@ export class ConversationJournal {
     if(this.authorize('dispatch',subject,r)!==true)return null;
     const attempt=current.attempts+1,until=now+this.leaseMs;this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='leased',attempts=?,due=?,observe_due=? WHERE id=?",attempt,until,now,x.id);this.gate('dispatch',subject,r);return {packet:current.p,attempt,until};
   });}
-  assertLease(lease,subject){return this.store.atomic(()=>{const x=this.out(lease.packet.reference.original_id);require(eq(x.p,lease.packet)&&x.state==='leased'&&!x.cancelled&&x.attempts===lease.attempt&&x.due===lease.until&&lease.until>this.store.now()&&x.p.reference.expires_at_ms>this.store.now()&&!this.store.draining(),'OFFLINE_LEASE_STALE');this.gate('dispatch',subject,x.p.reference);});}
-  recordUnknown(lease,subject){return this.store.atomic(()=>{const x=this.out(lease.packet.reference.original_id);this.gate('recover',subject,x.p.reference);if(eq(x.p,lease.packet)&&x.state==='leased'&&x.attempts===lease.attempt&&x.due===lease.until)this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='unknown',observation=?,observe_due=? WHERE id=?",canonicalJson(unknown(x.p.reference,'EFFECT_PENDING')),this.store.now(),x.id);});}
+  assertLease(lease,subject){return this.store.atomic(()=>{const x=this.out(leaseId(lease));require(eq(x.p,lease.packet)&&x.state==='leased'&&!x.cancelled&&x.attempts===lease.attempt&&x.due===lease.until&&lease.until>this.store.now()&&x.p.reference.expires_at_ms>this.store.now()&&!this.store.draining(),'OFFLINE_LEASE_STALE');this.gate('dispatch',subject,x.p.reference);});}
+  recordUnknown(lease,subject){return this.store.atomic(()=>{const x=this.out(leaseId(lease));this.gate('recover',subject,x.p.reference);if(eq(x.p,lease.packet)&&x.state==='leased'&&x.attempts===lease.attempt&&x.due===lease.until)this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='unknown',observation=?,observe_due=? WHERE id=?",canonicalJson(unknown(x.p.reference,'EFFECT_PENDING')),this.store.now(),x.id);});}
   settle(id,raw,subject){return this.store.atomic(()=>{const x=this.out(id),r=x.p.reference;this.gate('settle',subject,r);require(x.attempts>0,'OFFLINE_UNISSUED');const o=checkObservation(raw,r);if(final(x.state)){const retained=retainedResult(x);if(o.status==='APPLIED'||o.status==='ORIGINAL_NO_EFFECT')require(eq(retained,o),'OFFLINE_FINAL_CONFLICT');return retained;}
     if(o.status==='ORIGINAL_NO_EFFECT'){const intent=one(this.sql,'SELECT ref FROM offline_conversation_seal_requests_v1 WHERE id=?',id);require(x.cancelled===1&&intent?.ref===canonicalJson(r),'OFFLINE_SEAL_REQUEST_REQUIRED');}
     if(o.status==='APPLIED'||o.status==='ORIGINAL_NO_EFFECT'){this.sql.exec('UPDATE offline_conversation_outbox_v1 SET state=?,result=?,observation=? WHERE id=?',o.status==='APPLIED'?'applied':'no_effect',canonicalJson(o),canonicalJson(o),id);}

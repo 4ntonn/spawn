@@ -10,6 +10,36 @@ from unittest.mock import patch
 from spawn_clipper.runner import _encode_vertical
 
 
+def _wide_pixel_source(path: Path) -> None:
+    """1440x1080 stored at 4:3, like HDV: a 16:9 picture of wide pixels.
+
+    The red marker is a 400x400 square on screen (300x400 stored), centred.
+    """
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+        "color=c=black:s=1440x1080:r=15:d=3,drawbox=x=570:y=340:w=300:h=400:color=red:t=fill,setsar=4/3",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-c:v", "libx264",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path),
+    ], check=True, capture_output=True)
+
+
+def _video_stream(path: Path) -> dict:
+    return json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", str(path)]))["streams"][0]
+
+
+def _red_marker(path: Path) -> tuple[int, int, int, int]:
+    """Left, top, width and height of the red marker in the 1080x1920 frame."""
+    pixels = subprocess.check_output(["ffmpeg", "-v", "error", "-ss", "1", "-i", str(path),
+        "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    xs, ys = [], []
+    for i in range(0, len(pixels), 3):
+        if pixels[i] > 150 and max(pixels[i + 1:i + 3]) < 40:
+            xs.append((i // 3) % 1080)
+            ys.append((i // 3) // 1080)
+    return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
 class FramingRenderTest(unittest.TestCase):
     def test_full_frame_preserves_both_edges_and_exact_range(self):
@@ -40,6 +70,43 @@ class FramingRenderTest(unittest.TestCase):
             self.assertLess(max(pixel(540, 50)), 10)
             self.assertFalse(out.with_suffix(".cut.mp4").exists())
             self.assertFalse(out.with_suffix(".framed.mp4").exists())
+
+    def test_contain_fits_a_wide_pixel_source_by_its_displayed_shape(self):
+        # 1440x1080 stored at 4:3 is a 16:9 picture. Fitting its stored grid
+        # squeezed it into 4:3: the on-screen square came out 224x300.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            source, out = p / "source.mp4", p / "out.mp4"
+            _wide_pixel_source(source)
+            _encode_vertical(source, out, {"in_ms": 500, "out_ms": 2500,
+                "framing": "contain", "captions": []}, 1440, 1080)
+            stream = _video_stream(out)
+            self.assertEqual((stream["width"], stream["height"], stream["sample_aspect_ratio"]), (1080, 1920, "1:1"))
+            left, top, width, height = _red_marker(out)
+            self.assertAlmostEqual(width, height, delta=height * .02)
+            # The 400-pixel square of a 1920x1080 picture scales by 1080/1920.
+            self.assertAlmostEqual(width, 225, delta=3)
+            self.assertAlmostEqual(left + width / 2, 540, delta=2)
+            # A 16:9 picture fills 608 of the 1920 rows, centred.
+            self.assertAlmostEqual(top + height / 2, 960, delta=2)
+
+    def test_auto_fallback_fits_a_wide_pixel_source_by_its_displayed_shape(self):
+        # Without the pinned engine, which only the GPU image has, every auto
+        # render lands in the same whole-frame path as contain.
+        from spawn_clipper.framing import reframe_clip
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            source, out = p / "source.mp4", p / "out.mp4"
+            _wide_pixel_source(source)
+            used = reframe_clip(source, out, str(p / "no-core"), "auto")
+            self.assertEqual(used, "whole_frame_fallback")
+            stream = _video_stream(out)
+            self.assertEqual((stream["width"], stream["height"], stream["sample_aspect_ratio"]), (1080, 1920, "1:1"))
+            left, top, width, height = _red_marker(out)
+            self.assertAlmostEqual(width, height, delta=height * .02)
+            self.assertAlmostEqual(width, 225, delta=3)
+            self.assertAlmostEqual(left + width / 2, 540, delta=2)
+            self.assertAlmostEqual(top + height / 2, 960, delta=2)
 
     def test_auto_reframes_cut_before_caption_overlay(self):
         # The GPU image check exercises real MediaPipe, scene cuts and motion.

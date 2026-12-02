@@ -1,0 +1,231 @@
+import { describe, expect, it } from "vitest";
+import {
+  artifact,
+  config,
+  room,
+  workflow,
+} from "../../src/api/roomSchemas";
+
+const baseRole = (role_id: string) => ({
+  role_id,
+  role: "researcher" as const,
+  agent_id: "agent-1",
+  agent_version: 1,
+  assigned_at: "2026-12-01T00:00:00Z",
+});
+
+const baseArtifact = {
+  artifact_id: "art-1",
+  room_id: "room-1",
+  kind: "image" as const,
+  title: "Hero frame",
+  content: {
+    type: "media" as const,
+    url: "https://example.invalid/hero.png",
+    mime_type: "image/png" as const,
+    caption: "Hero",
+  },
+  status: "proposed" as const,
+  revision: 1,
+  content_hash: `sha256:${"a".repeat(64)}`,
+  provenance: {
+    source: "model_generated" as const,
+    task_id: null,
+    run_id: null,
+    workflow_id: null,
+    agent_id: null,
+    agent_version: null,
+    context_ids: [],
+    input_artifact_ids: [],
+    execution_mode: "live" as const,
+  },
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+};
+
+const baseRoom = {
+  room_id: "room-1",
+  project_id: "proj-1",
+  revision: 1,
+  kind: "research" as const,
+  name: "Room",
+  description: "Desc",
+  visibility: "private" as const,
+  brief: "Brief",
+  config: {
+    kind: "research" as const,
+    questions: ["q1"],
+    citation_policy: "provided_sources_only" as const,
+  },
+  roles: [baseRole("role-1")],
+  context: [
+    {
+      context_id: "ctx-1",
+      kind: "note" as const,
+      title: "Note",
+      text: "Body",
+      path: null,
+      url: null,
+      content_hash: `sha256:${"b".repeat(64)}`,
+      provenance: "owner_provided_unverified" as const,
+      created_at: "2026-12-01T00:00:00Z",
+    },
+  ],
+  linked_tasks: [],
+  artifacts: [baseArtifact],
+  capabilities: [
+    {
+      name: "room.context" as const,
+      available: true,
+      reason: null,
+      execution_mode: "live" as const,
+      requires_confirmation: false,
+    },
+  ],
+  session: null,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+};
+
+const baseStep = (step_id: string, role_id: string) => ({
+  step_id,
+  role_id,
+  stage: "research" as const,
+  state: "pending" as const,
+  task_id: null,
+  run_id: null,
+  artifact_ids: [],
+  budget_cap_micro_usd: "100",
+  error_code: null,
+});
+
+const baseWorkflow = {
+  workflow_id: "wf-1",
+  room_id: "room-1",
+  revision: 1,
+  kind: "research_findings" as const,
+  state: "draft" as const,
+  brief: "Brief",
+  context_snapshot: [],
+  role_snapshot: [baseRole("role-1")],
+  steps: [baseStep("step-1", "role-1")],
+  artifact_ids: [],
+  execution: null,
+  reason: null,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+};
+
+describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
+  it("rejects artifacts whose content.type or media mime_type disagrees with artifact.kind", () => {
+    expect(artifact.safeParse(baseArtifact).success).toBe(true);
+
+    const wrongType = artifact.safeParse({
+      ...baseArtifact,
+      kind: "image",
+      content: { type: "text", text: "not an image" },
+    });
+    expect(wrongType.success).toBe(false);
+    if (!wrongType.success) {
+      expect(wrongType.error.issues[0]?.path).toEqual(["content"]);
+    }
+
+    const wrongMediaMime = artifact.safeParse({
+      ...baseArtifact,
+      kind: "image",
+      content: { ...baseArtifact.content, mime_type: "video/mp4" },
+    });
+    expect(wrongMediaMime.success).toBe(false);
+
+    const videoWithImage = artifact.safeParse({
+      ...baseArtifact,
+      kind: "video",
+      content: { ...baseArtifact.content, mime_type: "image/png" },
+    });
+    expect(videoWithImage.success).toBe(false);
+  });
+
+  it("rejects duplicate IDs in room collections and workflow snapshots/steps", () => {
+    expect(room.safeParse(baseRoom).success).toBe(true);
+    expect(workflow.safeParse(baseWorkflow).success).toBe(true);
+
+    const dupRole = room.safeParse({
+      ...baseRoom,
+      roles: [baseRole("role-1"), baseRole("role-1")],
+    });
+    expect(dupRole.success).toBe(false);
+    if (!dupRole.success) {
+      expect(dupRole.error.issues[0]?.path).toEqual(["roles", 1, "role_id"]);
+    }
+
+    const dupContext = room.safeParse({
+      ...baseRoom,
+      context: [baseRoom.context[0], baseRoom.context[0]],
+    });
+    expect(dupContext.success).toBe(false);
+
+    const dupArtifact = room.safeParse({
+      ...baseRoom,
+      artifacts: [baseArtifact, baseArtifact],
+    });
+    expect(dupArtifact.success).toBe(false);
+
+    const dupCap = room.safeParse({
+      ...baseRoom,
+      capabilities: [baseRoom.capabilities[0], baseRoom.capabilities[0]],
+    });
+    expect(dupCap.success).toBe(false);
+
+    const dupStep = workflow.safeParse({
+      ...baseWorkflow,
+      steps: [baseStep("step-1", "role-1"), baseStep("step-1", "role-1")],
+    });
+    expect(dupStep.success).toBe(false);
+    if (!dupStep.success) {
+      expect(dupStep.error.issues[0]?.path).toEqual(["steps", 1, "step_id"]);
+    }
+
+    const dupSnapshotRole = workflow.safeParse({
+      ...baseWorkflow,
+      role_snapshot: [baseRole("role-1"), baseRole("role-1")],
+    });
+    expect(dupSnapshotRole.success).toBe(false);
+  });
+
+  it("rejects invalid code_review finding lines and negative/non-finite video shot duration_seconds", () => {
+    for (const badLine of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        artifact.safeParse({
+          ...baseArtifact,
+          kind: "code_review",
+          content: {
+            type: "code_review",
+            summary: "Review",
+            verdict: "approve",
+            findings: [
+              { severity: "info", file: "a.ts", line: badLine, message: "ok" },
+            ],
+          },
+        }).success,
+        `line=${badLine}`,
+      ).toBe(false);
+    }
+
+    for (const badDuration of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        config.safeParse({
+          kind: "video",
+          storyboard: "Board",
+          shots: [
+            {
+              shot_id: "shot-1",
+              description: "Opening",
+              duration_seconds: badDuration,
+            },
+          ],
+        }).success,
+        `duration=${badDuration}`,
+      ).toBe(false);
+    }
+  });
+});

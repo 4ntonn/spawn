@@ -5,6 +5,7 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(x);
 const dig=x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x);
 const oid=x=>typeof x==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
 const nat=x=>Number.isSafeInteger(x)&&x>=0;
+const denseEvery=(arr,fn)=>{if(!Array.isArray(arr))return false;for(let i=0;i<arr.length;i++)if(!Object.hasOwn(arr,i)||!fn(arr[i]))return false;return true;};
 const shape=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const scope=x=>shape(x,['owner_id','project_id','room_id'])&&Object.values(x).every(id);
 const assignment=x=>shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);
@@ -35,7 +36,7 @@ async function artifactsRevision(repo, pin, current) {
   const commit = async hash => {
     const value = await read(() => repo.readCommit(hash));
     need(value?.hash === hash && sha1(value.treeHash) &&
-      Array.isArray(value.parents) && value.parents.every(sha1), 'RESEARCH_GIT_REVISION');
+      denseEvery(value.parents, sha1), 'RESEARCH_GIT_REVISION');
     return value;
   };
   const head = await commit(pin.commit);
@@ -63,7 +64,7 @@ async function artifactsRevision(repo, pin, current) {
     for (const [index, name] of parts.entries()) {
       if (!trees.has(tree)) {
         const entries = await read(() => repo.readTree(tree));
-        need(Array.isArray(entries), 'RESEARCH_GIT_FILES');
+        need(denseEvery(entries, entry => entry !== null && typeof entry === 'object' && !Array.isArray(entry)), 'RESEARCH_GIT_FILES');
         trees.set(tree, entries);
       }
       const matches = trees.get(tree).filter(entry => entry.name === name);
@@ -97,10 +98,12 @@ export class ResearchGitHandoff {
   #copy(v){return JSON.parse(this.wire.canonicalJson(v))}
   #hash(v){const d=this.hashCanonical(this.wire.canonicalJson(v));need(dig(d),'RESEARCH_GIT_DIGEST');return d}
   #eq(a,b){return this.wire.canonicalJson(a)===this.wire.canonicalJson(b)}
+  #clock(){const t=this.now();need(nat(t));return t;}
   #selection(ref,epoch,subject){
     need(id(ref)&&nat(epoch)&&epoch>0);
     const s=this.#copy(this.resolveSelection(ref,epoch,subject));
-    need(shape(s,['ref','epoch','state','assignment','candidate_sha256','author','recipient','source','policy_sha256','expires_at_ms','retain_until_ms'])&&s.ref===ref&&s.epoch===epoch&&s.state==='active'&&assignment(s.assignment)&&dig(s.candidate_sha256)&&scope(s.author)&&scope(s.recipient)&&dig(s.policy_sha256)&&nat(s.expires_at_ms)&&nat(s.retain_until_ms)&&s.expires_at_ms>this.now()&&s.retain_until_ms>=s.expires_at_ms,'RESEARCH_GIT_SELECTION');source(s.source);return s;
+    const t=this.#clock();
+    need(shape(s,['ref','epoch','state','assignment','candidate_sha256','author','recipient','source','policy_sha256','expires_at_ms','retain_until_ms'])&&s.ref===ref&&s.epoch===epoch&&s.state==='active'&&assignment(s.assignment)&&dig(s.candidate_sha256)&&scope(s.author)&&scope(s.recipient)&&dig(s.policy_sha256)&&nat(s.expires_at_ms)&&nat(s.retain_until_ms)&&s.expires_at_ms>t&&s.retain_until_ms>=s.expires_at_ms,'RESEARCH_GIT_SELECTION');source(s.source);return s;
   }
   #manifest(s){return {version:V,selection_ref:s.ref,selection_epoch:s.epoch,assignment:s.assignment,candidate_sha256:s.candidate_sha256,author:s.author,recipient:s.recipient,source:s.source,policy_sha256:s.policy_sha256,retain_until_ms:s.retain_until_ms}}
   #files(raw,s,observed=false){
@@ -110,7 +113,8 @@ export class ResearchGitHandoff {
   }
   #record(raw,key){
     need(shape(raw,['manifest','files'])&&this.#hash(raw.manifest)===key,'RESEARCH_GIT_RETAINED');const m=this.#copy(raw.manifest);
-    need(shape(m,['version','selection_ref','selection_epoch','assignment','candidate_sha256','author','recipient','source','policy_sha256','retain_until_ms'])&&m.version===V&&id(m.selection_ref)&&nat(m.selection_epoch)&&m.selection_epoch>0&&assignment(m.assignment)&&dig(m.candidate_sha256)&&scope(m.author)&&scope(m.recipient)&&dig(m.policy_sha256)&&nat(m.retain_until_ms)&&m.retain_until_ms>this.now(),'RESEARCH_GIT_RETAINED');
+    const t=this.#clock();
+    need(shape(m,['version','selection_ref','selection_epoch','assignment','candidate_sha256','author','recipient','source','policy_sha256','retain_until_ms'])&&m.version===V&&id(m.selection_ref)&&nat(m.selection_epoch)&&m.selection_epoch>0&&assignment(m.assignment)&&dig(m.candidate_sha256)&&scope(m.author)&&scope(m.recipient)&&dig(m.policy_sha256)&&nat(m.retain_until_ms)&&m.retain_until_ms>t,'RESEARCH_GIT_RETAINED');
     return {manifest:m,files:this.#files(raw.files,source(m.source))};
   }
   async capture(ref,epoch,subject){
@@ -136,7 +140,8 @@ export class ResearchGitHandoff {
   }
   #read(ref,epoch,subject){
     need(id(ref)&&nat(epoch)&&epoch>0);const g=this.#copy(this.resolveRead(ref,epoch,subject));
-    need(shape(g,['ref','epoch','state','assignment','candidate_sha256','recipient','snapshot_sha256','expires_at_ms'])&&g.ref===ref&&g.epoch===epoch&&g.state==='active'&&assignment(g.assignment)&&scope(g.recipient)&&dig(g.candidate_sha256)&&dig(g.snapshot_sha256)&&nat(g.expires_at_ms)&&g.expires_at_ms>this.now(),'RESEARCH_GIT_READ');return g;
+    const t=this.#clock();
+    need(shape(g,['ref','epoch','state','assignment','candidate_sha256','recipient','snapshot_sha256','expires_at_ms'])&&g.ref===ref&&g.epoch===epoch&&g.state==='active'&&assignment(g.assignment)&&scope(g.recipient)&&dig(g.candidate_sha256)&&dig(g.snapshot_sha256)&&nat(g.expires_at_ms)&&g.expires_at_ms>t,'RESEARCH_GIT_READ');return g;
   }
   async read(ref,epoch,subject){
     const grant=this.#read(ref,epoch,subject),raw=await this.retained.get(grant.snapshot_sha256);
@@ -157,8 +162,8 @@ const firstRow = (sql,query,...params) => [...sql.exec(query,...params)][0];
  * the accepted public thread and the two joined rooms, independently of the command.
  * Only the two explicit intents below can grant a recipient access to this selection. */
 export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},cmd) {
-  need(dig(root.exchange_id) && dig(root.acceptance_sha256) && assignment(root.assignment) &&
-    !tenant(root.author,root.recipient), 'RESEARCH_GIT_ROOT');
+  need(root!==null&&typeof root==='object'&&!Array.isArray(root)&&dig(root.exchange_id) && dig(root.acceptance_sha256) && assignment(root.assignment) &&
+    nat(root.expires_at_ms) && !tenant(root.author,root.recipient), 'RESEARCH_GIT_ROOT');
   const same = (x,y) => canonicalJson(x) === canonicalJson(y);
   const author = tenant(root.author,principal), recipient = tenant(root.recipient,principal);
   need(author || recipient, 'RESEARCH_GIT_SUBJECT');
@@ -175,7 +180,8 @@ export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},c
   sql.exec(`CREATE TABLE IF NOT EXISTS research_git_consents_v1(
     exchange_id TEXT PRIMARY KEY, ref TEXT NOT NULL UNIQUE, recipient TEXT NOT NULL, expires INTEGER NOT NULL, offered INTEGER NOT NULL, accepted INTEGER NOT NULL, revoked INTEGER NOT NULL)`);
   if (operation === 'offer' || operation === 'accept') {
-    need(root.active && spec.expires_at_ms > now() && (operation === 'offer' ? author : recipient), 'RESEARCH_GIT_SUBJECT');
+    const t = now();
+    need(nat(t) && root.active && spec.expires_at_ms > t && (operation === 'offer' ? author : recipient), 'RESEARCH_GIT_SUBJECT');
     // At most one selected Git handoff per accepted root. Changing it requires fresh owner intents.
     sql.exec('INSERT INTO research_git_consents_v1 VALUES(?,?,?,?,0,0,0) ON CONFLICT(exchange_id) DO NOTHING',root.exchange_id,ref,canonicalJson(spec.recipient),spec.expires_at_ms);
   }
@@ -185,7 +191,8 @@ export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},c
     sql.exec('UPDATE research_git_consents_v1 SET revoked=1 WHERE exchange_id=?',root.exchange_id);
     return {ref,state:'revoked',recipient:spec.recipient,expires_at_ms:spec.expires_at_ms};
   }
-  need(root.active && spec.expires_at_ms > now() && !row.revoked,'RESEARCH_GIT_REVOKED');
+  const t = now();
+  need(nat(t) && root.active && spec.expires_at_ms > t && !row.revoked,'RESEARCH_GIT_REVOKED');
   if (operation === 'offer' || operation === 'accept') {
     if (operation === 'offer') sql.exec('UPDATE research_git_consents_v1 SET offered=1 WHERE exchange_id=?',root.exchange_id);
     else sql.exec('UPDATE research_git_consents_v1 SET accepted=1 WHERE exchange_id=?',root.exchange_id);
@@ -199,8 +206,10 @@ export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},c
 
 /** Read an immutable revocation from AuthVault. The cleanup receiver re-reads this
  * fact itself before applying a tombstone. A subject cannot invent a purge packet. */
-export function researchGitRevocation(sql,{exchange_id,ref},invalidate=false) {
+export function researchGitRevocation(sql,params,invalidate=false) {
   if (!firstRow(sql,"SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_git_consents_v1'")) return null;
+  need(params!==null&&typeof params==='object'&&!Array.isArray(params),'RESEARCH_GIT_COMMAND');
+  const {exchange_id,ref}=params;
   need(dig(exchange_id) && (ref===undefined || dig(ref)), 'RESEARCH_GIT_COMMAND');
   if (invalidate) sql.exec('UPDATE research_git_consents_v1 SET revoked=1 WHERE exchange_id=?',exchange_id);
   const row=firstRow(sql,'SELECT ref,recipient,expires FROM research_git_consents_v1 WHERE exchange_id=? AND revoked=1',exchange_id);
@@ -225,6 +234,7 @@ function removeGitCopy(sql,ref) {
  * even when capture is in flight. Expiry needs neither a live session nor the repo. */
 export function purgeResearchGitSnapshots(sql,workspace,now,revocation) {
   workspace.assertSqlAuthority(sql);
+  need(nat(now));
   const {owner_id,project_id} = workspace.principal;
   return workspace.atomic(() => {
     if (revocation) {

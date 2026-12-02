@@ -559,7 +559,15 @@ class Mp4Inspection {
       }
     }
     requireValue(countedSamples === samples && ticks === mdhdTicks);
-    if (editStart !== undefined) {
+    if (editStart !== undefined && !stbl.some((box) => box.type === "ctts")) {
+      // ffmpeg writes a unit-rate edit list for video even without a B-frame
+      // delay (`-bf 0`, baseline, zerolatency, ultrafast, mpeg4): its media time
+      // is 0 and the file has no ctts box. Such an edit delays nothing. Each
+      // sample presents as it decodes, and the timing loop above has shown those
+      // decode intervals run exactly from 0 to mdhdTicks, which is the whole
+      // edit. Any other start would skip leading media that nothing offsets.
+      requireValue(editStart === 0);
+    } else if (editStart !== undefined) {
       const ctts = this.one(stbl, "ctts");
       const entries = this.table(ctts, 8);
       requireValue(this.u32(ctts.data) === 0 && entries > 0);
@@ -833,7 +841,11 @@ function measure(bytes: Uint8Array): Measurement {
  * Values come from validated container bytes, never requested ratio/duration. */
 export const inspectGeneratedMediaBytes = measure;
 
+/** undefined: serve the whole snapshot; null: 416. Only one byte range is served.
+ * Another range unit (MUST be ignored, RFC 9110 section 14.2) or several ranges
+ * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
+  if (!/^bytes=[^,]*$/.test(header)) return undefined;
   const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
   const start = match[1] ? Number(match[1]) : null;

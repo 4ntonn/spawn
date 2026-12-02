@@ -219,6 +219,8 @@ SPAWN calls OpenRouter itself after the GPU worker returns a transcript. The def
 
 Applying a suggestion asks Modal to render private 9:16 MP4s with the captions burned in. Those files have to fit the existing clip caps (60 seconds, 64 MiB) and the 1 GiB workspace media quota. Nothing is posted to a social network.
 
+Renders are square-pixel 9:16 (720x1280 manual, 1080x1920 contain). The suggested default crop is the centre 9:16 strip of the picture as displayed, so a source that stores non-square pixels (anamorphic DV, HDV or MPEG-TS files) keeps its proportions. A manual crop that is not 9:16 as displayed is stretched to fill the frame, as it already is for square-pixel sources.
+
 ## Worker secret and variable names
 
 Modal secret `spawn-clipper`:

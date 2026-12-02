@@ -19,9 +19,8 @@ const uniqueIds = (max: number) =>
     .array(identifier)
     .max(max)
     .refine((v) => new Set(v).size === v.length);
-const positiveMicro = microUsd.refine(
-  (v) => v.length <= 30 && /^[1-9][0-9]*$/.test(v),
-);
+const POSITIVE_MICRO_PATTERN = /^[1-9][0-9]{0,29}$/;
+const positiveMicro = microUsd.refine((v) => POSITIVE_MICRO_PATTERN.test(v));
 
 /** Owner-approved public data only; private roster, context and principals are absent. */
 export const serviceCardSchema = z
@@ -160,8 +159,15 @@ export const termsSchema = z
         code: "custom",
         message: "A required deliverable is necessary",
       });
-    if (new Set(v.acceptance_tests).size !== v.acceptance_tests.length)
-      ctx.addIssue({ code: "custom", message: "Duplicate acceptance test" });
+    if (
+      new Set(v.acceptance_tests.map((x) => x.trim())).size !==
+      v.acceptance_tests.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["acceptance_tests"],
+        message: "Duplicate acceptance test",
+      });
   });
 
 export const quoteSchema = z

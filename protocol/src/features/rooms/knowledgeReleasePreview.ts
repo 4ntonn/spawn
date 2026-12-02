@@ -113,7 +113,7 @@ function offer(x: unknown): x is ReleaseOffer {
 }
 function fail(): never { throw new Error("Release preview is unavailable or no longer current. Reload before trying again."); }
 export function readReleaseCatalog(raw: unknown, expected: ReleaseSource, now: number): ReleaseCatalog {
-  if (!source(expected) || !record(raw,["source","catalogId","expiresAt","offers"]) ||
+  if (!instant(now) || !source(expected) || !record(raw,["source","catalogId","expiresAt","offers"]) ||
       !source(raw.source) || releaseSourceKey(raw.source) !== releaseSourceKey(expected) ||
       !id(raw.catalogId) || !instant(raw.expiresAt) || raw.expiresAt <= now ||
       !Array.isArray(raw.offers) || raw.offers.length > 32 || !raw.offers.every(offer) ||
@@ -121,7 +121,8 @@ export function readReleaseCatalog(raw: unknown, expected: ReleaseSource, now: n
   return structuredClone(raw) as ReleaseCatalog;
 }
 export function makeReleasePreviewRequest(catalog: ReleaseCatalog, offerId: string, selected: string[], now: number): ReleasePreviewRequest {
-  if (catalog.expiresAt <= now) return fail();
+  if (!instant(now) || !instant(catalog.expiresAt) || catalog.expiresAt <= now) return fail();
+  if (typeof offerId !== "string" || !Array.isArray(selected)) return fail();
   const offer = catalog.offers.find(o => o.offerId === offerId);
   if (!offer || !selected.length || new Set(selected).size !== selected.length) return fail();
   const items = offer.items.filter(i => selected.includes(i.selectionId));
@@ -141,12 +142,15 @@ function requestKey(x: unknown): string {
   if (!record(x,["source","catalogId","offerId","recipient","mode","purpose","selection"]) ||
       !source(x.source) || !id(x.catalogId) || !id(x.offerId) || !recipient(x.recipient,false) ||
       !mode(x.mode) || !purpose(x.purpose) || !Array.isArray(x.selection) ||
-      !x.selection.every(i => record(i,["selectionId","bindingDigest"]) && id(i.selectionId) && digest(i.bindingDigest))) return fail();
+      x.selection.length < 1 || x.selection.length > 128 ||
+      !x.selection.every(i => record(i,["selectionId","bindingDigest"]) && id(i.selectionId) && digest(i.bindingDigest)) ||
+      new Set(x.selection.map(i => (i as { selectionId: string }).selectionId)).size !== x.selection.length) return fail();
   const req = x as ReleasePreviewRequest;
   return JSON.stringify([releaseSourceKey(req.source),req.catalogId,req.offerId,req.recipient.ownerId,req.recipient.projectId,req.mode,req.purpose,req.selection.map(i => [i.selectionId,i.bindingDigest])]);
 }
 export function readReleasePreview(raw: unknown, request: ReleasePreviewRequest, now: number, catalogExpiry: number): ReleasePreview {
-  if (!record(raw,["request","manifestSha256","expiresAt","state","childState"]) ||
+  if (!instant(now) || !instant(catalogExpiry) ||
+      !record(raw,["request","manifestSha256","expiresAt","state","childState"]) ||
       raw.state !== "preview_only" || raw.childState !== "inactive" ||
       !digest(raw.manifestSha256) || !instant(raw.expiresAt) || raw.expiresAt <= now ||
       raw.expiresAt > catalogExpiry || requestKey(raw.request) !== requestKey(request)) return fail();

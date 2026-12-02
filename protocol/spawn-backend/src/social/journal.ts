@@ -209,14 +209,19 @@ export class SocialJournal implements SocialJournalPort {
       if (!review) throw new SocialJournalError("SOCIAL_REVIEW_NOT_FOUND", 404);
       if (review.request_hash !== hash)
         throw new SocialJournalError("SOCIAL_REVIEW_CHANGED", 409);
-      if (!review.approved && review.expires_at_ms <= this.now())
-        throw new SocialJournalError("SOCIAL_REVIEW_EXPIRED", 409);
       if (!review.approved) {
+        const now = this.now();
+        if (!expiration(now))
+          throw new SocialJournalError("SOCIAL_CLOCK_INVALID", 500);
+        if (review.expires_at_ms <= now)
+          throw new SocialJournalError("SOCIAL_REVIEW_EXPIRED", 409);
         review.approved = true;
         this.sql.exec(
-          "UPDATE social_publish_reviews SET body=? WHERE id=?",
+          "UPDATE social_publish_reviews SET body=? WHERE id=? AND owner_id=? AND project_id=?",
           JSON.stringify(review),
           id,
+          scope.owner_id,
+          scope.project_id,
         );
       }
       return review;
@@ -224,15 +229,19 @@ export class SocialJournal implements SocialJournalPort {
   }
   link(scope: SocialScope, id: string, postId: string): void {
     this.transaction(() => {
+      if (!label(postId))
+        throw new SocialJournalError("SOCIAL_POST_ID_INVALID", 422);
       const review = this.get(scope, id);
       if (!review?.approved || (review.post_id && review.post_id !== postId))
         throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
       review.post_id = postId;
       this.sql.exec(
-        "UPDATE social_publish_reviews SET post_id=?,body=? WHERE id=?",
+        "UPDATE social_publish_reviews SET post_id=?,body=? WHERE id=? AND owner_id=? AND project_id=?",
         postId,
         JSON.stringify(review),
         id,
+        scope.owner_id,
+        scope.project_id,
       );
     });
   }
@@ -258,9 +267,15 @@ export class SocialJournal implements SocialJournalPort {
       scope.project_id,
     );
     if (!found.length) return null;
-    const value = JSON.parse(found[0].body) as PostObservation;
+    let value: PostObservation;
+    try {
+      value = JSON.parse(found[0].body) as PostObservation;
+    } catch {
+      throw new SocialJournalError("SOCIAL_OBSERVATION_INTEGRITY_FAILED", 503);
+    }
     if (
       !value ||
+      typeof value !== "object" ||
       hash(value) !== found[0].body_hash ||
       !Number.isSafeInteger(value.revision) ||
       value.revision < 1
