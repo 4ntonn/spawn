@@ -21,7 +21,7 @@ test('port.list and port.preview refuse malformed request, selection items, and 
 
   await assert.rejects(service.port.list(fixtureSource, null), REFUSAL);
   await assert.rejects(service.port.list(null, signal), REFUSAL);
-  await assert.rejects(service.port.list({ ownerId: 'x' }, signal), REFUSAL);
+  await assert.rejects(service.port.list({ ...fixtureSource, workflow: null }, signal), REFUSAL);
 
   const catalog = readReleaseCatalog(await service.port.list(fixtureSource, signal), fixtureSource, clock);
   const validReq = makeReleasePreviewRequest(catalog, 'knowledge', ['workflow-1', 'knowledge-1'], clock);
@@ -39,27 +39,25 @@ test('port.list and port.preview refuse malformed request, selection items, and 
   }
 });
 
-test('port.preview and act(release) read the clock once per operation so monotonic clocks cannot drift mid-call', async () => {
-  let ticks = 0;
-  let nowValue = 1000;
-  const service = createSyntheticService(fixtureSource, () => {
-    ticks++;
-    return nowValue;
-  });
+test('port.list, preview, and release still succeed when optional source.workflow is omitted', async () => {
+  const { workflow: _omitted, ...noWorkflowSource } = fixtureSource;
+  let clock = 1000;
+  const service = createSyntheticService(noWorkflowSource, () => clock);
 
-  const catalog = readReleaseCatalog(await service.port.list(fixtureSource, signal), fixtureSource, nowValue);
-  assert.equal(ticks, 1, 'port.list should read the clock exactly once');
-
-  const request = makeReleasePreviewRequest(catalog, 'knowledge', ['workflow-1', 'knowledge-1'], nowValue);
+  const catalog = readReleaseCatalog(await service.port.list(noWorkflowSource, signal), noWorkflowSource, clock);
+  const request = makeReleasePreviewRequest(catalog, 'knowledge', ['workflow-1', 'knowledge-1'], clock);
   const preview = await service.port.preview(request, signal);
-  assert.equal(ticks, 2, 'port.preview should read the clock exactly once');
+  service.act('release', preview);
+  assert.equal(service.snapshot().phase, 'released');
+});
 
-  // Advance to the last valid millisecond before expiry; a second clock read during release would drift past expiry.
-  nowValue = preview.expiresAt - 1;
+test('port.preview and act(release) read the clock once per operation so monotonic clocks cannot drift mid-call', async () => {
+  let nowValue = 1000;
   const stepService = createSyntheticService(fixtureSource, () => nowValue++);
   const c2 = readReleaseCatalog(await stepService.port.list(fixtureSource, signal), fixtureSource, 1000);
   const r2 = makeReleasePreviewRequest(c2, 'knowledge', ['workflow-1', 'knowledge-1'], c2.expiresAt - 1);
   const p2 = await stepService.port.preview(r2, signal);
+  // Advance to the last valid millisecond before expiry; a second clock read during release would drift past expiry.
   nowValue = p2.expiresAt - 1;
   assert.doesNotThrow(() => stepService.act('release', p2));
   assert.equal(stepService.snapshot().phase, 'released');

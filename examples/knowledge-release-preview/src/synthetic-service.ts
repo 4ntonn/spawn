@@ -52,9 +52,10 @@ export function createSyntheticService(source = fixtureSource, now = Date.now): 
         expected !== null &&
           typeof expected === 'object' &&
           !Array.isArray(expected) &&
-          expected.workflow !== null &&
-          typeof expected.workflow === 'object' &&
-          !Array.isArray(expected.workflow),
+          (expected.workflow === undefined ||
+            (expected.workflow !== null &&
+              typeof expected.workflow === 'object' &&
+              !Array.isArray(expected.workflow))),
       );
       require(state.phase === 'selection' && current() && releaseSourceKey(expected) === releaseSourceKey(source));
       const nowMs = readClock();
