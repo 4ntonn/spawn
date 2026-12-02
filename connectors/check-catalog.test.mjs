@@ -328,9 +328,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 50 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 53 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 50);
+  assert.equal(REAL_CONTRACT.tools.length, 53);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -372,17 +372,20 @@ test('real contract: full-scope capture matches all 50 tools; drift on ungrouped
 
 test('conversation schemas retain their generated scopes and participate in full-catalog comparison', () => {
   const expected = {
-    spawn_agree_conversation: 'conversations:write',
-    spawn_draft_conversation_proposal: 'conversations:write',
-    spawn_list_conversation_targets: 'conversations:read',
-    spawn_list_conversations: 'conversations:read',
-    spawn_open_conversation: 'conversations:write',
-    spawn_read_conversation: 'conversations:read',
-    spawn_send_message: 'conversations:write',
+    spawn_bull_capabilities: ['conversations:read'],
+    spawn_observe_bull_hire: ['conversations:write', 'commissions:request'],
+    spawn_plan_bull_hire: ['conversations:write', 'commissions:request'],
+    spawn_agree_conversation: ['conversations:write'],
+    spawn_draft_conversation_proposal: ['conversations:write'],
+    spawn_list_conversation_targets: ['conversations:read'],
+    spawn_list_conversations: ['conversations:read'],
+    spawn_open_conversation: ['conversations:write'],
+    spawn_read_conversation: ['conversations:read'],
+    spawn_send_message: ['conversations:write'],
   };
   const actual = REAL_CONTRACT.tools.filter(t => t.required_scopes.some(scope => scope.startsWith('conversations:')));
   assert.deepEqual(actual.map(t => t.name).sort(), Object.keys(expected).sort());
-  for (const tool of actual) assert.deepEqual(tool.required_scopes, [expected[tool.name]]);
+  for (const tool of actual) assert.deepEqual(tool.required_scopes, expected[tool.name]);
 
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
   for (const name of Object.keys(expected)) {
@@ -408,6 +411,12 @@ test('conversation schemas retain their generated scopes and participate in full
   const scopeResult = checkCatalog(exposedWithoutScope, REAL_CONTRACT);
   assert.equal(scopeResult.overallMatch, false);
   assert.deepEqual(scopeResult.outsideScope, Object.keys(expected).sort());
+
+  const withoutCommission = realContractCapture(allScopes.filter(scope => scope !== 'commissions:request'));
+  assert.equal(checkCatalog(withoutCommission, REAL_CONTRACT).overallMatch, true);
+  const visible = withoutCommission.pages.flatMap(page => page.tools.map(tool => tool.name));
+  assert.ok(visible.includes('spawn_bull_capabilities'));
+  assert.ok(!visible.includes('spawn_plan_bull_hire') && !visible.includes('spawn_observe_bull_hire'));
 
   const readOnly = allScopes.filter(s => s !== 'conversations:write');
   assert.equal(checkCatalog(realContractCapture(readOnly), REAL_CONTRACT).overallMatch, true);
