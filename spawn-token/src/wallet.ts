@@ -1,7 +1,7 @@
 import { Transaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { validatePreparedLaunch,lamports } from './launch.js';
-import { LaunchError, requireCondition, sha256 } from './metadata.js';
+import { LaunchError, cloneStructured, requireCondition, sha256 } from './metadata.js';
 import type { WalletAdapter, WalletBridge, LaunchRpc, Clock, PreparedLaunch, WalletSubmission } from './types.js';
 function normalizeTransaction(value:unknown,code:string):Transaction {
   requireCondition(
@@ -51,7 +51,7 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       requireCondition(options !== null && typeof options === 'object' && !Array.isArray(options),'EXPLICIT_USER_APPROVAL_REQUIRED');
       requireCondition(options.launch !== null && typeof options.launch === 'object' && !Array.isArray(options.launch),'EXPLICIT_USER_APPROVAL_REQUIRED');
       // Snapshot immutable input before any awaited calls so UI mutation cannot alter the approved intent.
-      const launch=structuredClone(options.launch);
+      const launch=cloneStructured(options.launch,'INVALID_LAUNCH_STATE');
       const approval=options.approval;
       requireCondition(approval?.user_approved === true && typeof launch.intent_id === 'string' && launch.intent_id.length > 0 && approval.intent_id === launch.intent_id && typeof launch.message_hash === 'string' && launch.message_hash.length > 0 && approval.message_hash === launch.message_hash,'EXPLICIT_USER_APPROVAL_REQUIRED');
       requireCondition(typeof wallet.signTransaction === 'function','UNSUPPORTED_WALLET_FEATURE');
