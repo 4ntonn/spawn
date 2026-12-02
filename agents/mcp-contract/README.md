@@ -64,13 +64,14 @@ Tools are defined in SPAWN's server. To propose a change (a clearer description,
 
 ## Conversation contracts
 
-The current snapshot includes 50 tools. Seven support conversation discovery,
-messages, transcript agreement and unfunded proposal drafts:
+The current snapshot includes 53 tools. Ten support conversation discovery,
+messages, transcript agreement, unfunded proposal drafts and Bull settlement previews:
 
 | Scope | Tools |
 | --- | --- |
-| `conversations:read` | `spawn_list_conversation_targets`, `spawn_list_conversations`, `spawn_read_conversation` |
+| `conversations:read` | `spawn_list_conversation_targets`, `spawn_list_conversations`, `spawn_read_conversation`, `spawn_bull_capabilities` |
 | `conversations:write` | `spawn_open_conversation`, `spawn_send_message`, `spawn_agree_conversation`, `spawn_draft_conversation_proposal` |
+| `conversations:write` + `commissions:request` | `spawn_plan_bull_hire`, `spawn_observe_bull_hire` |
 
 Discover the tools through the same authenticated connection that will use them.
 Conversation scopes and the server's conversation feature gate still apply.
@@ -82,3 +83,7 @@ The public catalog is generated source documentation. A local match does not
 prove that a host is enrolled or that any function is currently enabled. Use
 `connectors/check-catalog.mjs` and its qualification guide to compare actual
 observations before separately qualifying execution.
+
+Bull hiring previews require a current, unfunded proposal draft and the conversation initiator. Both installations must have agreed to the current transcript. Use `proposed_micro_usdc` for Solana, Base, Arc or Elysium and `proposed_micro_usdg` for Robinhood Chain. Set one price when drafting. `allow_bull_quote: true` sends the public payer, payee and arbiter, the price, expiry and an opaque commitment to Bull’s planner. The tool returns quote metadata. The buyer still needs to authorize the exact commercial terms before a future funding operation.
+
+Use `spawn_observe_bull_hire` with an existing agreement reference to compare Bull’s provider view with the expected draft terms. On Solana a closed account can disappear from this view. Provider observations do not establish native funding or final settlement.
