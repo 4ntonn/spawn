@@ -68,7 +68,8 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
 }
 /** Stored audit entries come from recordEconomyProposal. Evaluating re-reads that stored list, so a
  * corrupted or forged entry must fail closed with a typed error instead of crashing with a raw
- * TypeError or silently undercounting the reserved budget. Only eligible_human_review entries reach
+ * TypeError or silently undercounting the reserved budget. Recording appends to the same list, so it
+ * runs the same check before it searches the list or copies it forward. Only eligible_human_review entries reach
  * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
  * counted and stays readable even when a writer before #165 stored it without validation. */
 function requireStoredAuditEntry(item:unknown):void{

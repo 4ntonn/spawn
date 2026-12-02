@@ -72,3 +72,32 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   expect(evaluateEconomyProposal(binding,policy,proposal,[...audit,...storedAudit('p1')]).reason).toBe('RESERVED_BUDGET_EXCEEDED');
  });
 });
+
+const record=(audit:unknown)=>()=>recordEconomyProposal(audit as readonly EvaluatedEconomyProposal[],storedAudit('p_new')[0]!);
+
+describe('recordEconomyProposal stored audit ledger shape', () => {
+ it.each([
+  ['null entry',[null]],
+  ['number entry',[42]],
+  ['string entry',['corrupted']],
+  ['entry without a proposal',[{status:'eligible_human_review'}]],
+  ['blocked entry with a null proposal',[{status:'blocked',reason:'POLICY_VERSION_MISMATCH',can_sign:false,can_execute:false,proposal:null}]],
+ ])('rejects a malformed stored ledger with %s as a typed error, not a raw TypeError',(_name,audit)=>{
+  expect(record(audit)).toThrow(LaunchError);
+  expect(record(audit)).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('does not copy a forged stored entry forward into the new ledger',()=>{
+  const item=storedAudit('p1')[0]!;
+  expect(record([{...item,can_sign:true}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(record([{...item,status:'approved'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(record([{...item,proposal:{...item.proposal,requested_lamports:10}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('still appends to a ledger with well-formed entries and pre-#165 blocked entries',()=>{
+  const audit=[...storedAudit('p1'),legacyBlocked({proposal_id:'p_old_empty_agent',agent_id:''},'PROPOSAL_IDENTITY_MISMATCH')];
+  const next=recordEconomyProposal(audit,storedAudit('p_new')[0]!);
+  expect(next.map(entry=>entry.proposal.proposal_id)).toEqual(['p1','p_old_empty_agent','p_new']);
+  expect(recordEconomyProposal(next,storedAudit('p_new')[0]!)).toBe(next);
+ });
+});
