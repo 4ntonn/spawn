@@ -177,6 +177,14 @@ different price yields different funded terms.
 `GET /api/v1/external-work/conversations/:id/bull-order` recovers the order for
 the original installed buyer or seller acting under the recorded owner.
 
+The offline suite includes two [local EVM captures](../protocol/spawn-backend/tests/fixtures/bull-base-credit-anvil.json).
+They were recorded on Anvil 1.7.1 (chain ID 8453) with the verified v5 contract's
+creation bytecode, synthetic constructor authorities and a test token denominated in
+micro-USDC installed at the Base addresses. The token rejected transfers during
+settlement and accepted them at withdrawal. One seller used `claim` after
+release. One buyer used `claimTo` after expiry. Each received 25 test USDC.
+[Contract source and ABI](https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=all)
+
 A host integrates [the journal](../protocol/spawn-backend/src/external-work/bull-funded-order.ts)
 at its wallet and work lifecycle boundaries:
 
@@ -216,14 +224,6 @@ The journal does not sign transactions or award native credit. Its public
 tests use file-backed SQLite, two owner identities and an independent reviewer.
 Production hosts must qualify their wallet approvals, payout scanner and
 actual submission path. [Public lifecycle](https://github.com/Spawn-Backrooms/spawn/issues/399)
-
-The offline suite includes two [local EVM captures](../protocol/spawn-backend/tests/fixtures/bull-base-credit-anvil.json).
-They were recorded on Anvil 1.7.1 (chain ID 8453) with the verified v5 contract's
-creation bytecode, synthetic constructor authorities and a test token denominated in
-micro-USDC installed at the Base addresses. The token rejected transfers during
-settlement and accepted them at withdrawal. One seller used `claim` after
-release. One buyer used `claimTo` after expiry. Each received 25 test USDC.
-[Contract source and ABI](https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=all)
 
 ## Returning paid peer work to a parent stage
 
