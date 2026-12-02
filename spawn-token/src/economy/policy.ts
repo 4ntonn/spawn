@@ -1,5 +1,5 @@
 import {PublicKey} from '@solana/web3.js';
-import {LaunchError,canonicalJson,requireCondition,validateText} from '../metadata.js';
+import {LaunchError,cloneStructured,canonicalJson,requireCondition,validateText} from '../metadata.js';
 import type {VerifiedReceipt,Lamports} from '../types.js';
 import type {EconomyAssociationInput,EconomyBinding,EconomyPolicyInput,EconomyPolicy,EconomyProposal,EvaluatedEconomyProposal,FeeRecipient} from './types.js';
 const actions=['report','propose_fee_claim','propose_fee_setup','propose_treasury_spend'];
@@ -40,7 +40,7 @@ export function normalizeEconomyPolicy(input:EconomyPolicyInput):Readonly<Econom
  const supplied=input as EconomyPolicy;requireCondition(supplied.platform_share_bps===undefined||supplied.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');requireCondition(supplied.execution_mode===undefined||supplied.execution_mode==='human_review_only','INVALID_EXECUTION_MODE');
  validateText(input.economy_id,160,'INVALID_ECONOMY_ID');validateText(input.owner_id,160,'INVALID_OWNER_ID');requireCondition(Number.isSafeInteger(input.version)&&input.version>0,'INVALID_POLICY_VERSION');
  const rawActions=input.allowed_actions??['report'];requireCondition(Array.isArray(rawActions),'INVALID_ALLOWED_ACTIONS');
- const policy:EconomyPolicy={...structuredClone(input),fee_basis:input.fee_basis??'creator_fees_received',basis_confirmed:input.basis_confirmed??false,approval_status:input.approval_status??'proposed',platform_recipient:input.platform_recipient??null,other_recipients:structuredClone(input.other_recipients??[]),allowed_actions:[...rawActions],max_proposal_lamports:input.max_proposal_lamports??'0',max_reserved_lamports:input.max_reserved_lamports??'0',revoked:input.revoked??false,platform_share_bps:2000,execution_mode:'human_review_only'};
+ const policy:EconomyPolicy={...cloneStructured(input,'INVALID_ECONOMY_POLICY'),fee_basis:input.fee_basis??'creator_fees_received',basis_confirmed:input.basis_confirmed??false,approval_status:input.approval_status??'proposed',platform_recipient:input.platform_recipient??null,other_recipients:cloneStructured(input.other_recipients??[],'INVALID_ECONOMY_POLICY'),allowed_actions:[...rawActions],max_proposal_lamports:input.max_proposal_lamports??'0',max_reserved_lamports:input.max_reserved_lamports??'0',revoked:input.revoked??false,platform_share_bps:2000,execution_mode:'human_review_only'};
  requireCondition(['creator_fees_received','total_trading_fees'].includes(policy.fee_basis),'INVALID_FEE_BASIS');requireCondition(['proposed','owner_approved'].includes(policy.approval_status),'INVALID_POLICY_APPROVAL');requireCondition(typeof policy.revoked==='boolean'&&typeof policy.basis_confirmed==='boolean','INVALID_POLICY_FLAGS');
  if(policy.platform_recipient!==null)publicKey(policy.platform_recipient);validateRecipients(policy.other_recipients);
  requireCondition(!policy.other_recipients.some(recipient=>recipient.address===policy.platform_recipient),'DUPLICATE_RECIPIENT');

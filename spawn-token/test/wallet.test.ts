@@ -30,6 +30,15 @@ describe('browser human wallet boundary with synthetic fixture-only signatures',
   const {bridge,execution,events}=await setup();
   await expect(bridge.executeReviewedLaunch({...execution,approval:{...execution.approval,user_approved:false as unknown as true}})).rejects.toThrow('APPROVAL'); expect(events).toEqual([]);
  });
+ it('refuses a non-cloneable launch with a LaunchError and never signs',async()=>{
+  const {bridge,execution,events}=await setup();
+  const bad={...execution,launch:{...execution.launch,extra:()=>{}}};
+  let caught:unknown;
+  try{await bridge.executeReviewedLaunch(bad);}catch(error){caught=error;}
+  expect(caught).toBeInstanceOf(LaunchError);
+  expect((caught as LaunchError).code).toBe('INVALID_LAUNCH_STATE');
+  expect(events).toEqual([]);
+ });
  it('rejects unsupported wallet feature before mint signing',async()=>{
   const {bridge,execution,events}=await setup({signTransaction:undefined});await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('UNSUPPORTED_WALLET');expect(events).toEqual([]);
  });
