@@ -19,10 +19,19 @@ FRAMING_MODES = frozenset(("auto", "contain", "manual"))
 
 
 def _whole_frame(source: Path, output: Path) -> None:
-    """Never discard a subject when tracking is unavailable."""
+    """Never discard a subject when tracking is unavailable.
+
+    Fit the picture as displayed. ``force_original_aspect_ratio`` measures the
+    stored pixel grid and ignores the sample aspect ratio, so a source with
+    wide pixels took the shape of its grid once ``setsar=1`` made them square:
+    1440x1080 HDV at 4:3, a 16:9 picture, came out 4:3. Rewrite the grid to
+    square pixels first; for a square-pixel source that pass leaves every
+    frame untouched.
+    """
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+        "-vf", "scale=trunc(iw*sar/2)*2:ih,setsar=1,"
+        "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
         "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
