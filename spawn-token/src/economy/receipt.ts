@@ -32,16 +32,23 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   const expected=await distributionInstructions(binding.mint_address,plan.fee_payer,plan.phase,recipients);requireCondition(canonicalJson(expected)===canonicalJson(plan.instructions),'PLAN_INSTRUCTION_MISMATCH');
   requireCondition(await read(()=>rpc.getGenesisHash())===binding.genesis_hash,'NETWORK_GENESIS_MISMATCH');
   const status=await read(()=>rpc.getSignatureStatus(signature));if(!status)return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
-  requireCondition(typeof status==='object'&&!Array.isArray(status)&&Number.isSafeInteger(status.slot)&&status.slot>=plan.observed_slot,'FINALITY_SLOT_MISMATCH');
-  if(status.confirmation_status!=='finalized'){
-   if(status.err!==null)return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
-   return status.confirmation_status==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
+  requireCondition(typeof status==='object'&&!Array.isArray(status),'FINALITY_SLOT_MISMATCH');
+  const statusSlot=status.slot;
+  requireCondition(Number.isSafeInteger(statusSlot)&&statusSlot>=plan.observed_slot,'FINALITY_SLOT_MISMATCH');
+  requireCondition(Object.hasOwn(status,'err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const statusErr=status.err;requireCondition(statusErr!==undefined,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const confirmationStatus=status.confirmation_status;
+  if(confirmationStatus!=='finalized'){
+   if(statusErr!==null)return {status:'inconclusive',reason:'NON_FINALIZED_ERROR'};
+   return confirmationStatus==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
   }
-  if(status.err!==null)return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
+  if(statusErr!==null)return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
   const transaction=await read(()=>rpc.getFeeTransaction(signature));if(!transaction)return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
   requireCondition(typeof transaction==='object'&&!Array.isArray(transaction),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
-  if(transaction.meta_err!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
-  requireCondition(transaction.slot===status.slot,'FINALITY_SLOT_MISMATCH');
+  const transactionSlot=transaction.slot;requireCondition(Number.isSafeInteger(transactionSlot)&&transactionSlot===statusSlot,'FINALITY_SLOT_MISMATCH');
+  requireCondition(Object.hasOwn(transaction,'meta_err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const metaErr=transaction.meta_err;requireCondition(metaErr!==undefined,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  if(metaErr!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
   requireCondition(Array.isArray(transaction.signatures)&&transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
   requireCondition(canonicalJson(transaction.instructions)===canonicalJson(expected),'TRANSACTION_INSTRUCTION_MISMATCH');
   if(!transaction.inner_instructions)return {status:'inconclusive',reason:'INNER_INSTRUCTIONS_UNAVAILABLE'};
@@ -59,6 +66,6 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   let eligible=0n,platform=0n;const fee=lamports(transaction.network_fee_lamports);
   for(const recipient of recipients){const balance=transaction.balances.find(item=>item.address===recipient.address);requireCondition(balance,'RECIPIENT_BALANCE_UNAVAILABLE');const credit=lamports(balance.post_lamports)-lamports(balance.pre_lamports)+(recipient.address===transaction.fee_payer?fee:0n);requireCondition(credit>=0n,'UNEXPLAINED_RECIPIENT_DEBIT');eligible+=credit;if(recipient.address===policy.platform_recipient)platform=credit;}
   requireCondition(eligible<=distributed,'RECEIPTS_EXCEED_SOURCE_DISTRIBUTION');
-  return {status:'finalized',receipt:frozen({receipt_id:`${binding.network}:${signature}:${index}`,economy_id:binding.economy_id,network:binding.network,genesis_hash:binding.genesis_hash,mint_address:binding.mint_address,transaction_signature:signature,slot:status.slot,event_index:index,status:'finalized',source:'pump_shared_creator_distribution',fee_basis:'creator_fees_received',eligible_received_lamports:amount(eligible),platform_received_lamports:amount(platform),source_distributed_lamports:amount(distributed),source_dust_lamports:amount(distributed-eligible),policy_version:policy.version})};
+  return {status:'finalized',receipt:frozen({receipt_id:`${binding.network}:${signature}:${index}`,economy_id:binding.economy_id,network:binding.network,genesis_hash:binding.genesis_hash,mint_address:binding.mint_address,transaction_signature:signature,slot:statusSlot,event_index:index,status:'finalized',source:'pump_shared_creator_distribution',fee_basis:'creator_fees_received',eligible_received_lamports:amount(eligible),platform_received_lamports:amount(platform),source_distributed_lamports:amount(distributed),source_dust_lamports:amount(distributed-eligible),policy_version:policy.version})};
  }catch(error){if(error instanceof RpcReadError)return {status:'inconclusive',reason:error.message};return {status:'rejected',reason:error instanceof LaunchError?error.code:'MALFORMED_FEE_TRANSACTION_OR_EVENT'};}
 }

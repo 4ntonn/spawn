@@ -47,6 +47,35 @@ describe('finalized official fee receipt reconciliation',()=>{
   const plan=await distribution();
   expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:{Custom:1},slot:50}))).toEqual({status:'inconclusive',reason:'NON_FINALIZED_ERROR'});
  });
+ it('rejects stale or invalid status slots before returning confirmed or failed',async()=>{
+  const plan=await distribution();
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:null,slot:-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'confirmed',err:null,slot:plan.observed_slot-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:{Custom:1},slot:plan.observed_slot-1}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+ });
+ it('rejects missing or undefined status.err and transaction.meta_err and validates transaction slot before meta_err',async()=>{
+  const plan=await distribution();
+  const tx=await observation(plan);
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',slot:50}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(null,{confirmation_status:'finalized',err:undefined,slot:50}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  const {meta_err:_omitted,...withoutMetaErr}=tx;
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(withoutMetaErr))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc({...tx,meta_err:undefined}))).toEqual({status:'rejected',reason:'MALFORMED_FEE_TRANSACTION_OR_EVENT'});
+  expect(await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc({...tx,slot:51,meta_err:{Custom:1}}))).toEqual({status:'rejected',reason:'FINALITY_SLOT_MISMATCH'});
+ });
+ it('emits the captured verified statusSlot even if the adapter mutates its cached status object during getFeeTransaction',async()=>{
+  const plan=await distribution();
+  const tx=await observation(plan);
+  const cachedStatus={confirmation_status:'finalized' as const,err:null,slot:50};
+  const mutatingRpc={
+   getGenesisHash:async()=>b.genesis_hash,
+   getSignatureStatus:async()=>cachedStatus,
+   getFeeTransaction:async()=>{cachedStatus.slot=999;return tx;},
+  };
+  const result=await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,mutatingRpc);
+  expect(result.status).toBe('finalized');
+  expect(result.receipt.slot).toBe(50);
+ });
 });
 
 describe('existing configured RPC adapter',()=>{
