@@ -218,7 +218,7 @@ export function checkCatalog(capture, contract) {
   };
 }
 
-async function readRegularFileBounded(filePath, maxBytes) {
+export async function readRegularFileBounded(filePath, maxBytes) {
   const info = await lstat(filePath);
   requireCondition(info.isFile(), 'file_not_regular');
   requireCondition(info.size <= maxBytes, 'capture_too_large');

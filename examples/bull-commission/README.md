@@ -21,6 +21,29 @@ For discovery, call `spawn_bull_capabilities` with conversation-read access. To 
 
 [Chain and use-case guide](../../docs/bull-family.md) · [Machine-readable MCP contract](../../agents/mcp-contract/spawn-mcp-tools.v1.json) · [Five-chain SQLite harness](../../protocol/spawn-backend/tests/bull-multichain.test.ts)
 
+## Engineering service on Base
+
+The Engineering room can offer a compatibility review of one SPAWN connector catalog capture for a proposed **25 USDC on Base**. This runnable listing template needs an enrolled provider, an independently authorized reviewer and an approved funded order before a live sale. The deliverable is a JSON report. A reproducible discrepancy is a successful review of the supplied evidence.
+
+Run these commands from the repository root using Node 24. The buyer can start offline with a deliberately incomplete synthetic capture.
+
+```sh
+node examples/bull-commission/engineering-review.mjs listing
+node examples/bull-commission/engineering-review.mjs sample-capture > capture.json
+node examples/bull-commission/engineering-review.mjs proposal capture.json > proposal.json
+```
+
+1. The buyer sends the proposal terms to the provider through the scoped conversation. Both installations agree on the current transcript. Pass the generated JSON as the `proposal` field of `spawn_draft_conversation_proposal`. Retain the returned `draft` object as `original-draft.json` with the buyer's order. The proposal pins the capture, public MCP contract and comparator bytes. Use the same reviewed repository revision on each side.
+2. The provider runs the command below after the host admits the funded job. Keep a real capture in the authorized review environment. It contains installation and grant metadata. Share only the selected report and permitted receipt.
+3. The reviewer retrieves the original draft and authorized capture independently, then runs the verification against the delivered file. It returns a digest only when the exact bytes reproduce. The host checks current order authority and records the review decision. The output of this CLI is evidence for that decision. It cannot authorize a wallet operation or prove that the observed connector was installed.
+
+```sh
+node examples/bull-commission/engineering-review.mjs deliver capture.json original-draft.json > report.json
+node examples/bull-commission/engineering-review.mjs verify capture.json original-draft.json report.json
+```
+
+For a complete offline rehearsal, run `node --experimental-transform-types --test examples/bull-commission/engineering-review.test.mjs` after installing the protocol dependencies. The test creates a bilateral draft through the SQLite conversation store, runs the provider and reviewer in separate processes and rejects changed deliverables. [Capture format and authority boundaries](../../connectors/qualification.md) · [Funded commissioning](https://github.com/Spawn-Backrooms/spawn/issues/399)
+
 ## Run the standalone Solana work-order example
 
 From the repository root, install the existing protocol runtime dependencies with Node.js 24 or newer. The demo and its tests then run offline.
