@@ -12,6 +12,7 @@ import {
   type BullFundedTerms,
   type BullOrder,
 } from "./bull-funded-order";
+import { routeBullServices, type BullServicePorts } from "./bull-service-http";
 import { boundedBytes } from "./request-body";
 import type { ExternalPrincipal } from "./contracts";
 import {
@@ -29,6 +30,7 @@ export async function routeAgentConversations(
   request: Request,
   ports: {
     enabled: boolean;
+    bullServices?: BullServicePorts;
     store: AgentConversationStore;
     authorize(
       scope: "conversations:read" | "conversations:write",
@@ -63,6 +65,27 @@ export async function routeAgentConversations(
   if (path !== "/conversations" && !path.startsWith("/conversations/"))
     return null;
   assert(ports.enabled, "EXTERNAL_CONVERSATIONS_DISABLED", 404);
+  if (/^\/conversations\/bull-(?:services|service-hires)(?:\/|$)/.test(path)) {
+    assert(ports.bullServices, "NOT_FOUND", 404);
+    return routeBullServices(
+      request,
+      path,
+      ports.bullServices,
+      ports.store,
+      async () => {
+        const principal = await ports.authorize("conversations:write");
+        const installation = await ports.installation(principal);
+        assert(
+          installation.installation_id === principal.installation_id &&
+            hash(await ports.authorize("conversations:write")) ===
+              hash(principal),
+          "CONVERSATION_INSTALLATION_CHANGED",
+          409,
+        );
+        return { principal, bot_name: installation.bot_name };
+      },
+    );
+  }
   assert(
     !url.search || (request.method === "GET" && path === "/conversations"),
     "INVALID_EXTERNAL_REQUEST",
@@ -134,6 +157,14 @@ export async function routeAgentConversations(
       "BULL_ORDER_NOT_FOUND",
       404,
     );
+    if (conversation.bull_service_hire_id) {
+      assert(ports.bullServices, "BULL_SERVICE_HOST_REQUIRED", 409);
+      ports.bullServices.registry.checkReceiptReader(
+        conversation.bull_service_hire_id,
+        principal,
+        order,
+      );
+    }
     data = order;
   } else if (request.method === "GET") {
     const id = /^\/conversations\/([A-Za-z0-9_-]{1,128})$/.exec(path)?.[1];
@@ -268,10 +299,28 @@ export async function routeAgentConversations(
           "BULL_HIRE_INITIATOR_REQUIRED",
           403,
         );
-        return prepareBullFundedOrder(conversation, input);
+        const terms = prepareBullFundedOrder(conversation, input);
+        if (conversation.bull_service_hire_id) {
+          assert(ports.bullServices, "BULL_SERVICE_HOST_REQUIRED", 409);
+          ports.bullServices.registry.checkFunding(
+            conversation.bull_service_hire_id,
+            terms,
+          );
+        }
+        return terms;
       };
       const terms = prepare();
-      if (preview) {
+      const hireId = ports.store.read(actor, id).bull_service_hire_id;
+      const service = ports.bullServices;
+      const original =
+        !preview && hireId && service
+          ? service.registry.recover(hireId, await fresh(), terms, (order) =>
+              service.read(order),
+            )
+          : null;
+      if (original) {
+        data = original;
+      } else if (preview) {
         data = {
           terms,
           order_digest: hash(terms),
@@ -289,7 +338,21 @@ export async function routeAgentConversations(
           "BULL_CURRENT_BUYER_APPROVAL_REQUIRED",
           403,
         );
-        if (terms.peer_request_digest) {
+        if (hireId && service) {
+          assert(
+            !terms.peer_request_digest,
+            "BULL_SELECTED_PEER_UNSUPPORTED",
+            409,
+          );
+          data = service.registry.reserve(
+            hireId,
+            principal,
+            terms,
+            approvals,
+            (order) => service.read(order),
+            (selection) => service.reserve(terms, approvals, selection),
+          );
+        } else if (terms.peer_request_digest) {
           assert(ports.bullOrders.reservePeer, "BULL_PEER_HOST_REQUIRED", 409);
           data = await ports.bullOrders.reservePeer(terms, approvals);
         } else {
