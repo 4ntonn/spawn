@@ -56,10 +56,18 @@ async function buildUnsigned(input:LaunchInput,blockhash:string):Promise<Transac
 function reviewFor(input:LaunchInput,parameters_hash:string,message_hash:string,signers:string[],last_valid_block_height:number,quote:Quote):LaunchReview {
   return {intent_id:input.intent_id,network:input.network,wallet_public_key:input.wallet_public_key,creator_public_key:input.wallet_public_key,mint_address:input.mint_address,name:input.name,symbol:input.symbol,metadata_uri:input.metadata_uri,metadata_hash:input.metadata_hash,mode:'creation_only',token_program:TOKEN_PROGRAM,decimals:6,mayhem:false,holder_rewards:false,cashback:false,required_signer_public_keys:signers,message_hash,parameters_hash,last_valid_block_height,expires_at:input.expires_at,quote,warning:'Public token metadata is permanent. SOL account rent and network fees are paid by your wallet; failed transactions may still cost fees. This token does not grant equity, revenue or guaranteed value.'};
 }
+/** Like verifyLaunchReceipt's clock read: a malformed injected clock is a LaunchError, not a TypeError.
+ * Duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm. */
+function quoteTime(clock:Clock):Date {
+  requireCondition(clock !== null && typeof clock === 'object' && typeof clock.now === 'function','INVALID_QUOTE_CLOCK');
+  const now:unknown=clock.now();
+  requireCondition(now !== null && typeof now === 'object' && typeof (now as Date).getTime === 'function' && typeof (now as Date).toISOString === 'function' && Number.isFinite((now as Date).getTime()),'INVALID_QUOTE_CLOCK');
+  return now as Date;
+}
 export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=SYSTEM_CLOCK):Promise<PreparedLaunch> {
   input=structuredClone(input);
   validateLaunchInput(input);
-  const now=clock.now(); const expiry=Date.parse(input.expires_at);
+  const now=quoteTime(clock); const expiry=Date.parse(input.expires_at);
   requireCondition(expiry > now.getTime() && expiry <= now.getTime()+QUOTE_TTL_MS,'EXPIRED_OR_STALE_QUOTE');
   requireCondition(await rpc.getGenesisHash() === input.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
   requireCondition((await rpc.getProgramAccount(OFFICIAL_PUMP_PROGRAM))?.executable,'PUMP_PROGRAM_UNAVAILABLE');
@@ -81,7 +89,7 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   requireCondition(total <= lamports(input.max_user_spend_lamports),'MAX_SPEND_EXCEEDED');
   requireCondition(total <= lamports(simulation.wallet_balance_lamports),'INSUFFICIENT_WALLET_BALANCE');
   const blockHeight=await rpc.getBlockHeight();
-  requireCondition(clock.now().getTime() < expiry && Number.isSafeInteger(blockHeight) && blockHeight >= 0 && blockHeight <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
+  requireCondition(quoteTime(clock).getTime() < expiry && Number.isSafeInteger(blockHeight) && blockHeight >= 0 && blockHeight <= latest.last_valid_block_height,'EXPIRED_TRANSACTION');
   const required_signer_public_keys=message.accountKeys.slice(0,message.header.numRequiredSignatures).map(key=>key.toBase58());
   requireCondition(canonicalJson(required_signer_public_keys) === canonicalJson([input.wallet_public_key,input.mint_address]),'UNEXPECTED_SIGNERS');
   const parameters_hash=await hashLaunchParameters(input); const message_hash=await sha256(bytes);
