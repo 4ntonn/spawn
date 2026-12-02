@@ -40,6 +40,14 @@ function requireLedger(ledger:unknown):asserts ledger is EconomyLedger{
  const candidate=ledger as EconomyLedger;
  requireCondition(Array.isArray(candidate.receipts)&&candidate.binding!==null&&typeof candidate.binding==='object'&&!Array.isArray(candidate.binding)&&candidate.policy!==null&&typeof candidate.policy==='object'&&!Array.isArray(candidate.policy),'INVALID_ECONOMY_LEDGER');
  validateBinding(candidate.binding);
+ // The stored policy is read the way createEconomyLedger read it: the same compatibility reader and
+ // the same economy and owner. A host may replace it with a later version, so the block reasons
+ // (revocation, approval, basis) are not re-applied; reconcileEconomyFee matches a new receipt to its version.
+ // Writers before #101 checked platform_recipient only when truthy and stored '' (or another falsy value)
+ // for "no recipient". This read-only copy reads that as null; createEconomyPolicy still refuses it.
+ const stored=candidate.policy as EconomyPolicy;
+ const policy=normalizeEconomyPolicy(stored.platform_recipient!=null&&!stored.platform_recipient?{...stored,platform_recipient:null}:stored);
+ requireCondition(policy.economy_id===candidate.binding.economy_id&&policy.owner_id===candidate.binding.owner_id,'POLICY_IDENTITY_MISMATCH');
  // A reloaded ledger is counted or extended only when every stored receipt still
  // passes the admission rule the writer applied under this binding, and no
  // receipt ID or source coordinate repeats. The writer has enforced that rule
