@@ -46,7 +46,17 @@ test('nativeFundedProvider fails closed with NATIVE_INSTANCE_CONTEXT_REQUIRED wh
   const provider = nativeFundedProvider(() => authority);
   const model = provider.getModels()[0];
 
-  for (const badFlue of [null, undefined, [], { eventContext: null, instanceId: 'conv-1' }]) {
+  for (const nonObjectFlue of [null, undefined, []]) {
+    await assert.rejects(
+      () => instrumentation.interceptor!(
+        { type: 'model', turnId: 'turn-bad-flue' },
+        nonObjectFlue as never,
+        () => provider.streamSimple(model, context, {}).result(),
+      ),
+      /NATIVE_MODEL_CONTEXT_REQUIRED/,
+    );
+  }
+  for (const badFlue of [{ eventContext: null, instanceId: 'conv-1' }, { eventContext: {}, instanceId: '' }]) {
     const reply = await instrumentation.interceptor!(
       { type: 'model', turnId: 'turn-bad-flue' },
       badFlue as never,
