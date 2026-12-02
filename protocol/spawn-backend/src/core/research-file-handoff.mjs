@@ -55,7 +55,8 @@ export class ResearchFileHandoff {
   #eq(a,b){return this.#wire.canonicalJson(a)===this.#wire.canonicalJson(b);}
   #scope(a){return this.#hash(this.#wire.canonicalJson(a));}
   #one(q,...args){return Array.from(this.#sql.exec(q,...args))[0]??null;}
-  #get(assignment,d){const row=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND digest=?',this.#ns,this.#scope(assignment),d);if(!row)return null;const rec=JSON.parse(row.body);require(rec.candidate_sha256===d && this.#eq(rec.assignment,assignment) && this.#hash(this.#wire.canonicalJson(rec.candidate))===d);return rec;}
+  #body(text){let rec;try{rec=JSON.parse(text);}catch{throw Error('RESEARCH_FILE_DENIED');}require(plain(rec));return rec;}
+  #get(assignment,d){const row=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND digest=?',this.#ns,this.#scope(assignment),d);if(!row)return null;const rec=this.#body(row.body);require(rec.candidate_sha256===d && this.#eq(rec.assignment,assignment) && this.#hash(this.#wire.canonicalJson(rec.candidate))===d);return rec;}
   #pin(rec){const p=this.#files.inspect(rec.selection,rec.candidate.source,rec.author);require(this.#eq(p.descriptor,rec.descriptor),'RESEARCH_FILE_CHANGED');return p;}
   register(packet,subject){
     require(plain(packet),'RESEARCH_FILE_SOURCE');
@@ -77,7 +78,7 @@ export class ResearchFileHandoff {
       const prior=this.#get(e.assignment,h);
       if(prior){require(this.#eq(prior,rec),'RESEARCH_FILE_CONFLICT');require(this.#eq(approved,this.#ports.authorizeRecord(subject,packet)));this.#pin(prior);for(const dep of c.supporting_evidence){const d=this.#get(e.assignment,dep.candidate_sha256);require(d && this.#ports.authorizeSupport(subject,packet,d)===true,'RESEARCH_SUPPORT_DENIED');this.#pin(d);}return {candidate_sha256:h,revision:c.revision};}
       const latest=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND candidate=? ORDER BY revision DESC LIMIT 1',this.#ns,scope,c.candidate_id);
-      if(latest){const prev=JSON.parse(latest.body);require(p.kind==='correction' && sameAuthor(prev.author,author) && c.revision===prev.candidate.revision+1 && c.parent_sha256===prev.candidate_sha256 && c.statement_sha256===prev.candidate.statement_sha256 && c.checker_policy_sha256===prev.candidate.checker_policy_sha256,'RESEARCH_FILE_LINEAGE');}
+      if(latest){const prev=this.#body(latest.body);require(p.kind==='correction' && sameAuthor(prev.author,author) && c.revision===prev.candidate.revision+1 && c.parent_sha256===prev.candidate_sha256 && c.statement_sha256===prev.candidate.statement_sha256 && c.checker_policy_sha256===prev.candidate.checker_policy_sha256,'RESEARCH_FILE_LINEAGE');}
       else require(p.kind==='candidate' && c.revision===1 && c.parent_sha256===null,'RESEARCH_FILE_LINEAGE');
       require(this.#one('SELECT COUNT(*) AS n FROM research_file_candidates_v1 WHERE ns=?',this.#ns).n<MAX_RECORDS,'RESEARCH_FILE_CAPACITY');
       this.#sql.exec('INSERT INTO research_file_candidates_v1(ns,scope,digest,candidate,revision,body) VALUES(?,?,?,?,?,?)',this.#ns,scope,h,c.candidate_id,c.revision,JSON.stringify(rec));
