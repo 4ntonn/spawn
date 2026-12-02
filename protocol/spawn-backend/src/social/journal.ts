@@ -160,6 +160,17 @@ export class SocialJournalError extends Error {
     super(code);
   }
 }
+function storedReview(body: string): SocialReview {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    throw new SocialJournalError("SOCIAL_REVIEW_INTEGRITY_FAILED", 503);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new SocialJournalError("SOCIAL_REVIEW_INTEGRITY_FAILED", 503);
+  return value as SocialReview;
+}
 /** Workspace SQLite transaction journal. Review survives reloads and uncertain API results. */
 export class SocialJournal implements SocialJournalPort {
   readonly exports: SocialExportLedger;
@@ -201,7 +212,7 @@ export class SocialJournal implements SocialJournalPort {
       scope.owner_id,
       scope.project_id,
     );
-    return found.length ? (JSON.parse(found[0].body) as SocialReview) : null;
+    return found.length ? storedReview(found[0].body) : null;
   }
   approve(scope: SocialScope, id: string, hash: string): SocialReview {
     return this.transaction(() => {
@@ -253,7 +264,7 @@ export class SocialJournal implements SocialJournalPort {
       scope.owner_id,
       scope.project_id,
     );
-    return found.length ? (JSON.parse(found[0].body) as SocialReview) : null;
+    return found.length ? storedReview(found[0].body) : null;
   }
   private observation(
     scope: SocialScope,
