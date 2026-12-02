@@ -25,18 +25,26 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
   requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value), 'INVALID_METADATA');
-  const obj = value as Record<string,unknown>;
+  const proto = Object.getPrototypeOf(value);
+  requireCondition(proto === Object.prototype || proto === null, 'INVALID_METADATA');
   const fields = new Set(['name','symbol','description','image','showName','createdOn','website']);
-  requireCondition(Object.keys(obj).every(k => fields.has(k)), 'PRIVATE_OR_UNKNOWN_METADATA_FIELD');
-  validateText(obj.name,32,'INVALID_NAME'); validateText(obj.symbol,13,'INVALID_SYMBOL');
-  requireCondition(typeof obj.description === 'string' && new TextEncoder().encode(obj.description).length <= 2048 && !/\u0000/.test(obj.description), 'INVALID_DESCRIPTION');
-  validatePublicHttps(obj.image); validatePublicHttps(obj.createdOn);
-  if (obj.website !== undefined) validatePublicHttps(obj.website);
-  requireCondition(typeof obj.showName === 'boolean', 'INVALID_METADATA');
+  const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const key of Reflect.ownKeys(value)) {
+    requireCondition(typeof key === 'string' && fields.has(key), 'PRIVATE_OR_UNKNOWN_METADATA_FIELD');
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'INVALID_METADATA');
+    snapshot[key] = descriptor.value;
+  }
+  const { name, symbol, description, image, showName, createdOn, website } = snapshot;
+  validateText(name,32,'INVALID_NAME'); validateText(symbol,13,'INVALID_SYMBOL');
+  requireCondition(typeof description === 'string' && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
+  validatePublicHttps(image); validatePublicHttps(createdOn);
+  if (website !== undefined) validatePublicHttps(website);
+  requireCondition(typeof showName === 'boolean', 'INVALID_METADATA');
   const normalized: Record<string, unknown> = {
-    name: obj.name, symbol: obj.symbol, description: obj.description,
-    image: obj.image, showName: obj.showName, createdOn: obj.createdOn,
-    ...(obj.website !== undefined ? { website: obj.website } : {}),
+    name, symbol, description,
+    image, showName, createdOn,
+    ...(website !== undefined ? { website } : {}),
   };
   return Object.freeze(normalized) as unknown as PublicMetadata;
 }
