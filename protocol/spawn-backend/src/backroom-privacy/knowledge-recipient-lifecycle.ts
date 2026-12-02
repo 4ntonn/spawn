@@ -93,7 +93,7 @@ function validCommand(c: RecipientCommand): boolean {
   if (!c || typeof c !== "object" || Array.isArray(c) || !opaque(c.id)) return false;
   if (c.kind === "review") {
     const r = c.review;
-    return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
+    return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && r.sources.length > 0 && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
   }
   if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt;
   return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) &&
