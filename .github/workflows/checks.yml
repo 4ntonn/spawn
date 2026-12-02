@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: 24
       - run: node mods/check.mjs
-- run: node --test mods/check.test.mjs
+      - run: node --test mods/check.test.mjs
 
   backroom-runtime:
     runs-on: ubuntu-latest
