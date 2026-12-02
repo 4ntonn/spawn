@@ -25,20 +25,23 @@ export function publicErrorFields(error: unknown): Record<string, unknown> {
     ...(error.envelope.details ? { details: error.envelope.details } : {}),
   };
 }
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 /** Rebuild a remote error (internal hop) without losing its public envelope. */
 export function remoteDomainError(
   status: number,
   error: { code?: string; message?: string; retryable?: boolean; details?: unknown } | undefined,
   fallbackCode: string,
 ): DomainError {
-  const details =
-    error?.details && typeof error.details === "object" && !Array.isArray(error.details)
-      ? (error.details as Record<string, unknown>)
-      : undefined;
-  const code =
-    typeof error?.code === "string" && error.code.trim().length > 0
-      ? error.code
-      : fallbackCode;
+  const details = isPlainObject(error?.details) ? error.details : undefined;
+  const trimmedCode =
+    typeof error?.code === "string" ? error.code.trim() : "";
+  const code = trimmedCode.length > 0 ? trimmedCode : fallbackCode;
   const message =
     typeof error?.message === "string" && error.message.length > 0
       ? error.message
@@ -48,7 +51,7 @@ export function remoteDomainError(
   return new DomainError(
     code,
     status,
-    details ? betaInternalRetryable(code, retryable) : (retryable ?? false),
+    betaInternalRetryable(code, retryable),
     message,
     details ? { retryable, details } : undefined,
   );
@@ -76,36 +79,55 @@ function unwrapJsonValue(v: unknown, key: string): unknown {
   }
   return v;
 }
-function canonicalValue(v: unknown, seen: Set<object>): string {
-  if (isOmittedJsonValue(v)) return "undefined";
-  if (v === null || typeof v !== "object") return JSON.stringify(v) ?? "undefined";
-  if (seen.has(v)) throw new TypeError("Converting circular structure to JSON");
-  seen.add(v);
+function canonicalValue(
+  raw: unknown,
+  key: string,
+  seen: Set<object>,
+): string | undefined {
+  const isWrapperObj = raw !== null && typeof raw === "object";
+  if (isWrapperObj && seen.has(raw)) {
+    throw new TypeError("Converting circular structure to JSON");
+  }
+  const v = unwrapJsonValue(raw, key);
+  if (isOmittedJsonValue(v)) return undefined;
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (v instanceof Number || v instanceof Boolean || v instanceof String) {
+    return JSON.stringify(v.valueOf());
+  }
+  if (isWrapperObj) seen.add(raw);
   try {
-    if (Array.isArray(v)) {
-      const len = v.length;
-      const items: string[] = [];
-      for (let i = 0; i < len; i++) {
-        const item = unwrapJsonValue(v[i], String(i));
-        items.push(isOmittedJsonValue(item) ? "null" : canonicalValue(item, seen));
-      }
-      return "[" + items.join(",") + "]";
+    if (v !== raw) {
+      if (seen.has(v)) throw new TypeError("Converting circular structure to JSON");
+      seen.add(v);
     }
-    const rec = v as Record<string, unknown>;
-    const entries: string[] = [];
-    for (const k of Object.keys(rec).sort()) {
-      const val = unwrapJsonValue(rec[k], k);
-      if (!isOmittedJsonValue(val)) {
-        entries.push(JSON.stringify(k) + ":" + canonicalValue(val, seen));
+    try {
+      if (Array.isArray(v)) {
+        const len = v.length;
+        const items: string[] = [];
+        for (let i = 0; i < len; i++) {
+          const encoded = canonicalValue(v[i], String(i), seen);
+          items.push(encoded === undefined ? "null" : encoded);
+        }
+        return "[" + items.join(",") + "]";
       }
+      const rec = v as Record<string, unknown>;
+      const entries: string[] = [];
+      for (const k of Object.keys(rec).sort()) {
+        const encoded = canonicalValue(rec[k], k, seen);
+        if (encoded !== undefined) {
+          entries.push(JSON.stringify(k) + ":" + encoded);
+        }
+      }
+      return "{" + entries.join(",") + "}";
+    } finally {
+      if (v !== raw) seen.delete(v);
     }
-    return "{" + entries.join(",") + "}";
   } finally {
-    seen.delete(v);
+    if (isWrapperObj) seen.delete(raw);
   }
 }
 export function canonical(v: unknown): string {
-  return canonicalValue(unwrapJsonValue(v, ""), new Set());
+  return canonicalValue(v, "", new Set()) ?? "undefined";
 }
 export function hash(v: unknown): string {
   return (
@@ -141,7 +163,8 @@ export function bytes(s: string): number {
   return new TextEncoder().encode(s).length;
 }
 export function noSecrets(s: string): boolean {
-  return !/(?:\bBearer\s+[A-Za-z0-9._-]{12,}|\bsk-[A-Za-z0-9]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S{8,})/i.test(
+  if (typeof s !== "string") return false;
+  return !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S{8,})/i.test(
     s,
   );
 }

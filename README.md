@@ -105,12 +105,14 @@ Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [
 | Changed surface | Reproduce | What it establishes |
 | --- | --- | --- |
 | Room catalogue or mod schemas | `node backrooms/check.mjs && node --test backrooms/check.test.mjs && node mods/check.mjs && node --test mods/check.test.mjs` | Local JSON and catalogue invariants; no hosted room provisioning. |
-| Commissioning, coordinator, graph or exchange wire | `(cd protocol && npm ci --ignore-scripts && npm run check)` | TypeScript and contract fixtures; no agents, provider, or funds. |
+| Commissioning, coordinator, graph or exchange wire | `(cd protocol && npm ci --ignore-scripts && npm run check)` | TypeScript and contract fixtures; no agents, provider, or funds. | 
+| Accepted knowledge forks, encrypted journal & release preview | `(cd protocol && npm run test:knowledge)` | Knowledge fork coordination, admission, recipient lifecycle, correction delivery, process recovery, composed flow, definition transfer and encrypted journal; synthetic fixtures only, no live Rings checkout. |
 | Flue/Worker adapter | `(cd agents/backroom-runtime && npm ci --ignore-scripts && npm test && npm run check:types && npm run test:workerd && npm run build)` | Unit and Worker-hosted fixture behavior; synthetic authority and provider by default. |
 | CLIPS worker | `(cd services/clipper-modal && python -m pip install -r requirements-test.txt && python -m unittest discover -s tests -v)` | CPU worker policy, state transitions, and render fixtures (Python 3.11, FFmpeg, DejaVu fonts); not live Modal/GPU. |
 | Token SDK | `(cd spawn-token && npm ci --ignore-scripts && npm run check)` | Typechecks, synthetic transaction inputs, and build. npm publication is disabled; does not sign, fund, or launch a token. |
-| OpenAI registered installer | `node --test connectors/openai/prepare-registered.test.mjs` | Installer contract and normalization fixtures; no live OAuth. |
 | Offline workbench (SQLite collaboration) | `(cd protocol && node workbench/check.mjs --all)` | Offline conversation, research transport, capacity, handoff, release and private-engineering suites; local SQLite only, no hosted room provisioning. |
+| OpenAI registered installer | `node --test connectors/openai/prepare-registered.test.mjs` | Installer contract and normalization fixtures; no live OAuth. |
+| Knowledge release preview example | `(cd examples/knowledge-release-preview && npm test)` | Synthetic release-preview service state machine (release/review/accept/admit/reuse); zero-install, no live Rings checkout. |
 
 ## Cross-repository ownership
 

@@ -1,0 +1,105 @@
+import { describe, expect, it } from "vitest";
+import {
+  makeReleasePreviewRequest,
+  readReleaseCatalog,
+  readReleasePreview,
+  type ReleaseSource,
+} from "../../src/features/rooms/knowledgeReleasePreview";
+
+const SOURCE: ReleaseSource = {
+  ownerId: "owner-1",
+  projectId: "project-1",
+  roomId: "room-1",
+  roomRevision: 1,
+};
+const DIGEST_A = "a".repeat(64);
+const DIGEST_B = "b".repeat(64);
+const MANIFEST = "c".repeat(64);
+
+function makeCatalog(expiresAt = 2_000) {
+  return {
+    source: SOURCE,
+    catalogId: "catalog-1",
+    expiresAt,
+    offers: [
+      {
+        offerId: "offer-1",
+        recipient: {
+          ownerId: "owner-2",
+          projectId: "project-2",
+          label: "Team B",
+        },
+        mode: "accepted_knowledge" as const,
+        purpose: "derive" as const,
+        items: [
+          {
+            selectionId: "know-1",
+            kind: "knowledge" as const,
+            label: "Accepted note",
+            revision: "rev-1",
+            bindingDigest: DIGEST_A,
+            dependencies: [],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+describe("knowledgeReleasePreview clock and selection guards", () => {
+  it("rejects NaN, non-positive, non-finite, and fractional now in readReleaseCatalog", () => {
+    const raw = makeCatalog(2_000);
+    for (const badNow of [Number.NaN, -Infinity, -1, 0, 1.5]) {
+      expect(() => readReleaseCatalog(raw, SOURCE, badNow)).toThrow();
+    }
+  });
+
+  it("rejects invalid now and non-array selected inputs in makeReleasePreviewRequest", () => {
+    const catalog = readReleaseCatalog(makeCatalog(2_000), SOURCE, 1_000);
+    for (const badNow of [Number.NaN, -Infinity, -1, 0, 1.5]) {
+      expect(() =>
+        makeReleasePreviewRequest(catalog, "offer-1", ["know-1"], badNow),
+      ).toThrow();
+    }
+    expect(() =>
+      makeReleasePreviewRequest(
+        catalog,
+        "offer-1",
+        "know-1" as unknown as string[],
+        1_000,
+      ),
+    ).toThrow(/Release preview is unavailable/);
+  });
+
+  it("rejects invalid now/catalogExpiry and empty or duplicate selection in readReleasePreview", () => {
+    const catalog = readReleaseCatalog(makeCatalog(2_000), SOURCE, 1_000);
+    const req = makeReleasePreviewRequest(catalog, "offer-1", ["know-1"], 1_000);
+    const preview = {
+      request: req,
+      manifestSha256: MANIFEST,
+      expiresAt: 1_500,
+      state: "preview_only" as const,
+      childState: "inactive" as const,
+    };
+    for (const badNow of [Number.NaN, -Infinity, 0, 1.5]) {
+      expect(() => readReleasePreview(preview, req, badNow, 2_000)).toThrow();
+    }
+    for (const badExpiry of [Number.NaN, Infinity, 0, 1.5]) {
+      expect(() => readReleasePreview(preview, req, 1_000, badExpiry)).toThrow();
+    }
+    const emptyReq = { ...req, selection: [] };
+    expect(() =>
+      readReleasePreview({ ...preview, request: emptyReq }, emptyReq, 1_000, 2_000),
+    ).toThrow();
+    const dupReq = {
+      ...req,
+      selection: [
+        { selectionId: "know-1", bindingDigest: DIGEST_A },
+        { selectionId: "know-1", bindingDigest: DIGEST_B },
+      ],
+    };
+    expect(() =>
+      readReleasePreview({ ...preview, request: dupReq }, dupReq, 1_000, 2_000),
+    ).toThrow();
+  });
+});

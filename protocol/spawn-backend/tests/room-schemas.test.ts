@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { room, workflow, workflowResponse } from "../../src/api/roomSchemas";
+import { metaTemplateProvenance, room, workflow, workflowResponse } from "../../src/api/roomSchemas";
 
 const snapshotRole = (role_id: string) => ({
   role_id,
@@ -118,5 +118,46 @@ describe("workflow step budget caps are numeric micro-USD", () => {
         makeWorkflow({ steps: [{ ...step("step-1", "role-1"), budget_cap_micro_usd: "2500" }] }),
       ).success,
     ).toBe(true);
+  });
+});
+
+describe("metaTemplateProvenance matches export_snapshot source_identity", () => {
+  const hash = `sha256:${"a".repeat(64)}`;
+  const makeProvenance = (source_identity: { name: string; symbol: string }) => ({
+    room_id: "room-1",
+    owner_id: "owner-1",
+    project_id: "project-1",
+    template_id: "meta-00" as const,
+    template_version: 2 as const,
+    export_hash: hash,
+    source_identity,
+    launch_profile: "dbc-spl-metaplex-dfs-v2" as const,
+    provisioning: "ready" as const,
+    export_snapshot: {
+      template_id: "meta-00" as const,
+      template_version: 2 as const,
+      name: "META-00",
+      launch_profile: "dbc-spl-metaplex-dfs-v2" as const,
+      required_capabilities: [],
+      source_identity: { name: "Real Token", symbol: "REAL" },
+      configuration: {
+        kind: "coding" as const,
+        description: "Desc",
+        brief: "Brief",
+        config: { kind: "coding" as const, language: null, repository_label: null },
+      },
+      roles: [],
+      examples: [],
+      export_hash: hash,
+    },
+  });
+
+  it("rejects mismatched source_identity name or symbol against export_snapshot", () => {
+    expect(metaTemplateProvenance.safeParse(makeProvenance({ name: "Spoofed Token", symbol: "REAL" })).success).toBe(false);
+    expect(metaTemplateProvenance.safeParse(makeProvenance({ name: "Real Token", symbol: "FAKE" })).success).toBe(false);
+  });
+
+  it("accepts provenance when source_identity matches export_snapshot", () => {
+    expect(metaTemplateProvenance.safeParse(makeProvenance({ name: "Real Token", symbol: "REAL" })).success).toBe(true);
   });
 });

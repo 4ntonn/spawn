@@ -25,13 +25,14 @@ const bindingValid = b => b && id(b.owner_id) && id(b.project_id) && id(b.room_i
  * OAuth principal or a wire alias alone never grants room access. */
 export function authenticateResearchParticipant(subject, expected, action, ports, now) {
   try {
-    if (!bindingValid(expected) || !Number.isSafeInteger(now) || !actionScopes[action]) return false;
+    if (!bindingValid(expected) || !Number.isSafeInteger(now) || now < 0 || typeof action !== 'string' || !Object.hasOwn(actionScopes, action)) return false;
     const caller = ports.resolveCaller(subject);
     if (!caller || !samePrincipal(caller.principal,expected) || caller.room_id !== expected.room_id ||
       caller.agent_id !== expected.agent_id || !yes(ports.ownsRoom(caller.principal,expected.room_id))) return false;
     if (caller.kind === 'native') {
       if (expected.installation_id !== null || !caller.session ||
-        !samePrincipal(caller.session.scope,expected) || caller.session.expires_at_ms <= now) return false;
+        !samePrincipal(caller.session.scope,expected) || !Number.isSafeInteger(caller.session.expires_at_ms) ||
+        caller.session.expires_at_ms <= now) return false;
       // WorkspaceSessionFence.assertCurrent returns void and throws on denial.
       if (ports.sessionFence(caller.principal).assertCurrent(caller.session,{owner_id:expected.owner_id,project_id:expected.project_id},now) !== undefined) return false;
       return expected.agent_id === null || yes(ports.nativeAgentCurrent(caller.principal,expected.room_id,expected.agent_id));
@@ -39,11 +40,12 @@ export function authenticateResearchParticipant(subject, expected, action, ports
     if (caller.kind !== 'external' || expected.installation_id === null) return false;
     const p=caller.principal;
     if (p.installation_id !== expected.installation_id || p.bot_id !== expected.agent_id ||
-      p.grant_id !== expected.installation_id || p.expires_at_ms <= now || !Array.isArray(p.scopes) ||
-      !p.scopes.includes(actionScopes[action])) return false;
+      p.grant_id !== expected.installation_id || !Number.isSafeInteger(p.expires_at_ms) || p.expires_at_ms <= now ||
+      !Array.isArray(p.scopes) || !p.scopes.includes(actionScopes[action])) return false;
     const live=ports.externalIdentity.get({owner_id:expected.owner_id,project_id:expected.project_id},expected.installation_id);
     if (!samePrincipal(live,expected) || live.installation_id !== expected.installation_id || live.bot_id !== expected.agent_id ||
-      live.state !== 'active' || live.expires_at_ms <= now || live.grant_epoch !== p.grant_epoch ||
+      live.state !== 'active' || !Number.isSafeInteger(live.expires_at_ms) || live.expires_at_ms <= now ||
+      !Number.isSafeInteger(live.grant_epoch) || live.grant_epoch <= 0 || live.grant_epoch !== p.grant_epoch ||
       (!historic.has(action) && live.grant_epoch !== expected.installation_epoch) ||
       (p.room_policy_revision ?? 0) !== (live.room_policy_revision ?? 0) || !Array.isArray(live.scopes) ||
       !live.scopes.includes(actionScopes[action])) return false;
@@ -56,8 +58,9 @@ export function authenticateResearchParticipant(subject, expected, action, ports
 
 /** No financial inference from a contributor's externally borne compute. */
 export function researchFundingEvidence(budget, grant) {
-  if (!budget || budget.mode !== 'external_self' || budget.cap_micro_usd !== null ||
-    budget.authorization_ref !== null || budget.payer_ref !== grant.payer_ref ||
+  if (!budget || !grant || !grant.sender?.actor || !grant.recipient?.actor ||
+    budget.mode !== 'external_self' || budget.cap_micro_usd !== null ||
+    budget.authorization_ref !== null || !id(budget.payer_ref) || budget.payer_ref !== grant.payer_ref ||
     ![grant.sender.actor.principal_ref,grant.recipient.actor.principal_ref].includes(budget.payer_ref)) return null;
   return {mode:'external_self',payer_ref:budget.payer_ref,platform_charge_micro_usd:'0',buyer_charge_micro_usd:'0',external_cost:'unknown'};
 }

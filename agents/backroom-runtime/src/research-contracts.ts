@@ -75,11 +75,30 @@ export const researchReplySchema = v.pipe(
   }),
   v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens)),
 );
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export async function parseResearchBinding(
   value: unknown,
   options?: { allowLegacyDateLabel?: boolean },
 ): Promise<NativeResearchBinding> {
-  const schema = options?.allowLegacyDateLabel ? retainedResearchBindingSchema : researchBindingSchema;
+  let allowLegacyDateLabel = false;
+  if (options !== undefined) {
+    requireCondition(isPlainObject(options), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    const optionKeys = Object.keys(options);
+    requireCondition(optionKeys.every(key => key === 'allowLegacyDateLabel'), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    if (Object.prototype.hasOwnProperty.call(options, 'allowLegacyDateLabel') && options.allowLegacyDateLabel !== undefined) {
+      requireCondition(typeof options.allowLegacyDateLabel === 'boolean', 'NATIVE_RESEARCH_BINDING_CHANGED');
+      allowLegacyDateLabel = options.allowLegacyDateLabel;
+    } else {
+      requireCondition(!('allowLegacyDateLabel' in options), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    }
+  }
+  requireCondition(isPlainObject(value) && Object.prototype.hasOwnProperty.call(value, 'selector') && isPlainObject(value.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  const schema = allowLegacyDateLabel ? retainedResearchBindingSchema : researchBindingSchema;
   const binding = v.parse(schema, value);
   const { binding_hash, wire_sha256: _wire, ...basis } = binding;
   requireCondition(binding_hash === await sha256(canonicalJson(basis)) &&

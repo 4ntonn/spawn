@@ -21,7 +21,7 @@ FRAMING_MODES = frozenset(("auto", "contain", "manual"))
 def _whole_frame(source: Path, output: Path) -> None:
     """Never discard a subject when tracking is unavailable."""
     subprocess.run([
-        "ffmpeg", "-v", "error", "-y", "-i", str(source),
+        "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
         "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
         "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",

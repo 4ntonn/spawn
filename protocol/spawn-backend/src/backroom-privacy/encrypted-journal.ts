@@ -63,9 +63,32 @@ async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
-function requireAesKey(key: CryptoKey): void {
-  requireCondition(key.type === 'secret' && key.algorithm.name === 'AES-GCM' && (key.algorithm as AesKeyAlgorithm).length === 256 && !key.extractable,
-    'PRIVATE_ROOM_MEMORY_KEY_INVALID');
+function validKeyRef(x: unknown): x is string {
+  return typeof x === 'string' && x.length > 0 && x.length <= 512;
+}
+function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemoryRecord['object'] {
+  return (
+    !!x &&
+    typeof x === 'object' &&
+    (x as EncryptedMemoryRecord['object']).key === expectedKey &&
+    typeof (x as EncryptedMemoryRecord['object']).version === 'string' &&
+    (x as EncryptedMemoryRecord['object']).version.length > 0 &&
+    typeof (x as EncryptedMemoryRecord['object']).etag === 'string' &&
+    (x as EncryptedMemoryRecord['object']).etag.length > 0
+  );
+}
+function requireAesKey(key: unknown, usage: 'encrypt' | 'decrypt'): asserts key is CryptoKey {
+  requireCondition(
+    !!key &&
+      typeof key === 'object' &&
+      (key as CryptoKey).type === 'secret' &&
+      (key as CryptoKey).algorithm?.name === 'AES-GCM' &&
+      ((key as CryptoKey).algorithm as AesKeyAlgorithm).length === 256 &&
+      !(key as CryptoKey).extractable &&
+      Array.isArray((key as CryptoKey).usages) &&
+      (key as CryptoKey).usages.includes(usage),
+    'PRIVATE_ROOM_MEMORY_KEY_INVALID',
+  );
 }
 
 /** Adapter extraction of EncryptedRoomMemory: inject the qualified Rings
@@ -86,9 +109,9 @@ export class EncryptedRoomMemory<T> {
 
   private async key(scope: MemoryScope, actorId: string, action: 'read' | 'write', retainedKeyRef?: string) {
     const resolved = await this.keys.resolve(structuredClone(scope), actorId, action, retainedKeyRef);
-    requireCondition(typeof resolved.key_ref === 'string' && resolved.key_ref.length > 0 && resolved.key_ref.length <= 512,
+    requireCondition(!!resolved && typeof resolved === 'object' && validKeyRef(resolved.key_ref),
       'PRIVATE_ROOM_MEMORY_KEY_INVALID');
-    requireAesKey(resolved.key);
+    requireAesKey(resolved.key, action === 'write' ? 'encrypt' : 'decrypt');
     if (retainedKeyRef !== undefined) requireCondition(resolved.key_ref === retainedKeyRef, 'PRIVATE_ROOM_MEMORY_KEY_CHANGED');
     return resolved;
   }
@@ -104,7 +127,7 @@ export class EncryptedRoomMemory<T> {
   }
 
   async write(actorId: string, input: MemoryScope, plaintext: Uint8Array): Promise<EncryptedMemoryRecord> {
-    requireCondition(plaintext.byteLength > 0 && plaintext.byteLength <= maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
+    requireCondition(plaintext instanceof Uint8Array && plaintext.byteLength > 0 && plaintext.byteLength <= maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
     const scope = structuredClone(input), bytes = new Uint8Array(plaintext);
     const key = await this.key(scope, actorId, 'write');
     await this.codec.decodeAndVerify(new Uint8Array(bytes), structuredClone(scope));
@@ -113,7 +136,7 @@ export class EncryptedRoomMemory<T> {
     const ciphertext_sha256 = await digest(ciphertext);
     await this.recheck(scope,actorId,'write',key.key_ref);
     const object = structuredClone(await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext)));
-    requireCondition(object.key === `private-backrooms/${ciphertext_sha256}` && typeof object.version === 'string' && object.version.length > 0 && typeof object.etag === 'string' && object.etag.length > 0,
+    requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.recheck(scope,actorId,'write',key.key_ref);
     return {version:'spawn.encrypted-backroom-memory.v1',scope,key_ref:key.key_ref,algorithm:'AES-GCM-256',iv_base64:btoa(String.fromCharCode(...iv)),ciphertext_sha256,ciphertext_bytes:ciphertext.byteLength,object};
@@ -121,12 +144,13 @@ export class EncryptedRoomMemory<T> {
 
   async read(actorId: string, input: MemoryScope, retained: EncryptedMemoryRecord): Promise<T> {
     const expected = structuredClone(input), record = structuredClone(retained);
-    requireCondition(record.version === 'spawn.encrypted-backroom-memory.v1' && record.algorithm === 'AES-GCM-256' && this.canonicalJson(record.scope) === this.canonicalJson(expected), 'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
-    requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && record.object.key === `private-backrooms/${record.ciphertext_sha256}`,
+    requireCondition(!!record && typeof record === 'object' && record.version === 'spawn.encrypted-backroom-memory.v1' && record.algorithm === 'AES-GCM-256' && this.canonicalJson(record.scope) === this.canonicalJson(expected), 'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
+    requireCondition(validKeyRef(record.key_ref), 'PRIVATE_ROOM_MEMORY_KEY_INVALID');
+    requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && validObjectLocator(record.object, `private-backrooms/${record.ciphertext_sha256}`),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.key(expected, actorId, 'read', record.key_ref);
     const object = await this.blobs.get(structuredClone(record.object));
-    requireCondition(object.bytes instanceof Uint8Array && object.bytes.byteLength === record.ciphertext_bytes, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    requireCondition(!!object && typeof object === 'object' && object.bytes instanceof Uint8Array && object.bytes.byteLength === record.ciphertext_bytes, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     const bytes = new Uint8Array(object.bytes);
     requireCondition(object.version === record.object.version && object.etag === record.object.etag && await digest(bytes) === record.ciphertext_sha256, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     const key = await this.recheck(expected,actorId,'read',record.key_ref);

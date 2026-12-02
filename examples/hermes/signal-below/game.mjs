@@ -6,15 +6,17 @@ import {maps,W,H} from './layout.mjs';
   const names=['The conduit','Clockwork crossing','The buried signal'];
   const hints=['Follow the conduit.','Cross dim spikes.','Block to plate. Collect key.'];
   const start=()=>({phase:PLAYING,room:0,x:2,y:6,block:{x:8,y:7},hasKey:false,time:0,moveAt:0,message:hints[0]});
-  const active=t=>(t%4)<2.25;
+  const active=t=>(t%4+4)%4<2.25;
   const powered=s=>s.block.x===plate[0]&&s.block.y===plate[1];
   const hazard=(r,x,y)=>r===1&&spikes.some(p=>p[0]===x&&p[1]===y);
+  const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0],wait:[0,0]};
   function step(s,action,seconds=MOVE_SECONDS) {
     if(action==='retry')return start();
+    const d=dirs[action];
+    if(!d?.pop||seconds<0||seconds*0!==0)throw RangeError();
     if(s.phase!==PLAYING)return s;
-    const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0],wait:[0,0]};
     const n={...s,block:{...s.block},time:s.time+seconds};
-    let [dx,dy]=dirs[action];
+    let [dx,dy]=d;
     if(n.time+1e-9<n.moveAt){dx=0;dy=0;}
     if(dx||dy)n.moveAt=n.time+MOVE_SECONDS;
     let x=n.x+dx,y=n.y+dy,r=n.room;

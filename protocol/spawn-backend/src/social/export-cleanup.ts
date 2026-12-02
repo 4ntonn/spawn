@@ -15,16 +15,44 @@ const identity = (value: unknown): value is string =>
 const hex = (value: unknown) =>
   typeof value === "string" ? value.replace(/^sha256:/, "") : "";
 
+const validClock = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isSafeInteger(value) &&
+  value > 0 &&
+  value <= 8.64e15;
+
+function canonicalHttpsOrigin(origin: unknown): string | null {
+  if (typeof origin !== "string" || origin.length === 0 || origin.length > 512)
+    return null;
+  try {
+    const parsed = new URL(origin);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.origin !== origin
+    )
+      return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 /** The only legacy-key derivation: the exact server-issued opaque fetch URL. */
 export async function socialExportKey(
   value: unknown,
   origin: string,
 ): Promise<string | null> {
-  if (typeof value !== "string") return null;
+  const base = canonicalHttpsOrigin(origin);
+  if (!base || typeof value !== "string" || value.length > 1024) return null;
   const match = /^\/_social\/media\/([a-f0-9]{64})$/.exec(
-    value.slice(origin.length),
+    value.slice(base.length),
   );
-  if (!value.startsWith(origin) || !match) return null;
+  if (!value.startsWith(base) || !match) return null;
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(match[1]),
@@ -78,14 +106,19 @@ export class SocialExportLedger {
   }
   register(receipt: SocialExportReceipt): void {
     if (
+      !receipt ||
+      typeof receipt !== "object" ||
+      !receipt.scope ||
+      typeof receipt.scope !== "object" ||
       !KEY.test(receipt.key) ||
+      typeof receipt.url !== "string" ||
+      receipt.url.length === 0 ||
+      receipt.url.length > 1024 ||
       !identity(receipt.scope.owner_id) ||
       !identity(receipt.scope.project_id) ||
       !identity(receipt.artifact_id) ||
       !HASH.test(receipt.content_sha256) ||
-      !Number.isSafeInteger(receipt.expires_at_ms) ||
-      receipt.expires_at_ms <= 0 ||
-      receipt.expires_at_ms > 8.64e15
+      !validClock(receipt.expires_at_ms)
     )
       throw new Error("SOCIAL_EXPORT_RECEIPT_INVALID");
     const previous = rows<ReceiptRow>(
@@ -136,6 +169,7 @@ export class SocialExportLedger {
     )[0];
     if (!previous) return; // Existing pre-receipt review; bounded backfill handles it.
     if (
+      !identity(review.id) ||
       (previous.review_id && previous.review_id !== review.id) ||
       previous.expires_at_ms !== review.export_expires_at_ms ||
       previous.artifact_id !== review.artifact.artifact_id ||
@@ -143,9 +177,11 @@ export class SocialExportLedger {
     )
       throw new Error("SOCIAL_EXPORT_RECEIPT_CONFLICT");
     this.sql.exec(
-      "UPDATE social_export_receipts SET review_id=? WHERE key=?",
+      "UPDATE social_export_receipts SET review_id=? WHERE key=? AND owner_id=? AND project_id=?",
       review.id,
       previous.key,
+      review.scope.owner_id,
+      review.scope.project_id,
     );
   }
   due(scope: SocialScope, now: number): ReceiptRow[] {
@@ -321,6 +357,11 @@ export class SocialExportCleanup {
   ) {
     this.now = deps.now ?? Date.now;
   }
+  private currentTime(): number {
+    const value = this.now();
+    if (!validClock(value)) throw new Error("SOCIAL_EXPORT_CLOCK_INVALID");
+    return value;
+  }
   async run(): Promise<{
     scanned: number;
     deleted: number;
@@ -328,21 +369,23 @@ export class SocialExportCleanup {
     next_at_ms?: number;
   }> {
     const { scope, journal, bucket } = this.deps;
+    const startNow = this.currentTime();
     const more = await journal.exports.backfill(scope, this.deps.origin);
     const result = { scanned: 0, deleted: 0, completed: 0 };
     let reads = 0;
-    for (const receipt of journal.exports.due(scope, this.now())) {
+    for (const receipt of journal.exports.due(scope, startNow)) {
       if (reads >= 4) break;
+      const now = this.currentTime();
       result.scanned++;
       // A hold gets a new due time BEFORE any await. Older held rows cannot starve later exports.
-      journal.exports.defer(receipt, this.now() + RECHECK_MS);
+      journal.exports.defer(receipt, now + RECHECK_MS);
       try {
         const review = receipt.review_id
           ? journal.get(scope, receipt.review_id)
           : null;
         if (
           !KEY.test(receipt.key) ||
-          receipt.expires_at_ms > this.now() ||
+          receipt.expires_at_ms > now ||
           (receipt.review_id && !review)
         )
           continue;
@@ -366,7 +409,7 @@ export class SocialExportCleanup {
             )
           ).data;
           if (!published(review, post)) continue;
-        } else if (review && review.expires_at_ms > this.now()) continue;
+        } else if (review && review.expires_at_ms > this.currentTime()) continue;
         const object = await bucket.head(receipt.key);
         // Recheck the synchronous journal after remote reads. No new approval can be swept.
         if (
@@ -391,13 +434,14 @@ export class SocialExportCleanup {
         // Publisher/R2 outage or malformed status: retain the object and retry the durable receipt.
       }
     }
+    const endNow = this.currentTime();
     const next = journal.exports.next(scope);
-    const due = more ? Math.min(next ?? Infinity, this.now() + 1000) : next;
+    const due = more ? Math.min(next ?? Infinity, endNow + 1000) : next;
     return {
       ...result,
       ...(due === undefined
         ? {}
-        : { next_at_ms: Math.max(this.now() + 1000, due) }),
+        : { next_at_ms: Math.max(endNow + 1000, due) }),
     };
   }
 }
