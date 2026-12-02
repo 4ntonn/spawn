@@ -144,9 +144,10 @@ function collect(pages) {
     }
     const nextCursor = readOwnData(page, 'nextCursor', 'cursor_invalid');
     cursor = nextCursor ?? null;
+    if (cursor !== null) requireCondition(string(cursor), 'cursor_invalid');
     if (i === densePages.length - 1) requireCondition(cursor === null, 'incomplete_catalog');
     else {
-      requireCondition(string(cursor) && !cursors.has(cursor), 'cursor_invalid');
+      requireCondition(cursor !== null && !cursors.has(cursor), 'cursor_invalid');
       cursors.add(cursor);
     }
   }
@@ -245,8 +246,9 @@ async function run() {
   requireCondition(process.argv.length === 3, 'usage_error');
   const captureBytes = await readRegularFileBounded(process.argv[2], MAX_BYTES);
   const contractBytes = await readFile(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url));
+  const utf8 = new TextDecoder('utf-8', { fatal: true });
   let capture, contract;
-  try { capture = JSON.parse(captureBytes); contract = JSON.parse(contractBytes); }
+  try { capture = JSON.parse(utf8.decode(captureBytes)); contract = JSON.parse(utf8.decode(contractBytes)); }
   catch { throw new Error('invalid_json'); }
   const result = checkCatalog(capture, contract);
   console.log(JSON.stringify({ ...result, referenceSha256: sha256(contractBytes) }, null, 2));
