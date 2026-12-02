@@ -42,7 +42,11 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       requireCondition(!attempts.has(envelope.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       attempts.add(envelope.intent_id);
       await validatePreparedLaunch(launch);
-      const now=(options.clock?.now()??new Date()).getTime();
+      // A malformed injected clock is a LaunchError, as in verifyLaunchReceipt; never a TypeError or a stale-quote verdict.
+      requireCondition(options.clock===undefined||(options.clock!==null&&typeof options.clock==='object'&&typeof options.clock.now==='function'),'INVALID_QUOTE_CLOCK');
+      const reading:unknown=options.clock===undefined?new Date():options.clock.now();
+      requireCondition(reading!==null&&typeof reading==='object'&&typeof (reading as Date).getTime==='function'&&Number.isFinite((reading as Date).getTime()),'INVALID_QUOTE_CLOCK');
+      const now=(reading as Date).getTime();
       requireCondition(now>=Date.parse(launch.quote.quoted_at)&&now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
       requireCondition(await options.confirmReview(structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
       const mint_signer=await options.resolveMintSigner(structuredClone(launch));
