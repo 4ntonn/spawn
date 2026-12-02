@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { hash } from "../src/common";
+import { registerConversationTools } from "../src/external-work/agent-conversation-mcp";
 import { routeAgentConversations } from "../src/external-work/agent-conversation-http";
 import { AgentConversationStore } from "../src/external-work/agent-conversations";
 import {
@@ -360,6 +361,47 @@ describe("funded Bull order through the scoped conversation router", () => {
     );
     expect(a.terms.terms_hash).not.toBe(different.terms.terms_hash);
     expect((await reserve(input)).order_digest).toBe(a.order_digest);
+  });
+
+  it("resumes one reservation across MCP preview, request and read with live grant checks", async () => {
+    const input = draft();
+    const p = principal(buyer);
+    let effective = p;
+    const handlers = new Map<string, (args: unknown) => Promise<BullOrder>>();
+    registerConversationTools<BullOrder>(
+      (name, spec, handler) => {
+        handlers.set(name, (args) => handler(spec.inputSchema.parse(args)));
+      },
+      (path, method, body) => {
+        const match = /^\/conversations\/([^/]+)(\/bull-[a-z-]+)$/.exec(path)!;
+        expect(method ?? "GET").toBe(body ? "POST" : "GET");
+        return call(effective, match[1], body, {}, match[2]);
+      },
+      { fundedOrders: true, scopes: p.scopes },
+    );
+    const preview = await handlers.get("spawn_preview_bull_order_terms")!(
+      input,
+    );
+    expect(journal.read(input.draft_id)).toBeNull();
+    effective = { ...p, scopes: ["conversations:read", "conversations:write"] };
+    await expect(
+      handlers.get("spawn_reserve_bull_order")!(input),
+    ).rejects.toThrow("EXTERNAL_SCOPE_REQUIRED");
+    expect(journal.read(input.draft_id)).toBeNull();
+    effective = p;
+    const intent = await handlers.get("spawn_reserve_bull_order")!(input);
+    expect(intent.status).toBe("funding_intent");
+    expect(intent.order_digest).toBe(preview.order_digest);
+    sql.db.close();
+    reopen();
+    expect(await handlers.get("spawn_reserve_bull_order")!(input)).toEqual(
+      intent,
+    );
+    expect(
+      await handlers.get("spawn_read_bull_order")!({
+        conversation_id: input.conversation_id,
+      }),
+    ).toEqual(intent);
   });
 
   it("retains late lock evidence without admitting expired work", async () => {

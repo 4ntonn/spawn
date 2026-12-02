@@ -65,12 +65,12 @@ function fixture() {
   };
 }
 
-function realContractCapture(scopes) {
+function realContractCapture(scopes, capabilities = ["bull_funded_orders"]) {
   const scopeSet = new Set(scopes);
   const inScopeTools = REAL_CONTRACT.tools
-    .filter(t => t.required_scopes.every(s => scopeSet.has(s)))
+    .filter(t => t.required_scopes.every(s => scopeSet.has(s)) && (!t.required_host_capability || capabilities.includes(t.required_host_capability)))
     .map(({ name, inputSchema }) => ({ name, inputSchema: structuredClone(inputSchema) }));
-  const identity = makeIdentity([...scopes]);
+  const identity = {...makeIdentity([...scopes]), host_capabilities:capabilities};
   return {
     schema_version: 'spawn.host-catalog-observation.v1',
     before: identity,
@@ -328,9 +328,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 53 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 56 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 53);
+  assert.equal(REAL_CONTRACT.tools.length, 56);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -373,6 +373,9 @@ test('real contract: full-scope capture matches all 53 tools; drift on ungrouped
 test('conversation schemas retain their generated scopes and participate in full-catalog comparison', () => {
   const expected = {
     spawn_bull_capabilities: ['conversations:read'],
+    spawn_read_bull_order: ['conversations:read'],
+    spawn_preview_bull_order_terms: ['conversations:write','commissions:request'],
+    spawn_reserve_bull_order: ['conversations:write','commissions:request'],
     spawn_observe_bull_hire: ['conversations:write', 'commissions:request'],
     spawn_plan_bull_hire: ['conversations:write', 'commissions:request'],
     spawn_agree_conversation: ['conversations:write'],
@@ -420,6 +423,22 @@ test('conversation schemas retain their generated scopes and participate in full
 
   const readOnly = allScopes.filter(s => s !== 'conversations:write');
   assert.equal(checkCatalog(realContractCapture(readOnly), REAL_CONTRACT).overallMatch, true);
+});
+
+test('funded tools require a stable observed host capability in addition to the commercial grant', () => {
+  const scopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))];
+  const baseline = realContractCapture(scopes, []);
+  delete baseline.before.host_capabilities; delete baseline.after.host_capabilities;
+  assert.equal(checkCatalog(baseline,REAL_CONTRACT).overallMatch,true);
+  const enabled = realContractCapture(scopes);
+  const names = REAL_CONTRACT.tools.filter(t => t.required_host_capability).map(t=>t.name).sort();
+  assert.deepEqual(names, ['spawn_preview_bull_order_terms','spawn_read_bull_order','spawn_reserve_bull_order']);
+  enabled.before.host_capabilities = []; enabled.after.host_capabilities = [];
+  const leaked = checkCatalog(enabled,REAL_CONTRACT);
+  assert.equal(leaked.overallMatch,false);
+  assert.deepEqual(leaked.outsideCapability,names);
+  enabled.after.host_capabilities = ['bull_funded_orders'];
+  assert.throws(()=>checkCatalog(enabled,REAL_CONTRACT),/authority_changed/);
 });
 
 test('CLI still compares when it is reached through a symlinked directory', () => {
