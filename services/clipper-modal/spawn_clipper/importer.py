@@ -434,8 +434,13 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
         _ffmpeg(
             [
                 "-i", str(source), *maps,
-                # libx264 with yuv420p needs an even height: round an odd source height down one row.
-                "-vf", f"scale=-2:'min({height},trunc(ih/2)*2)'",
+                # The tier caps the short side, so a portrait recording keeps 720x1280
+                # rather than 406x720. libx264 with yuv420p needs even sides: round an
+                # odd one down one row, and derive the other with -2.
+                "-vf", (
+                    f"scale=w='if(gte(iw,ih),-2,min({height},trunc(iw/2)*2))'"
+                    f":h='if(gte(iw,ih),min({height},trunc(ih/2)*2),-2)'"
+                ),
                 "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",
                 *(["-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2"] if audio else []),
