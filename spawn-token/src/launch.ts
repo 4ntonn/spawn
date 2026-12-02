@@ -39,7 +39,7 @@ export function validateLaunchInput(input:LaunchInput):void {
   const mint = parsePublicKey(input.mint_address, 'INVALID_MINT_OR_WALLET');
   requireCondition(!mint.equals(wallet),'INVALID_MINT_OR_WALLET');
   validateText(input.name,32,'INVALID_NAME'); validateText(input.symbol,13,'INVALID_SYMBOL'); validatePublicHttps(input.metadata_uri,200);
-  requireCondition(/^sha256:[0-9a-f]{64}$/.test(input.metadata_hash),'INVALID_METADATA_HASH');
+  requireCondition(typeof input.metadata_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(input.metadata_hash),'INVALID_METADATA_HASH');
   requireCondition(Number.isFinite(Date.parse(input.expires_at)) && new Date(input.expires_at).toISOString() === input.expires_at,'INVALID_EXPIRY');
   lamports(input.max_user_spend_lamports);
   requireCondition(PUMP_PROGRAM_ID.toBase58() === OFFICIAL_PUMP_PROGRAM && pumpIdl.address === OFFICIAL_PUMP_PROGRAM && TOKEN_2022_PROGRAM_ID.toBase58() === TOKEN_PROGRAM,'SDK_PROGRAM_MISMATCH');
