@@ -27,7 +27,17 @@ async function sha256(value: unknown): Promise<string> {
 /** Deliberately in-memory, synthetic-only. No signing authority, SDK signing
  * bytes, native grant, key, job, budget, external service or persistent registry. */
 export function createSyntheticService(source = fixtureSource, now = Date.now): DemoService {
+  require(typeof now === 'function');
   source = structuredClone(source);
+  const readClock = (): number => {
+    const value = now();
+    require(Number.isSafeInteger(value) && value >= 0);
+    return value;
+  };
+  const checkSignal = (signal: AbortSignal): void => {
+    require(signal !== null && typeof signal === 'object' && typeof signal.throwIfAborted === 'function');
+    signal.throwIfAborted();
+  };
   let catalog: ReleaseCatalog | null = null, last: ReleasePreview | null = null, serial = 0;
   const state: DemoSnapshot = { phase:'selection', corrected:false, revoked:false, release:null, child:null, admission:null, receipts:[] };
   const current = () => !state.corrected && !state.revoked;
@@ -37,22 +47,47 @@ export function createSyntheticService(source = fixtureSource, now = Date.now): 
   };
   const port: KnowledgeReleasePreviewPort = {
     async list(expected, signal) {
-      signal.throwIfAborted(); require(state.phase === 'selection' && current() && releaseSourceKey(expected) === releaseSourceKey(source));
+      checkSignal(signal);
+      require(
+        expected !== null &&
+          typeof expected === 'object' &&
+          !Array.isArray(expected) &&
+          expected.workflow !== null &&
+          typeof expected.workflow === 'object' &&
+          !Array.isArray(expected.workflow),
+      );
+      require(state.phase === 'selection' && current() && releaseSourceKey(expected) === releaseSourceKey(source));
+      const nowMs = readClock();
       const workflow = {selectionId:'workflow-1',kind:'workflow' as const,label:'Evidence review workflow',revision:'7',bindingDigest:digest('b'),dependencies:[],libraryId:'fixture-saved-workflow',definitionHash:'sha256:'+digest('a')};
       const recipient = {ownerId:'fixture-recipient-owner',projectId:'fixture-recipient-project',label:'Recipient research'};
-      catalog = readReleaseCatalog({source,catalogId:'fixture-catalog-'+(++serial),expiresAt:now()+120000,offers:[
+      catalog = readReleaseCatalog({source,catalogId:'fixture-catalog-'+(++serial),expiresAt:nowMs+120000,offers:[
         {offerId:'knowledge',recipient,mode:'accepted_knowledge',purpose:'derive',items:[workflow,{selectionId:'knowledge-1',kind:'knowledge',label:'Verified extraction rule',revision:'3',bindingDigest:digest('c'),dependencies:['workflow-1']}]},
         {offerId:'template',recipient,mode:'team_workflow',purpose:'evaluate',items:[workflow,{selectionId:'agent-1',kind:'agent_definition',label:'Evidence critic definition',revision:'2',bindingDigest:digest('d'),dependencies:[]}]},
-      ]},source,now());
+      ]},source,nowMs);
       last = null;
       return structuredClone(catalog);
     },
     async preview(request, signal) {
-      signal.throwIfAborted(); require(state.phase==='selection' && current() && catalog);
+      checkSignal(signal);
+      require(
+        state.phase==='selection' &&
+          current() &&
+          catalog &&
+          request !== null &&
+          typeof request === 'object' &&
+          !Array.isArray(request) &&
+          typeof request.offerId === 'string' &&
+          Array.isArray(request.selection),
+      );
+      const selectionIds = request.selection.map(item => {
+        require(item !== null && typeof item === 'object' && !Array.isArray(item) && typeof item.selectionId === 'string');
+        return item.selectionId;
+      });
       const captured = catalog;
-      const exact = makeReleasePreviewRequest(captured,request.offerId,request.selection.map(item=>item.selectionId),now());
-      const reply = readReleasePreview({request,manifestSha256:await sha256(exact),expiresAt:Math.min(captured.expiresAt,now()+60000),state:'preview_only',childState:'inactive'},exact,now(),captured.expiresAt);
-      signal.throwIfAborted(); require(current() && state.phase==='selection' && catalog===captured);
+      const nowMs = readClock();
+      const exact = makeReleasePreviewRequest(captured,request.offerId,selectionIds,nowMs);
+      const reply = readReleasePreview({request,manifestSha256:await sha256(exact),expiresAt:Math.min(captured.expiresAt,nowMs+60000),state:'preview_only',childState:'inactive'},exact,nowMs,captured.expiresAt);
+      checkSignal(signal); require(current() && state.phase==='selection' && catalog===captured);
       last = reply;
       return structuredClone(reply);
     },
@@ -65,22 +100,23 @@ export function createSyntheticService(source = fixtureSource, now = Date.now): 
     }
     require(current());
     if(action==='release') {
-      require(state.phase==='selection' && preview && last && catalog && last.expiresAt>now());
-      const exact = readReleasePreview(preview,last.request,now(),catalog.expiresAt);
+      const nowMs = readClock();
+      require(state.phase==='selection' && preview && last && catalog && last.expiresAt>nowMs);
+      const exact = readReleasePreview(preview,last.request,nowMs,catalog.expiresAt);
       require(exact.manifestSha256===last.manifestSha256 && exact.expiresAt===last.expiresAt);
       state.release=structuredClone(last); state.phase='released'; log(action,'fixture-source-owner');
     } else if(action==='review') {
-      require(state.phase==='released' && state.release && state.release.expiresAt>now());
+      require(state.phase==='released' && state.release && state.release.expiresAt>readClock());
       state.phase='reviewed'; log(action,'fixture-recipient-critic');
     } else if(action==='accept') {
-      require(state.phase==='reviewed' && state.release && state.release.expiresAt>now());
+      require(state.phase==='reviewed' && state.release && state.release.expiresAt>readClock());
       const {ownerId,projectId}=state.release.request.recipient;
       state.child={childId:'fixture-new-child',ownerId,projectId,active:false}; state.phase='inactive'; log(action,'fixture-recipient-owner');
     } else if(action==='admit') {
-      require(state.phase==='inactive' && state.release && state.release.expiresAt>now());
+      require(state.phase==='inactive' && state.release && state.release.expiresAt>readClock());
       state.admission={taskId:'fixture-new-task',authority:'fresh-recipient-fixture'}; state.phase='admitted'; log(action,'fixture-recipient-admission');
     } else if(action==='reuse') {
-      require(state.phase==='admitted' && state.release && state.release.expiresAt>now()); log(action,'fixture-recipient-admission');
+      require(state.phase==='admitted' && state.release && state.release.expiresAt>readClock()); log(action,'fixture-recipient-admission');
     } else require(false);
   }};
 }
