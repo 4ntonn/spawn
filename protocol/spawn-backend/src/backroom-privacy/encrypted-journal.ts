@@ -58,6 +58,8 @@ function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 const validDigest = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const isPlainObject = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object' && !Array.isArray(x);
 const maxPlaintext = 131_072;
 async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
@@ -144,7 +146,15 @@ export class EncryptedRoomMemory<T> {
 
   async read(actorId: string, input: MemoryScope, retained: EncryptedMemoryRecord): Promise<T> {
     const expected = structuredClone(input), record = structuredClone(retained);
-    requireCondition(!!record && typeof record === 'object' && record.version === 'spawn.encrypted-backroom-memory.v1' && record.algorithm === 'AES-GCM-256' && this.canonicalJson(record.scope) === this.canonicalJson(expected), 'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
+    requireCondition(
+      isPlainObject(expected) &&
+        isPlainObject(record) &&
+        isPlainObject(record.scope) &&
+        record.version === 'spawn.encrypted-backroom-memory.v1' &&
+        record.algorithm === 'AES-GCM-256' &&
+        this.canonicalJson(record.scope) === this.canonicalJson(expected),
+      'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED',
+    );
     requireCondition(validKeyRef(record.key_ref), 'PRIVATE_ROOM_MEMORY_KEY_INVALID');
     requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && validObjectLocator(record.object, `private-backrooms/${record.ciphertext_sha256}`),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');

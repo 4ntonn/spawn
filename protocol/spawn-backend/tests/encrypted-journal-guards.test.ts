@@ -145,4 +145,31 @@ describe("EncryptedRoomMemory retained record and key usage guards", () => {
       memory.write("actor-1", SCOPE, null as unknown as Uint8Array),
     ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SIZE_INVALID");
   });
+
+  it("refuses read when expected scope or retained record.scope is missing/non-object before canonicalJson", async () => {
+    const aesKey = await makeKey(["encrypt", "decrypt"]);
+    const { memory, counts } = makeMemory(async () => ({ key_ref: "key-v1", key: aesKey }));
+    const record = await memory.write("actor-1", SCOPE, new TextEncoder().encode("hello"));
+
+    const before = counts();
+    await expect(
+      memory.read("actor-1", undefined as unknown as MemoryScope, {
+        ...record,
+        scope: undefined as unknown as MemoryScope,
+      }),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
+    await expect(
+      memory.read("actor-1", null as unknown as MemoryScope, {
+        ...record,
+        scope: null as unknown as MemoryScope,
+      }),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
+    await expect(
+      memory.read("actor-1", SCOPE, {
+        ...record,
+        scope: undefined as unknown as MemoryScope,
+      }),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
+    expect(counts()).toEqual(before);
+  });
 });
