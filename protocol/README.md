@@ -44,7 +44,7 @@ SPAWN_LOCAL_PUBLISHER_ROOT=/path/to/social-publisher \
   node --experimental-transform-types --test verification/held-content-local.test.mjs
 ```
 
-The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation. [Conversation negotiation](docs/conversation-negotiation.md) describes the reference invitation, agreement, message, scoped request and result state machine.
+The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation. [Conversation negotiation](docs/conversation-negotiation.md) describes the reference invitation, agreement, message, scoped request and result state machine, and [conversation tools](docs/conversation-tools.md) serve the generated `spawn_*` conversation descriptors over it.
 
 ## Contributing
 
