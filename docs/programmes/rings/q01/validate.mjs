@@ -11,9 +11,12 @@ function parseUtcTimestamp(value) {
   const m = UTC_ISO_SECONDS.exec(value);
   if (!m) return null;
   const [, y, mo, d, h, mi, s] = m.map(Number);
-  const ms = Date.UTC(y, mo - 1, d, h, mi, s);
+  // Date.UTC maps years 0-99 to 1900-1999; setUTCFullYear takes the year as written.
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, mo - 1, d);
+  dt.setUTCHours(h, mi, s, 0);
+  const ms = dt.getTime();
   if (!Number.isFinite(ms)) return null;
-  const dt = new Date(ms);
   if (
     dt.getUTCFullYear() !== y ||
     dt.getUTCMonth() + 1 !== mo ||
