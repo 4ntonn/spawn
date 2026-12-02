@@ -12,7 +12,7 @@
   },
   "fullFiles": {
     "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "0f19c6ec992d4b90b975e2e4c35ab8c8c381febf",
-    "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "0e8fe5afd34cf8da87b59b27e81c34e3227fa607",
+    "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "7ac44b9a3416daab725438f0e72a0ea52c4bc704",
     "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "03ee0bad6ad3af6bb2d50a0e97ba5a036ebbdef1",
     "protocol/spawn-backend/src/core/research-file-handoff.mjs": "a62b7feaf6e9b9d9d145fb25c35253ddddcd367b",
     "protocol/spawn-backend/src/core/research-git-handoff.mjs": "b667826dd174da2749ca547f1cf7c09b063480d4",
