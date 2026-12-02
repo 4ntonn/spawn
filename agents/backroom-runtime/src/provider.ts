@@ -16,16 +16,33 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
     const output = createAssistantMessageEventStream();
     const execution = nativeExecutionContext();
     void (async () => {
+      requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
         native !== null &&
           typeof native === 'object' &&
+          !Array.isArray(native) &&
           typeof native.resolveConversation === 'function' &&
           typeof native.executeModel === 'function',
         'NATIVE_AUTHORITY_UNAVAILABLE',
       );
-      const eventId = execution.flue.eventContext?.id;
+      requireCondition(
+        execution.flue !== null && typeof execution.flue === 'object' && !Array.isArray(execution.flue),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
+      const eventContext = execution.flue.eventContext;
+      requireCondition(
+        eventContext === undefined ||
+          (eventContext !== null && typeof eventContext === 'object' && !Array.isArray(eventContext)),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
+      const eventId = eventContext?.id;
       const runtimeInstanceId = execution.flue.instanceId;
+      requireCondition(
+        (eventId === undefined || (typeof eventId === 'string' && eventId.trim().length > 0)) &&
+          (runtimeInstanceId === undefined || (typeof runtimeInstanceId === 'string' && runtimeInstanceId.trim().length > 0)),
+        'NATIVE_INSTANCE_CONTEXT_REQUIRED',
+      );
       requireCondition(
         eventId === undefined || runtimeInstanceId === undefined || eventId === runtimeInstanceId,
         'NATIVE_CONVERSATION_MISMATCH',
