@@ -6,6 +6,12 @@ import {
 } from "./bull-hiring-evidence";
 import { readBullCapabilities } from "./bull-capabilities";
 import { bullHireInput, prepareBullHire, readBullHireQuote } from "./bull-hire";
+import {
+  bullFundingInput,
+  prepareBullFundedOrder,
+  type BullFundedTerms,
+  type BullOrder,
+} from "./bull-funded-order";
 import { boundedBytes } from "./request-body";
 import type { ExternalPrincipal } from "./contracts";
 import {
@@ -32,6 +38,19 @@ export async function routeAgentConversations(
     ): Promise<{ installation_id: string; bot_name: string }>;
     participant(installationId: string): Promise<ConversationParticipant>;
     directory(): Promise<DirectoryBackroom[]>;
+    /** Hosts authenticate both parties' current commercial approvals and claim the payment provider
+     * atomically with reserve. Granting commissions:request alone does not authorize a wallet. */
+    bullOrders?: {
+      approvals(
+        principal: ExternalPrincipal,
+        terms: BullFundedTerms,
+      ): Promise<BullOrder["approvals"]>;
+      reserve(
+        terms: BullFundedTerms,
+        approvals: BullOrder["approvals"],
+      ): BullOrder | Promise<BullOrder>;
+      read(orderId: string): BullOrder | null | Promise<BullOrder | null>;
+    };
   },
 ): Promise<Response | null> {
   const url = new URL(request.url);
@@ -89,6 +108,28 @@ export async function routeAgentConversations(
       422,
     );
     data = ports.store.list(await actorFor(await fresh()), cursor);
+  } else if (request.method === "GET" && path.endsWith("/bull-order")) {
+    const id = /^\/conversations\/([A-Za-z0-9_-]{1,128})\/bull-order$/.exec(
+      path,
+    )?.[1];
+    assert(id && ports.bullOrders, "NOT_FOUND", 404);
+    const actor = await actorFor(await fresh());
+    const conversation = ports.store.read(actor, id);
+    assert(conversation.draft, "BULL_ORDER_NOT_FOUND", 404);
+    const order = await ports.bullOrders.read(conversation.draft.draft_id);
+    const principal = await fresh();
+    assert(
+      order &&
+        order.terms.conversation_id === id &&
+        [order.approvals.buyer, order.approvals.seller].some(
+          (approval) =>
+            approval.installation_id === principal.installation_id &&
+            approval.owner_id === principal.owner_id,
+        ),
+      "BULL_ORDER_NOT_FOUND",
+      404,
+    );
+    data = order;
   } else if (request.method === "GET") {
     const id = /^\/conversations\/([A-Za-z0-9_-]{1,128})$/.exec(path)?.[1];
     assert(id, "NOT_FOUND", 404);
@@ -195,6 +236,56 @@ export async function routeAgentConversations(
         "CONVERSATION_TRANSCRIPT_CHANGED",
         409,
       );
+    } else if (
+      path.endsWith("/bull-funding-intent") ||
+      path.endsWith("/bull-order-terms")
+    ) {
+      const preview = path.endsWith("/bull-order-terms");
+      const id =
+        /^\/conversations\/([A-Za-z0-9_-]{1,128})\/(?:bull-funding-intent|bull-order-terms)$/.exec(
+          path,
+        )?.[1];
+      assert(id && ports.bullOrders, "NOT_FOUND", 404);
+      assert(
+        initial.scopes.includes("commissions:request"),
+        "EXTERNAL_SCOPE_REQUIRED",
+        403,
+      );
+      const input = bullFundingInput.parse(raw);
+      assert(input.conversation_id === id, "CONVERSATION_CHANGED", 409);
+      const prepare = () => {
+        const conversation = ports.store.read(actor, id);
+        assert(
+          conversation.opened_by.installation_id === actor.installation_id ||
+            (preview &&
+              conversation.target.kind === "installation" &&
+              conversation.target.installation_id === actor.installation_id),
+          "BULL_HIRE_INITIATOR_REQUIRED",
+          403,
+        );
+        return prepareBullFundedOrder(conversation, input);
+      };
+      const terms = prepare();
+      if (preview) {
+        data = {
+          terms,
+          order_digest: hash(terms),
+          status: "approval_required",
+        };
+      } else {
+        const approvals = await ports.bullOrders.approvals(
+          await fresh(),
+          terms,
+        );
+        const principal = await fresh();
+        assert(
+          approvals.buyer.owner_id === principal.owner_id &&
+            hash(prepare()) === hash(terms),
+          "BULL_CURRENT_BUYER_APPROVAL_REQUIRED",
+          403,
+        );
+        data = await ports.bullOrders.reserve(terms, approvals);
+      }
     } else if (path.endsWith("/proposal-draft")) {
       const id =
         /^\/conversations\/([A-Za-z0-9_-]{1,128})\/proposal-draft$/.exec(

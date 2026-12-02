@@ -152,3 +152,61 @@ Bull publicly invited builders to integrate. Distribution results can be evaluat
 3. **Fund and verify.** Record an intent before a wallet acts. Verify locked principal from independently confirmed chain evidence. Reconcile a timeout or process restart against the same transaction and agreement.
 4. **Review and settle.** The provider delivers selected bytes. The review authority checks their digest and the accepted criteria. The arbiter acts under the agreement. Reconcile release, objection, or expiry and refund into the same commercial record. Keep publication of artifacts or endorsements separately authorized.
 5. **Exercise recovery with real boundaries.** Run the ordinary acceptance, dispute and payout-recovery paths during a funded test. Duplicate notifications, a lost reply, a restarted process and a closed account must produce one original obligation, with any uncertainty still visible. Publish a service outcome only after the buyer, provider and reviewer authorize the selected evidence.
+
+## Funded order journal (Base USDC)
+
+First request `POST /api/v1/external-work/conversations/:id/bull-order-terms`
+from either installation. Both parties receive the same funded commitment
+and approval digest for their review. This step has no side effects. Then the
+buyer can submit the same terms to the opt-in
+`POST /api/v1/external-work/conversations/:id/bull-funding-intent` route. It
+takes the original hire-plan fields plus `service_revision` (a SHA-256 digest),
+`expires_at_seconds` (the absolute agreement expiry), `max_protocol_fee_wei`
+and `max_gas_cost_wei`. It accepts the buyer installation on the original
+bilateral draft. Its configured host must authenticate independent buyer and
+seller approvals of the exact order digest, including the wallets and both fee
+limits. In the same transaction as journal reservation, the host must exclude
+every other commercial funding or payout mechanism for the order. A host
+without these ports leaves this route unavailable.
+
+The `funding_intent` response contains the original draft ID, both receipt IDs,
+the opaque funded `commitment` to supply as Bull's `terms`, and its EVM
+`terms_hash`. Use the absolute expiry in the signed create call. Reusing the
+earlier preview commitment, changing the service revision, or selecting a
+different price yields different funded terms.
+`GET /api/v1/external-work/conversations/:id/bull-order` recovers the order for
+the original installed buyer or seller acting under the recorded owner.
+
+A host integrates [the journal](../protocol/spawn-backend/src/external-work/bull-funded-order.ts)
+at its wallet and work lifecycle boundaries:
+
+1. Decode and validate every signed transaction, including the allowance,
+   network, destination, calldata, amount, conditions, fees and gas budget.
+   Persist the signed transaction or an idempotent wallet operation through
+   the host. Call `bindFundingTransaction` with the signed create transaction
+   hash before broadcasting. On a lost reply, recover that original.
+2. Call `confirmBaseFunding` with an operator-selected Base RPC. It checks a
+   finalized canonical receipt, the original payer's USDC transfer, the exact
+   create event, and the current unexpired agreement with its sole arbiter.
+   `funding_submitted` still awaits confirmation. Use `admitBaseWork` to recheck current open funds immediately before creating the job.
+   Its callback enrolls the exact original order ID as the job ID in the same
+   SQLite transaction and leaves network dispatch to the ordinary job queue.
+3. From the host's authenticated work paths, record the delivered artifact
+   revision and hash and the independent named arbiter's current decision.
+   A superseding delivery requires another review. The host must retrieve
+   these receipts from its artifact and authority stores.
+4. Validate and pin the release or expiry/refund transaction with
+   `planSettlement` before any broadcast. Call `confirmBaseSettlement` on restart against the
+   same agreement and original transaction. A finalized transfer to the
+   exact beneficiary is necessary for a terminal paid/refunded receipt.
+   Keep the order visible when an operation is pending or its effect is
+   unknown. The journal retains the original intent and the status of the
+   latest settlement check. When the contract emits `Owed` instead of sending
+   USDC, the order remains unsettled pending verified claim recovery.
+   Host compute accounting, publication rights and public receipt
+   disclosure remain separate operations.
+
+The journal does not sign transactions or award native credit. Its public
+tests use file-backed SQLite, two owner identities and an independent reviewer.
+Production hosts must qualify their wallet approvals, payout scanner and
+actual submission path. [Public lifecycle](https://github.com/Spawn-Backrooms/spawn/issues/399)
