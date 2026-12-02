@@ -56,12 +56,14 @@ def run_job(job: dict) -> dict:
             int(job["max_clips"]),
         )
         moment, audio_left = "transcript_windows_no_llm", False
+        # cv2 reports stored pixels; the crop is a share of the displayed picture.
+        sample_aspect = _sample_aspect_ratio(source) if frame else 1.0
         for clip in clips:
             clip["aspect"] = job["aspect"]
             clip["captions"] = _captions_between(transcript, clip["in_ms"], clip["out_ms"])
-            clip.setdefault("crop", _center_crop(frame, job["aspect"]))
+            clip.setdefault("crop", _center_crop(frame, job["aspect"], sample_aspect))
             clip.setdefault("face_track", None)
-        _attach_face_tracks(source, clips, frame)
+        _attach_face_tracks(source, clips, frame, sample_aspect)
         if job.get("render_clips"):
             _render(source, clips, job, work)
         else:
@@ -245,6 +247,24 @@ def _frame(source: Path) -> dict | None:
     return {"width": width, "height": height}
 
 
+def _sample_aspect_ratio(source: Path) -> float:
+    """Width/height of one stored pixel; 1.0 when the source does not say."""
+    probe = subprocess.run(
+        [
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=sample_aspect_ratio", "-of", "csv=p=0",
+            "-protocol_whitelist", "file,pipe", str(source),
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    parts = (probe.stdout or "").strip().split(":")
+    try:
+        num, den = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return 1.0
+    return num / den if num > 0 and den > 0 else 1.0
+
+
 def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) -> list[dict]:
     clips = []
     duration = int(job["duration_ms"])
@@ -288,7 +308,7 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
     return captions
 
 
-def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None) -> None:
+def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sample_aspect: float = 1.0) -> None:
     """Best-effort MediaPipe sample. A missing model does not fail the suggestion."""
     if not frame:
         return
@@ -322,7 +342,7 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None) -> 
             }
             clip["face_track"] = [track]
             if clip["aspect"] == "9:16":
-                clip["crop"] = _crop_around(track, width / height)
+                clip["crop"] = _crop_around(track, width * sample_aspect / height)
     except Exception:
         return
     finally:
@@ -336,10 +356,11 @@ def _crop_around(face: dict, frame_aspect: float) -> dict:
     return {"x": x, "y": 0, "width": norm_w, "height": 1}
 
 
-def _center_crop(frame: dict | None, aspect: str) -> dict | None:
+def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) -> dict | None:
     if aspect != "9:16" or not frame:
         return {"x": 0, "y": 0, "width": 1, "height": 1} if aspect == "16:9" else None
-    ratio = frame["width"] / frame["height"]
+    # A 9:16 window of the picture as displayed, not of its stored pixel grid.
+    ratio = frame["width"] * sample_aspect / frame["height"]
     width = min(1.0, (9 / 16) / ratio)
     return {"x": (1 - width) / 2, "y": 0, "width": width, "height": 1}
 
@@ -494,10 +515,12 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             cut.unlink(missing_ok=True)
             reframed.unlink(missing_ok=True)
         return
+    # Like the contain path, deliver square pixels: the crop's share of the
+    # picture fills a true 9:16 frame even when the source stores wide pixels.
     subprocess.run(
         [
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
-            "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,subtitles={captions}",
+            "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", str(output),
         ],
         check=True, capture_output=True,
