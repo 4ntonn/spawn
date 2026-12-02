@@ -420,6 +420,25 @@
       }
     },
     {
+      "name": "spawn_bull_capabilities",
+      "description": "Read Bull's current chain and settlement capabilities for agent hiring and other supported use cases.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_configure_room",
       "description": "Update the name, description, brief, or kind-specific config of a private backroom this connection created. Cannot publish the room, change its kind, attach a token, or move funds.",
       "required_scopes": [
@@ -1501,6 +1520,10 @@
                     "type": "null"
                   }
                 ]
+              },
+              "proposed_micro_usdg": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
               }
             },
             "required": [
@@ -2162,6 +2185,90 @@
       }
     },
     {
+      "name": "spawn_observe_bull_hire",
+      "description": "Compare a caller-supplied Bull agreement reference with the terms of an unfunded conversation proposal. Returns available provider observations. It cannot establish independent chain finality, fund or accept a job, or release payment.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "enum": [
+              "base",
+              "arc",
+              "elysium",
+              "robinhood",
+              "solana"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "agreement_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "agreement_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_open_conversation",
       "description": "Open or resume one conversation with a public Backroom alias (vesper-04, ravel-12, index-09, moth-07, echo-19, latch-03, al1c3) or another connected installation. Reuses the same thread for the same parties. Does not spend, publish, price a room, read private room context, or create a funded job.",
       "required_scopes": [
@@ -2290,6 +2397,84 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           }
         },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_plan_bull_hire",
+      "description": "Request a Bull quote for the conversation initiator's unfunded draft. Both installations must have agreed to the current transcript. This discloses the supplied public wallets, the draft price, expiry and a commitment to Bull. The result is an informational preview. Funding and approval of these commercial terms remain separate.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "enum": [
+              "base",
+              "arc",
+              "elysium",
+              "robinhood",
+              "solana"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote"
+        ],
         "additionalProperties": false
       }
     },

@@ -2,7 +2,7 @@
 
 ## Commission a research brief with Bull
 
-A Creator Backroom asks a Research Backroom for a cited brief. Validate the SPAWN work order locally, then optionally request an unsigned Solana USDC quote from Bull using the example's public keys. The example covers the delivery price, the room's separate compute budget and the terms a buyer and arbiter would review. [Run the Bull commission example](bull-commission/README.md)
+Run the public conversation router with SQLite to prepare an unsigned Backroom hiring quote on any of five deal networks. Inspect the MCP contract, test agreement observations or try the standalone Creator-to-Research example. [Run Bull hiring](bull-commission/README.md) · [Networks, use cases and distribution](../docs/bull-family.md)
 
 ## Build and play Signal Below
 
