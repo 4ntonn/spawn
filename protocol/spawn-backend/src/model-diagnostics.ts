@@ -239,8 +239,10 @@ export function projectJsonParseError(error: unknown, sourceLength: number, sour
   // V8's numeric suffix is safe to project; runtimes without it report an unknown offset.
   const suffix = / at position (\d+)(?: \(line \d+ column \d+\))?$/.exec(message);
   const rawPosition = suffix ? Number(suffix[1]) : null;
-  const truncatedExpected = rawPosition !== null && safeLength !== null && rawPosition === safeLength && message.startsWith("Expected ");
-  const end = message === "Unexpected end of JSON input" || message.startsWith("Unterminated string in JSON") || truncatedExpected;
+  // V8 reports a cut-off property ("Expected ...") or number ("Unterminated fractional number",
+  // "Exponent part is missing a number", "No number after minus sign") at the source length.
+  const atEnd = rawPosition !== null && safeLength !== null && rawPosition === safeLength;
+  const end = message === "Unexpected end of JSON input" || message.startsWith("Unterminated string in JSON") || atEnd;
   const position = rawPosition !== null ? rawPosition : end ? safeLength : null;
   const normalizedPosition = position !== null && safeLength !== null && Number.isSafeInteger(position) && position >= 0 && position <= safeLength
     ? (position === 0 ? 0 : position)

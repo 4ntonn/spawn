@@ -26,6 +26,20 @@ describe("model diagnostics projection", () => {
     }
   });
 
+  it("classifies a number cut off at EOF as unexpected_end, like a cut-off property", () => {
+    for (const truncated of ['{"score":1.', '{"score":-', '{"score":1e', '{"score":1e+', "[0."]) {
+      const projected = projectJsonParseError(parseError(truncated), truncated.length, truncated);
+      expect(projected).toEqual({ category: "unexpected_end", offset_utf16: truncated.length });
+      expect(() => diagnosticSchema.parse({ ...initialDiagnostic(), output_json_error: projected })).not.toThrow();
+    }
+    // The same number errors before the end of the source stay syntax errors.
+    for (const malformed of ['{"score":1.x}', '{"score":-x}', '{"score":1ex}']) {
+      const projected = projectJsonParseError(parseError(malformed), malformed.length, malformed);
+      expect(projected.category).toBe("syntax");
+      expect(projected.offset_utf16).toBeLessThan(malformed.length);
+    }
+  });
+
   it("bounds offset_utf16 against source length and normalizes negative zero", () => {
     const trailing = '{"a":1}{"a":1}';
     const valid = projectJsonParseError(parseError(trailing), trailing.length, trailing);
