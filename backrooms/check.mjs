@@ -6,8 +6,9 @@
 //
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
+import { realpathSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -245,4 +246,18 @@ async function main() {
   console.log(`✓ catalogue (${catalogue.templates.length} rooms) and ${proposals.length} proposal file(s) are valid.`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main();
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as
+// typed, so a symlinked bin shim or a checkout reached through a directory
+// alias compared unequal here and the checker exited 0 without validating
+// anything. Compare real paths instead, like mods/check.mjs does.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+if (isCliEntry(process.argv[1])) await main();
