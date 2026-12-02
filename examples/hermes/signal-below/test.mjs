@@ -31,4 +31,11 @@ s=walk(s,['right',...repeat('down',3),...repeat('right',3)]);assert.equal(s.phas
 assert.deepEqual(step(s,'left',dt),s,'victory is terminal until retry');
 const reachable=(avoid)=>{const seen=new Set(['1,6']),queue=[[1,6]];for(let i=0;i<queue.length;i++){const [x,y]=queue[i];for(const [dx,dy]of [[0,1],[0,-1],[1,0],[-1,0]]){const nx=x+dx,ny=y+dy,key=nx+','+ny;if(nx<0||ny<0||!maps[1][ny]||maps[1][ny][nx]!=='.'||seen.has(key)||avoid&&spikes.some(p=>p[0]===nx&&p[1]===ny))continue;seen.add(key);queue.push([nx,ny]);}}return seen.has('17,6');};
 assert.equal(reachable(false),true);assert.equal(reachable(true),false,'the spike corridor has no safe geometric bypass');
-console.log(JSON.stringify({status:'pass',checks:['wall collision','movement cadence','unavoidable spikes','death/retry','locked exit','two-axis block puzzle','key collection','key persists after plate release','complete retry reset','complete walking route'],optimal_replay_seconds:Number(s.time.toFixed(3)),notice:'Deterministic elapsed-time replay, not a rendered browser playthrough or first-time-player duration.'}));
+assert.throws(()=>step(start(),'unknown',dt),RangeError,'unknown actions fail cleanly instead of throwing TypeError');
+assert.throws(()=>step(start(),'toString',dt),RangeError,'prototype keys are rejected as actions');
+for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INFINITY]){
+  assert.throws(()=>step(start(),'wait',badDt),RangeError,`invalid seconds ${badDt} cannot corrupt clock or disable spikes`);
+}
+assert.equal(active(-0.5),false,'negative timestamps normalize modulo 4 instead of keeping spikes permanently raised');
+assert.equal(active(Number.NaN),false,'non-finite timestamps are rejected cleanly');
+console.log(JSON.stringify({status:'pass',checks:['wall collision','movement cadence','unavoidable spikes','death/retry','locked exit','two-axis block puzzle','key collection','key persists after plate release','complete retry reset','complete walking route','action and clock bounds'],optimal_replay_seconds:Number(s.time.toFixed(3)),notice:'Deterministic elapsed-time replay, not a rendered browser playthrough or first-time-player duration.'}));

@@ -249,3 +249,72 @@ test("enforces raw max length on name (60) and description (200) including exact
   assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
   assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
 });
+
+test("rejects sparse clip arrays in clip-recipe manifests", () => {
+  const sparse = {
+    ...validStyle,
+    kind: "clip-recipe",
+    content: {
+      base: "clip-one",
+      clips: new Array(2),
+    },
+  };
+  const errors = checkManifest(sparse);
+  assert.ok(errors.some((e) => e.includes(".content.clips[0]: must be an object")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".content.clips[1]: must be an object")), JSON.stringify(errors));
+});
+
+test("rejects github_pat_ and Bearer tokens without false positives on English prose", () => {
+  const pat = structuredClone(validStyle);
+  pat.description = `Use github_pat_${"a".repeat(22)}_${"b".repeat(30)}`;
+  assert.ok(checkManifest(pat).some((e) => e.includes("looks like it contains a secret")));
+
+  const jwtBearer = structuredClone(validStyle);
+  jwtBearer.description = "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890";
+  assert.ok(checkManifest(jwtBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  const hexBearer = structuredClone(validStyle);
+  hexBearer.description = "Authorization: Bearer 0123456789abcdef";
+  assert.ok(checkManifest(hexBearer).some((e) => e.includes("looks like it contains a secret")));
+
+  for (const prose of [
+    "Standard-bearer internationalization",
+    "Ring-bearer responsibilities captions",
+    "A bearer extraordinaire-level karaoke",
+  ]) {
+    const clean = structuredClone(validStyle);
+    clean.description = prose;
+    assert.deepEqual(checkManifest(clean), [], `unexpected secret false positive for: ${prose}`);
+  }
+});
+
+test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenames", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-explicit-"));
+  try {
+    const outside = join(dir, "outside.json");
+    writeFileSync(outside, JSON.stringify(validStyle));
+
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const linkFile = join(modDir, "mod.json");
+    symlinkSync(outside, linkFile);
+
+    const linkRes = spawnSync(process.execPath, [join(here, "check.mjs"), linkFile], {
+      encoding: "utf8",
+    });
+    assert.equal(linkRes.status, 1, linkRes.stdout);
+    assert.match(linkRes.stderr, /symlinks are not allowed/);
+
+    const otherDir = join(dir, "other-dir");
+    mkdirSync(otherDir);
+    const wrongName = join(otherDir, "manifest.json");
+    writeFileSync(wrongName, JSON.stringify({ ...validStyle, id: "other-dir" }));
+    const nameRes = spawnSync(process.execPath, [join(here, "check.mjs"), wrongName], {
+      encoding: "utf8",
+    });
+    assert.equal(nameRes.status, 1, nameRes.stdout);
+    assert.match(nameRes.stderr, /must be named "mod\.json"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

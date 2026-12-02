@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkTemplate, roomNameKey } from "./check.mjs";
 
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -156,6 +156,47 @@ test("video rooms need at least one shot", () => {
   );
 });
 
+function artTemplate(required, optional = []) {
+  return {
+    seed_id: "test-room",
+    template_version: 1,
+    name: "TEST-01",
+    description: "A test room.",
+    mapping_status: "proposed",
+    kind: "art",
+    purpose: "Draw sprites.",
+    input_brief: "Draw [reference].",
+    config: { kind: "art", style_notes: "Pixel art." },
+    roles: [{ role: "artist", instructions: "Draw." }],
+    contact_role: "artist",
+    output_sections: ["Frames"],
+    deliverable_brief: "A pixel grid.",
+    required_work_capabilities: required,
+    optional_work_capabilities: optional,
+  };
+}
+
+// art.pixel_grid is one of the five capabilities spawn_find_backrooms searches
+// for (agents/mcp-contract/spawn-mcp-tools.v1.json), so an art room that
+// produces the native pixel-grid output must be able to declare it.
+test("an art room can declare the art.pixel_grid capability", () => {
+  assert.deepEqual(
+    checkTemplate(artTemplate(["art.image_generate", "art.pixel_grid"]), "test", "proposed"),
+    [],
+  );
+  assert.deepEqual(
+    checkTemplate(artTemplate(["art.image_generate"], ["art.pixel_grid"]), "test", "proposed"),
+    [],
+  );
+});
+
+test("art.pixel_grid does not replace the art minimum and unknown capabilities are still rejected", () => {
+  const missingMinimum = checkTemplate(artTemplate(["art.pixel_grid"]), "test", "proposed");
+  assert.ok(missingMinimum.some((error) => error.includes('.required_work_capabilities') && error.includes('must require "art.image_generate"')));
+  const unknown = checkTemplate(artTemplate(["art.image_generate"], ["art.hologram"]), "test", "proposed");
+  assert.ok(unknown.some((error) => error.includes('unknown capability "art.hologram"')));
+});
+
 
 // A proposal whose JSON value is not an object must produce a validation
 // error, not an uncaught TypeError from the CLI's file-name checks.
@@ -206,4 +247,37 @@ test("a non-object catalogue entry or non-array catalogue.templates reports a va
   assert.equal(badTemplates.status, 1, badTemplates.stdout);
   assert.match(badTemplates.stderr, /templates: must be a list/);
   assert.doesNotMatch(badTemplates.stderr, /TypeError/);
+});
+
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as
+// typed, so the old entry check compared a link path with a real path and
+// silently skipped main(): the CLI exited 0 without validating anything.
+test("the checker runs through a symlinked script", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-link-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const link = join(dir, "linked-check.mjs");
+    symlinkSync(join(dir, "check.mjs"), link);
+    const result = spawnSync(process.execPath, [link], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /6 rooms/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the checker runs through a symlinked directory alias", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-alias-"));
+  try {
+    const backrooms = join(dir, "backrooms");
+    cpSync(here, backrooms, { recursive: true });
+    symlinkSync(backrooms, join(dir, "alias"));
+    const result = spawnSync(process.execPath, [join(dir, "alias", "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /6 rooms/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

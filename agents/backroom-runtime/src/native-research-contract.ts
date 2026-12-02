@@ -122,9 +122,23 @@ export interface NativeResearchRuntimePort {
 }
 
 const SCOPE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
+const CONTROL_OR_LINE_BREAK = /[\x00-\x1f\x7f\u0085\u2028\u2029]/;
 
 function isScopeComponent(value: unknown): value is string {
   return typeof value === "string" && SCOPE_COMPONENT.test(value);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function readOwnEnumerableData(obj: Record<string, unknown>, key: string): unknown {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc || !("value" in desc) || !desc.enumerable) return undefined;
+  return desc.value;
 }
 
 export function nativeResearchDate(timestamp: number): string {
@@ -140,18 +154,22 @@ export function nativeResearchDate(timestamp: number): string {
 
 export function nativeResearchSystem(instructions: string, date: string): string {
   if (typeof instructions !== "string" || typeof date !== "string" ||
-    date.trim().length === 0 || date === "Invalid Date" || /[\r\n]/.test(date))
+    date.trim().length === 0 || date !== date.trim() || date === "Invalid Date" ||
+    CONTROL_OR_LINE_BREAK.test(date))
     throw new Error("NATIVE_RESEARCH_SYSTEM_INVALID");
   return instructions + "\n\n" + NATIVE_RESEARCH_EMPTY_ROSTER + "\n\nDate: " + date;
 }
 
 /** Scope components exclude '~'; this name is also the closed reverse-RPC routing key. */
 export function nativeResearchConversation(selector: NativeResearchSelector): string {
-  if (selector === null || typeof selector !== "object" || Array.isArray(selector) ||
-    !isScopeComponent(selector.owner_id) || !isScopeComponent(selector.project_id) ||
-    !isScopeComponent(selector.run_id))
+  if (!isPlainObject(selector))
     throw new Error("NATIVE_RESEARCH_CONVERSATION_INVALID");
-  return ["spawn-research-v2", selector.owner_id, selector.project_id, selector.run_id].join("~");
+  const ownerId = readOwnEnumerableData(selector, "owner_id");
+  const projectId = readOwnEnumerableData(selector, "project_id");
+  const runId = readOwnEnumerableData(selector, "run_id");
+  if (!isScopeComponent(ownerId) || !isScopeComponent(projectId) || !isScopeComponent(runId))
+    throw new Error("NATIVE_RESEARCH_CONVERSATION_INVALID");
+  return ["spawn-research-v2", ownerId, projectId, runId].join("~");
 }
 
 export function nativeResearchConversationSelector(conversationId: string): NativeResearchSelector {

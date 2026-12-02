@@ -85,7 +85,7 @@ function routeQualified(e: Edge, q: Qualification, hostMode: DisclosureContext['
   }
   if (q.retention_seconds === 0) return false;
   if (policy.endpoint_tier === 'safety') return !excludesSafety;
-  return !policy.effective_zdr;
+  return !policy.effective_zdr && !excludesSafety;
 }
 
 /**
