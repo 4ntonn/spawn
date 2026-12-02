@@ -210,8 +210,12 @@ export function conformanceCases(api, hash) {
       const f={path:"Proof.lean",sha256:await d(),size_bytes:12};
       const g={kind:"git",repo_ref:"isolated_repo",base:"1".repeat(40),commit:"2".repeat(40),tree:"3".repeat(40),files:[f]};
       const v=await request(A,M,"g",{input:g});parseEnvelope(v);
-      for(const bad of ["../secret","/root","a\\\\b",".git/config","a//b"]){
+      for(const bad of ["../secret","/root","a\\\\b",".git/config","a//b",
+        "C:/x","C:x","file.txt:stream",".git.",".git ",".. ","a/.. /b","...","a/file.","a/file "]){
         await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[{...f,path:bad}]}}}));
+      }
+      for(const good of [".gitignore","..foo/bar","a.b/c-d_e.txt","x.git/notes.md"]){
+        parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[{...f,path:good}]}}});
       }
       await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[f,f]}}}));
     }},

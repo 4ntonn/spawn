@@ -42,8 +42,12 @@ const actor = v => {
 };
 const path = v => {
   str(v,512);
-  check(!v.startsWith("/") && !v.includes("\\") && !/[\x00-\x1f\x7f]/.test(v) &&
-    v.split("/").every(s => s && s !== "." && s !== ".." && s.toLowerCase() !== ".git"));
+  // Windows rewrites drive/ADS colons and trailing dots or spaces in a
+  // segment ("C:/x", "file.txt:stream", ".. ", ".git."), so a segment that
+  // only becomes ".", ".." or ".git" after that rewrite — or that would be
+  // rewritten at all — is refused rather than normalized.
+  check(!v.startsWith("/") && !v.includes("\\") && !v.includes(":") && !/[\x00-\x1f\x7f]/.test(v) &&
+    v.split("/").every(s => s && !/[. ]$/.test(s) && s !== "." && s !== ".." && s.toLowerCase() !== ".git"));
 };
 function source(v) {
   if (v?.kind === "file") {
