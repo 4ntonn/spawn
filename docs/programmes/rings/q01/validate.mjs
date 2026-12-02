@@ -160,7 +160,11 @@ if (isCliEntry(process.argv[1])) {
     process.stderr.write('Usage: node validate.mjs [baseline.json] [--require-reconciled]\n'); process.exitCode = 2;
   } else {
     try {
-      const data = JSON.parse(readFileSync(files[0] ?? join(directory, 'baseline.json'), 'utf8'));
+      // A lossy read turns invalid bytes into U+FFFD, which every free-text field accepts.
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(files[0] ?? join(directory, 'baseline.json'))); }
+      catch (error) { throw error?.code === 'ERR_ENCODING_INVALID_ENCODED_DATA' ? new Error('not valid UTF-8') : error; }
+      const data = JSON.parse(text);
       const result = validateProjection(data, { requireReconciled });
       process.stdout.write(JSON.stringify(result, null, 2) + '\n'); process.exitCode = result.valid ? 0 : 1;
     } catch (error) { process.stderr.write(`Invalid projection: ${error.message}\n`); process.exitCode = 1; }

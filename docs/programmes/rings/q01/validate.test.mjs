@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -263,4 +263,29 @@ test('fulfilled residual_acceptance rejects whitespace-only and duplicate eviden
   dup.historical_records[0].residual_acceptance.state = 'fulfilled';
   dup.historical_records[0].residual_acceptance.evidence_refs = ['ref-1', 'ref-1'];
   rejects(dup, /residual acceptance evidence: duplicate value/);
+});
+
+test('the CLI rejects a projection file that is not valid UTF-8', (t) => {
+  // mods/check.mjs reads mod.json with a fatal decoder (#353); a lossy read here turned
+  // each invalid byte into U+FFFD inside a free-text field and reported a valid projection.
+  const home = mkdtempSync(join(tmpdir(), 'q01-utf8-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const bytes = readFileSync(join(directory, 'baseline.json'));
+  const title = Buffer.from('"title": "fix(');
+  const at = bytes.indexOf(title);
+  assert.ok(at > 0, 'the baseline has a pull request title');
+  const run = (name, data) => {
+    writeFileSync(join(home, name), data);
+    return spawnSync(process.execPath, [join(directory, 'validate.mjs'), join(home, name)], { encoding: 'utf8' });
+  };
+  for (const invalid of [[0xff], [0xc3], [0xed, 0xa0, 0x80], [0xc0, 0xaf]]) {
+    const at2 = at + title.length;
+    const result = run('invalid.json', Buffer.concat([bytes.subarray(0, at2), Buffer.from(invalid), bytes.subarray(at2)]));
+    assert.equal(result.status, 1, `bytes ${Buffer.from(invalid).toString('hex')}: ${result.stdout}`);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /^Invalid projection: not valid UTF-8\n$/);
+  }
+  const accented = run('accented.json', Buffer.concat([bytes.subarray(0, at + title.length), Buffer.from('caf\u00e9 '), bytes.subarray(at + title.length)]));
+  assert.equal(accented.status, 0, accented.stderr);
+  assert.equal(JSON.parse(accented.stdout).valid, true);
 });
