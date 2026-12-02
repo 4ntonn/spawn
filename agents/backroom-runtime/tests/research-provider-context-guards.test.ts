@@ -46,7 +46,17 @@ test('nativeResearchProvider fails closed with NATIVE_RESEARCH_CONTEXT_REQUIRED 
   const provider = nativeResearchProvider(() => authority);
   const model = provider.getModels()[0];
 
-  for (const badFlue of [null, undefined, [], { eventContext: null, instanceId: 'conv-1' }]) {
+  for (const nonObjectFlue of [null, undefined, []]) {
+    await assert.rejects(
+      () => instrumentation.interceptor!(
+        { type: 'model', turnId: 'turn-res-flue' },
+        nonObjectFlue as never,
+        () => provider.streamSimple(model, context, {}).result(),
+      ),
+      /NATIVE_MODEL_CONTEXT_REQUIRED/,
+    );
+  }
+  for (const badFlue of [{ eventContext: null, instanceId: 'conv-1' }, { eventContext: {}, instanceId: '' }]) {
     const reply = await instrumentation.interceptor!(
       { type: 'model', turnId: 'turn-res-flue' },
       badFlue as never,
