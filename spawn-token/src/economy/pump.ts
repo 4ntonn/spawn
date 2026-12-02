@@ -54,6 +54,7 @@ export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:Eco
   instructions=messageInstructionDtos(result,request.fee_payer);warnings.push('Final V2 shares permanently revoke fee-sharing admin updates. Pending creator fees are swept to the current (old) shareholders before new shares apply. Setup requires a fresh human review, wallet signatures, live simulation and actual rent/network-fee quote.');
  }else{
   requireCondition(state.sharing_config!=null,'SHARING_CONFIG_REQUIRED');requireCondition(state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');requireCondition(state.sharing_config.version===2,'UNSUPPORTED_SHARING_CONFIG_VERSION');
+  validateRecipients(state.sharing_config.shareholders,10000);
   requireCondition(canonicalJson(state.sharing_config.shareholders)===canonicalJson(recipients),'ONCHAIN_SHARE_POLICY_MISMATCH');
   instructions=await distributionInstructions(binding.mint_address,request.fee_payer,state.phase,recipients);warnings.push('Distribution is permissionless on chain but SPAWN agents only propose it. A human-owned wallet must review, sign and pay the actual network fee. Vault rent and provider dust are excluded from fees actually received.');
  }
