@@ -29,12 +29,14 @@ def _whole_frame(source: Path, output: Path) -> None:
     square pixels first; for a square-pixel source that pass leaves every
     frame untouched.
     """
+    # 8-bit 4:2:0 like every other encode here; see runner._encode_vertical.
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(source),
         "-vf", "scale=trunc(iw*sar/2)*2:ih,setsar=1,"
         "scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
         "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast",
+        "-pix_fmt", "yuv420p",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
         "-movflags", "+faststart", str(output),
     ], check=True, capture_output=True, timeout=180)
