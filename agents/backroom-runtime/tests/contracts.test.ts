@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import test from 'node:test';
+import * as v from 'valibot';
 import { isContextOverflow, normalizeContext } from '@earendil-works/pi-ai';
 import { NativeRuntimeBridge, type RuntimeConversation } from '../src/bridge.ts';
-import { bindingIdentity, canonicalJson, interruptible, parseBinding, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
+import { bindingIdentity, canonicalJson, interruptible, parseBinding, receiptSchema, sha256, type NativeDispatchReceipt, type NativeWorkBinding } from '../src/contracts.ts';
 import { nativeExecutionInstrumentation, withNativeCallSite } from '../src/execution-context.ts';
 import { nativeFundedProvider } from '../src/provider.ts';
 import { assistantFromResponse, prepareModelRequest } from '../src/wire.ts';
@@ -359,4 +360,29 @@ test('prepareModelRequest rejects unknown roles, sparse or malformed message par
     /NATIVE_JSON_ACCESSOR/,
   );
   assert.equal(getterReads, 0);
+});
+
+test('receiptSchema rejects impossible calendar dates in acceptedAt and accepts real calendar dates', () => {
+  const base = { submissionId: 'sub_1', uid: 'uid_1' };
+  for (const invalid of [
+    '2026-02-29T00:00:00Z',
+    '2026-02-29 00:00:00Z',
+    '2024-02-30 12:00:00+01:00',
+    '1900-02-29T00:00:00Z',
+    '2026-04-31T12:34:56.789Z',
+    '2026-11-31T00:00:00Z',
+  ]) {
+    assert.throws(() => v.parse(receiptSchema, { ...base, acceptedAt: invalid }));
+  }
+  for (const valid of [
+    '2026-11-12T00:00:00.000Z',
+    '2024-02-29T23:59:59Z',
+    '2024-02-29 12:00:00Z',
+    '2024-02-29 12:00:00+01:00',
+    '2000-02-29T00:00:00Z',
+    '0050-06-15T00:00:00Z',
+    '0000-02-29T00:00:00Z',
+  ]) {
+    assert.equal(v.parse(receiptSchema, { ...base, acceptedAt: valid }).acceptedAt, valid);
+  }
 });
