@@ -1,8 +1,17 @@
 import { Connection,Message,PublicKey,VersionedTransaction } from '@solana/web3.js';
-import { requireCondition } from './metadata.js';
+import { LaunchError,requireCondition } from './metadata.js';
 import type { LaunchRpc,ReceiptRpc,Lamports,SimulationQuote } from './types.js';
 function numberLamports(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
+function denseStrings(value:unknown,code:string):string[]{
+  requireCondition(Array.isArray(value)&&value.length>0,code);
+  const out:string[]=[];
+  for(let i=0;i<value.length;i++){
+    requireCondition(i in value&&typeof value[i]==='string'&&value[i].length>0,code);
+    out.push(value[i] as string);
+  }
+  return out;
+}
 const BASE64_PATTERN=/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 /** Adapt an existing configured RPC connection. This wrapper exposes no signing, transport or wallet methods. */
@@ -10,11 +19,17 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
   const launch:LaunchRpc={
     getGenesisHash:()=>connection.getGenesisHash(),
     getProgramAccount:async program=>{const account=await connection.getAccountInfo(new PublicKey(program),'confirmed');return account?{executable:account.executable}:null;},
-    getLatestBlockhash:async()=>{const value=await connection.getLatestBlockhash('confirmed');return {blockhash:value.blockhash,last_valid_block_height:value.lastValidBlockHeight};},
+    getLatestBlockhash:async()=>{
+      const value=await connection.getLatestBlockhash('confirmed');
+      requireCondition(value!=null&&typeof value==='object'&&!Array.isArray(value)&&typeof value.blockhash==='string'&&value.blockhash.length>0&&Number.isSafeInteger(value.lastValidBlockHeight)&&value.lastValidBlockHeight>=0,'INVALID_BLOCKHASH_RESPONSE');
+      return {blockhash:value.blockhash,last_valid_block_height:value.lastValidBlockHeight};
+    },
     getBlockHeight:()=>connection.getBlockHeight('confirmed'),
     getFeeForMessage:async bytes=>{
       requireCondition(typeof bytes==='string'&&bytes.length>0&&BASE64_PATTERN.test(bytes),'INVALID_MESSAGE_BASE64');
-      const result=await connection.getFeeForMessage(Message.from(Buffer.from(bytes,'base64')),'confirmed');
+      let message:Message;
+      try{message=Message.from(Buffer.from(bytes,'base64'));}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
+      const result=await connection.getFeeForMessage(message,'confirmed');
       requireCondition(result!=null&&typeof result==='object'&&Object.hasOwn(result,'value'),'INVALID_FEE_RESPONSE');
       return result.value===null?null:numberLamports(result.value);
     },
@@ -68,10 +83,16 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       const result=await connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});
       if(!result)return null;
       // Missing meta or meta.err does not prove execution success. Keep this lookup inconclusive.
-      if(!result.meta||typeof result.meta!=='object'||!Object.hasOwn(result.meta,'err')||result.meta.err===undefined)return null;
+      if(!result.meta||typeof result.meta!=='object'||Array.isArray(result.meta)||!Object.hasOwn(result.meta,'err')||result.meta.err===undefined)return null;
       const slot=safeSlot(result.slot,'INVALID_TRANSACTION_SLOT');
-      requireCondition(result.transaction!=null&&typeof result.transaction==='object'&&Array.isArray(result.transaction.signatures)&&result.transaction.signatures.length>0&&result.transaction.signatures.every(sig=>typeof sig==='string'&&sig.length>0),'INVALID_TRANSACTION_SIGNATURES');
-      return {message_base64:Buffer.from(result.transaction.message.serialize()).toString('base64'),signatures:result.transaction.signatures,meta_err:result.meta.err,slot};
+      requireCondition(result.transaction!=null&&typeof result.transaction==='object'&&!Array.isArray(result.transaction),'INVALID_TRANSACTION_SIGNATURES');
+      const signatures=denseStrings(result.transaction.signatures,'INVALID_TRANSACTION_SIGNATURES');
+      const message=result.transaction.message;
+      requireCondition(message!=null&&typeof message==='object'&&typeof message.serialize==='function','MALFORMED_TRANSACTION_MESSAGE');
+      let serialized:unknown;
+      try{serialized=message.serialize();}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+      requireCondition(serialized instanceof Uint8Array,'MALFORMED_TRANSACTION_MESSAGE');
+      return {message_base64:Buffer.from(serialized).toString('base64'),signatures,meta_err:result.meta.err,slot};
     },
     async getAccount(address,minimum_slot){
       requireCondition(Number.isSafeInteger(minimum_slot)&&minimum_slot>=0,'STALE_ACCOUNT_CONTEXT');
