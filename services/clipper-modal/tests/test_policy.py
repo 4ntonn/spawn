@@ -162,6 +162,18 @@ class PolicyTest(unittest.TestCase):
             [(0, 8_000), (60_000, 68_000), (120_000, 128_000)],
         )
 
+    def test_non_finite_transcript_timestamps_are_skipped_without_crashing(self):
+        # Python's json.loads accepts Infinity/NaN by default, and an upstream
+        # transcript can carry them. int(inf) raises OverflowError, which the
+        # current (TypeError, ValueError) handler does not catch, so one bad
+        # segment aborts clip planning entirely instead of being ignored.
+        segments = [
+            {"start_ms": float("inf"), "end_ms": 4_000, "text": "infinite start"},
+            {"start_ms": 0, "end_ms": float("inf"), "text": "infinite end"},
+            {"start_ms": float("nan"), "end_ms": 4_000, "text": "nan start"},
+        ]
+        self.assertEqual(windows_from_transcript(segments, 60_000, 3), [])
+
     def test_transcript_windows_keep_furthest_overlapping_speech_end(self):
         segments = [
             {"start_ms": 0, "end_ms": 8_000, "text": "Full sentence"},
