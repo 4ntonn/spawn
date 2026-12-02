@@ -3,6 +3,7 @@ import bs58 from 'bs58';
 import {LaunchError,requireCondition} from '../metadata.js';
 import type {Lamports} from '../types.js';
 import type {EconomyReceiptRpc,InstructionDto} from './types.js';
+const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 function safe(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
 function decodeInnerData(value:unknown):string{requireCondition(typeof value==='string','MALFORMED_INNER_INSTRUCTION_DATA');try{return Buffer.from(bs58.decode(value)).toString('base64');}catch{throw new LaunchError('MALFORMED_INNER_INSTRUCTION_DATA');}}
@@ -19,7 +20,7 @@ function denseArray<T>(value:unknown,code:string):T[]{
 export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc {
  return {
   getGenesisHash:()=>connection.getGenesisHash(),
-  async getSignatureStatus(signature){const result=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});requireCondition(Array.isArray(result?.value),'INVALID_SIGNATURE_STATUS');const value=result.value[0];if(!value)return null;requireCondition(typeof value==='object'&&Object.hasOwn(value,'err')&&value.err!==undefined,'INVALID_SIGNATURE_STATUS');return {confirmation_status:value.confirmationStatus??null,err:value.err,slot:safeSlot(value.slot,'INVALID_STATUS_SLOT')};},
+  async getSignatureStatus(signature){const result=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});requireCondition(Array.isArray(result?.value),'INVALID_SIGNATURE_STATUS');const value=result.value[0];if(!value)return null;requireCondition(typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,'err')&&value.err!==undefined,'INVALID_SIGNATURE_STATUS');requireCondition(value.confirmationStatus===undefined||value.confirmationStatus===null||(typeof value.confirmationStatus==='string'&&CONFIRMATION_STATUSES.has(value.confirmationStatus)),'INVALID_SIGNATURE_STATUS');return {confirmation_status:value.confirmationStatus??null,err:value.err,slot:safeSlot(value.slot,'INVALID_STATUS_SLOT')};},
   async getFeeTransaction(signature){
    const result=await connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});if(!result?.meta||typeof result.meta!=='object'||!Object.hasOwn(result.meta,'err')||result.meta.err===undefined)return null;
    const slot=safeSlot(result.slot,'INVALID_TRANSACTION_SLOT');

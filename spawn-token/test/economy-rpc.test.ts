@@ -122,6 +122,29 @@ describe('createEconomyRpcAdapter malformed RPC payload guards', () => {
     await expect(stringAccountIndex.getFeeTransaction('sig')).rejects.toMatchObject({ code: 'MISSING_TRANSACTION_ACCOUNT' });
   });
 
+  it('rejects array signature-status entries and unknown confirmationStatus values like the launch adapter', async () => {
+    const arrayEntry: any = [];
+    arrayEntry.err = null;
+    arrayEntry.slot = 42;
+    arrayEntry.confirmationStatus = 'finalized';
+    const arrayStatus = createEconomyRpcAdapter({
+      getSignatureStatuses: async () => ({ value: [arrayEntry] }),
+    } as unknown as Connection);
+    await expect(arrayStatus.getSignatureStatus('sig')).rejects.toMatchObject({ code: 'INVALID_SIGNATURE_STATUS' });
+    for (const confirmationStatus of ['bogus', 'Finalized', 123, {}]) {
+      const adapter = createEconomyRpcAdapter({
+        getSignatureStatuses: async () => ({ value: [{ confirmationStatus, err: null, slot: 42 }] }),
+      } as unknown as Connection);
+      await expect(adapter.getSignatureStatus('sig')).rejects.toMatchObject({ name: 'LaunchError', code: 'INVALID_SIGNATURE_STATUS' });
+    }
+    for (const confirmationStatus of ['processed', 'confirmed', 'finalized', null, undefined]) {
+      const adapter = createEconomyRpcAdapter({
+        getSignatureStatuses: async () => ({ value: [{ confirmationStatus, err: null, slot: 42 }] }),
+      } as unknown as Connection);
+      await expect(adapter.getSignatureStatus('sig')).resolves.toEqual({ confirmation_status: confirmationStatus ?? null, err: null, slot: 42 });
+    }
+  });
+
   it('guards missing err fields and malformed transaction signatures', async () => {
     const missingStatusErr = createEconomyRpcAdapter({
       getSignatureStatuses: async () => ({ value: [{ confirmationStatus: 'finalized', slot: 42 }] }),
