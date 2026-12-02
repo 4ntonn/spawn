@@ -52,6 +52,7 @@ export function parseCommissioningJson(source: string): unknown {
     whitespace();
     const character = source[offset];
     if (character === "{" || character === "[") {
+      if (depth >= MAX_DEPTH) invalid();
       const object = character === "{";
       const close = object ? "}" : "]";
       const keys = new Set<string>();
@@ -111,7 +112,10 @@ function isUtf8JsonContentType(header: string | null): boolean {
     const trimmed = param.trim();
     if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
-    if (eq === -1) continue;
+    if (eq === -1) {
+      if (trimmed.toLowerCase() === "charset") return false;
+      continue;
+    }
     const key = trimmed.slice(0, eq).trim().toLowerCase();
     if (key !== "charset") continue;
     let value = trimmed.slice(eq + 1).trim();
