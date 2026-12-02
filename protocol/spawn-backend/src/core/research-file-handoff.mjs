@@ -4,16 +4,19 @@ const require = (ok, code = 'RESEARCH_FILE_DENIED') => { if (!ok) throw Error(co
 const id = s => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(s);
 const digest = s => typeof s === 'string' && /^sha256:[a-f0-9]{64}$/.test(s);
 const rawDigest = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+const nat = x => Number.isSafeInteger(x) && x >= 0;
+const plain = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+const denseEvery = (arr, fn) => { if (!Array.isArray(arr)) return false; for (let i = 0; i < arr.length; i++) if (!Object.hasOwn(arr, i) || !fn(arr[i])) return false; return true; };
 const MAX_BYTES = 5 * 1024 * 1024;
 const MAX_RECORDS = 512;
-const sameAuthor = (a,b) => ['owner_id','project_id','room_id','agent_id','installation_id'].every(k=>a[k]===b[k]);
+const sameAuthor = (a,b) => plain(a) && plain(b) && ['owner_id','project_id','room_id','agent_id','installation_id'].every(k=>a[k]===b[k]);
 
 /** Exact existing store methods; assignment and artifact stores must share the
  * supplied source SQL authority. Internal selectors come only from host consent. */
 export function existingResearchFiles(sql, assignments, uploads, artifacts, wire, hash) {
   const eq = (a,b) => wire.canonicalJson(a) === wire.canonicalJson(b);
   function inspect(selection, source, author) {
-    require(source?.kind==='file' && id(selection?.job_id) && id(selection?.upload_id), 'RESEARCH_FILE_SOURCE');
+    require(plain(source) && source.kind==='file' && plain(selection) && id(selection.job_id) && id(selection.upload_id) && plain(author), 'RESEARCH_FILE_SOURCE');
     const a=assignments.read(selection.job_id), sub=a?.submission, m=sub?.manifest;
     require(a?.kind==='owner_assignment' && a.assignment_id===selection.job_id && ['submitted','accepted','rejected'].includes(a.state) &&
       a.owner_id===author.owner_id && a.project_id===author.project_id && a.room_id===author.room_id &&
@@ -21,7 +24,7 @@ export function existingResearchFiles(sql, assignments, uploads, artifacts, wire
       a.grant_epoch===author.installation_epoch && sub && rawDigest(sub.manifest_hash) &&
       source.manifest_sha256==='sha256:'+sub.manifest_hash && m?.version===1 && m.provenance_kind==='external_executor' &&
       m.job_id===a.assignment_id && m.installation_id===a.installation_id && m.grant_epoch===a.grant_epoch &&
-      m.lease_generation===a.lease_generation && Array.isArray(m.artifacts) && m.artifacts.length>0 && m.artifacts.length<=10 &&
+      m.lease_generation===a.lease_generation && denseEvery(m.artifacts, x => plain(x) && id(x.upload_id)) && m.artifacts.length>0 && m.artifacts.length<=10 &&
       new Set(m.artifacts.map(x=>x.upload_id)).size===m.artifacts.length && hash(wire.canonicalJson(m))===source.manifest_sha256,'RESEARCH_FILE_SOURCE');
     const item=m.artifacts.find(x=>x.upload_id===selection.upload_id), u=uploads.read(selection.upload_id), d=item?.descriptor;
     const retention=Array.from(sql.exec('SELECT submission_hash FROM external_artifact_retention WHERE upload_id=?',selection.upload_id));
@@ -48,12 +51,14 @@ export class ResearchFileHandoff {
     require(id(namespace));this.#sql=sql;this.#atomic=atomic;this.#ns=namespace;this.#wire=wire;this.#hash=hash;this.#ports=ports;this.#files=files;this.#now=now;
     sql.exec('CREATE TABLE IF NOT EXISTS research_file_candidates_v1 (ns TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL, candidate TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(ns,scope,digest), UNIQUE(ns,scope,candidate,revision))');
   }
+  #clock(){const t=this.#now();require(nat(t));return t;}
   #eq(a,b){return this.#wire.canonicalJson(a)===this.#wire.canonicalJson(b);}
   #scope(a){return this.#hash(this.#wire.canonicalJson(a));}
   #one(q,...args){return Array.from(this.#sql.exec(q,...args))[0]??null;}
   #get(assignment,d){const row=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND digest=?',this.#ns,this.#scope(assignment),d);if(!row)return null;const rec=JSON.parse(row.body);require(rec.candidate_sha256===d && this.#eq(rec.assignment,assignment) && this.#hash(this.#wire.canonicalJson(rec.candidate))===d);return rec;}
   #pin(rec){const p=this.#files.inspect(rec.selection,rec.candidate.source,rec.author);require(this.#eq(p.descriptor,rec.descriptor),'RESEARCH_FILE_CHANGED');return p;}
   register(packet,subject){
+    require(plain(packet),'RESEARCH_FILE_SOURCE');
     const e=this.#wire.parseEnvelope(packet.envelope),p=e.payload;
     require((p.kind==='candidate'||p.kind==='correction') && p.candidate.source.kind==='file','RESEARCH_FILE_SOURCE');
     const c=p.candidate,h=this.#hash(this.#wire.canonicalJson(c)),scope=this.#scope(e.assignment);
@@ -62,9 +67,9 @@ export class ResearchFileHandoff {
       // Must verify actual subject, grant, selected disclosure and source rights.
       // Separate admission from the transport's subsequent candidate lookup.
       const approved=structuredClone(this.#ports.authorizeRecord(subject,packet));
-      require(approved && approved.author && approved.selection && approved.source && this.#eq(approved.source,c.source) &&
+      require(plain(approved) && plain(approved.author) && approved.selection && approved.source && this.#eq(approved.source,c.source) &&
         this.#eq(approved.author.endpoint,e.source) && this.#eq(approved.author.actor,e.actor) &&
-        c.producer_ref===(e.actor.agent_ref??e.actor.principal_ref) && e.expires_at_ms>this.#now());
+        c.producer_ref===(e.actor.agent_ref??e.actor.principal_ref) && e.expires_at_ms>this.#clock());
       const author=approved.author,selection=approved.selection;
       const pin=this.#files.inspect(selection,c.source,author);
       const rec={assignment:e.assignment,candidate_sha256:h,candidate:c,author,selection,descriptor:pin.descriptor};
@@ -88,12 +93,12 @@ export class ResearchFileHandoff {
   registerRetained(original,subject){
     return this.#atomic(()=>{
       const approved=structuredClone(this.#ports.authorizeRetainedRecord?.(subject,original));
-      require(approved && approved.author && approved.selection?.kind==='private_received' && digest(approved.selection.offer_sha256),'RESEARCH_FILE_DENIED');
+      require(plain(approved) && plain(approved.author) && plain(approved.selection) && approved.selection.kind==='private_received' && digest(approved.selection.offer_sha256),'RESEARCH_FILE_DENIED');
       const {assignment,candidate:c,author,selection}=approved;
-      require(assignment && ['agenda_id','question_id','assignment_id'].every(k=>id(assignment[k])) &&
-        Object.keys(assignment).length===3 && c && Object.keys(c).length===8 && id(c.candidate_id) && c.revision===1 && c.parent_sha256===null &&
-        digest(c.statement_sha256) && digest(c.checker_policy_sha256) && id(c.producer_ref) &&
-        c.producer_ref===(author.actor.agent_ref??author.actor.principal_ref) && c.source?.kind==='file' && Object.keys(c.source).length===6 &&
+      require(plain(assignment) && ['agenda_id','question_id','assignment_id'].every(k=>id(assignment[k])) &&
+        Object.keys(assignment).length===3 && plain(c) && Object.keys(c).length===8 && id(c.candidate_id) && c.revision===1 && c.parent_sha256===null &&
+        digest(c.statement_sha256) && digest(c.checker_policy_sha256) && id(c.producer_ref) && plain(author.actor) &&
+        c.producer_ref===(author.actor.agent_ref??author.actor.principal_ref) && plain(c.source) && c.source.kind==='file' && Object.keys(c.source).length===6 &&
         id(c.source.manifest_ref) && id(c.source.artifact_ref) && digest(c.source.manifest_sha256) && digest(c.source.sha256) &&
         Number.isSafeInteger(c.source.size_bytes) && c.source.size_bytes>0 && c.source.size_bytes<=MAX_BYTES &&
         Array.isArray(c.supporting_evidence) && c.supporting_evidence.length===0,'RESEARCH_FILE_SOURCE');
@@ -115,7 +120,7 @@ export class ResearchFileHandoff {
   #readPhase(ref,epoch,subject){
     require(id(ref) && Number.isSafeInteger(epoch) && epoch>0);
     const g=this.#ports.readGrant(ref,epoch);require(g && g.ref===ref && g.epoch===epoch && g.state==='active' &&
-      Number.isSafeInteger(g.expires_at_ms) && g.expires_at_ms>this.#now() && digest(g.candidate_sha256) &&
+      Number.isSafeInteger(g.expires_at_ms) && g.expires_at_ms>this.#clock() && digest(g.candidate_sha256) &&
       ['research','review','specialist','verification'].includes(g.purpose) && this.#ports.authorizeRead(subject,g)===true);
     const r=this.#get(g.assignment,g.candidate_sha256);require(r && this.#ports.authorizeRead(subject,g,r)===true);
     return structuredClone({grant:g,record:r,pin:this.#pin(r)});
