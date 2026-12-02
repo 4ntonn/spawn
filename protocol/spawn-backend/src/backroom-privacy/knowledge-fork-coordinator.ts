@@ -77,8 +77,16 @@ function validObjects(objects: readonly ForkObject[]): boolean {
 function sameScope(a: ForkScope, b: ForkScope): boolean {
   return a.ownerId === b.ownerId && a.projectId === b.projectId;
 }
-function refused(reason: Extract<ForkReply, {state:"refused"}>["reason"]): ForkReply {
+type RefusalReason = Extract<ForkReply, {state:"refused"}>["reason"];
+function refused(reason: RefusalReason): ForkReply {
   return { state: "refused", reason };
+}
+// A host refusal is relayed only with one of the three public reasons; any
+// other value is an unknown outcome, not a disclosure to the caller.
+function hostRefusal(reason: unknown): ForkReply {
+  if (reason !== "not_authorized" && reason !== "changed_request" && reason !== "invalid_selection")
+    throw Error("FORK_REFUSAL_INVALID");
+  return refused(reason);
 }
 function pending(r: ForkReservation): ForkReply {
   return { state: "pending", operationId: r.operationId };
@@ -88,7 +96,7 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("");
 }
 function checkedReply(reply: ForkReply, reservation: ForkReservation): ForkReply {
-  if (reply.state === "refused") return { state: "refused", reason: reply.reason };
+  if (reply.state === "refused") return hostRefusal(reply.reason);
   if (reply.operationId !== reservation.operationId) throw Error("FORK_ORIGINAL_CHANGED");
   if (reply.state === "ready") {
     if (reply.active !== false || !opaque(reply.childId)) throw Error("FORK_CHILD_INVALID");
@@ -109,7 +117,7 @@ export async function coordinateKnowledgeFork(
   if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) ||
       !opaque(original.releaseId) || !hex(original.manifestSha256)) return refused("invalid_selection");
   const result = await port.reserveOrRead(recipient, original);
-  if (result.state === "refused") return { state: "refused", reason: result.reason };
+  if (result.state === "refused") return hostRefusal(result.reason);
   if (result.state === "pending") return { state: "pending" };
   if (result.state === "ready") {
     if (result.active !== false || !opaque(result.childId) || !opaque(result.operationId)) throw Error("FORK_CHILD_INVALID");

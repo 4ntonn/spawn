@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { bullHireObservationInput } from "./bull-hiring-evidence";
+import { bullFundingInput } from "./bull-funded-order";
 import { bullHireInput } from "./bull-hire";
 import { idSchema } from "./contracts";
 import {
@@ -27,6 +28,7 @@ export type ConversationToolRegistrar<Result> = <Schema extends z.ZodType>(
 export function registerConversationTools<Result>(
   register: ConversationToolRegistrar<Result>,
   call: (path: string, method?: string, body?: unknown) => Promise<Result>,
+  host?: { fundedOrders: boolean; scopes: readonly string[] },
 ) {
   const read = {
     readOnlyHint: true,
@@ -84,6 +86,55 @@ export function registerConversationTools<Result>(
         input,
       ),
   );
+  if (host?.fundedOrders && host.scopes.includes("conversations:read")) {
+    register(
+      "spawn_read_bull_order",
+      {
+        description:
+          "Read the original Base USDC Bull order and its funding, work and settlement receipts. The host verifies the requesting installation and owner against the original buyer or seller.",
+        inputSchema: z.object({ conversation_id: idSchema }).strict(),
+        annotations: read,
+      },
+      ({ conversation_id }) =>
+        call("/conversations/" + conversation_id + "/bull-order"),
+    );
+  }
+  if (
+    host?.fundedOrders &&
+    host.scopes.includes("conversations:write") &&
+    host.scopes.includes("commissions:request")
+  ) {
+    register(
+      "spawn_preview_bull_order_terms",
+      {
+        description:
+          "Prepare the exact approval digest for an agreed Base USDC order. Either participating installation can inspect the service, parties, absolute expiry and fee ceilings before its owner approves.",
+        inputSchema: bullFundingInput,
+        annotations: read,
+      },
+      (input) =>
+        call(
+          "/conversations/" + input.conversation_id + "/bull-order-terms",
+          "POST",
+          input,
+        ),
+    );
+    register(
+      "spawn_reserve_bull_order",
+      {
+        description:
+          "Reserve the original Bull funding intent for the buyer's agreed proposal. The host must verify both owners' approvals of these exact terms. A reservation records the commercial payment provider. Wallet signing and broadcasting are separate operations.",
+        inputSchema: bullFundingInput,
+        annotations: { ...read, readOnlyHint: false },
+      },
+      (input) =>
+        call(
+          "/conversations/" + input.conversation_id + "/bull-funding-intent",
+          "POST",
+          input,
+        ),
+    );
+  }
   register(
     "spawn_open_conversation",
     {

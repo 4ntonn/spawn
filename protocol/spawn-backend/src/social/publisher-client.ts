@@ -133,7 +133,8 @@ export async function boundedJSON(
     offset += part.byteLength;
   }
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    // Fatal: a lossy decode would hand U+FFFD-substituted ids and URLs to callers as valid data.
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
   }
@@ -226,6 +227,16 @@ export class PublisherClient {
       path.includes("\\") ||
       path.includes("..")
     )
+      throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    // The URL parser also treats %2e%2e as a dot segment and drops tabs and
+    // newlines, so check the path the request will actually carry.
+    let target: URL;
+    try {
+      target = new URL(this.origin + path);
+    } catch {
+      throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    }
+    if (target.pathname !== path.split("?", 1)[0])
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
     const headers = new Headers({
       Authorization: "Bearer " + (await this.token(scope)),
