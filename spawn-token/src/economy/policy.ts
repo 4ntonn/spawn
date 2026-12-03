@@ -101,7 +101,7 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  if(!reason&&requested>lamports(policy.max_proposal_lamports))reason='PROPOSAL_BUDGET_EXCEEDED';
  const reserved=audit.filter(item=>item.status==='eligible_human_review'&&item.proposal.economy_id===binding.economy_id&&item.proposal.policy_version===policy.version&&item.proposal.proposal_id!==proposal.proposal_id).reduce((sum,item)=>sum+lamports(item.proposal.requested_lamports),0n);
  if(!reason&&reserved+requested>lamports(policy.max_reserved_lamports))reason='RESERVED_BUDGET_EXCEEDED';
- return frozen({proposal:structuredClone(proposal),status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
+ return frozen({proposal:cloneStructured(proposal,'UNKNOWN_PROPOSAL_FIELD'),status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
 }
 export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):readonly Readonly<EvaluatedEconomyProposal>[] {
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
