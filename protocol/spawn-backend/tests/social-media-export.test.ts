@@ -66,6 +66,8 @@ interface Fixture {
   edit?: Edit;
   /** ctts entries as [sample count, composition offset]; omit for no ctts box. */
   ctts?: [number, number][];
+  /** ctts entries on the audio track as [sample count, composition offset]; omit for no ctts box. */
+  audioCtts?: [number, number][];
   /** Omit for no audio track. */
   audio?: Audio;
   /** mvhd timescale, which every duration below is in; defaults to 1000. */
@@ -96,7 +98,7 @@ interface Audio {
   entry?: { type: string; description?: Buffer };
 }
 
-function mp4({ edit, ctts, audio, movieTimescale = TIMESCALE }: Fixture = {}): Uint8Array {
+function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE }: Fixture = {}): Uint8Array {
   const duration = SAMPLES * SAMPLE_TICKS;
   // The video track's duration in movie ticks: 2 seconds.
   const videoDuration = (duration * movieTimescale) / TIMESCALE;
@@ -225,6 +227,9 @@ function mp4({ edit, ctts, audio, movieTimescale = TIMESCALE }: Fixture = {}): U
                 u32(audioFrames, frameTicks),
                 ...(audioRemainder ? [u32(1, audioRemainder)] : []),
               ),
+              ...(audioCtts
+                ? [box("ctts", u32(0, audioCtts.length), ...audioCtts.map(([c, o]) => u32(c, o)))]
+                : []),
               box(
                 "stsz",
                 u32(0, 0, audioSamples),
@@ -409,6 +414,31 @@ describe("MP4 audio edit-list measurement", () => {
       "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
       415,
     );
+  });
+
+  it("refuses a trimmed AAC track whose ctts moves audio outside the measured duration", () => {
+    // The edit only skips priming, so the samples present as they decode; a
+    // composition offset would move the last sample to 221388 ticks, about
+    // 5 s at 44.1 kHz, while the movie still measures 2 s. ffmpeg writes no
+    // ctts for AAC, so any nonzero offset is a crafted file.
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[87, 0], [1, 132300]] }),
+      "SOCIAL_MEDIA_INVALID",
+      422,
+    );
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[88, 132300]] }),
+      "SOCIAL_MEDIA_INVALID",
+      422,
+    );
+  });
+
+  it("still measures a trimmed AAC track whose ctts offsets are all zero", () => {
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[88, 0]] }),
+      ),
+    ).toEqual(MEASURED);
   });
 
   it("refuses an audio edit that skips more than AAC-LC priming, though it ends at the last sample", () => {
