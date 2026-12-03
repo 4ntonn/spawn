@@ -74,6 +74,46 @@ describe("research-private-release stored rows", () => {
     }
   });
 
+  it("reports a source row with missing/malformed permit or invalid state as PRIVATE_RELEASE_CORRUPT", async () => {
+    const malformedSourceRows = [
+      JSON.stringify({ offer, offer_sha256: hash(offer), permit: null, state: "issued_unknown", receipt: null }),
+      JSON.stringify({ offer, offer_sha256: hash(offer), permit: { permit_sha256: "bad" }, state: "issued_unknown", receipt: null }),
+      JSON.stringify({
+        offer,
+        offer_sha256: hash(offer),
+        permit: { permit_sha256: hash("p1"), issued_at_ms: 1000, valid_until_ms: 2000 },
+        state: "bogus",
+        receipt: null,
+      }),
+    ];
+    for (const body of malformedSourceRows) {
+      const sql = open();
+      const observedReceipt = {
+        offer_sha256: hash(offer),
+        permit_sha256: hash("p1"),
+        source_sha256: offer.source_sha256,
+        size_bytes: offer.size_bytes,
+        received_at_ms: 1500,
+      };
+      const source = new PrivateResearchSource(
+        sql,
+        hash,
+        { ...ports, remote: { observe: async () => observedReceipt } },
+        () => 1500,
+      );
+      expect(source.status(offer, "owner-a")).toBeNull();
+      sql.exec(
+        "INSERT INTO research_private_issued_v1 VALUES(?,?,?,?)",
+        hash(offer),
+        "owner-a",
+        "proj-a",
+        body,
+      );
+      expect(() => source.status(offer, "owner-a")).toThrow("PRIVATE_RELEASE_CORRUPT");
+      await expect(source.reconcile(offer, "owner-a")).rejects.toThrow("PRIVATE_RELEASE_CORRUPT");
+    }
+  });
+
   it("still serves a sound row", () => {
     const sql = open();
     const dest = new PrivateResearchDestination(sql, hash, ports, () => 1000);
