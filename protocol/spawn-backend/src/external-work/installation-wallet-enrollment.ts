@@ -179,9 +179,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
   private authorized(subject: Subject, intentId: string, action: Action) {
     const row = this.row(intentId);
     const scope = this.resolve(subject, action, row.installationId, row.network);
-    check(scope.ownerId === row.ownerId, "WALLET_ACCESS_DENIED");
-    if (action === "enroll" || action === "receive") check(scope.epoch === row.epoch && scope.hostId === row.hostId &&
-      scope.accountRef === row.accountRef, "WALLET_INSTALLATION_CHANGED");
+    check(scope.ownerId === row.ownerId && scope.epoch >= row.epoch, "WALLET_ACCESS_DENIED");
+    if (scope.epoch === row.epoch) check(scope.hostId === row.hostId && scope.accountRef === row.accountRef,
+      "WALLET_INSTALLATION_CHANGED");
+    if (action === "enroll" || action === "receive") check(scope.epoch === row.epoch, "WALLET_INSTALLATION_CHANGED");
     return row;
   }
 }

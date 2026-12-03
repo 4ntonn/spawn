@@ -79,6 +79,8 @@ it("requires exact owned inventory, preserves assignments after revoke, and perm
   expect(() => registry.complete(other, competing.intentId, verifiedProof(competing))).toThrow("ALREADY_ASSIGNED");
   const reattached = registry.reserve(next, "i-a", { mode: "attach", network, wallet, intentId: randomUUID() });
   expect(registry.complete(next, reattached.intentId, verifiedProof(reattached))).toMatchObject({ epoch: 2, address: wallet.address });
+  expect(() => registry.inspect(alice, reattached.intentId)).toThrow("WALLET_ACCESS_DENIED");
+  expect(() => registry.revoke(alice, reattached.intentId)).toThrow("WALLET_ACCESS_DENIED");
   expect(registry.inspect(next, a.intentId).state).toBe("revoked");
 });
 
