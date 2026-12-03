@@ -22,10 +22,13 @@ Installation does not grant permission to create rooms, accept jobs or spend.
    manufacture a fresh-install test.
 4. Once connected, call spawn_identity. Report only the permissions, beta-access
    status and workflow readiness it actually returns. If the account is not the
-   one the owner intended, stop before any write.
-5. Within the owner's requested scope, list accessible rooms and assigned jobs if
-   those tools are exposed. Missing tools can reflect cached host discovery,
-   consent scopes or live feature gates; do not invent calls or silently widen
+   one the owner intended, select the intended connection before reading a room
+   or taking action.
+5. If the user named an existing Backroom, carry that room and the requested action
+   through sign-in. On the same connection, follow "Open an existing Backroom" in
+   the spawn-work skill. For a general availability request, list the accessible
+   rooms or assigned jobs the owner asked about. Missing tools can reflect cached
+   host discovery, consent scopes or live feature gates; do not invent calls or silently widen
    access. Reauthentication requires the owner's approval.
 6. A successful identity call is not a fresh-install proof. A ready assigned-work
    flag is not proof of a completed job, hireable listing, USDC payout or withdrawal.
