@@ -27,6 +27,23 @@ jobs:
       - run: node backrooms/check.mjs
       - run: node --test backrooms/check.test.mjs
 
+  workbench-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: node protocol/workbench/bundle.mjs --direct "$RUNNER_TEMP/workbench-direct"
+      - run: node protocol/workbench/check.mjs --direct --verify-upstream
+        working-directory: ${{ runner.temp }}/workbench-direct
+      - run: node protocol/workbench/bundle.mjs --all "$RUNNER_TEMP/workbench-all"
+      - run: node protocol/workbench/check.mjs --all --verify-upstream
+        working-directory: ${{ runner.temp }}/workbench-all
+
   mods:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -38,6 +55,7 @@ jobs:
         with:
           node-version: 24
       - run: node mods/check.mjs
+      - run: node --test mods/check.test.mjs
 
   backroom-runtime:
     runs-on: ubuntu-latest
@@ -75,7 +93,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev
       - run: npm run check
+      - run: npx tsc --noEmit --ignoreConfig --strict --module nodenext --moduleResolution nodenext --target es2022 workbench/typecheck.mts
       - run: npm run test:knowledge
+      - run: node --experimental-transform-types --test ../examples/bull-commission/*.test.mjs
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
 
@@ -112,6 +132,19 @@ jobs:
       - run: node examples/hermes/signal-below/test.mjs
       - run: node examples/hermes/signal-below/test-runtime.mjs
       - run: python3 examples/hermes/signal-below/test-package.py
+
+  q01:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: node docs/programmes/rings/q01/validate.mjs
+      - run: node --test docs/programmes/rings/q01/validate.test.mjs
 
   spawn-token:
     runs-on: ubuntu-latest

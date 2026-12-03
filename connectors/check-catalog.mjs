@@ -16,7 +16,7 @@ const IDENTITY_FIELDS = new Set([
   'owner_id', 'project_id', 'bot_id', 'installation_id', 'grant_id',
   'grant_epoch', 'room_access', 'room_policy_revision',
   'room_creation_allowed', 'home_room_id', 'scopes', 'room_ids', 'job_ids',
-  'client_id',
+  'client_id', 'host_capabilities',
 ]);
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v) &&
   (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
@@ -110,7 +110,9 @@ function binding(identity) {
   }
   const clientId = readOwnData(identity, 'client_id', 'client_id_invalid');
   requireCondition(clientId === undefined || string(clientId), 'client_id_invalid');
+  const hostCapabilities = readOwnData(identity, 'host_capabilities', 'host_capabilities_invalid');
   return {
+    host_capabilities: hostCapabilities === undefined ? [] : readStrings(hostCapabilities, 'host_capabilities_invalid').sort(),
     ...fieldValues,
     // Identity counters are numeric, not schema literals; preserve their prior zero equivalence.
     grant_epoch: grantEpoch === 0 ? 0 : grantEpoch,
@@ -173,15 +175,19 @@ export function checkCatalog(capture, contract) {
     requireCondition(string(name) && object(inputSchema), 'contract_invalid');
     const requiredScopes = readStrings(rawRequiredScopes, 'contract_invalid');
     requireCondition(!expected.has(name), 'contract_duplicate_tool');
-    expected.set(name, { name, required_scopes: requiredScopes, inputSchema: canonical(inputSchema) });
+    const capability = readOwnData(tool, 'required_host_capability', 'contract_invalid');
+    requireCondition(capability === undefined || string(capability), 'contract_invalid');
+    expected.set(name, { name, required_scopes: requiredScopes, capability, inputSchema: canonical(inputSchema) });
   }
   // The public contract is a snapshot, not a complete live feature inventory.
   // Unknown tool names are counted, not printed or invoked.
   const outsideScope = [...tools.keys()].filter(n => expected.has(n) && expected.get(n).required_scopes.some(s => !scopes.has(s))).sort();
+  const available = ref => !ref.capability || before.host_capabilities.includes(ref.capability);
+  const outsideCapability = [...tools.keys()].filter(n => expected.has(n) && !available(expected.get(n))).sort();
   const unknownCount = [...tools.keys()].filter(n => !expected.has(n)).length;
   const allInScopeMissing = [], allInScopeSchemaMismatch = [];
   for (const [name, ref] of expected) {
-    if (ref.required_scopes.some(s => !scopes.has(s))) continue;
+    if (!available(ref) || ref.required_scopes.some(s => !scopes.has(s))) continue;
     if (!tools.has(name)) allInScopeMissing.push(name);
     else if (ref.inputSchema !== tools.get(name)) allInScopeSchemaMismatch.push(name);
   }
@@ -207,18 +213,18 @@ export function checkCatalog(capture, contract) {
       missing, schemaMismatch, absentFromReference, missingScope,
     };
   }
-  const overallMatch = !outsideScope.length &&
+  const overallMatch = !outsideScope.length && !outsideCapability.length &&
     features.assigned_work.matches &&
     features.delivery.matches &&
     all_in_scope.matches;
   return {
     status: 'offline_comparison_only', authenticated: false, executionQualified: false,
     clientIdObserved: before.client_id !== null, unknownToolCount: unknownCount,
-    overallMatch, outsideScope, all_in_scope, features,
+    overallMatch, outsideScope, outsideCapability, all_in_scope, features,
   };
 }
 
-async function readRegularFileBounded(filePath, maxBytes) {
+export async function readRegularFileBounded(filePath, maxBytes) {
   const info = await lstat(filePath);
   requireCondition(info.isFile(), 'file_not_regular');
   requireCondition(info.size <= maxBytes, 'capture_too_large');

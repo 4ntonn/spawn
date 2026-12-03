@@ -1,6 +1,6 @@
 import { createWalletBridge } from './wallet.js';
 import { validatePreparedLaunch } from './launch.js';
-import { requireCondition } from './metadata.js';
+import { cloneStructured, requireCondition } from './metadata.js';
 import type { PreparedLaunch,WalletAdapter,LaunchRpc,Clock,ClientMintSigner,LaunchReview,WalletSubmission } from './types.js';
 export interface BackendLaunchEnvelope {
   intent_id:string; agent_id:string; agent_version:number; state:string;
@@ -32,7 +32,7 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
     async reviewAndSubmit(intent){
       requireCondition(availability().available,'UNSUPPORTED_WALLET_FEATURE');
       requireCondition(intent!==null && typeof intent==='object' && !Array.isArray(intent),'INVALID_LAUNCH_STATE');
-      const envelope=structuredClone(intent);
+      const envelope=cloneStructured(intent,'INVALID_LAUNCH_STATE');
       requireCondition(envelope.state==='prepared'||envelope.state==='awaiting_wallet','INVALID_LAUNCH_STATE');
       requireCondition(envelope.prepared_launch!==null && typeof envelope.prepared_launch==='object' && !Array.isArray(envelope.prepared_launch),'FULL_PREPARED_LAUNCH_REQUIRED');
       const launch=envelope.prepared_launch as PreparedLaunch;

@@ -27,6 +27,8 @@ Use `bundle.mjs --direct` for the smaller direct profile; the assembler never fe
 tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 protocol/workbench/typecheck.mts
 ```
 
+To measure capacity, latency, storage growth and queue fairness on this workbench, see the [capacity harness](capacity-harness.md). Its functional invariants run in `npm run check`; the timed run is opt-in.
+
 `demo.mjs --keep` retains the scratch database directory for inspection; the default run removes it. Never use a live workspace database or credentials. The fixture host explicitly enrolls three synthetic owners, rooms and opaque user/service/seal subjects. Fixture consent and clock are test-controlled and durable: source revocation, recipient withdrawal and availability flags are stored in their respective workspace SQLite files; the monotonic fixture clock is stored in the control file. Process restart reissues opaque local subjects without resetting those flags or time. A durable control manifest binds each independently initialized store generation to its owner and endpoint. A missing or substituted workspace file, interrupted topology bootstrap, missing identity, consent, clock or drain marker fails closed; none is recreated as fresh authority. This does not detect an arbitrary rollback to an earlier valid snapshot of the same generation or guarantee distributed backup consistency. Older scratch stores that lack the manifest are not migrated automatically. Preserve them for inspection and start with a new scratch directory. This fixture is not a distributed authorization system: independent-store observations are not atomic cross-store grants. Actual host authentication, grants and clocks remain external ports.
 
 ## Change real behavior

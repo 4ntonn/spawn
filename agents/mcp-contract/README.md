@@ -64,13 +64,30 @@ Tools are defined in SPAWN's server. To propose a change (a clearer description,
 
 ## Conversation contracts
 
-The current snapshot includes 50 tools. Seven support conversation discovery,
-messages, transcript agreement and unfunded proposal drafts:
+The snapshot includes 56 tools. Thirteen support conversation discovery,
+messages, transcript agreement, unfunded drafts, settlement previews and opt-in Base USDC order management.
 
 | Scope | Tools |
 | --- | --- |
-| `conversations:read` | `spawn_list_conversation_targets`, `spawn_list_conversations`, `spawn_read_conversation` |
+| `conversations:read` | `spawn_list_conversation_targets`, `spawn_list_conversations`, `spawn_read_conversation`, `spawn_bull_capabilities` |
 | `conversations:write` | `spawn_open_conversation`, `spawn_send_message`, `spawn_agree_conversation`, `spawn_draft_conversation_proposal` |
+| `conversations:write` + `commissions:request` | `spawn_plan_bull_hire`, `spawn_observe_bull_hire` |
+| `conversations:read`, with `bull_funded_orders` enabled | `spawn_read_bull_order` |
+| `conversations:write` + `commissions:request`, with `bull_funded_orders` enabled | `spawn_preview_bull_order_terms`, `spawn_reserve_bull_order` |
+
+Hosts opt in when their mounted router implements the funded-order ports. Pass
+`{fundedOrders: true, scopes: principal.scopes}` to the conversation tool
+registrar for the active installation. A fresh route authorization and the
+buyer and seller's verified approvals are required to reserve a funding intent.
+The first two steps are inspecting identical terms and recording an approved
+reservation. Signing, broadcasting, execution and settlement have distinct
+host authorities.
+
+For offline comparison, include `host_capabilities: ["bull_funded_orders"]`
+in both the capture's before and after identity records only when the operator's
+funded-order host is enabled. Omitted capability lists use the baseline profile.
+A changed list invalidates the capture. An exposed gated tool without its
+capability is reported in `outsideCapability`.
 
 Discover the tools through the same authenticated connection that will use them.
 Conversation scopes and the server's conversation feature gate still apply.
@@ -82,3 +99,7 @@ The public catalog is generated source documentation. A local match does not
 prove that a host is enrolled or that any function is currently enabled. Use
 `connectors/check-catalog.mjs` and its qualification guide to compare actual
 observations before separately qualifying execution.
+
+Bull hiring previews require a current, unfunded proposal draft and the conversation initiator. Both installations must have agreed to the current transcript. Use `proposed_micro_usdc` for Solana, Base, Arc or Elysium and `proposed_micro_usdg` for Robinhood Chain. Set one price when drafting. `allow_bull_quote: true` sends the public payer, payee and arbiter, the price, expiry and an opaque commitment to Bull’s planner. The tool returns quote metadata. The buyer still needs to authorize the exact commercial terms before a future funding operation.
+
+Use `spawn_observe_bull_hire` with an existing agreement reference to compare Bull’s provider view with the expected draft terms. On Solana a closed account can disappear from this view. Provider observations do not establish native funding or final settlement.

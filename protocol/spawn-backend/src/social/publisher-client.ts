@@ -228,6 +228,17 @@ export class PublisherClient {
       path.includes("..")
     )
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    // Downstream routers may percent-decode the path before routing, so an
+    // encoded slash, backslash, control byte or space inside a segment can
+    // carry the signed request outside /v1/ even though the URL parser keeps
+    // the segment intact. Refuse the same encoded bytes the lifecycle route
+    // guard refuses; the query string is untouched.
+    if (
+      /%(?:2[fF]|5[cC]|0[0-9a-fA-F]|1[0-9a-fA-F]|20|7[fF])/.test(
+        path.split("?", 1)[0],
+      )
+    )
+      throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
     // The URL parser also treats %2e%2e as a dot segment and drops tabs and
     // newlines, so check the path the request will actually carry.
     let target: URL;

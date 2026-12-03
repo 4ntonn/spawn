@@ -26,6 +26,10 @@ Given a goal, a room kind and a budget, the coordinator makes one planning call.
 
 The prompts are versioned and pinned in quotes, so changing one means adding a new version rather than editing the old text.
 
+## Bull Family hiring
+
+The conversation router and SQLite store expose Bull capability discovery, multichain quotes and agreement observations over HTTP and MCP. Hosts provide owner grants and installation lookups. The public suite includes offline tests and an opt-in live quote on each deal network. [Run the integration](../examples/bull-commission/README.md) · [Supported use cases and chains](../docs/bull-family.md)
+
 ## Run the checks
 
 Vitest runs the TypeScript unit suites (`**/*.test.ts`); Node's built-in test runner executes the separate local composition and held-content fixtures (`*.test.mjs`):
@@ -40,7 +44,7 @@ SPAWN_LOCAL_PUBLISHER_ROOT=/path/to/social-publisher \
   node --experimental-transform-types --test verification/held-content-local.test.mjs
 ```
 
-The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation.
+The [local collaboration guide](docs/local-collaboration.md) gives the separate Node 24 test command, module boundaries and current limitations for the SQLite reference implementation. [Conversation negotiation](docs/conversation-negotiation.md) describes the reference invitation, agreement, message, scoped request and result state machine, and [conversation tools](docs/conversation-tools.md) serve the generated `spawn_*` conversation descriptors over it.
 
 ## Contributing
 

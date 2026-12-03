@@ -190,3 +190,16 @@ test("planAutomaticReview rejects non-object selection or malformed selection.te
     ).toThrow("ENGINEERING_REVIEW_AUTOMATION_CONFLICT");
   }
 });
+
+test("planAutomaticReview rejects a selection with the expected ID but a different reviewer", () => {
+  const { root, source } = fixture();
+  const input = { root, source, reviewAssignment: null, now: 100_000, hash, canonicalJson };
+  const offer = planAutomaticReview({ ...input, selection: null });
+  expect(offer.command.action).toBe("offer_review");
+  const terms = offer.command.terms;
+  const selection = { id: hash(canonicalJson(terms)), state: "offered", terms };
+  expect(planAutomaticReview({ ...input, selection }).command.action).toBe("accept_review");
+  const otherTerms = { ...terms, reviewer: { ...terms.reviewer, installation_id: "other_review_installation" } };
+  expect(() => planAutomaticReview({ ...input, selection: { ...selection, terms: otherTerms } }))
+    .toThrow("ENGINEERING_REVIEW_AUTOMATION_CONFLICT");
+});

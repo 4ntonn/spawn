@@ -62,7 +62,11 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       requireCondition(result.state === 'recorded', 'NATIVE_EFFECT_OUTCOME_UNKNOWN');
       requireCondition(await sha256(result.response_text) === result.response_sha256, 'NATIVE_RESPONSE_HASH_MISMATCH');
       const message = assistantFromResponse(result.response_text, model, result.http_status);
-      requireCondition(message.responseId === result.provider_request_id, 'NATIVE_PROVIDER_RECEIPT_MISMATCH');
+      // An OpenAI-shape context error carries no top-level id, and assistantFromResponse
+      // leaves responseId unset for it. Only that error may omit the id; any id that is
+      // present, and every completion, must match the recorded provider request.
+      requireCondition(message.responseId === result.provider_request_id ||
+        (message.stopReason === 'error' && message.responseId === undefined), 'NATIVE_PROVIDER_RECEIPT_MISMATCH');
       requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       message.usage.cost.total = Number(result.cost_micro_usd) / 1_000_000;
