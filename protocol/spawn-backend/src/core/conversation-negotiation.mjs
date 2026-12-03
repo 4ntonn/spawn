@@ -324,14 +324,16 @@ export class ConversationNegotiation {
     const {after, limit} = this.page(page, CONVERSATION_ID);
     return this.store.atomic(() => {
       const who = this.gate('list_conversations', subject);
-      const rows = Array.from(this.sql.exec("SELECT conversation_id FROM conversation_members_v1 WHERE principal_key=? AND conversation_id>? ORDER BY conversation_id LIMIT ?", principalKey(who), after ?? '', limit + 1));
+      const rows = Array.from(this.sql.exec("SELECT conversation_id FROM conversation_members_v1 WHERE principal_key=? AND conversation_id>? ORDER BY conversation_id", principalKey(who), after ?? ''));
       const items = [];
-      for (const row of rows.slice(0, limit)) {
+      for (const row of rows) {
         const t = this.thread(row.conversation_id), m = t && this.member(t.id, who);
         check(t && m, 'CONVERSATION_CORRUPT');
-        if (m.status !== 'left') items.push(this.summary(t, who));
+        if (m.status === 'left') continue;
+        if (items.length === limit) return {items, next: items[items.length - 1].conversation_id};
+        items.push(this.summary(t, who));
       }
-      return {items, next: rows.length > limit ? rows[limit - 1].conversation_id : null};
+      return {items, next: null};
     });
   }
 
