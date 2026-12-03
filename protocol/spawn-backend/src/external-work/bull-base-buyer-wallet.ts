@@ -1,5 +1,5 @@
 import { Transaction } from "ethers/transaction";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { BullFundedOrderStore, type BullOrder } from "./bull-funded-order";
 import type { BullBaseRpc } from "./bull-base-funding";
 import {
@@ -90,6 +90,14 @@ export class BullBaseBuyerWalletJournal {
       step,
     )[0];
   }
+  private request(row: Row): BullBuyerWalletRequest {
+    try {
+      return JSON.parse(row.body) as BullBuyerWalletRequest;
+    } catch {
+      throw new DomainError("BULL_WALLET_REQUEST_CORRUPT", 500);
+    }
+  }
+
   private must(id: string, step: BullBuyerStep) {
     const row = this.entry(id, step),
       order = this.orders.read(id);
@@ -97,7 +105,7 @@ export class BullBaseBuyerWalletJournal {
     return {
       row,
       order,
-      request: JSON.parse(row.body) as BullBuyerWalletRequest,
+      request: this.request(row),
     };
   }
   private current(
@@ -123,7 +131,7 @@ export class BullBaseBuyerWalletJournal {
     const row = this.entry(orderId, step);
     return row
       ? {
-          request: JSON.parse(row.body) as BullBuyerWalletRequest,
+          request: this.request(row),
           transaction_hash: row.tx_hash,
         }
       : null;
@@ -171,7 +179,7 @@ export class BullBaseBuyerWalletJournal {
       );
       if (old) {
         check(
-          JSON.parse(old.body).request_id === request.request_id,
+          this.request(old).request_id === request.request_id,
           "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED",
         );
         return request;
@@ -179,8 +187,7 @@ export class BullBaseBuyerWalletJournal {
       const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
       if (peer) {
         const peerNonce = Transaction.from(
-          (JSON.parse(peer.body) as BullBuyerWalletRequest)
-            .unsigned_transaction,
+          this.request(peer).unsigned_transaction,
         ).nonce;
         check(
           step === "approve" ? gas.nonce < peerNonce : gas.nonce > peerNonce,
@@ -191,7 +198,14 @@ export class BullBaseBuyerWalletJournal {
         this.sql,
         "SELECT gas_bound FROM bull_buyer_wallet_requests WHERE order_id=?",
         orderId,
-      ).reduce((sum, r) => sum + BigInt(r.gas_bound), 0n);
+      ).reduce((sum, r) => {
+        assert(
+          /^(0|[1-9]\d*)$/.test(r.gas_bound),
+          "BULL_WALLET_REQUEST_CORRUPT",
+          500,
+        );
+        return sum + BigInt(r.gas_bound);
+      }, 0n);
       const bound =
         BigInt(gas.gas_limit) * BigInt(gas.max_fee_per_gas_wei) +
         BigInt(additionalFeeBoundWei);
