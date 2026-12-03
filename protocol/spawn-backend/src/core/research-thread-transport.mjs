@@ -163,6 +163,7 @@ export class ResearchThreadTransport {
         this.#sql.exec(select+' AND id=?',this.#ns,this.#clock(),id));
       for(const r of pending){
         const p=this.#stored(r.packet);
+        if(id!==null)require(p.delivery_id===id,'RESEARCH_OUTBOX_BINDING');
         // A denied worker cannot mutate another room's pending records.
         if(this.#authorize('dispatch',subject,p)!==true) continue;
         if(p.previous_delivery_id!==null){
@@ -194,7 +195,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,state,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,id);
       require(r&&r.state==='blocked'&&r.max_attempts===MAX_ATTEMPTS,'RESEARCH_RETRY');
-      const p=this.#stored(r.packet);this.#gate('retry',subject,p);
+      const p=this.#stored(r.packet);require(p.delivery_id===id,'RESEARCH_OUTBOX_BINDING');this.#gate('retry',subject,p);
       const state=this.#getThread(p.envelope.thread_id)?.state;
       require(!stopsWork(state)||p.envelope.payload.kind===state,'RESEARCH_THREAD_CLOSED');
       require(p.envelope.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
@@ -237,7 +238,7 @@ export class ResearchThreadTransport {
     require(validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,state,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,id);
-      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#stored(r.packet);this.#gate('status',subject,p);
+      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#stored(r.packet);require(p.delivery_id===id,'RESEARCH_OUTBOX_BINDING');this.#gate('status',subject,p);
       return {...this.#receipt(p),state:r.state,attempts:r.attempts,max_attempts:r.max_attempts};
     });
   }
