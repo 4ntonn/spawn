@@ -1,7 +1,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
+import { inspectGeneratedMediaBytes } from "../social/media-export";
 import { inputReferenceSchema } from "../commissioning/contracts";
 import type { BullFundedTerms, BullOrder } from "./bull-funded-order";
 import { idSchema, type ExternalPrincipal } from "./contracts";
@@ -39,11 +40,114 @@ export const bullPeerSelectedInputPolicy = z
   .refine((policy) => policy.byte_length <= policy.max_bytes);
 export type BullPeerSelectedInputPolicy = z.infer<typeof bullPeerSelectedInputPolicy>;
 
+/** The parent approves the output type and ceiling before its exact bytes exist.
+ * The delivery/review journal subsequently commits their SHA-256. */
+export const bullPeerSelectedOutputPolicy = z
+  .object({
+    schema: z.literal("bull_peer_selected_output.v1"),
+    media_type: z.literal("video/mp4"),
+    max_bytes: inputByteCount,
+  })
+  .strict();
+export type BullPeerSelectedOutputPolicy = z.infer<typeof bullPeerSelectedOutputPolicy>;
+
 export interface BullPeerSelectedInputSource {
   // Authoritative storage metadata, not a claim from the recipient.
   media_type: string;
   byte_length: number;
   body: ReadableStream<Uint8Array>;
+}
+
+/** Read exactly the authoritative storage length, never the whole unchecked
+ * object. One deadline covers the consumer; stream cancellation cannot hold
+ * a completed/rejected request open. The host must also bound storage opening. */
+async function boundedPeerArtifact(
+  source: BullPeerSelectedInputSource,
+  mediaType: string,
+  maxBytes: number,
+  check: () => void,
+  expectedSize?: number,
+  preflight?: () => Promise<void>,
+) {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let complete = false;
+  try {
+    if (preflight) await preflight();
+    assert(
+      source.media_type === mediaType &&
+        Number.isSafeInteger(source.byte_length) &&
+        source.byte_length > 0 &&
+        source.byte_length <= maxBytes &&
+        (expectedSize === undefined || source.byte_length === expectedSize),
+      "BULL_PEER_ARTIFACT_MISMATCH", 409,
+    );
+    check();
+    reader = source.body.getReader();
+    const bytes = new Uint8Array(source.byte_length);
+    const deadline = Date.now() + 30_000;
+    const timeout = () => new DomainError("BULL_PEER_READ_TIMEOUT", 408);
+    const expired = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(timeout()), 30_000);
+    });
+    const consume = async () => {
+      let offset = 0, chunks = 0;
+      for (;;) {
+        if (Date.now() >= deadline) throw timeout();
+        const part = await reader!.read();
+        if (Date.now() >= deadline) throw timeout();
+        check();
+        if (part.done) break;
+        assert(
+          ++chunks <= maxSelectedInputChunks &&
+            part.value instanceof Uint8Array &&
+            part.value.byteLength > 0 &&
+            part.value.byteLength <= bytes.byteLength - offset,
+          "BULL_PEER_ARTIFACT_MISMATCH", 409,
+        );
+        bytes.set(part.value, offset);
+        offset += part.value.byteLength;
+      }
+      assert(offset === bytes.byteLength, "BULL_PEER_ARTIFACT_MISMATCH", 409);
+      complete = true;
+      return bytes;
+    };
+    return await Promise.race([consume(), expired]);
+  } finally {
+    clearTimeout(timer);
+    try {
+      if (reader) {
+        if (!complete) void reader.cancel().catch(() => undefined);
+        reader.releaseLock();
+      } else {
+        void source.body.cancel().catch(() => undefined);
+      }
+    } catch {
+      // A rejected storage stream must not mask the original error.
+    }
+  }
+}
+
+function videoEvidence(bytes: Uint8Array) {
+  let measured: ReturnType<typeof inspectGeneratedMediaBytes>;
+  try {
+    measured = inspectGeneratedMediaBytes(bytes);
+  } catch {
+    throw new DomainError("BULL_PEER_MEDIA_INVALID", 422);
+  }
+  assert(
+    measured.mime_type === "video/mp4" && "duration_seconds" in measured &&
+      typeof measured.duration_seconds === "number" &&
+      measured.duration_seconds > 0,
+    "BULL_PEER_MEDIA_INVALID", 422,
+  );
+  return {
+    media_type: "video/mp4" as const,
+    byte_length: bytes.byteLength,
+    duration_seconds: measured.duration_seconds,
+    width: measured.width,
+    height: measured.height,
+  };
 }
 
 export const peerCommissionRequest = z
@@ -57,6 +161,7 @@ export const peerCommissionRequest = z
     // Optional only to retain the exact hash of historical requests. New
     // media transfers must use the versioned bounded release entrypoint.
     selected_input_policy: bullPeerSelectedInputPolicy.optional(),
+    selected_output_policy: bullPeerSelectedOutputPolicy.optional(),
     service_revision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     max_micro_usdc: z.string().regex(/^[1-9][0-9]{0,18}$/),
   })
@@ -73,6 +178,7 @@ type PeerReturn = {
   artifact_revision: number;
   delivery_receipt_id: string;
   review_receipt_id: string;
+  artifact_media?: { media_type: "video/mp4"; byte_length: number; duration_seconds: number; width: number; height: number };
   settlement_tx: string;
   disposition_tx?: string;
 };
@@ -328,69 +434,22 @@ export class BullPeerCommissions {
     const input = Object.freeze({ ...request.selected_input });
     await checkJob();
     const source = await readFile(input, policy);
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let done = false;
-    try {
-      // The grant or original funded child may have changed during storage I/O.
-      await checkJob();
-      checkRecipient();
-      assert(
-        source.media_type === policy.media_type &&
-          source.byte_length === policy.byte_length &&
-          source.byte_length <= policy.max_bytes,
-        "BULL_PEER_ARTIFACT_MISMATCH",
-        409,
-      );
-      reader = source.body.getReader();
-      const bytes = new Uint8Array(policy.byte_length);
-      let offset = 0;
-      let chunks = 0;
-      for (;;) {
-        const next = await reader.read();
-        checkRecipient();
-        if (next.done) {
-          done = true;
-          break;
-        }
-        assert(
-          ++chunks <= maxSelectedInputChunks &&
-            next.value instanceof Uint8Array &&
-            next.value.byteLength > 0 &&
-            next.value.byteLength <= bytes.byteLength - offset,
-          "BULL_PEER_ARTIFACT_MISMATCH",
-          409,
-        );
-        bytes.set(next.value, offset);
-        offset += next.value.byteLength;
-      }
-      assert(
-        offset === policy.byte_length &&
-          "sha256:" + bytesToHex(sha256(bytes)) === input.content_hash,
-        "BULL_PEER_ARTIFACT_MISMATCH",
-        409,
-      );
-      await checkJob();
-      checkRecipient();
-      return bytes;
-    } finally {
-      // Do not keep consuming a rejected or revoked stream. A cleanup failure
-      // cannot replace the original verification result.
-      if (reader) {
-        try {
-          if (!done) await reader.cancel();
-        } catch {
-          // The store may have already closed the stream.
-        } finally {
-          reader.releaseLock();
-        }
-      } else {
-        try {
-          await source.body.cancel();
-        } catch {
-          // The store may have already closed the stream.
-        }
-      }
-    }
+    const bytes = await boundedPeerArtifact(
+      source,
+      policy.media_type,
+      policy.max_bytes,
+      checkRecipient,
+      policy.byte_length,
+      checkJob,
+    );
+    assert(
+      "sha256:" + bytesToHex(sha256(bytes)) === input.content_hash,
+      "BULL_PEER_ARTIFACT_MISMATCH", 409,
+    );
+    if (policy.media_type === "video/mp4") videoEvidence(bytes);
+    await checkJob();
+    checkRecipient();
+    return bytes;
   }
 
   private commitOutcome(
@@ -439,6 +498,30 @@ export class BullPeerCommissions {
       request: PeerCommissionRequest,
       result: PeerReturn,
     ) => Promise<Uint8Array>,
+  ): Promise<PeerOutcome> {
+    return this.receiveOriginal(childOrderId, readChild, { legacy: readSelectedBytes });
+  }
+
+  /** New video orders use a bounded private artifact source, not inline JSON or
+   * an arbitrary URL. The host supplies current authorization and exact storage. */
+  async receiveBounded(
+    childOrderId: string,
+    readChild: (id: string) => Promise<BullOrder | null>,
+    readSelectedSource: (
+      request: PeerCommissionRequest,
+      result: PeerReturn,
+    ) => Promise<BullPeerSelectedInputSource>,
+  ): Promise<PeerOutcome> {
+    return this.receiveOriginal(childOrderId, readChild, { bounded: readSelectedSource });
+  }
+
+  private async receiveOriginal(
+    childOrderId: string,
+    readChild: (id: string) => Promise<BullOrder | null>,
+    read: {
+      legacy?: (request: PeerCommissionRequest, result: PeerReturn) => Promise<Uint8Array>;
+      bounded?: (request: PeerCommissionRequest, result: PeerReturn) => Promise<BullPeerSelectedInputSource>;
+    },
   ): Promise<PeerOutcome> {
     const link = this.original(childOrderId);
     const request = link.request;
@@ -520,14 +603,34 @@ export class BullPeerCommissions {
       "BULL_PEER_RETURN_DENIED",
       403,
     );
-    const selected = await readSelectedBytes(request, result);
-    assert(selected instanceof Uint8Array, "BULL_PEER_ARTIFACT_MISMATCH", 409);
-    const bytes = new Uint8Array(selected);
+    const policy = request.selected_output_policy;
+    let bytes: Uint8Array;
+    if (policy) {
+      assert(read.bounded, "BULL_PEER_BOUNDED_OUTPUT_REQUIRED", 409);
+      const source = await read.bounded(structuredClone(request), structuredClone(result));
+      bytes = await boundedPeerArtifact(source, policy.media_type, policy.max_bytes, () => {
+        assert(this.parent.canReceive(request, result) === true, "BULL_PEER_RETURN_DENIED", 403);
+      });
+    } else {
+      assert(read.legacy, "BULL_PEER_OUTPUT_POLICY_REQUIRED", 409);
+      const selected = await read.legacy(structuredClone(request), structuredClone(result));
+      assert(selected instanceof Uint8Array, "BULL_PEER_ARTIFACT_MISMATCH", 409);
+      bytes = new Uint8Array(selected);
+    }
     assert(
       "sha256:" + bytesToHex(sha256(bytes)) === result.artifact_hash,
       "BULL_PEER_ARTIFACT_MISMATCH",
       409,
     );
+    if (policy) {
+      result.artifact_media = videoEvidence(bytes);
+      // A second observation must still select exactly the reviewed paid revision.
+      const current = await readChild(childOrderId);
+      assert(
+        current && hash(current) === hash(order),
+        "BULL_PEER_ORIGINAL_REQUIRED", 409,
+      );
+    }
     return this.commitOutcome(link, result, () =>
       this.parent.apply(request, result, bytes),
     );
