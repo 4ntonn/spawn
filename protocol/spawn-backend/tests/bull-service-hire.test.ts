@@ -653,3 +653,82 @@ it("follows empty filtered pages once per native directory and surfaces incomple
     }),
   ).rejects.toThrow("Unknown exchange target");
 });
+
+it("reads hosted template discovery while binding each public card to its installed room and both revisions", async () => {
+  const blueprint = atlas.rooms.find((r) => r.id === "PORTAGE-79")!;
+  await enroll();
+  const listed = (await registry.list("engineering")).offers[0];
+  const card = { ...listed.card, room_id: blueprint.id };
+  const sample = {
+    schema: "bull_service_qualification.v1",
+    definition_hash: blueprint.definition_hash,
+    service_card_hash: hash(card),
+    reviewer_id: listed.reviewer_id,
+    input_hash: hash("work"),
+    artifact_hash: hash("result"),
+    review_hash: hash("review"),
+    stages: blueprint.stages.map((s) => ({ ...s, receipt_hash: hash(s) })),
+  };
+  const published = {
+    ...listed,
+    card,
+    target_template_id: blueprint.id,
+    room_id: "room_accepted_install",
+    room_source: "materialized_blueprint" as const,
+    definition_hash: blueprint.definition_hash,
+    service_revision: hash("native published revision"),
+    enrollment_revision: listed.service_revision,
+    qualification_evidence_hash: hash(sample),
+  };
+  const latch = atlas.native_targets.find((t) => t.id === "LATCH-03")!;
+  const native = {
+    ...published,
+    card: { ...card, room_id: latch.id },
+    target_template_id: latch.id,
+    room_id: latch.room_id,
+    room_source: "published_native_room" as const,
+    definition_hash: hash("native directory"),
+  };
+  const seen = new Set<string>();
+  const inspect = () =>
+    assessBullRoomCoverage(atlas, {
+      discover: async (target, after) => {
+        seen.add(target);
+        const offers =
+          target === blueprint.id
+            ? [published]
+            : target === latch.id
+              ? [native]
+              : [];
+        return after
+          ? { offers, next_cursor: null }
+          : { offers: [], next_cursor: "next" };
+      },
+      acceptedQualification: async () => sample,
+    });
+  let report = await inspect();
+  expect(seen.size).toBe(108);
+  expect(report.rooms.find((r) => r.id === blueprint.id)?.qualified).toEqual([
+    {
+      room_id: published.room_id,
+      service_id: card.service_id,
+      service_revision: published.service_revision,
+      enrollment_revision: published.enrollment_revision,
+      qualification_evidence_hash: hash(sample),
+    },
+  ]);
+  expect(
+    report.directions.find((d) => d.from === blueprint.id && d.to === latch.id)
+      ?.recipient_status,
+  ).toBe("listed_native_offer");
+  published.definition_hash = hash("changed blueprint");
+  native.room_id = "room_differs_from_canonical_native_directory";
+  report = await inspect();
+  expect(report.rooms.find((r) => r.id === blueprint.id)?.qualified).toEqual(
+    [],
+  );
+  expect(
+    report.directions.find((d) => d.from === blueprint.id && d.to === latch.id)
+      ?.recipient_status,
+  ).toBe("no_available_offer");
+});

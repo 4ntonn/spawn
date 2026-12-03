@@ -64,6 +64,13 @@ type Availability =
 type Assistance = "specialist_assisted" | "human_assisted" | "agent_work";
 type OfferPage = ReturnType<BullServiceRegistry["list"]>;
 type Offer = OfferPage["offers"][number];
+type InstalledOffer = Offer & {
+  target_template_id: string;
+  room_id: string;
+  definition_hash: string;
+  room_source: "materialized_blueprint" | "published_native_room";
+  enrollment_revision: string;
+};
 
 /** Read inside the caller's visibility boundary. Only return bindings from an
  * installed, current registry and reviews from its authenticated evidence store. */
@@ -81,6 +88,18 @@ export interface BullCoverageReader {
   ): Promise<boolean>;
 }
 
+/** The hosted owner discovery endpoint accepts a template ID. Its installed room,
+ * publication and opt-in generation have separate identities. */
+export interface BullInstalledCoverageReader extends Pick<
+  BullCoverageReader,
+  "acceptedQualification" | "operatorWithheld"
+> {
+  discover(
+    targetTemplateId: string,
+    after: string,
+  ): Promise<{ offers: InstalledOffer[]; next_cursor: string | null }>;
+}
+
 export const bullServiceQualification = z
   .object({
     schema: z.literal("bull_service_qualification.v1"),
@@ -94,15 +113,21 @@ export const bullServiceQualification = z
   })
   .strict();
 
-async function offersFor(reader: BullCoverageReader, id: string) {
-  const offers: Offer[] = [];
+async function collectPages<T extends Offer>(
+  pageFor: (
+    after: string,
+  ) => Promise<{ offers: T[]; next_cursor: string | null }>,
+  belongs: (offer: T) => boolean,
+) {
+  const offers: T[] = [];
   let after = "";
   for (;;) {
-    const page = await reader.page(id, after);
+    const page = await pageFor(after);
     for (const offer of page.offers) {
       if (
-        offer.card.room_id !== id ||
+        !belongs(offer) ||
         offer.card.availability !== "available" ||
+        !Number.isSafeInteger(offer.available_slots) ||
         offer.available_slots <= 0 ||
         offer.currency !== "USDC" ||
         offer.chain !== "base"
@@ -141,18 +166,41 @@ function matchesSample(raw: unknown, blueprint: Room, offer: Offer) {
 
 export async function assessBullRoomCoverage(
   raw: unknown,
-  reader?: BullCoverageReader,
+  reader?: BullCoverageReader | BullInstalledCoverageReader,
 ) {
   const catalogue = bullCoverageCatalogue.parse(raw);
   const rooms = [];
-  const directory = new Map<string, Promise<Offer[]>>();
-  function listed(id: string) {
-    let pending = directory.get(id);
-    if (!pending) {
-      pending = offersFor(reader!, id);
-      directory.set(id, pending);
+  const publicDirectory = new Map<string, Promise<Offer[]>>();
+  const nativeDirectory = new Map<string, Promise<InstalledOffer[]>>();
+  function publicOffers(id: string, source: BullCoverageReader) {
+    let found = publicDirectory.get(id);
+    if (!found) {
+      found = collectPages(
+        (after) => source.page(id, after),
+        (offer) => offer.card.room_id === id,
+      );
+      publicDirectory.set(id, found);
     }
-    return pending;
+    return found;
+  }
+  function installedOffers(
+    target: string,
+    source: BullInstalledCoverageReader,
+  ) {
+    let found = nativeDirectory.get(target);
+    if (!found) {
+      found = collectPages(
+        (after) => source.discover(target, after),
+        (o) =>
+          o.card.room_id === target &&
+          o.target_template_id === target &&
+          !!o.room_id &&
+          digest.safeParse(o.enrollment_revision).success &&
+          digest.safeParse(o.definition_hash).success,
+      );
+      nativeDirectory.set(target, found);
+    }
+    return found;
   }
   for (const blueprint of catalogue.rooms) {
     const requiresSpecialist = blueprint.stages.some(
@@ -166,34 +214,52 @@ export async function assessBullRoomCoverage(
       : requiresHuman
         ? "human_assisted"
         : "agent_work";
-    const bindings = reader
-      ? [
-          ...new Set(
-            await reader.bindings(blueprint.id, blueprint.definition_hash),
-          ),
-        ]
-      : [];
-    const qualified = [];
-    let count = 0;
-    for (const id of bindings) {
-      for (const offer of await listed(id)) {
-        count++;
+    const candidates: {
+      offer: Offer;
+      room_id: string;
+      enrollment_revision?: string;
+    }[] = [];
+    let hasVisibleBinding: boolean | undefined;
+    if (reader && "discover" in reader) {
+      for (const offer of await installedOffers(blueprint.id, reader)) {
         if (
-          matchesSample(
-            await reader!.acceptedQualification(
-              offer.qualification_evidence_hash,
-            ),
-            blueprint,
+          offer.room_source === "materialized_blueprint" &&
+          offer.definition_hash === blueprint.definition_hash
+        ) {
+          candidates.push({
             offer,
-          )
-        )
-          qualified.push({
-            room_id: id,
-            service_id: offer.card.service_id,
-            service_revision: offer.service_revision,
-            qualification_evidence_hash: offer.qualification_evidence_hash,
+            room_id: offer.room_id,
+            enrollment_revision: offer.enrollment_revision,
           });
+        }
       }
+    } else if (reader) {
+      const bindings = new Set(
+        await reader.bindings(blueprint.id, blueprint.definition_hash),
+      );
+      hasVisibleBinding = bindings.size > 0;
+      for (const room_id of bindings)
+        for (const offer of await publicOffers(room_id, reader))
+          candidates.push({ room_id, offer });
+    }
+    const qualified = [];
+    for (const { room_id, offer, enrollment_revision } of candidates) {
+      if (
+        matchesSample(
+          await reader!.acceptedQualification(
+            offer.qualification_evidence_hash,
+          ),
+          blueprint,
+          offer,
+        )
+      )
+        qualified.push({
+          room_id,
+          service_id: offer.card.service_id,
+          service_revision: offer.service_revision,
+          ...(enrollment_revision ? { enrollment_revision } : {}),
+          qualification_evidence_hash: offer.qualification_evidence_hash,
+        });
     }
     const withheld = reader?.operatorWithheld
       ? await reader.operatorWithheld(blueprint.id, blueprint.definition_hash)
@@ -202,9 +268,9 @@ export async function assessBullRoomCoverage(
       ? "directory_not_checked"
       : withheld
         ? "operator_withheld"
-        : !bindings.length
+        : hasVisibleBinding === false
           ? "no_visible_installation"
-          : !count
+          : !candidates.length
             ? "no_available_offer"
             : !qualified.length
               ? "work_sample_unverified"
@@ -228,7 +294,17 @@ export async function assessBullRoomCoverage(
       let recipientStatus: Availability | "listed_native_offer" | undefined =
         target?.status;
       if (!target) {
-        const offers = reader ? await listed(native.get(edge.target)!) : [];
+        const nativeId = native.get(edge.target)!;
+        const offers =
+          reader && "discover" in reader
+            ? (await installedOffers(edge.target, reader)).filter(
+                (o) =>
+                  o.room_source === "published_native_room" &&
+                  o.room_id === nativeId,
+              )
+            : reader
+              ? await publicOffers(nativeId, reader)
+              : [];
         recipientStatus = !reader
           ? "directory_not_checked"
           : offers.length
