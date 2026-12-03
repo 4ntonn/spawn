@@ -892,7 +892,11 @@ export class BullFundedOrderStore {
         "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
         order.funding_tx,
         order.lock?.agreement_id ?? null,
-        order.settlement_intent?.transaction_hash ?? null,
+        order.observed_settlement?.receipt.transaction_hash ??
+          order.deferred_credit?.receipt.transaction_hash ??
+          order.terminal?.transaction_hash ??
+          order.settlement_intent?.transaction_hash ??
+          null,
         JSON.stringify(order),
         orderId,
       );
