@@ -209,6 +209,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet,attempts,state FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,raw.delivery_id);
       require(r&&r.attempts>0,'RESEARCH_ACK');const p=this.#stored(r.packet);
+      require(p.delivery_id===raw.delivery_id,'RESEARCH_OUTBOX_BINDING');
       require(raw.envelope_sha256===p.envelope_sha256,'RESEARCH_ACK');this.#gate('ack',subject,p);
       this.#sql.exec("UPDATE research_outbox_v1 SET state='delivered' WHERE ns=? AND id=?",this.#ns,p.delivery_id);
       return this.#receipt(p);
