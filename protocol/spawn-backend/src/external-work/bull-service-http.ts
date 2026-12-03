@@ -27,6 +27,12 @@ export interface BullServicePorts {
   ): BullOrder;
 }
 
+function parseInput<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
+  return parsed.data;
+}
+
 export async function routeBullServices(
   request: Request,
   path: string,
@@ -66,10 +72,11 @@ export async function routeBullServices(
   const registry = ports.registry;
   let result: unknown;
   if (isDiscovery) {
-    const room = identifier.parse(roomOrHire);
-    const after = identifier
-      .optional()
-      .parse(url.searchParams.get("after") ?? undefined);
+    const room = parseInput(identifier, roomOrHire);
+    const after = parseInput(
+      identifier.optional(),
+      url.searchParams.get("after") ?? undefined,
+    );
     await ports.buyer("offers:read");
     result = registry.list(room, after);
   } else if (
@@ -78,10 +85,10 @@ export async function routeBullServices(
     action === "enrollment" &&
     (method === "GET" || method === "POST")
   ) {
-    const room = identifier.parse(roomOrHire),
-      service = identifier.parse(serviceOrAction);
+    const room = parseInput(identifier, roomOrHire),
+      service = parseInput(identifier, serviceOrAction);
     const change =
-      method === "POST" ? enrollmentChange.parse(await body()) : null;
+      method === "POST" ? parseInput(enrollmentChange, await body()) : null;
     const owner = await ports.owner(room);
     result = change
       ? registry.setEnrollment(owner, room, service, change)
@@ -91,7 +98,7 @@ export async function routeBullServices(
     segments.length === 1 &&
     method === "POST"
   ) {
-    const selection = serviceSelection.parse(await body());
+    const selection = parseInput(serviceSelection, await body());
     result = registry.select(
       await ports.buyer("commissions:request"),
       selection,
@@ -103,7 +110,7 @@ export async function routeBullServices(
   ) {
     result = registry.read(
       await ports.buyer("commissions:request"),
-      idSchema.parse(roomOrHire),
+      parseInput(idSchema, roomOrHire),
     );
   } else if (
     resource === "bull-service-hires" &&
@@ -111,10 +118,8 @@ export async function routeBullServices(
     method === "POST" &&
     (serviceOrAction === "resume" || serviceOrAction === "cancel")
   ) {
-    const id = idSchema.parse(roomOrHire);
-    z.object({})
-      .strict()
-      .parse(await body());
+    const id = parseInput(idSchema, roomOrHire);
+    parseInput(z.object({}).strict(), await body());
     if (serviceOrAction === "resume") {
       const { principal, bot_name } = await connected();
       result = registry.resume(principal, bot_name, id, conversations);

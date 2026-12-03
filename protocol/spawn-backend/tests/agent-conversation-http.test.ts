@@ -218,4 +218,33 @@ describe("conversation HTTP mutation authority", () => {
     expect(second?.status).toBe(200);
     expect(f.snapshot()).toBe(before);
   });
+
+  it("maps malformed conversation inputs to DomainError 422", async () => {
+    const f = fixture();
+    await expect(
+      routeAgentConversations(
+        new Request("https://spawn.test/api/v1/external-work/conversations?cursor=bad!cursor"),
+        f.ports,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
+    await expect(
+      routeAgentConversations(req("", {}), f.ports),
+    ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
+  });
+
+  it("rejects duplicate parameters even when the conversation cursor is valid", async () => {
+    const f = fixture();
+    const opened = f.store.open(actor, {
+      idempotency_key: "cursor-seed",
+      target: { kind: "backroom", alias: "al1c3" },
+    });
+    const url = new URL("https://spawn.test/api/v1/external-work/conversations");
+    url.searchParams.set("cursor", opened.conversation_id);
+    const valid = await routeAgentConversations(new Request(url), f.ports);
+    expect(valid?.status).toBe(200);
+    url.searchParams.append("cursor", opened.conversation_id);
+    await expect(
+      routeAgentConversations(new Request(url), f.ports),
+    ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
+  });
 });
