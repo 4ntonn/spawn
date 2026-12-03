@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import {
   observeBaseBullSettlement,
+  observeBaseBullAttestedOpen,
+  observeBaseBullExclusiveCreditHistory,
   verifyBaseBullCreditClaim,
   verifyBaseBullFunding,
   verifyBaseBullSettlement,
@@ -459,3 +461,106 @@ it.each(evmCases)(
     });
   },
 );
+
+describe("separate finalized attested-open observation", () => {
+  it("recognizes an attested original without allowing it into new admission", async () => {
+    const read = fixture(digest("dd"));
+    read.state.attestation = encode(1);
+    expect(await observeBaseBullAttestedOpen(terms, tx, read.rpc)).toEqual({
+      lock: { agreement_id: "6", transaction_hash: tx, block_hash: blockHash, block_number: 16 },
+      attested: true, condition_index: 0, finalized_block_hash: digest("dd"),
+      finalized_block_number: 18, finalized_timestamp_seconds: 4098,
+    });
+    const admission = fixture();
+    admission.state.attestation = encode(1);
+    await expect(verifyBaseBullFunding(terms, tx, admission.rpc)).rejects.toThrow();
+  });
+  it("refuses nonattested, wrong-condition, expired and terminal snapshots", async () => {
+    const f = fixture(digest("dd"));
+    await expect(observeBaseBullAttestedOpen(terms, tx, f.rpc)).rejects.toThrow();
+    f.state.attestation = encode(1);
+    f.state.conditions = encode(32, 1, 32, 1, terms.payee, 128, 0, 0);
+    await expect(observeBaseBullAttestedOpen(terms, tx, f.rpc)).rejects.toThrow();
+    f.state.conditions = encode(32, 1, 32, 1, terms.arbiter, 128, 0, 0);
+    f.state.finalized.timestamp = "0x" + terms.expires_at_seconds.toString(16);
+    await expect(observeBaseBullAttestedOpen(terms, tx, f.rpc)).rejects.toThrow();
+    f.state.finalized.timestamp = "0x1002";
+    f.state.agreement = encode(terms.payer, terms.payee, terms.token, terms.amount_micro,
+      terms.expires_at_seconds, 2, terms.terms_hash);
+    await expect(observeBaseBullAttestedOpen(terms, tx, f.rpc)).rejects.toThrow();
+  });
+  it("does not recover an unfinalized or reorged original", async () => {
+    const f = fixture(digest("dd"));
+    f.state.attestation = encode(1);
+    f.state.finalized.number = "0xf";
+    expect(await observeBaseBullAttestedOpen(terms, tx, f.rpc)).toBeNull();
+    f.state.finalized.number = "0x12";
+    f.state.canonical.hash = digest("ee");
+    expect(await observeBaseBullAttestedOpen(terms, tx, f.rpc)).toBeNull();
+  });
+});
+
+describe("conservative exclusive deferred credit history snapshot", () => {
+  const deployed = 64410952;
+  const hex = (n: number) => "0x" + n.toString(16);
+  const claimTopic = "0xf7a40077ff7a04c7e61f6f26fb13774259ddf1b6bce9ecf26a8276cdd3992683";
+  async function historyFixture() {
+    const f = terminal("refund");
+    const first = deployed + 2050;
+    f.state.canonical.number = hex(first);
+    f.state.receipt.blockNumber = hex(first);
+    f.state.finalized.number = hex(first + 10);
+    const event = {...f.state.receipt.logs[1],
+      topics: [owedTopic, encode(terms.token), encode(terms.payer)]};
+    f.state.receipt.logs.splice(0, 1, event);
+    const own = {...event, blockNumber: hex(first), transactionIndex: "0x0"};
+    const credits = [own];
+    const claims: typeof credits = [];
+    let inconsistent = false;
+    const rpc: BullBaseRpc = vi.fn(async (method, params) => {
+      if (method === "eth_getBlockByNumber" && params[0] === hex(first)) return f.state.canonical;
+      if (method === "eth_getBlockByNumber" && params[0] === f.state.finalized.number)
+        return inconsistent ? {...f.state.finalized, hash: digest("ee")} : f.state.finalized;
+      if (method === "eth_getLogs") {
+        const filter = params[0] as {topics: string[]; fromBlock: string; toBlock: string};
+        expect(filter.topics[1]).toBe(encode(terms.token));
+        if (filter.topics[0] === owedTopic) expect(filter.topics[2]).toBe(encode(terms.payer));
+        return (filter.topics[0] === owedTopic ? credits : claims).filter(x =>
+          BigInt(x.blockNumber) >= BigInt(filter.fromBlock) && BigInt(x.blockNumber) <= BigInt(filter.toBlock));
+      }
+      return f.rpc(method, params);
+    });
+    const credit = await observeBaseBullSettlement(terms, "6", "refund", tx, rpc);
+    if (credit?.type !== "credit") throw Error("expected original credit");
+    return {f, rpc, credit, own, credits, claims, first, changeAnchor: () => { inconsistent = true; }};
+  }
+  it("accepts only the exact original credit in bounded history pinned to finality", async () => {
+    const x = await historyFixture();
+    expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toMatchObject({
+      credit_transaction_hash: tx, agreement_id: "6", beneficiary: terms.payer,
+      asset: terms.token, amount_micro: terms.amount_micro, finalized_block_hash: digest("dd"),
+      finalized_block_number: x.first + 10,
+    });
+    expect(x.rpc).toHaveBeenCalledWith("eth_getLogs", [{address: terms.contract,
+      topics: [owedTopic, encode(terms.token), encode(terms.payer)],
+      fromBlock: hex(deployed), toBlock: hex(deployed + 2047)}]);
+  });
+  it("refuses additional, missing and ambiguous claims rather than treating pooled credit as this order", async () => {
+    const x = await historyFixture();
+    x.credits.unshift({...x.own, transactionHash: digest("ff"), blockNumber: hex(deployed)});
+    expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toBeNull();
+    x.credits.shift();
+    x.claims.push({...x.own, topics: [claimTopic, encode(terms.token), encode(terms.payee)],
+      transactionHash: digest("ff"), blockNumber: hex(x.first + 1)});
+    expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toBeNull();
+    x.claims.pop(); x.credits.pop();
+    expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toBeNull();
+  });
+  it("refuses an inconsistent finalized anchor or excessive history range", async () => {
+    const x = await historyFixture();
+    x.changeAnchor();
+    await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).rejects.toThrow();
+    x.f.state.finalized.number = hex(deployed + 131072);
+    expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toBeNull();
+  });
+});

@@ -324,3 +324,24 @@ The settlement mandate must recheck current signer/owner authority and enforce a
 ### Deferred Base credit signing (candidate, no submit)
 
 A deferred transfer creates a pool credit, not a completed payment. The new wallet journal requires the original finalized credit, matching saved buyer approval/funding and terminal signing records, an independently verified exclusive unspent pool snapshot, current beneficiary authority and the remaining aggregate gas budget. It constructs only a self-directed `claim(asset)`, retains its request and nonce across all three wallet journals and pins a verified original signature/hash. It never exports signed bytes or broadcasts. Existing canonical transfer verification alone can mark the claim paid. A snapshot does not enforce the pooled amount at inclusion; a real guarded submission mechanism (and separately qualified alternate destination policy) remains required. No ordinary EOA send or raw-RPC fallback is enabled. Separate arbiter-attestation ABI/finality and its fee reservation remain under #415.
+
+### Read-only Base attestation and credit history evidence
+
+The existing un-attested admission predicate remains unchanged. A separate
+`observeBaseBullAttestedOpen` rechecks the original finalized funding
+transaction, the exact agreement and sole condition at a canonical finalized
+block, and reports an already-met condition zero. It does not identify or
+authorize the attestation transaction, prove the review chronology, reserve
+its fees, or grant release authority.
+
+The first-credit-only `observeBaseBullExclusiveCreditHistory` re-reads the
+original deferred disposition and scans bounded canonical v5 history from the
+pinned deployment block through a fixed finalized snapshot. Other credits for
+that beneficiary/asset, missing original evidence, later claim events for the
+asset, and excessive history are ineligible. It deliberately rejects even
+unrelated later asset claims when owner attribution is ambiguous. This
+conservative snapshot can be used to qualify a trusted wallet-side evidence
+adapter; it is not proof of the pool at transaction inclusion, not a universal
+pooled-balance reconciler, and no broadcast is added. The ABI for the write-side
+attestation and a guarded submission mechanism still require independent
+qualification.
