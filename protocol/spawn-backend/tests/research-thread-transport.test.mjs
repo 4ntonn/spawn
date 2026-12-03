@@ -281,3 +281,28 @@ test('review transport binds one candidate and accepting reviewer to a delivered
   const ordinaryAccepted=reply(ordinary,A,M,{kind:'accept',reason:'OK'});send(m,A,m,ordinaryAccepted);
   assert.throws(()=>m.transport.append(reply(ordinaryAccepted,M,A,{kind:'review_request',candidate_sha256:D}),actor(M)),/RESEARCH_REVIEW_STATE/);
 });
+
+test('outbox id-keyed methods refuse a packet stored under another delivery id',t=>{
+  const h=harness(t), m=room(h,M), a=room(h,A);
+  const d1=m.transport.append(request(M,A,'root'),actor(M));
+  const d2=m.transport.append(request(M,A,'root2'),actor(M));
+  const d3=m.transport.append(request(M,A,'root3'),actor(M));
+  assert.equal(m.transport.status(d1.delivery_id,actor(M)).state,'queued');
+  const ns=JSON.stringify([M.project_ref,M.room_ref]);
+  const p1=m.db.prepare('SELECT packet FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,d1.delivery_id).packet;
+  const p2=m.db.prepare('SELECT packet FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,d2.delivery_id).packet;
+  m.db.prepare('UPDATE research_outbox_v1 SET packet=? WHERE ns=? AND id=?').run(p2,ns,d1.delivery_id);
+  m.db.prepare('UPDATE research_outbox_v1 SET packet=? WHERE ns=? AND id=?').run(p1,ns,d2.delivery_id);
+  assert.throws(()=>m.transport.next('dispatch:'+key(M),d1.delivery_id),/RESEARCH_OUTBOX_BINDING/);
+  assert.throws(()=>m.transport.status(d1.delivery_id,actor(M)),/RESEARCH_OUTBOX_BINDING/);
+  // retry only reaches the binding check on a blocked row; mark d1 blocked directly.
+  m.db.prepare("UPDATE research_outbox_v1 SET state='blocked' WHERE ns=? AND id=?").run(ns,d1.delivery_id);
+  assert.throws(()=>m.transport.retry(d1.delivery_id,actor(M)),/RESEARCH_OUTBOX_BINDING/);
+  // Neither row was leased, re-queued or had its attempts touched.
+  const row=id=>m.db.prepare('SELECT state,attempts FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,id);
+  assert.equal(row(d1.delivery_id).state,'blocked');assert.equal(row(d1.delivery_id).attempts,0);
+  assert.equal(row(d2.delivery_id).state,'queued');assert.equal(row(d2.delivery_id).attempts,0);
+  // An intact row is unaffected by the fix.
+  assert.equal(m.transport.status(d3.delivery_id,actor(M)).state,'queued');
+  assert.equal(m.transport.next('dispatch:'+key(M),d3.delivery_id).delivery_id,d3.delivery_id);
+});
