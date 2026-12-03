@@ -414,26 +414,72 @@ describe("Base buyer mandate and original wallet requests", () => {
     expect(submit).toHaveBeenCalledTimes(0);
   });
 
-  it("reports a corrupt stored wallet request as BULL_WALLET_REQUEST_CORRUPT", () => {
+  it("rejects an unreadable original before preparing a peer or calling the wallet", async () => {
     journal.prepare(id, "approve", gas, quote, "2000", mandate);
     sql.db
       .prepare(
         "UPDATE bull_buyer_wallet_requests SET body=? WHERE order_id=? AND step=?",
       )
       .run("{broken", id, "approve");
-    expect(() => journal.read(id, "approve")).toThrow(
-      expect.objectContaining({
-        code: "BULL_WALLET_REQUEST_CORRUPT",
-        status: 500,
-      }),
-    );
+    const corrupt = expect.objectContaining({
+      code: "BULL_WALLET_REQUEST_CORRUPT",
+      status: 500,
+    });
+    expect(() => journal.read(id, "approve")).toThrow(corrupt);
     expect(() =>
       journal.prepare(id, "approve", gas, quote, "2000", mandate),
+    ).toThrow(corrupt);
+    expect(() =>
+      journal.prepare(
+        id,
+        "fund",
+        { ...gas, nonce: gas.nonce + 1 },
+        quote,
+        "0",
+        mandate,
+      ),
+    ).toThrow(corrupt);
+    expect(journal.read(id, "fund")).toBeNull();
+
+    const wallet = {
+      ...mandate,
+      signOnly: vi.fn(),
+      submitWithinFeeBound: vi.fn(),
+    };
+    const offlineRpc = vi.fn();
+    await expect(
+      journal.sign(id, "approve", wallet, offlineRpc),
+    ).rejects.toThrow(corrupt);
+    await expect(
+      journal.submit(id, "approve", wallet, offlineRpc),
+    ).rejects.toThrow(corrupt);
+    expect(wallet.signOnly).not.toHaveBeenCalled();
+    expect(wallet.submitWithinFeeBound).not.toHaveBeenCalled();
+    expect(offlineRpc).not.toHaveBeenCalled();
+  });
+
+  it("requires a readable stored gas bound before reserving the next step", () => {
+    journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    sql.db
+      .prepare(
+        "UPDATE bull_buyer_wallet_requests SET gas_bound=? WHERE order_id=? AND step=?",
+      )
+      .run("unavailable", id, "approve");
+    expect(() =>
+      journal.prepare(
+        id,
+        "fund",
+        { ...gas, nonce: gas.nonce + 1 },
+        quote,
+        "0",
+        mandate,
+      ),
     ).toThrow(
       expect.objectContaining({
         code: "BULL_WALLET_REQUEST_CORRUPT",
         status: 500,
       }),
     );
+    expect(journal.read(id, "fund")).toBeNull();
   });
 });
