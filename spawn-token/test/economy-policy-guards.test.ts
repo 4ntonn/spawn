@@ -162,4 +162,27 @@ describe('economy policy stored audit and registry guards', () => {
     expect(caught).toBeInstanceOf(LaunchError);
     expect((caught as LaunchError).code).toBe('INVALID_ECONOMY_POLICY');
   });
+
+  it.each([
+    ['a function', () => {}],
+    ['a symbol', Symbol('agent')],
+    ['a WeakMap', new WeakMap()],
+  ] as const)('refuses a proposal whose agent_id is %s with a LaunchError, not a DataCloneError', (_label, badAgentId) => {
+    const badProposal = { ...proposal, agent_id: badAgentId } as unknown as EconomyProposal;
+    let caught: unknown;
+    try {
+      evaluateEconomyProposal(binding, policy, badProposal, []);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(LaunchError);
+    expect((caught as LaunchError).code).toBe('UNKNOWN_PROPOSAL_FIELD');
+  });
+
+  it('still returns a blocked verdict for a cloneable identity mismatch', () => {
+    const result = evaluateEconomyProposal(binding, policy, { ...proposal, owner_id: 12345 as unknown as string }, []);
+    expect(result.status).toBe('blocked');
+    expect(result.reason).toBe('PROPOSAL_IDENTITY_MISMATCH');
+    expect(result.proposal.owner_id).toBe(12345);
+  });
 });
