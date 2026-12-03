@@ -75,7 +75,7 @@ function validObjects(objects: readonly ForkObject[]): boolean {
   return true;
 }
 function sameScope(a: ForkScope, b: ForkScope): boolean {
-  return a.ownerId === b.ownerId && a.projectId === b.projectId;
+  return record(a) && record(b) && a.ownerId === b.ownerId && a.projectId === b.projectId;
 }
 type RefusalReason = Extract<ForkReply, {state:"refused"}>["reason"];
 function refused(reason: RefusalReason): ForkReply {
@@ -117,14 +117,15 @@ export async function coordinateKnowledgeFork(
   if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) ||
       !opaque(original.releaseId) || !hex(original.manifestSha256)) return refused("invalid_selection");
   const result = await port.reserveOrRead(recipient, original);
-  if (!result || typeof result !== "object") return { state: "pending" };
+  if (!record(result)) return { state: "pending" };
   if (result.state === "refused") return hostRefusal(result.reason);
   if (result.state === "pending") return { state: "pending" };
   if (result.state === "ready") {
     if (result.active !== false || !opaque(result.childId) || !opaque(result.operationId)) throw Error("FORK_CHILD_INVALID");
     return { state: "ready", operationId: result.operationId, childId: result.childId, active: false };
   }
-  if (!result.reservation || typeof result.reservation !== "object") return { state: "pending" };
+  if (result.state !== "reserved" || !record(result.reservation) ||
+      !record(result.reservation.recipient)) return { state: "pending" };
   const r = structuredClone(result.reservation);
   if (!sameScope(r.recipient, recipient) || r.releaseId !== original.releaseId ||
       r.manifestSha256 !== original.manifestSha256) return refused("changed_request");
@@ -239,6 +240,7 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
       // The host must authenticate retained disclosure before replay; an expired
       // release can have an authorized historical receipt without a new admission.
       const old = await host.readOriginal(recipient, original);
+      if (!record(old)) return admissionPending;
       if (old.state !== 'absent') return old;
       const loaded = await host.readManifest(recipient, original);
       if (loaded.state !== 'available') return loaded.state === 'pending' ? admissionPending : denied;
@@ -249,7 +251,7 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
       let release: ReleaseHeader;
       try { release = codec.decodeCanonicalKnowledgeReleaseSelection(canonical); }
       catch { return invalid; }
-      if (release.schemaVersion !== 'backrooms.knowledge.release-selection.v1' || release.authority !== 'context_only' || release.childState !== 'inactive' || release.releaseId !== original.releaseId || !sameScope(release.recipient, recipient) || !inWindow(release, host.now()) || !Array.isArray(release.selection) || release.selection.length < 1 || release.selection.length > 128) return invalid;
+      if (!record(release) || release.schemaVersion !== 'backrooms.knowledge.release-selection.v1' || release.authority !== 'context_only' || release.childState !== 'inactive' || release.releaseId !== original.releaseId || !sameScope(release.recipient, recipient) || !inWindow(release, host.now()) || !Array.isArray(release.selection) || release.selection.length < 1 || release.selection.length > 128) return invalid;
       const ids: string[] = [];
       for (let i = 0; i < release.selection.length; i++) {
         if (!Object.hasOwn(release.selection, i)) return invalid;
@@ -289,7 +291,13 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
       // A newly returned reservation cannot silently replace verified pins.
       // The native transaction is responsible for preventing the bad allocation;
       // this guard refuses to stage any bytes on a mismatched returned reservation.
-      if (result.state === 'reserved' && (!sameScope(result.reservation.recipient, recipient) || result.reservation.releaseId !== original.releaseId || result.reservation.manifestSha256 !== original.manifestSha256 || !sameObjects(result.reservation.objects, objects))) return { state: 'pending' };
+      if (!record(result)) return admissionPending;
+      if (result.state === 'reserved') {
+        const { reservation } = result;
+        if (!record(reservation) || !sameScope(reservation.recipient, recipient) ||
+            reservation.releaseId !== original.releaseId || reservation.manifestSha256 !== original.manifestSha256 ||
+            !sameObjects(reservation.objects, objects)) return admissionPending;
+      }
       return result;
     },
     readSelected: (r, o) => host.readSelected(r, o),
