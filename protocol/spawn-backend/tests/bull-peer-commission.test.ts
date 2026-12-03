@@ -41,6 +41,7 @@ it.each([
     "release",
   ],
   ["PORTAGE-79", "LATCH-03", "Expired adapter review", "", "refund"],
+  ["PORTAGE-79", "LATCH-03", "Premature third-party release", "", "discrepancy"],
 ])("reconciles %s → %s: %s", async (source, target, title, output, outcome) => {
   const dir = mkdtempSync(join(tmpdir(), "spawn-peer-"));
   let parentSql = openSql(join(dir, "parent.sqlite"));
@@ -97,6 +98,9 @@ it.each([
             inputGrant && recipient.grant_epoch === 4,
           canReceive: () => canRead,
           canReconcileRefund: () => true,
+          canReconcileUnreviewedRelease: () => true,
+          applyUnreviewedRelease: (_, result) => parentSql.db.prepare("UPDATE holds SET disposition='paid-without-review' WHERE child=? AND amount=? AND disposition='held'")
+            .run(result.child_order_id, result.principal_micro_usdc).changes === 1,
           applyRefund: (_, result) =>
             parentSql.db
               .prepare(
@@ -375,6 +379,21 @@ it.each([
     expect(
       await parent.releaseInput(id, recipient, readOrder, selectedInput),
     ).toEqual(await selectedInput());
+    if (outcome === "discrepancy") {
+      const receipt = { ...lock, kind: "release" as const, block_number: 102, transaction_hash: tx("f"), recipient: terms.payee, token:terms.token, contract:terms.contract, amount_micro:terms.amount_micro };
+      const unreviewed = async () => ({...child.read(id)!, status:"released_unreviewed" as const, terminal:receipt, observed_settlement: {receipt, caller:address("4"), transaction_index:0, block_timestamp_seconds: terms.expires_at_seconds, review_chronology:"unproven" as const, review_receipt_id:null}});
+      const neverRead = async () => {throw Error("premature release disclosed bytes");};
+      canRead = false;
+      const result = await parent.receive(id,unreviewed,neverRead);
+      expect(result.outcome).toBe("released_unreviewed");
+      parentSql.db.close();
+      parentSql = openSql(join(dir, "parent.sqlite"));
+      parent = parentStore();
+      expect(await parent.receive(id,unreviewed,neverRead)).toEqual(result);
+      expect(parentSql.db.prepare("SELECT disposition FROM holds").get()).toEqual({disposition:"paid-without-review"});
+      expect(parentSql.db.prepare("SELECT applied,artifact FROM stage").get()).toEqual({applied:0,artifact:null});
+      return;
+    }
     if (outcome === "refund") {
       now = terms.expires_at_seconds * 1000;
       child.planSettlement(id, "refund", tx("f"));

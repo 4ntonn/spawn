@@ -40,6 +40,7 @@ type PeerReturn = {
   delivery_receipt_id: string;
   review_receipt_id: string;
   settlement_tx: string;
+  disposition_tx?: string;
 };
 
 type PeerRefund = {
@@ -48,8 +49,12 @@ type PeerRefund = {
   order_digest: string;
   principal_micro_usdc: string;
   settlement_tx: string;
+  disposition_tx?: string;
 };
-type PeerOutcome = PeerReturn | PeerRefund;
+type UnreviewedPayment = Omit<PeerRefund, "outcome"> & {
+  outcome: "released_unreviewed";
+};
+type PeerOutcome = PeerReturn | PeerRefund | UnreviewedPayment;
 
 interface ParentAuthority {
   /** Check current authority for the parent stage, selected input and service endpoints. Check available funds in reserveBudget only. */
@@ -73,6 +78,15 @@ interface ParentAuthority {
   canReconcileRefund(
     request: PeerCommissionRequest,
     refund: PeerRefund,
+  ): boolean;
+  /** Reconcile paid principal without selecting bytes or advancing the parent stage. */
+  canReconcileUnreviewedRelease?(
+    request: PeerCommissionRequest,
+    result: UnreviewedPayment,
+  ): boolean;
+  applyUnreviewedRelease?(
+    request: PeerCommissionRequest,
+    result: UnreviewedPayment,
   ): boolean;
   /** Close the original hold against the verified refund. Keep fees separate and leave the stage unadvanced. */
   applyRefund(request: PeerCommissionRequest, refund: PeerRefund): boolean;
@@ -219,7 +233,8 @@ export class BullPeerCommissions {
           order.job_id === childOrderId &&
           (order.status === "funded" ||
             order.status === "delivered" ||
-            (order.status === "reviewed" && order.review?.decision === "reject")) &&
+            (order.status === "reviewed" &&
+              order.review?.decision === "reject")) &&
           order.terms.expires_at_seconds * 1000 > this.now() &&
           order.approvals.seller.owner_id === recipient.owner_id,
         "BULL_PEER_JOB_NOT_ACTIVE",
@@ -274,9 +289,11 @@ export class BullPeerCommissions {
     result: PeerOutcome,
   ) {
     const permitted =
-      result.outcome === "refunded"
-        ? this.parent.canReconcileRefund(request, result)
-        : this.parent.canReceive(request, result);
+      result.outcome === "released_unreviewed"
+        ? this.parent.canReconcileUnreviewedRelease?.(request, result)
+        : result.outcome === "refunded"
+          ? this.parent.canReconcileRefund(request, result)
+          : this.parent.canReceive(request, result);
     assert(permitted === true, "BULL_PEER_RETURN_DENIED", 403);
   }
 
@@ -305,6 +322,28 @@ export class BullPeerCommissions {
       "BULL_PEER_ORIGINAL_REQUIRED",
       409,
     );
+    const disposition = order.deferred_credit
+      ? { disposition_tx: order.deferred_credit.receipt.transaction_hash }
+      : {};
+    if (
+      order.status === "released_unreviewed" &&
+      order.terminal?.kind === "release" &&
+      order.observed_settlement?.review_chronology === "unproven"
+    ) {
+      const result: UnreviewedPayment = {
+        outcome: "released_unreviewed",
+        child_order_id: childOrderId,
+        order_digest: link.digest,
+        principal_micro_usdc: order.terminal.amount_micro,
+        settlement_tx: order.terminal.transaction_hash,
+        ...disposition,
+      };
+      return this.commitOutcome(
+        link,
+        result,
+        () => this.parent.applyUnreviewedRelease?.(request, result) === true,
+      );
+    }
     if (order.status === "refunded" && order.terminal?.kind === "refund") {
       const result: PeerRefund = {
         outcome: "refunded",
@@ -312,6 +351,7 @@ export class BullPeerCommissions {
         order_digest: link.digest,
         principal_micro_usdc: order.terminal.amount_micro,
         settlement_tx: order.terminal.transaction_hash,
+        ...disposition,
       };
       return this.commitOutcome(link, result, () =>
         this.parent.applyRefund(request, result),
@@ -337,6 +377,7 @@ export class BullPeerCommissions {
       artifact_revision: order.delivery.revision,
       delivery_receipt_id: order.delivery.receipt_id,
       review_receipt_id: order.review.receipt_id,
+      ...disposition,
       settlement_tx: order.terminal.transaction_hash,
     };
     assert(
