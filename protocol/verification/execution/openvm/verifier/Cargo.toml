@@ -1,0 +1,15 @@
+[package]
+name = "spawn-openvm-count-lf-verifier"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+openvm-sdk = { git = "https://github.com/openvm-org/openvm.git", rev = "05f3b73e7294fbb6d38155abafc98f1fe2bcfb73", default-features = false }
+openvm-continuations = { git = "https://github.com/openvm-org/openvm.git", rev = "05f3b73e7294fbb6d38155abafc98f1fe2bcfb73", default-features = false }
+sha2 = "=0.10.9"
+hex = "0.4"
+p3-field = "=0.4.3"
+bitcode = { version = "0.6", features = ["serde"] }

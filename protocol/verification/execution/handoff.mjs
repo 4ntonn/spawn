@@ -12,7 +12,7 @@ const sha = value => createHash('sha256').update(value).digest();
 const tagged = value => 'sha256:' + sha(value).toString('hex');
 export const policyDigest = tagged(RULE);
 
-function boundedFile(path, limit) {
+export function boundedFile(path, limit) {
   const fd = openSync(path, 'r');
   try {
     const stat = fstatSync(fd);
@@ -51,37 +51,45 @@ export async function prepare(delivery, stage, input, selectedArtifact) {
   };
 }
 
-export async function run(args) {
-  const [operation, deliveryPath, stage, inputPath, artifactPath, receiptPath, verifierPath] = args;
-  if (!((operation === 'input' && args.length === 5) || (operation === 'verify' && args.length === 7))) {
-    throw Error('usage: handoff.mjs input DELIVERY STAGE INPUT ARTIFACT | verify DELIVERY STAGE INPUT ARTIFACT RECEIPT LOCAL_VERIFIER');
-  }
+export async function readHandoff(deliveryPath, stage, inputPath, artifactPath) {
   const raw = boundedFile(deliveryPath, 32769).toString('utf8');
   const delivery = JSON.parse(raw);
   if (raw !== canonicalJson(delivery) && raw !== canonicalJson(delivery) + '\n') throw Error('expected canonical delivery JSON');
-  const { original, guestInput, expectedJournal } = await prepare(
+  return prepare(
     delivery, stage, boundedFile(inputPath, 4096), boundedFile(artifactPath, 4),
   );
-  if (operation === 'input') return guestInput;
-  // Policy ships beside the adapter. The evidence supplies neither verifier nor image ID.
-  const { image_id, verifier_sha256 } = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
-  const receipt = boundedFile(receiptPath, 8 * 1024 * 1024);
+}
+
+export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, receiptBytes, name) {
   // Execute the very same open inode we hashed. A renamed pathname cannot
   // substitute another program between the digest check and execution.
-  const fd = openSync(resolve(verifierPath), 'r');
+  const fd = openSync(resolve(localVerifier), 'r');
   let verified;
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 16 * 1024 * 1024 ||
-        sha(readFileSync(fd)).toString('hex') !== verifier_sha256) throw Error('unapproved local verifier');
-    verified = spawnSync('/proc/self/fd/3', [image_id, expectedJournal.toString('hex')], {
-      input: receipt, encoding: 'utf8', timeout: 60000, maxBuffer: 65536, stdio: ['pipe', 'pipe', 'pipe', fd],
+    if (!stat.isFile() || stat.size > 128 * 1024 * 1024 ||
+        sha(readFileSync(fd)).toString('hex') !== expectedSha256) throw Error('unapproved local verifier');
+    verified = spawnSync('/proc/self/fd/3', verifierArgs, {
+      input: receiptBytes, encoding: 'utf8', timeout: 60000, maxBuffer: 65536, stdio: ['pipe', 'pipe', 'pipe', fd],
     });
   } finally {
     closeSync(fd);
   }
   if (verified.error) throw verified.error;
-  if (verified.status !== 0) throw Error('native receipt verification failed: ' + (verified.stderr || verified.signal));
+  if (verified.status !== 0) throw Error(name + ' verification failed: ' + (verified.stderr || verified.signal));
+}
+
+export async function run(args) {
+  const [operation, deliveryPath, stage, inputPath, artifactPath, receiptPath, verifierPath] = args;
+  if (!((operation === 'input' && args.length === 5) || (operation === 'verify' && args.length === 7))) {
+    throw Error('usage: handoff.mjs input DELIVERY STAGE INPUT ARTIFACT | verify DELIVERY STAGE INPUT ARTIFACT RECEIPT LOCAL_VERIFIER');
+  }
+  const { original, guestInput, expectedJournal } = await readHandoff(deliveryPath, stage, inputPath, artifactPath);
+  if (operation === 'input') return guestInput;
+  // Policy ships beside the adapter. The evidence supplies neither verifier nor image ID.
+  const { image_id, verifier_sha256 } = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const receipt = boundedFile(receiptPath, 8 * 1024 * 1024);
+  runPinnedVerifier(verifierPath, verifier_sha256, [image_id, expectedJournal.toString('hex')], receipt, 'native receipt');
   return Buffer.from(JSON.stringify({ ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' }) + '\n');
 }
 
