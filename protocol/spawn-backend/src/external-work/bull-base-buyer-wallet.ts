@@ -196,6 +196,12 @@ export class BullBaseBuyerWalletJournal {
         !rows(this.sql, "SELECT 1 FROM bull_buyer_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
         "BULL_WALLET_NONCE_RESERVED",
       );
+      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_credit_wallet_requests'").length) {
+        check(
+          !rows(this.sql, "SELECT 1 FROM bull_credit_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
+          "BULL_WALLET_NONCE_RESERVED",
+        );
+      }
       const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
       if (peer) {
         const peerNonce = Transaction.from(

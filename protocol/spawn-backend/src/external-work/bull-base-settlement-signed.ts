@@ -31,7 +31,7 @@ function uint(value: string) {
  * histories are deliberately ineligible until a separate evidence adapter exists.
  * Use reserved maxima, not observed fees, so outstanding exposure is not freed.
  */
-function priorFees(order: BullOrder, journal: BuyerJournal) {
+export function readBaseBullBuyerFeeReservations(order: BullOrder, journal: BuyerJournal) {
   const { terms } = order;
   let held = 0n;
   let approvalNonce = -1;
@@ -127,7 +127,7 @@ export function prepareBaseBullSettlementRequest(
     check(kind === "refund" && nowSeconds > terms.expires_at_seconds,
       "BULL_REFUND_NOT_AVAILABLE");
   }
-  const prior = priorFees(order, journal);
+  const prior = readBaseBullBuyerFeeReservations(order, journal);
   const limit = uint(gas.gas_limit), maxFee = uint(gas.max_fee_per_gas_wei);
   const priority = uint(gas.max_priority_fee_per_gas_wei);
   check(
