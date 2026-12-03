@@ -168,4 +168,50 @@ describe("offline-conversation guards", () => {
       store.close();
     }
   });
+  it("reports a structurally corrupt stored packet in inbox()/enqueue() as OFFLINE_CORRUPT, not OFFLINE_INVALID", () => {
+    const storeA = new SqliteWorkbenchStore(":memory:", source, () => now);
+    const storeB = new SqliteWorkbenchStore(":memory:", target, () => now);
+    try {
+      const journalA = new ConversationJournal(storeA, () => true);
+      const journalB = new ConversationJournal(storeB, () => true);
+      const binding = journalA.enqueue(makeRequest("k-inbox-corrupt"), "sub");
+      const lease = journalA.claim("sub");
+      expect(lease).not.toBeNull();
+      const packet = lease!.packet;
+      expect(journalB.receive(packet, "sub")).toMatchObject({ status: "APPLIED" });
+
+      // Structurally corrupt (valid JSON, wrong shape) inbox packet: the
+      // #437 out() fix already maps this to OFFLINE_CORRUPT; inbox() and
+      // enqueue()'s replay branch must do the same.
+      storeB.sql.exec(
+        "UPDATE offline_conversation_inbox_v1 SET packet=? WHERE id=?",
+        "{}",
+        binding.original_id,
+      );
+      expect(() => journalB.read(binding.original_id, "sub")).toThrow("OFFLINE_CORRUPT");
+      expect(() => journalB.observe(packet.reference, "sub")).toThrow("OFFLINE_CORRUPT");
+      expect(() => journalB.receive(packet, "sub")).toThrow("OFFLINE_CORRUPT");
+
+      // Same hole in enqueue()'s replay branch (corrupt outbox packet).
+      const storeC = new SqliteWorkbenchStore(":memory:", source, () => now);
+      try {
+        const journalC = new ConversationJournal(storeC, () => true);
+        const replay = journalC.enqueue(makeRequest("k-enqueue-corrupt"), "sub");
+        storeC.sql.exec(
+          "UPDATE offline_conversation_outbox_v1 SET packet=? WHERE id=?",
+          "{}",
+          replay.original_id,
+        );
+        expect(() => journalC.enqueue(makeRequest("k-enqueue-corrupt"), "sub")).toThrow(
+          "OFFLINE_CORRUPT",
+        );
+      } finally {
+        storeC.close();
+      }
+    } finally {
+      storeA.close();
+      storeB.close();
+    }
+  });
+
 });
