@@ -17,9 +17,10 @@ type Subject = { ownerId: string; installationId: string; epoch: number; hostId:
 const alice: Subject = { ownerId: "alice", installationId: "i-a", epoch: 1, hostId: "host", accountRef: "provider-a" };
 const other = { ...alice, installationId: "i-b" };
 const testScope = { project_ref: "registry", room_ref: "installations" };
-type Proof = Pick<WalletEnrollment, "intentId" | "network" | "installationId" | "accountRef"> & typeof wallet;
+type Proof = Pick<WalletEnrollment, "intentId" | "network" | "installationId" | "accountRef"> & typeof wallet & { createIntentId: string | null };
 const verifiedProof = (record: WalletEnrollment) => ({ ...wallet, intentId: record.intentId,
-  network: record.network, installationId: record.installationId, accountRef: record.accountRef });
+  network: record.network, installationId: record.installationId, accountRef: record.accountRef,
+  createIntentId: record.mode === "create" ? record.intentId : null });
 const authority: EnrollmentAuthority<Subject, Proof> = {
   resolve: (subject, _action, installationId) => subject.installationId === installationId ? subject : null,
   verify: (intent, proof) => proof.intentId === intent.intentId && proof.network === intent.network &&
@@ -77,6 +78,10 @@ it("requires exact owned inventory, preserves assignments after revoke, and perm
   expect(() => registry.complete(alice, a.intentId, verifiedProof(a))).toThrow("COMPLETION_DENIED");
   expect(() => registry.receiveAddress(alice, a.intentId)).toThrow("WALLET_RECEIVE_DENIED");
   expect(() => registry.complete(other, competing.intentId, verifiedProof(competing))).toThrow("ALREADY_ASSIGNED");
+  expect(() => registry.reserve(next, "i-a", { mode: "create", network, intentId: randomUUID() })).toThrow("ORIGINAL_ASSIGNMENT_REQUIRED");
+  const replacement = { setId: "other-set", walletId: "other-wallet", address: "0x" + "4".repeat(40) };
+  expect(() => registry.reserve(next, "i-a", { mode: "attach", network, wallet: replacement, intentId: randomUUID() }))
+    .toThrow("ORIGINAL_ASSIGNMENT_REQUIRED");
   const reattached = registry.reserve(next, "i-a", { mode: "attach", network, wallet, intentId: randomUUID() });
   expect(registry.complete(next, reattached.intentId, verifiedProof(reattached))).toMatchObject({ epoch: 2, address: wallet.address });
   expect(() => registry.inspect(alice, reattached.intentId)).toThrow("WALLET_ACCESS_DENIED");
@@ -106,7 +111,9 @@ it("keeps a revoked uncertain creation from automatically consuming a second wal
   const next = { ...alice, epoch: 2 };
   expect(() => registry.reserve(next, "i-a", { ...request, intentId: randomUUID() })).toThrow("RECONCILE_OR_ATTACH");
   const recovered = registry.reserve(next, "i-a", { mode: "attach", network, wallet, intentId: randomUUID() });
-  expect(registry.complete(next, recovered.intentId, verifiedProof(recovered)).state).toBe("bound");
+  expect(() => registry.complete(next, recovered.intentId, verifiedProof(recovered))).toThrow("ORIGINAL_CREATE_REQUIRED");
+  expect(registry.complete(next, recovered.intentId, { ...verifiedProof(recovered), createIntentId: request.intentId }).state).toBe("bound");
+  expect(registry.inspect(next, request.intentId)).toMatchObject({ state: "revoked", proofRef, ...wallet });
 });
 
 it("grants one create dispatch to two independent Node processes on the same SQLite file", async () => {

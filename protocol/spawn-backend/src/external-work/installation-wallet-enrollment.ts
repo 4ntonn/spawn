@@ -15,7 +15,7 @@ export type WalletEnrollment = Installation & {
   setId: string | null; walletId: string | null; address: string | null;
   proofRef: string | null; createDispatched: 0 | 1;
 };
-type Evidence = Wallet & { proofRef: string };
+type Evidence = Wallet & { proofRef: string; createIntentId: string | null };
 type Action = "enroll" | "receive" | "inspect" | "revoke";
 
 /** Trusted, synchronous ports. Resolve the current owner/installation and provider account
@@ -25,7 +25,7 @@ type Action = "enroll" | "receive" | "inspect" | "revoke";
  * intent's idempotency key. Keep credentials and proof bytes outside this registry. */
 export interface EnrollmentAuthority<Subject, Proof> {
   resolve(subject: Subject, action: Action, installationId: string, network: AgentWalletNetwork): Installation | null;
-  verify(intent: Readonly<WalletEnrollment>, proof: Proof): Evidence | null;
+  verify(intent: Readonly<WalletEnrollment>, proof: Proof, originalCreateIntentId: string | null): Evidence | null;
 }
 
 const validId = (id: unknown): id is string => typeof id === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(id);
@@ -38,7 +38,7 @@ function normalizeWallet(wallet: Wallet): Wallet {
   check(typeof wallet.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(wallet.address) && !/^0x0{40}$/.test(wallet.address), "WALLET_INVALID_ADDRESS");
   return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
 }
-const sameWallet = (record: WalletEnrollment, wallet: Wallet) =>
+const sameWallet = (record: Pick<WalletEnrollment, "setId" | "walletId" | "address">, wallet: Wallet) =>
   record.setId === wallet.setId && record.walletId === wallet.walletId && record.address === wallet.address;
 
 /** Use one installation-registry database for all owners and installations. This
@@ -65,6 +65,8 @@ export class InstallationWalletEnrollments<Subject, Proof> {
         ownerId TEXT NOT NULL, installationId TEXT NOT NULL, accountRef TEXT NOT NULL,
         PRIMARY KEY(network, address), UNIQUE(network, walletId), UNIQUE(network, setId)
       )`);
+      store.sql.exec(`CREATE UNIQUE INDEX IF NOT EXISTS agent_wallet_dedicated_slot_v1 ON
+        agent_wallet_assignments_v1(installationId, network)`);
     });
   }
 
@@ -84,12 +86,11 @@ export class InstallationWalletEnrollments<Subject, Proof> {
           (!requested || sameWallet(original, requested)), "WALLET_ENROLLMENT_CONFLICT");
         return original;
       }
-      if (mode === "create") {
-        // An older submitted create can have consumed a provider slot even if revoked.
-        const uncertain = one(this.store.sql, `SELECT 1 FROM agent_wallet_enrollments_v1
-          WHERE installationId=? AND network=? AND state='revoked' AND createDispatched=1 AND proofRef IS NULL`, installationId, network);
-        check(!uncertain, "WALLET_RECONCILE_OR_ATTACH");
-      }
+      const dedicated = one<Installation & Wallet>(this.store.sql,
+        "SELECT * FROM agent_wallet_assignments_v1 WHERE installationId=? AND network=?", installationId, network);
+      if (dedicated) check(requested && sameWallet(dedicated, requested) && dedicated.ownerId === owner.ownerId &&
+        dedicated.accountRef === owner.accountRef, "WALLET_ORIGINAL_ASSIGNMENT_REQUIRED");
+      if (mode === "create") check(!this.uncertain(installationId, network), "WALLET_RECONCILE_OR_ATTACH");
       this.store.sql.exec(`INSERT INTO agent_wallet_enrollments_v1
         (intentId, ownerId, installationId, hostId, epoch, accountRef, network, mode, state, setId, walletId, address)
         VALUES(?,?,?,?,?,?,?,?, 'reserved',?,?,?)`, intentId, owner.ownerId, installationId, owner.hostId,
@@ -114,13 +115,18 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     return this.store.atomic(() => {
       const row = this.authorized(subject, intentId, "enroll");
       check(row.state !== "revoked" && (row.mode === "attach" || row.state !== "reserved"), "WALLET_COMPLETION_DENIED");
-      const verified = this.authority.verify(Object.freeze({ ...row }), proof);
+      const uncertain = row.mode === "attach" ? this.uncertain(row.installationId, row.network) : undefined;
+      const originalCreate = row.mode === "create" ? row.intentId : uncertain?.intentId ?? null;
+      if (uncertain) check(uncertain.ownerId === row.ownerId && uncertain.accountRef === row.accountRef,
+        "WALLET_ORIGINAL_ASSIGNMENT_REQUIRED");
+      const verified = this.authority.verify(Object.freeze({ ...row }), proof, originalCreate);
       check(verified && typeof verified.proofRef === "string" && /^sha256:[0-9a-f]{64}$/.test(verified.proofRef), "WALLET_CONTROL_REQUIRED");
+      if (originalCreate) check(verified.createIntentId === originalCreate, "WALLET_ORIGINAL_CREATE_REQUIRED");
       const wallet = normalizeWallet(verified);
       if (row.mode === "attach" || row.state === "bound") check(sameWallet(row, wallet), "WALLET_ORIGINAL_CHANGED");
       if (row.state === "bound") return row;
       const assignments = [...this.store.sql.exec<Installation & Wallet>(`SELECT * FROM agent_wallet_assignments_v1
-        WHERE network=? AND (address=? OR setId=? OR walletId=?)`, row.network, wallet.address, wallet.setId, wallet.walletId)];
+        WHERE network=? AND (installationId=? OR address=? OR setId=? OR walletId=?)`, row.network, row.installationId, wallet.address, wallet.setId, wallet.walletId)];
       if (assignments.length) {
         const original = assignments[0];
         check(assignments.length === 1 && original.ownerId === row.ownerId && original.installationId === row.installationId &&
@@ -129,6 +135,11 @@ export class InstallationWalletEnrollments<Subject, Proof> {
       } else {
         this.store.sql.exec("INSERT INTO agent_wallet_assignments_v1 VALUES(?,?,?,?,?,?,?)",
           row.network, wallet.setId, wallet.walletId, wallet.address, row.ownerId, row.installationId, row.accountRef);
+      }
+      if (uncertain) {
+        // Retain the eventual provider outcome while keeping its obsolete authority revoked.
+        this.store.sql.exec("UPDATE agent_wallet_enrollments_v1 SET setId=?, walletId=?, address=?, proofRef=? WHERE intentId=?",
+          wallet.setId, wallet.walletId, wallet.address, verified.proofRef, uncertain.intentId);
       }
       this.store.sql.exec(`UPDATE agent_wallet_enrollments_v1 SET state='bound', setId=?, walletId=?, address=?, proofRef=?
         WHERE intentId=?`, wallet.setId, wallet.walletId, wallet.address, verified.proofRef, intentId);
@@ -162,6 +173,11 @@ export class InstallationWalletEnrollments<Subject, Proof> {
       this.store.sql.exec("UPDATE agent_wallet_enrollments_v1 SET state='revoked' WHERE intentId=?", intentId);
       return this.row(intentId);
     });
+  }
+  private uncertain(installationId: string, network: AgentWalletNetwork) {
+    return one<WalletEnrollment>(this.store.sql, `SELECT * FROM agent_wallet_enrollments_v1 WHERE
+      installationId=? AND network=? AND state='revoked' AND createDispatched=1 AND proofRef IS NULL`,
+      installationId, network);
   }
   private row(intentId: string): WalletEnrollment {
     check(validIntent(intentId), "WALLET_ACCESS_DENIED");
