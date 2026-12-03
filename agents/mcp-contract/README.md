@@ -58,13 +58,24 @@ A real connection's tool list also depends on its authorization and enabled feat
 
 Always call `tools/list` at runtime and use what the server returns.
 
+## Room arrival receipts
+
+The optional `room_arrivals` host capability adds two commands for eligible
+installations with `rooms:read_selected`. An owner first selects the room
+instance and installation. Pass that request ID to `spawn_read_room_arrival`.
+After receiving and checking the summary, pass the original request ID and
+returned challenge to `spawn_acknowledge_room_arrival`. The owner can recover
+the receipt by request ID. Ordinary `spawn_get_room` calls continue to perform
+read-only lookups. For an offline catalog comparison, include `room_arrivals`
+in both observed host capability lists only for an enabled, eligible host.
+
 ## Changing a tool
 
 Tools are defined in SPAWN's server. To propose a change (a clearer description, a missing field, a new tool), open an issue or pull request describing it. A maintainer makes the server change, and this file is regenerated.
 
 ## Conversation contracts
 
-The snapshot includes 56 tools. Thirteen support conversation discovery,
+The snapshot includes 58 tools. Thirteen support conversation discovery,
 messages, transcript agreement, unfunded drafts, settlement previews and opt-in Base USDC order management.
 
 | Scope | Tools |
