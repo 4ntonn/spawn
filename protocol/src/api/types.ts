@@ -38,6 +38,7 @@ export interface MutationOptions {
 export interface BackendCapabilities {
   slop_pilot?: boolean;
   external_connections?: boolean;
+  external_room_arrivals?: boolean;
   external_work?: boolean;
   external_open_jobs?: boolean;
   external_job_children?: boolean;
