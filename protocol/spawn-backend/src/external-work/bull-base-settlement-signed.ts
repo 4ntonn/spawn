@@ -27,6 +27,14 @@ function uint(value: string) {
   return n;
 }
 
+function decodeTx(raw: string, code = "BULL_SETTLEMENT_SIGNING_MISMATCH") {
+  try {
+    return Transaction.from(raw);
+  } catch {
+    check(false, code);
+  }
+}
+
 /** Read the original, trusted wallet journal, never a buyer-supplied fee total.
  * This first profile requires both buyer steps; external allowance/funding
  * histories are deliberately ineligible until a separate evidence adapter exists.
@@ -51,14 +59,15 @@ export function readBaseBullBuyerFeeReservations(order: BullOrder, journal: Buye
       request.max_gas_cost_wei === terms.max_gas_cost_wei,
       "BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED",
     );
-    const tx = Transaction.from(request.unsigned_transaction);
+    const tx = decodeTx(request.unsigned_transaction, "BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED");
     check(
       tx.type === 2 && tx.chainId === BigInt(base.id) &&
-      !tx.isSigned() && tx.unsignedSerialized === request.unsigned_transaction &&
+      !tx.isSigned() &&
       tx.accessList?.length === 0 && tx.gasLimit >= 21000n &&
       tx.maxFeePerGas !== null && tx.maxFeePerGas > 0n &&
       tx.maxPriorityFeePerGas !== null && tx.maxPriorityFeePerGas <= tx.maxFeePerGas &&
-      Number.isSafeInteger(tx.nonce) && tx.nonce >= 0,
+      Number.isSafeInteger(tx.nonce) && tx.nonce >= 0 &&
+      tx.unsignedSerialized === request.unsigned_transaction,
       "BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED",
     );
     if (step === "approve") {
@@ -196,7 +205,7 @@ export function verifyBaseBullSettlementSignature(
   journal: TerminalJournal,
   nowSeconds: number,
 ) {
-  const unsigned = Transaction.from(request.unsigned_transaction);
+  const unsigned = decodeTx(request.unsigned_transaction);
   const expected = prepareBaseBullSettlementRequest(order, request.kind, {
     nonce: unsigned.nonce,
     gas_limit: unsigned.gasLimit.toString(),
@@ -205,11 +214,15 @@ export function verifyBaseBullSettlementSignature(
   }, request.additional_fee_bound_wei, journal, nowSeconds);
   check(hash(request) === hash(expected));
   check(typeof raw === "string" && raw.length <= 4098 && /^0x02(?:[0-9a-fA-F]{2})+$/.test(raw));
-  const tx = Transaction.from(raw);
-  check(
-    tx.isSigned() && tx.type === 2 && tx.chainId === BigInt(base.id) &&
-    tx.serialized === raw.toLowerCase() && tx.unsignedSerialized === expected.unsigned_transaction &&
-    tx.from?.toLowerCase() === expected.sender && tx.hash,
-  );
-  return tx.hash;
+  try {
+    const tx = Transaction.from(raw);
+    check(
+      tx.isSigned() && tx.type === 2 && tx.chainId === BigInt(base.id) &&
+      tx.serialized === raw.toLowerCase() && tx.unsignedSerialized === expected.unsigned_transaction &&
+      tx.from?.toLowerCase() === expected.sender && tx.hash,
+    );
+    return tx.hash;
+  } catch {
+    check(false);
+  }
 }

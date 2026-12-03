@@ -147,6 +147,15 @@ it("rejects signed repricing, substituted payable calls, appended calldata, and 
     expect(() =>
       verifyBaseBullFundingEnvelope(terms, changed, BULL_BASE_FEE_SIGNER, now),
     ).toThrow();
+  const wrongCall = await testPayer.signTransaction({ ...tx.toJSON(), data: "0xdeadbeef" });
+  const mismatch = expect.objectContaining({ code: "BULL_BASE_SIGNING_MISMATCH", status: 409 });
+  for (const malformed of ["0x02ff", wrongCall]) {
+    expect(() => verifyBaseBullFundingEnvelope(terms, malformed, BULL_BASE_FEE_SIGNER, now))
+      .toThrow(mismatch);
+  }
+  expect(() => prepareBaseBullBuyerTransaction(
+    terms, "approve", gas, { ...quote, signature: "0x" + "11".repeat(64) + "00" }, BULL_BASE_FEE_SIGNER, now,
+  )).toThrow(mismatch);
   expect(() =>
     prepareBaseBullBuyerTransaction(
       terms,
@@ -162,6 +171,14 @@ it("constructs the pre-approval request and validates the provider-selected expi
   const conversation: Parameters<typeof prepareBaseBullOrderQuote>[0] =
     JSON.parse(JSON.stringify(quoted.conv));
   const now = quoted.response.expiresAt - 3600;
+  const wrongCall = {
+    ...quoted.response,
+    steps: quoted.response.steps.map((step, index) => index === 1
+      ? { ...step, transaction: { ...step.transaction, data: "0xdeadbeef" } }
+      : step),
+  };
+  expect(() => acceptBaseBullOrderQuote(conversation, quoted.input, wrongCall, now))
+    .toThrow(expect.objectContaining({ code: "BULL_BASE_SIGNING_MISMATCH", status: 409 }));
   expect(prepareBaseBullOrderQuote(conversation, quoted.input).terms).toBe(
     quoted.request_commitment,
   );

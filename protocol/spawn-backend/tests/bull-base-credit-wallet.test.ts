@@ -175,4 +175,10 @@ describe("deferred-credit sign-only wallet journal", () => {
     sql.db.close(); reopen();
     expect((await credit.confirm(id, rpc)).terminal).toEqual(confirmed.terminal);
   });
+  it("maps malformed EIP-1559 RLP bytes returned by signOnly to BULL_CREDIT_SIGNATURE_MISMATCH", async () => {
+    const f = await defer();
+    credit.prepare(id, claimGas, "0", mandate);
+    const badMandate: BullBaseCreditMandate = { allows: () => true, signOnly: async () => "0x02ff" };
+    await expect(credit.sign(id, badMandate, pool, f.rpc)).rejects.toThrow("BULL_CREDIT_SIGNATURE_MISMATCH");
+  });
 });

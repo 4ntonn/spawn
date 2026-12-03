@@ -1,11 +1,11 @@
 import { Interface } from "ethers/abi";
 import { Transaction } from "ethers/transaction";
 import { Wallet } from "ethers/wallet";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hash } from "../src/common";
 import { BullFundedOrderStore, type BullOrder, type BullFundedTerms } from "../src/external-work/bull-funded-order";
 import { BullBaseBuyerWalletJournal, type BullBaseBuyerMandate } from "../src/external-work/bull-base-buyer-wallet";
-import { prepareBaseBullSettlementRequest, verifyBaseBullSettlementSignature } from "../src/external-work/bull-base-settlement-signed";
+import { prepareBaseBullSettlementRequest, readBaseBullBuyerFeeReservations, verifyBaseBullSettlementSignature } from "../src/external-work/bull-base-settlement-signed";
 import { terms, quote } from "./bull-base-signed-fixtures";
 import { TestSql } from "./sql";
 
@@ -52,6 +52,30 @@ async function fixture() {
 afterEach(() => { for (const sql of open) sql.db.close(); open.clear(); });
 
 describe("direct Base settlement sign-only adapter", () => {
+  it("rejects malformed bytes in the retained buyer fee evidence", async () => {
+    const { order, journal } = await fixture();
+    const saved = journal.read(id, "approve")!;
+    const { request_id: _, ...body } = saved.request;
+    const request = { ...body, unsigned_transaction: "0x02ff" };
+    expect(() => readBaseBullBuyerFeeReservations(order, {
+      read: () => ({ ...saved, request: { ...request, request_id: hash(request) } }),
+    })).toThrow(expect.objectContaining({ code: "BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED", status: 409 }));
+  });
+
+  it("rejects inconsistent retained buyer fees before canonical serialization", async () => {
+    const { order, journal } = await fixture();
+    const saved = journal.read(id, "approve")!;
+    const decoded = Transaction.from(saved.request.unsigned_transaction);
+    decoded.maxPriorityFeePerGas = decoded.maxFeePerGas! + 1n;
+    const decode = vi.spyOn(Transaction, "from").mockReturnValueOnce(decoded);
+    try {
+      expect(() => readBaseBullBuyerFeeReservations(order, { read: () => saved }))
+        .toThrow(expect.objectContaining({ code: "BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED", status: 409 }));
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
   it("binds refund bytes, original buyer holds and the aggregate fee ceiling", async () => {
     const { order, journal, approval, funding } = await fixture();
     const expiry = terms.expires_at_seconds + 1;
@@ -107,5 +131,9 @@ describe("direct Base settlement sign-only adapter", () => {
       { ...accepted, review: {...review, owner_id: accepted.approvals.buyer.owner_id} },
     ]) expect(() => prepareBaseBullSettlementRequest(bad, "release", terminalGas, "0", verified, now)).toThrow("BULL_ACCEPTED_DELIVERY_REQUIRED");
     expect(() => prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "0", verified, terms.expires_at_seconds)).toThrow();
+    expect(() => verifyBaseBullSettlementSignature(accepted, req, "0x02ff", verified, now))
+      .toThrow("BULL_SETTLEMENT_SIGNING_MISMATCH");
+    expect(() => verifyBaseBullSettlementSignature(accepted, { ...req, unsigned_transaction: "0x02ff" }, buyerSigned, verified, now))
+      .toThrow("BULL_SETTLEMENT_SIGNING_MISMATCH");
   });
 });

@@ -119,3 +119,9 @@ it("records delayed finality for the original review without granting a supersed
   expect((await x.attest.confirm(x.id, x.rpc))?.request_id).toBe(request.request_id);
   expect(() => x.settle.prepare(x.id, "release", txGas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
 });
+
+it("maps malformed EIP-1559 RLP bytes in acceptSignature to BULL_ATTESTATION_SIGNATURE_MISMATCH", async () => {
+  const x = await mounted();
+  await x.attest.prepare(x.id, gas, "5", allow, x.rpc);
+  expect(() => x.attest.acceptSignature(x.id, "0x02ff", allow)).toThrow("BULL_ATTESTATION_SIGNATURE_MISMATCH");
+});
