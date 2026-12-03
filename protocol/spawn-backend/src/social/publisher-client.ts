@@ -94,7 +94,12 @@ export async function boundedJSON(
 ): Promise<unknown> {
   if (!response.body)
     throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
-  const reader = response.body.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = response.body.getReader();
+  } catch {
+    throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
+  }
   const cancel = () => {
     void reader.cancel().catch(() => {});
   };
@@ -120,8 +125,7 @@ export async function boundedJSON(
     }
   } catch (error) {
     if (error instanceof PublisherFailure) throw error;
-    if (signal?.aborted) throw uncertainRequest();
-    throw error;
+    throw uncertainRequest();
   } finally {
     signal?.removeEventListener("abort", cancel);
     reader.releaseLock();
