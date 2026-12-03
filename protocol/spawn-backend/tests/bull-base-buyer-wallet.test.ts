@@ -413,4 +413,27 @@ describe("Base buyer mandate and original wallet requests", () => {
     ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
     expect(submit).toHaveBeenCalledTimes(0);
   });
+
+  it("reports a corrupt stored wallet request as BULL_WALLET_REQUEST_CORRUPT", () => {
+    journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    sql.db
+      .prepare(
+        "UPDATE bull_buyer_wallet_requests SET body=? WHERE order_id=? AND step=?",
+      )
+      .run("{broken", id, "approve");
+    expect(() => journal.read(id, "approve")).toThrow(
+      expect.objectContaining({
+        code: "BULL_WALLET_REQUEST_CORRUPT",
+        status: 500,
+      }),
+    );
+    expect(() =>
+      journal.prepare(id, "approve", gas, quote, "2000", mandate),
+    ).toThrow(
+      expect.objectContaining({
+        code: "BULL_WALLET_REQUEST_CORRUPT",
+        status: 500,
+      }),
+    );
+  });
 });
