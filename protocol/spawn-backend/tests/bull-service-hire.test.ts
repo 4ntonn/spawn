@@ -556,6 +556,19 @@ it("requires exact current publication and independent accepted sample through t
       (r) => r.id === blueprint.id,
     )!;
   expect((await lookup()).status).toBe("qualified_offer");
+  let withheldDuringReview = false;
+  const withdrawn = await assessBullRoomCoverage(atlas, {
+    ...reader,
+    acceptedQualification: async () => {
+      withheldDuringReview = true;
+      return sample;
+    },
+    operatorWithheld: async (id) => id === blueprint.id && withheldDuringReview,
+  });
+  expect(withdrawn.rooms.find((r) => r.id === blueprint.id)).toMatchObject({
+    status: "operator_withheld",
+    qualified: [],
+  });
   reopen();
   expect((await lookup()).qualified[0].service_revision).toBe(
     (await call(servicePath)).offers[0].service_revision,

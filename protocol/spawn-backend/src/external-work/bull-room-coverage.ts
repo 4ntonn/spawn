@@ -195,10 +195,9 @@ export async function assessBullRoomCoverage(
           });
       }
     }
-    const withheld =
-      !count && reader?.operatorWithheld
-        ? await reader.operatorWithheld(blueprint.id, blueprint.definition_hash)
-        : false;
+    const withheld = reader?.operatorWithheld
+      ? await reader.operatorWithheld(blueprint.id, blueprint.definition_hash)
+      : false;
     const status: Availability = !reader
       ? "directory_not_checked"
       : withheld
@@ -215,7 +214,7 @@ export async function assessBullRoomCoverage(
       definition_hash: blueprint.definition_hash,
       assistance,
       status,
-      qualified,
+      qualified: withheld ? [] : qualified,
     });
   }
   const byRoom = new Map(rooms.map((item) => [item.id, item]));
