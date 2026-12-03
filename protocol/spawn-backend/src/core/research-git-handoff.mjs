@@ -9,7 +9,7 @@ const denseEvery=(arr,fn)=>{if(!Array.isArray(arr))return false;for(let i=0;i<ar
 const shape=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const scope=x=>shape(x,['owner_id','project_id','room_id'])&&Object.values(x).every(id);
 const assignment=x=>shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);
-const path=x=>typeof x==='string'&&new TextEncoder().encode(x).byteLength<=512&&!x.startsWith('/')&&!/[\\\x00-\x1f\x7f]/.test(x)&&x.split('/').every(p=>p&&p!=='.'&&p!=='..'&&p.toLowerCase()!=='.git');
+const path=x=>typeof x==='string'&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(x)&&new TextEncoder().encode(x).byteLength<=512&&!x.startsWith('/')&&!/[\\:\x00-\x1f\x7f]/.test(x)&&x.split('/').every(p=>p&&!/[. ]$/.test(p)&&p!=='.'&&p!=='..'&&p.toLowerCase()!=='.git');
 function source(s){
   need(shape(s,['kind','repo_ref','base','commit','tree','files'])&&s.kind==='git'&&id(s.repo_ref)&&[s.base,s.commit,s.tree].every(oid)&&s.base.length===s.commit.length&&s.commit.length===s.tree.length&&Array.isArray(s.files)&&s.files.length>0&&s.files.length<=MAX_FILES,'RESEARCH_GIT_SOURCE');
   let total=0;const seen=new Set();

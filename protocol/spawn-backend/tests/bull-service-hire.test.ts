@@ -850,3 +850,27 @@ it("distinguishes full and unknown hosted capacity and permits exact budget comp
   expect(unknown.rooms[0].status).toBe("census_incomplete");
   expect(unknown.census?.complete).toBe(false);
 });
+
+it("returns 404 before parsing body for an unknown bull-service-hires action", async () => {
+  const req = new Request(
+    "https://spawn.test/api/v1/external-work/conversations/bull-service-hires/hire-1/unknown",
+    { method: "POST" },
+  );
+  await expect(
+    routeAgentConversations(req, {
+      enabled: true,
+      store: conversations,
+      authorize: async () => installation,
+      installation: async (p) => ({ ...p, bot_name: "Buyer" }),
+      directory: async () => [],
+      participant: async () => source!.participant,
+      bullServices: {
+        registry,
+        owner: async () => operator,
+        buyer: async () => requester,
+        read: (id) => journal.read(id),
+        reserve: (terms, approvals) => journal.reserve(terms, approvals),
+      },
+    }),
+  ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
+});

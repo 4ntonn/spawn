@@ -108,7 +108,8 @@ export async function routeBullServices(
   } else if (
     resource === "bull-service-hires" &&
     segments.length === 3 &&
-    method === "POST"
+    method === "POST" &&
+    (serviceOrAction === "resume" || serviceOrAction === "cancel")
   ) {
     const id = idSchema.parse(roomOrHire);
     z.object({})
@@ -118,7 +119,6 @@ export async function routeBullServices(
       const { principal, bot_name } = await connected();
       result = registry.resume(principal, bot_name, id, conversations);
     } else {
-      assert(serviceOrAction === "cancel", "NOT_FOUND", 404);
       result = registry.cancel(await ports.buyer("commissions:request"), id);
     }
   } else throw new DomainError("NOT_FOUND", 404);

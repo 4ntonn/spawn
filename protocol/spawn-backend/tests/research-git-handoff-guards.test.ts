@@ -173,4 +173,67 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
       db.close();
     }
   });
+
+  it("refuses Windows-rewritten colon and trailing-dot/space file paths", async () => {
+    const badPaths = [
+      "C:/x",
+      "file.txt:stream",
+      ".. ",
+      ".git.",
+      "...",
+      "dir./notes.txt",
+      "dir /notes.txt",
+    ];
+    for (const badPath of badPaths) {
+      const sel = makeSelection(50_000);
+      sel.source.files = [{ path: badPath, sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength }];
+      const handoff = new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: { get: async () => null, putIfAbsent: async () => {} },
+        readRevision: async () => ({
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          blobs: new Map([[badPath, FILE_BYTES]]),
+        }),
+        now: () => 1000,
+      });
+      await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
+    }
+
+    for (const goodPath of [".gitignore", "..foo", "x.git"]) {
+      const sel = makeSelection(50_000);
+      sel.source.files = [{ path: goodPath, sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength }];
+      const store = new Map<string, unknown>();
+      const handoff = new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: {
+          get: async (k: string) => store.get(k) ?? null,
+          putIfAbsent: async (k: string, v: unknown) => {
+            if (!store.has(k)) store.set(k, v);
+          },
+        },
+        readRevision: async () => ({
+          repo_ref: "repo-1",
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          ancestor_verified: true,
+          files: [{ path: goodPath, mode: "100644", bytes: FILE_BYTES }],
+        }),
+        now: () => 1000,
+      });
+      await expect(handoff.capture("sel-1", 1, {})).resolves.toMatchObject({
+        candidate_sha256: sel.candidate_sha256,
+      });
+    }
+  });
 });
