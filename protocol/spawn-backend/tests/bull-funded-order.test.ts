@@ -727,4 +727,31 @@ describe("funded Bull order through the scoped conversation router", () => {
       expect.objectContaining({ code: "BULL_ORDER_CORRUPT", status: 500 }),
     );
   });
+  it("reports a valid-JSON wrong-shape stored order as BULL_ORDER_CORRUPT", async () => {
+    const order = await reserve(),
+      id = order.terms.order_id;
+    for (const body of ["null", '"x"', "42", "true", "[]"]) {
+      sql.db
+        .prepare("UPDATE bull_funded_orders SET body=? WHERE order_id=?")
+        .run(body, id);
+      expect(() => journal.read(id)).toThrow(
+        expect.objectContaining({ code: "BULL_ORDER_CORRUPT", status: 500 }),
+      );
+    }
+  });
+
+  it("reports a valid-JSON wrong-shape stored work receipt as BULL_ORDER_CORRUPT", async () => {
+    const order = await funded(),
+      id = order.terms.order_id;
+    journal.recordDelivery(id, delivery);
+    for (const body of ["null", '"x"', "42", "true", "[]"]) {
+      sql.db
+        .prepare("UPDATE bull_order_work_receipts SET body=? WHERE order_id=?")
+        .run(body, id);
+      expect(() => journal.workHistory(id)).toThrow(
+        expect.objectContaining({ code: "BULL_ORDER_CORRUPT", status: 500 }),
+      );
+    }
+  });
+
 });

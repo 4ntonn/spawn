@@ -184,6 +184,25 @@ describe("conversation HTTP mutation authority", () => {
       expect.objectContaining({ code: "CONVERSATION_CORRUPT", status: 500 }),
     );
   });
+  it("reports a valid-JSON wrong-shape stored conversation as CONVERSATION_CORRUPT", () => {
+    const f = fixture();
+    const opened = f.store.open(actor, {
+      idempotency_key: "seed",
+      target: { kind: "backroom", alias: "al1c3" },
+    });
+    for (const body of ["null", '"x"', "42", "true", "[]"]) {
+      f.sql.db
+        .prepare("UPDATE agent_conversations SET body=? WHERE id=?")
+        .run(body, opened.conversation_id);
+      expect(() => f.store.read(actor, opened.conversation_id)).toThrow(
+        expect.objectContaining({ code: "CONVERSATION_CORRUPT", status: 500 }),
+      );
+      expect(() => f.store.list(actor)).toThrow(
+        expect.objectContaining({ code: "CONVERSATION_CORRUPT", status: 500 }),
+      );
+    }
+  });
+
 
   it("persists an authorized open and preserves idempotency", async () => {
     const f = fixture(),

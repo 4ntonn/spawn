@@ -287,11 +287,16 @@ export class BullServiceRegistry {
     return requirements.parse(current);
   }
   private decode(body: string): Hire {
+    let parsed: unknown;
     try {
-      return JSON.parse(body) as Hire;
+      parsed = JSON.parse(body);
     } catch {
       throw new DomainError("BULL_HIRE_CORRUPT", 500);
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DomainError("BULL_HIRE_CORRUPT", 500);
+    }
+    return parsed as Hire;
   }
 
   private lookup(id: string) {

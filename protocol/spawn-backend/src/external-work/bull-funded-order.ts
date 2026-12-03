@@ -236,11 +236,16 @@ export class BullFundedOrderStore {
   }
 
   private decode<T>(body: string): T {
+    let parsed: unknown;
     try {
-      return JSON.parse(body) as T;
+      parsed = JSON.parse(body);
     } catch {
       throw new DomainError("BULL_ORDER_CORRUPT", 500);
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DomainError("BULL_ORDER_CORRUPT", 500);
+    }
+    return parsed as T;
   }
 
   read(orderId: string): BullOrder | null {
