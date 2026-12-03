@@ -1,5 +1,6 @@
 import { getAddress } from "ethers";
-import { one, require as check } from "../core/offline-conversation.mjs";
+import { attachMessage, observeCircleAttach, type AttachChallenge, type CircleAttachHost } from "./circle-agent-attach-control.ts";
+import { hash, one, require as check } from "../core/offline-conversation.mjs";
 import type { WorkbenchStorage } from "../core/offline-conversation.mjs";
 
 export type AgentWalletNetwork = "eip155:8453" | "eip155:84532";
@@ -8,7 +9,7 @@ type Wallet = { setId: string; walletId: string; address: string };
 type Installation = { ownerId: string; installationId: string; hostId: string; epoch: number; accountRef: string };
 type Request = { intentId: string; network: AgentWalletNetwork } & (
   | { mode: "create" }
-  | { mode: "attach"; wallet: Wallet }
+  | { mode: "attach" | "circle-attach"; wallet: Wallet }
 );
 export type WalletEnrollment = Installation & {
   intentId: string; network: AgentWalletNetwork; mode: Request["mode"]; state: State;
@@ -47,10 +48,18 @@ export class InstallationWalletEnrollments<Subject, Proof> {
   private readonly store: Pick<WorkbenchStorage, "sql" | "atomic">;
   private readonly authority: EnrollmentAuthority<Subject, Proof>;
 
-  constructor(store: Pick<WorkbenchStorage, "sql" | "atomic">, authority: EnrollmentAuthority<Subject, Proof>) {
+  private readonly circleAttachHost?: CircleAttachHost;
+  private readonly now: () => number;
+
+  constructor(store: Pick<WorkbenchStorage, "sql" | "atomic">, authority: EnrollmentAuthority<Subject, Proof>,
+    circleAttachHost?: CircleAttachHost, now = Date.now) {
+    this.circleAttachHost = circleAttachHost;
+    this.now = now;
     this.store = store;
     this.authority = authority;
     store.atomic(() => {
+      store.sql.exec(`CREATE TABLE IF NOT EXISTS agent_wallet_attach_controls_v1 (
+        intentId TEXT PRIMARY KEY, nonce TEXT NOT NULL, expires INTEGER NOT NULL, controlRef TEXT)`);
       store.sql.exec(`CREATE TABLE IF NOT EXISTS agent_wallet_enrollments_v1 (
         intentId TEXT PRIMARY KEY, ownerId TEXT NOT NULL, installationId TEXT NOT NULL,
         hostId TEXT NOT NULL, epoch INTEGER NOT NULL, accountRef TEXT NOT NULL,
@@ -74,8 +83,9 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     return this.store.atomic(() => {
       const { mode, network, intentId } = request;
       const owner = this.resolve(subject, "enroll", installationId, network);
-      check(validIntent(intentId) && (mode === "create" || mode === "attach"), "WALLET_INVALID_INTENT");
-      const requested = mode === "attach" ? normalizeWallet(request.wallet) : null;
+      check(validIntent(intentId) && (mode === "create" || mode === "attach" || mode === "circle-attach"),
+        "WALLET_INVALID_INTENT");
+      const requested = mode === "create" ? null : normalizeWallet(request.wallet);
       const original = one<WalletEnrollment>(this.store.sql,
         "SELECT * FROM agent_wallet_enrollments_v1 WHERE installationId=? AND network=? AND (epoch=? OR state <> 'revoked') ORDER BY epoch DESC LIMIT 1",
         installationId, network, owner.epoch);
@@ -95,6 +105,7 @@ export class InstallationWalletEnrollments<Subject, Proof> {
         (intentId, ownerId, installationId, hostId, epoch, accountRef, network, mode, state, setId, walletId, address)
         VALUES(?,?,?,?,?,?,?,?, 'reserved',?,?,?)`, intentId, owner.ownerId, installationId, owner.hostId,
         owner.epoch, owner.accountRef, network, mode, requested?.setId ?? null, requested?.walletId ?? null, requested?.address ?? null);
+      if (mode === "circle-attach") this.ensureAttachChallenge(intentId);
       return this.row(intentId);
     });
   }
@@ -111,40 +122,96 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     });
   }
 
+  /** A Circle reservation requires the original provider proof and a fresh account-control
+   * observation. The challenge survives restart without creating a provider wallet. */
+  circleAttachChallenge(subject: Subject, intentId: string) {
+    return this.store.atomic(() => {
+      const row = this.authorized(subject, intentId, "enroll");
+      check(this.circleAttachHost && row.mode === "circle-attach" && row.state === "reserved", "WALLET_ATTACH_CHALLENGE_DENIED");
+      const challenge = this.ensureAttachChallenge(intentId);
+      return { challengeId: challenge.nonce, expires: challenge.expires, message: attachMessage(row, challenge) };
+    });
+  }
+
+  async completeCircleAttach(subject: Subject, intentId: string, challengeId: string, signature: string, proof: Proof) {
+    const host = this.circleAttachHost;
+    check(host, "WALLET_ATTACH_HOST_REQUIRED");
+    const read = () => {
+      const row = this.authorized(subject, intentId, "enroll");
+      const challenge = this.attachChallenge(intentId);
+      check(row.mode === "circle-attach" && (row.state === "reserved" || row.state === "bound") && challenge?.nonce === challengeId,
+        "WALLET_ATTACH_CHALLENGE_DENIED");
+      if (row.state === "bound") check(challenge.controlRef, "WALLET_ATTACH_OBSERVATION_REQUIRED");
+      else check(challenge.expires > this.now(), "WALLET_ATTACH_CHALLENGE_EXPIRED");
+      return { row, challenge };
+    };
+    const first = this.store.atomic(read);
+    if (first.row.state === "bound") return first.row;
+    const controlRef = await observeCircleAttach(host, first.row, first.challenge, signature);
+    return this.store.atomic(() => {
+      const { row } = read();
+      if (row.state === "bound") return row;
+      const bound = this.finish(row, proof, controlRef);
+      this.store.sql.exec("UPDATE agent_wallet_attach_controls_v1 SET controlRef=? WHERE intentId=?", controlRef, intentId);
+      return bound;
+    });
+  }
+  private ensureAttachChallenge(intentId: string) {
+    let challenge = this.attachChallenge(intentId);
+    if (!challenge || challenge.expires <= this.now()) {
+      challenge = { nonce: crypto.randomUUID(), expires: this.now() + 300_000, controlRef: null };
+      this.store.sql.exec(`INSERT INTO agent_wallet_attach_controls_v1(intentId,nonce,expires) VALUES(?,?,?)
+        ON CONFLICT(intentId) DO UPDATE SET nonce=excluded.nonce,expires=excluded.expires,controlRef=NULL`,
+        intentId, challenge.nonce, challenge.expires);
+    }
+    return challenge;
+  }
+  private attachChallenge(id: string) {
+    return one<AttachChallenge & { controlRef: string | null }>(this.store.sql,
+      "SELECT nonce,expires,controlRef FROM agent_wallet_attach_controls_v1 WHERE intentId=?", id);
+  }
+
   complete(subject: Subject, intentId: string, proof: Proof): WalletEnrollment {
     return this.store.atomic(() => {
       const row = this.authorized(subject, intentId, "enroll");
-      check(row.state !== "revoked" && (row.mode === "attach" || row.state !== "reserved"), "WALLET_COMPLETION_DENIED");
-      const uncertain = row.mode === "attach" ? this.uncertain(row.installationId, row.network) : undefined;
-      const originalCreate = row.mode === "create" ? row.intentId : uncertain?.intentId ?? null;
-      if (uncertain) check(uncertain.ownerId === row.ownerId && uncertain.accountRef === row.accountRef,
-        "WALLET_ORIGINAL_ASSIGNMENT_REQUIRED");
-      const verified = this.authority.verify(Object.freeze({ ...row }), proof, originalCreate);
-      check(verified && typeof verified.proofRef === "string" && /^sha256:[0-9a-f]{64}$/.test(verified.proofRef), "WALLET_CONTROL_REQUIRED");
-      if (originalCreate) check(verified.createIntentId === originalCreate, "WALLET_ORIGINAL_CREATE_REQUIRED");
-      const wallet = normalizeWallet(verified);
-      if (row.mode === "attach" || row.state === "bound") check(sameWallet(row, wallet), "WALLET_ORIGINAL_CHANGED");
-      if (row.state === "bound") return row;
-      const assignments = [...this.store.sql.exec<Installation & Wallet>(`SELECT * FROM agent_wallet_assignments_v1
-        WHERE network=? AND (installationId=? OR address=? OR setId=? OR walletId=?)`, row.network, row.installationId, wallet.address, wallet.setId, wallet.walletId)];
-      if (assignments.length) {
-        const original = assignments[0];
-        check(assignments.length === 1 && original.ownerId === row.ownerId && original.installationId === row.installationId &&
-          original.accountRef === row.accountRef && original.setId === wallet.setId && original.address === wallet.address &&
-          original.walletId === wallet.walletId, "WALLET_ALREADY_ASSIGNED");
-      } else {
-        this.store.sql.exec("INSERT INTO agent_wallet_assignments_v1 VALUES(?,?,?,?,?,?,?)",
-          row.network, wallet.setId, wallet.walletId, wallet.address, row.ownerId, row.installationId, row.accountRef);
-      }
-      if (uncertain) {
-        // Retain the eventual provider outcome while keeping its obsolete authority revoked.
-        this.store.sql.exec("UPDATE agent_wallet_enrollments_v1 SET setId=?, walletId=?, address=?, proofRef=? WHERE intentId=?",
-          wallet.setId, wallet.walletId, wallet.address, verified.proofRef, uncertain.intentId);
-      }
-      this.store.sql.exec(`UPDATE agent_wallet_enrollments_v1 SET state='bound', setId=?, walletId=?, address=?, proofRef=?
-        WHERE intentId=?`, wallet.setId, wallet.walletId, wallet.address, verified.proofRef, intentId);
-      return this.row(intentId);
+      check(row.mode !== "circle-attach", "WALLET_ATTACH_OBSERVATION_REQUIRED");
+      return this.finish(row, proof);
     });
+  }
+  private finish(row: WalletEnrollment, proof: Proof, controlRef?: string): WalletEnrollment {
+    const intentId = row.intentId;
+    const isAttach = row.mode === "attach" || row.mode === "circle-attach";
+    check(row.state !== "revoked" && (isAttach || row.state !== "reserved"), "WALLET_COMPLETION_DENIED");
+    const uncertain = isAttach ? this.uncertain(row.installationId, row.network) : undefined;
+    const originalCreate = row.mode === "create" ? row.intentId : uncertain?.intentId ?? null;
+    if (uncertain) check(uncertain.ownerId === row.ownerId && uncertain.accountRef === row.accountRef,
+      "WALLET_ORIGINAL_ASSIGNMENT_REQUIRED");
+    const verified = this.authority.verify(Object.freeze({ ...row }), proof, originalCreate);
+    check(verified && typeof verified.proofRef === "string" && /^sha256:[0-9a-f]{64}$/.test(verified.proofRef), "WALLET_CONTROL_REQUIRED");
+    if (originalCreate) check(verified.createIntentId === originalCreate, "WALLET_ORIGINAL_CREATE_REQUIRED");
+    const proofRef = controlRef ? hash({ providerRef: verified.proofRef, controlRef }) : verified.proofRef;
+    const wallet = normalizeWallet(verified);
+    if (isAttach || row.state === "bound") check(sameWallet(row, wallet), "WALLET_ORIGINAL_CHANGED");
+    if (row.state === "bound") return row;
+    const assignments = [...this.store.sql.exec<Installation & Wallet>(`SELECT * FROM agent_wallet_assignments_v1
+      WHERE network=? AND (installationId=? OR address=? OR setId=? OR walletId=?)`, row.network, row.installationId, wallet.address, wallet.setId, wallet.walletId)];
+    if (assignments.length) {
+      const original = assignments[0];
+      check(assignments.length === 1 && original.ownerId === row.ownerId && original.installationId === row.installationId &&
+        original.accountRef === row.accountRef && original.setId === wallet.setId && original.address === wallet.address &&
+        original.walletId === wallet.walletId, "WALLET_ALREADY_ASSIGNED");
+    } else {
+      this.store.sql.exec("INSERT INTO agent_wallet_assignments_v1 VALUES(?,?,?,?,?,?,?)",
+        row.network, wallet.setId, wallet.walletId, wallet.address, row.ownerId, row.installationId, row.accountRef);
+    }
+    if (uncertain) {
+      // Retain the eventual provider outcome while keeping its obsolete authority revoked.
+      this.store.sql.exec("UPDATE agent_wallet_enrollments_v1 SET setId=?, walletId=?, address=?, proofRef=? WHERE intentId=?",
+        wallet.setId, wallet.walletId, wallet.address, proofRef, uncertain.intentId);
+    }
+    this.store.sql.exec(`UPDATE agent_wallet_enrollments_v1 SET state='bound', setId=?, walletId=?, address=?, proofRef=?
+      WHERE intentId=?`, wallet.setId, wallet.walletId, wallet.address, proofRef, intentId);
+    return this.row(intentId);
   }
 
   /** Reconnect after losing the client-side intent handle. Historical rows belong to inspect(). */

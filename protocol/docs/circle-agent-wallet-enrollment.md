@@ -21,6 +21,16 @@ The receive-only [enrollment registry](../spawn-backend/src/external-work/instal
 
 After a lost create response, retain the pending intent and its reserved key. A before/after address comparison, timestamp, later editable reference or a choice from the account's wallet list cannot establish the original assignment. A returning installation can receive only after the original dedicated identity and current control have been verified. Publishing a receive address or dispatching a replacement create would make this failure ambiguous.
 
+## Verifying an explicit receiving address
+
+Configure a trusted `CircleAttachHost` to issue challenges and verify Circle attachments. Its inventory reader must execute `wallet list --type agent --chain <CHAIN> --output json` under the exact enrolled host and provider session. Its JSON-RPC reader must use an operator-selected Base endpoint supporting finalized blocks and canonical block-hash parameters. Both are host operations. Requesters provide the signature and enrollment proof, never the inventory or RPC result.
+
+1. The trusted enrollment host reserves with `mode: "circle-attach"` for the owner, installation, network and exact provider wallet and set IDs. The registry records the mode even on processes without a `CircleAttachHost`. Call `circleAttachChallenge(subject, intentId)` and present the returned text verbatim to the user or agent. It expires after five minutes. The same challenge survives a restart. After expiry, requesting another challenge rotates its nonce.
+2. Sign the text as an EIP-191 personal message for the selected Circle Agent Wallet. The signature grants no transaction authority. Submit the signature, challenge ID and independent provider proof through `completeCircleAttach`.
+3. The registry requires exactly one matching authenticated Agent Wallet inventory row, checks the RPC chain ID, and reads deployed account code and the ERC-1271 contract result at the same finalized block. A lookup failure leaves enrollment pending. At commit, it rechecks current installation authority, expiry, exact provider identities and any original-create requirement. It stores hashes of the combined evidence and makes the receiving address available after that transaction commits.
+
+An installation with only public CLI output still lacks the independent wallet/set identity proof. A deployed contract accepting the challenge cannot recover provider identifiers. The persisted mode requires this check before a receiving address can be bound, including when processes without a verification host share the database. Generic `attach` reservations retain their existing provider verification and cannot use the Circle challenge. An undeployed account remains pending. [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) · [Canonical block-hash RPC parameters](https://eips.ethereum.org/EIPS/eip-1898)
+
 ## Reproduce the output check
 
 From the repository root with Node 24 and tar, obtain the pinned package archive and run the fixture. The check verifies the archive's SHA-512 digest, then runs the published create and list handlers and JSON formatter from its source map. All session, challenge, and provider calls use fixtures. It supplies two records with identical public fields and different provider identities and references and checks the actual JSON in both cases.
