@@ -106,11 +106,16 @@ export class BullBaseBuyerWalletJournal {
     )[0];
   }
   private request(row: Row): BullBuyerWalletRequest {
+    let parsed: unknown;
     try {
-      return JSON.parse(row.body) as BullBuyerWalletRequest;
+      parsed = JSON.parse(row.body);
     } catch {
       throw new DomainError("BULL_WALLET_REQUEST_CORRUPT", 500);
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DomainError("BULL_WALLET_REQUEST_CORRUPT", 500);
+    }
+    return parsed as BullBuyerWalletRequest;
   }
 
   private must(id: string, step: BullBuyerStep) {

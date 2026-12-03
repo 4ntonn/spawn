@@ -457,6 +457,25 @@ describe("Base buyer mandate and original wallet requests", () => {
     expect(wallet.submitWithinFeeBound).not.toHaveBeenCalled();
     expect(offlineRpc).not.toHaveBeenCalled();
   });
+  it("rejects a valid-JSON wrong-shape stored wallet request as BULL_WALLET_REQUEST_CORRUPT", async () => {
+    journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    const corrupt = expect.objectContaining({
+      code: "BULL_WALLET_REQUEST_CORRUPT",
+      status: 500,
+    });
+    for (const body of ["null", '"x"', "42", "true", "[]"]) {
+      sql.db
+        .prepare(
+          "UPDATE bull_buyer_wallet_requests SET body=? WHERE order_id=? AND step=?",
+        )
+        .run(body, id, "approve");
+      expect(() => journal.read(id, "approve")).toThrow(corrupt);
+      expect(() =>
+        journal.prepare(id, "approve", gas, quote, "2000", mandate),
+      ).toThrow(corrupt);
+    }
+  });
+
 
   it("requires a readable stored gas bound before reserving the next step", () => {
     journal.prepare(id, "approve", gas, quote, "2000", mandate);

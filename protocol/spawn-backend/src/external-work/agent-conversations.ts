@@ -789,11 +789,16 @@ export class AgentConversationStore {
   }
 
   private decode(body: string): Stored {
+    let parsed: unknown;
     try {
-      return JSON.parse(body) as Stored;
+      parsed = JSON.parse(body);
     } catch {
       throw new DomainError("CONVERSATION_CORRUPT", 500);
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new DomainError("CONVERSATION_CORRUPT", 500);
+    }
+    return parsed as Stored;
   }
 
   private load(conversationId: string): Stored | null {
