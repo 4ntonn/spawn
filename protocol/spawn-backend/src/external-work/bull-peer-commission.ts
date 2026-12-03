@@ -327,6 +327,22 @@ export class BullPeerCommissions {
     });
   }
 
+  private decodeRequest(body: string): PeerCommissionRequest {
+    try {
+      return peerCommissionRequest.parse(JSON.parse(body));
+    } catch {
+      throw new DomainError("BULL_PEER_REQUEST_CORRUPT", 500);
+    }
+  }
+
+  private decodeReceipt(body: string): PeerOutcome {
+    try {
+      return JSON.parse(body) as PeerOutcome;
+    } catch {
+      throw new DomainError("BULL_PEER_RECEIPT_CORRUPT", 500);
+    }
+  }
+
   private original(childOrderId: string) {
     const link = rows<Link>(
       this.sql,
@@ -336,7 +352,7 @@ export class BullPeerCommissions {
     assert(link, "BULL_PEER_ORDER_UNKNOWN", 404);
     return {
       ...link,
-      request: peerCommissionRequest.parse(JSON.parse(link.request)),
+      request: this.decodeRequest(link.request),
     };
   }
 
@@ -460,9 +476,9 @@ export class BullPeerCommissions {
     return this.transaction(() => {
       this.authorizeOutcome(link.request, result);
       const current = this.original(link.child);
-      if (current.receipt) {
+      if (current.receipt !== null) {
         assert(
-          hash(JSON.parse(current.receipt)) === hash(result),
+          hash(this.decodeReceipt(current.receipt)) === hash(result),
           "BULL_PEER_ORIGINAL_REQUIRED",
           409,
         );
@@ -525,8 +541,8 @@ export class BullPeerCommissions {
   ): Promise<PeerOutcome> {
     const link = this.original(childOrderId);
     const request = link.request;
-    if (link.receipt) {
-      const result: PeerOutcome = JSON.parse(link.receipt);
+    if (link.receipt !== null) {
+      const result: PeerOutcome = this.decodeReceipt(link.receipt);
       this.authorizeOutcome(request, result);
       return result;
     }
