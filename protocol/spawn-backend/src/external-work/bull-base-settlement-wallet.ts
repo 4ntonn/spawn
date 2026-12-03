@@ -1,7 +1,7 @@
 import { Transaction } from "ethers/transaction";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { BullFundedOrderStore, type BullOrder, type BullSettlementKind } from "./bull-funded-order";
-import { BullBaseBuyerWalletJournal } from "./bull-base-buyer-wallet";
+import { BullBaseBuyerWalletJournal, requireUnusedBullWalletNonce } from "./bull-base-buyer-wallet";
 import type { BullBaseRpc } from "./bull-base-funding";
 import type { BullBaseGas } from "./bull-base-signed";
 import {
@@ -134,13 +134,7 @@ export class BullBaseSettlementWalletJournal {
         check(decoded(old).request_id === request.request_id, "BULL_ORIGINAL_SETTLEMENT_REQUIRED");
         return request;
       }
-      check(!rows(this.sql, "SELECT 1 FROM bull_buyer_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length &&
-        !rows(this.sql, "SELECT 1 FROM bull_settlement_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-        "BULL_WALLET_NONCE_RESERVED");
-      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_credit_wallet_requests'").length) {
-        check(!rows(this.sql, "SELECT 1 FROM bull_credit_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-          "BULL_WALLET_NONCE_RESERVED");
-      }
+      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
       this.sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
         id, request.sender, gas.nonce, JSON.stringify(request));
       return request;

@@ -21,8 +21,11 @@ export function deferredPayment(
   order: BullOrder,
   kind: BullSettlementKind,
   destination: string,
+  blockOffset = 0,
 ) {
   const { terms, lock, settlement_intent: intent } = order;
+  const block = (number: number) => "0x" + (blockOffset + number).toString(16);
+  const creditHeight = block(0x20), claimHeight = block(0x24), finalizedHeight = block(0x25);
   const owner = kind === "release" ? terms.payee : terms.payer;
   const amount = encode(terms.amount_micro);
   const id = lock!.agreement_id;
@@ -48,22 +51,22 @@ export function deferredPayment(
       removed: false,
     };
   }
-  const credit = event(original, originalBlock, "0x20", terms.contract, [
+  const credit = event(original, originalBlock, creditHeight, terms.contract, [
     topics.owed,
     encode(terms.token),
     encode(owner),
   ]);
-  const settled = event(original, originalBlock, "0x20", terms.contract, [
+  const settled = event(original, originalBlock, creditHeight, terms.contract, [
     topics[kind],
     encode(id),
     encode(owner),
   ]);
-  const claimed = event(claim, claimBlock, "0x24", terms.contract, [
+  const claimed = event(claim, claimBlock, claimHeight, terms.contract, [
     topics.claimed,
     encode(terms.token),
     encode(destination),
   ]);
-  const paid = event(claim, claimBlock, "0x24", terms.token, [
+  const paid = event(claim, claimBlock, claimHeight, terms.token, [
     topics.transfer,
     encode(terms.contract),
     encode(destination),
@@ -90,7 +93,7 @@ export function deferredPayment(
         return {
           transactionHash: params[0],
           blockHash: isClaim ? claimBlock : originalBlock,
-          blockNumber: isClaim ? "0x24" : "0x20",
+          blockNumber: isClaim ? claimHeight : creditHeight,
           transactionIndex: "0x0",
           status: "0x1",
           from: isClaim ? owner : terms.arbiter,
@@ -100,22 +103,22 @@ export function deferredPayment(
       }
       case "eth_getBlockByNumber": {
         expect(params[1]).toBe(false);
-        if (params[0] === "finalized")
+        if (params[0] === "finalized" || params[0] === finalizedHeight)
           return {
-            number: "0x25",
+            number: finalizedHeight,
             hash: "0x" + "d".repeat(64),
             timestamp: "0x70",
           };
-        if (params[0] === "0x20")
+        if (params[0] === creditHeight)
           return {
-            number: "0x20",
+            number: creditHeight,
             hash: originalBlock,
             timestamp: "0x60",
             transactions: [original],
           };
-        if (params[0] === "0x24")
+        if (params[0] === claimHeight)
           return {
-            number: "0x24",
+            number: claimHeight,
             hash: claimBlock,
             timestamp: "0x69",
             transactions: [claim],
@@ -147,16 +150,14 @@ export function deferredPayment(
       case "eth_getTransactionByHash":
         expect(params).toEqual([claim]);
         return raw;
-      case "eth_getLogs":
-        expect(params).toEqual([
-          {
-            address: terms.contract,
-            topics: [topics.claimed, encode(terms.token)],
-            fromBlock: "0x20",
-            toBlock: "0x24",
-          },
-        ]);
-        return history;
+      case "eth_getLogs": {
+        const range = params[0] as {address: string; topics: string[]; fromBlock: string; toBlock: string};
+        expect(range.address).toBe(terms.contract);
+        const credits = range.topics[0] === topics.owed;
+        expect(range.topics).toEqual(credits ? credit.topics : [topics.claimed, encode(terms.token)]);
+        return (credits ? [credit] : history).filter(log => BigInt(log.blockNumber) >= BigInt(range.fromBlock)
+          && BigInt(log.blockNumber) <= BigInt(range.toBlock));
+      }
     }
     throw new Error("Unexpected chain read " + method);
   };
