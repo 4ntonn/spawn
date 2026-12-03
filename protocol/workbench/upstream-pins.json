@@ -2,7 +2,7 @@
   "repository": "https://github.com/Spawn-Backrooms/spawn",
   "base": "33881dbd800f05e2fc910da3b3bdef42415c4407",
   "files": {
-    "protocol/spawn-backend/src/core/research-exchange.mjs": "d6d73885555eef19e92e7c8d7152dbf3b61511c5",
+    "protocol/spawn-backend/src/core/research-exchange.mjs": "b1ad4b6a380b09992661761a7ff6e11ab6028580",
     "protocol/spawn-backend/src/core/research-exchange.d.mts": "c12df26b7dadd02347927758d14ac9c617990b0b",
     "protocol/spawn-backend/src/core/research-thread-transport.mjs": "b8845ce36aa903b58856c32749612602fc51d264",
     "protocol/spawn-backend/src/core/research-thread-transport.d.mts": "728c6f224eca328fad8317e694f45db8e24fd899",
@@ -11,7 +11,7 @@
     "protocol/spawn-backend/tests/research-local-capacity.test.mjs": "2b9e02627187b08153e7c18b779efd049ff44dbe"
   },
   "fullFiles": {
-    "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "0f19c6ec992d4b90b975e2e4c35ab8c8c381febf",
+    "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "4e34ef95923e26950435642298debbc5ebf19386",
     "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "7ac44b9a3416daab725438f0e72a0ea52c4bc704",
     "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "03ee0bad6ad3af6bb2d50a0e97ba5a036ebbdef1",
     "protocol/spawn-backend/src/core/research-file-handoff.mjs": "a7a6cd66edfceaaaa09232e60bd3a7c84e2117ff",
