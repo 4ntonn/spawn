@@ -1,0 +1,10 @@
+{
+  "profile": "spawn.execution.count-lf.openvm-2.1.0-app.v1",
+  "rule": "spawn.check.count-lf.v1",
+  "mode": "native-application",
+  "upstreamRevision": "05f3b73e7294fbb6d38155abafc98f1fe2bcfb73",
+  "exeCommit": "00731b045fdfc697ae71d8996f9296afc5941db31fbab2952cc9e99499c9f058",
+  "verifyingKeySha256": "72c3433bd8294f016707b1db806cdd186ada0d7f4d9a857aba22c1a64ee4ff4b",
+  "verifierSha256": "2edcd5057b7538e5d6ac442fe7797cfd707a506b7cb9de85ca84b87a1cada15b",
+  "vmexeSha256": "1d3863252a1b465b8714bf5ee625631abe5363b2f70b3f3000d4b05c6652d404"
+}
