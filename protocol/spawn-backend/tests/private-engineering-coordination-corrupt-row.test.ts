@@ -139,7 +139,7 @@ function createFixture() {
   return { store, sql, close: () => db.close() };
 }
 
-for (const body of ["{not valid json", "null", "[]"]) {
+for (const body of ["{not valid json", "null", "[]", "{}"]) {
   test(`a stored grant body of ${body} is refused with PRIVATE_ENGINEERING_ORIGINAL_CHANGED`, () => {
     const f = createFixture();
     try {
