@@ -51,13 +51,15 @@ export async function prepare(delivery, stage, input, selectedArtifact) {
   };
 }
 
-export async function readHandoff(deliveryPath, stage, inputPath, artifactPath) {
+export function readDelivery(deliveryPath) {
   const raw = boundedFile(deliveryPath, 32769).toString('utf8');
   const delivery = JSON.parse(raw);
   if (raw !== canonicalJson(delivery) && raw !== canonicalJson(delivery) + '\n') throw Error('expected canonical delivery JSON');
-  return prepare(
-    delivery, stage, boundedFile(inputPath, 4096), boundedFile(artifactPath, 4),
-  );
+  return delivery;
+}
+
+export async function readHandoff(deliveryPath, stage, inputPath, artifactPath) {
+  return prepare(readDelivery(deliveryPath), stage, boundedFile(inputPath, 4096), boundedFile(artifactPath, 4));
 }
 
 export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, receiptBytes, name) {

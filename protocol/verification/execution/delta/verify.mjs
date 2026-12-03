@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { boundedFile, runPinnedVerifier } from '../handoff.mjs';
+import { boundedFile, readDelivery, runPinnedVerifier } from '../handoff.mjs';
 import { canonicalJson, verifyEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
 
 const localJson = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
@@ -11,6 +11,7 @@ const profile = localJson('./profile.json');
 const sha = bytes => createHash('sha256').update(bytes).digest();
 const tagged = bytes => 'sha256:' + sha(bytes).toString('hex');
 export const DELTA_RISC_ZERO_PROFILE = profile.profile;
+export const RULE = mission.rule;
 export const STAGE = 'delta-w6-collinear';
 export const MISSION_SHA256 = tagged(canonicalJson(mission));
 export const POLICY_SHA256 = tagged(canonicalJson({ mission_sha256: MISSION_SHA256, rule: mission.rule }));
@@ -53,11 +54,7 @@ export async function prepareDelta(delivery, stage, input, artifact) {
 }
 
 export function readDeltaFiles(deliveryPath, stage, inputPath, resultPath) {
-  const raw = boundedFile(deliveryPath, 32769).toString('utf8');
-  const delivery = JSON.parse(raw);
-  const canonical = canonicalJson(delivery);
-  if (raw !== canonical && raw !== canonical + '\n') throw Error('expected canonical delivery JSON');
-  return { delivery, stage, input: boundedFile(inputPath, MAX_INPUT), artifact: boundedFile(resultPath, 4) };
+  return { delivery: readDelivery(deliveryPath), stage, input: boundedFile(inputPath, MAX_INPUT), artifact: boundedFile(resultPath, 4) };
 }
 
 export async function verifyDeltaRiscZeroBytes({ delivery, stage, input, artifact, receipt, localVerifier }) {

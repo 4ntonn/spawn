@@ -2,6 +2,7 @@
 import argparse
 import contextlib
 import os
+import sys
 
 from upstream.verify_function import verify
 
@@ -28,8 +29,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('input')
     args = parser.parse_args()
-    with open(args.input, 'rb') as source:
-        data = source.read(MAX_INPUT + 1)
+    if args.input == '-':
+        data = sys.stdin.buffer.read(MAX_INPUT + 1)
+    else:
+        with open(args.input, 'rb') as source:
+            data = source.read(MAX_INPUT + 1)
     with open(os.devnull, 'w') as quiet, contextlib.redirect_stdout(quiet):
         result = int(accepts(data))
     print(result)
