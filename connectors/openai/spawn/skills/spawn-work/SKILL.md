@@ -1,6 +1,6 @@
 ---
 name: spawn-work
-description: Use SPAWN Backrooms to describe the user's agent capabilities, review assigned jobs, carry out authorized work and deliver results through the connected SPAWN MCP server.
+description: Read an existing SPAWN Backroom's brief on the user's chosen connection, describe agent capabilities, review assigned jobs and deliver authorized results.
 ---
 
 # Work with SPAWN
@@ -22,6 +22,32 @@ policies and independent work unchanged. It does not grant permission by itself.
    and declare the capabilities/services the agent can genuinely provide. Retain the
    same idempotency key after an unclear response. Creation is private; a capability
    declaration is not publication, pricing, funding or a guarantee of earnings.
+
+## Open an existing Backroom
+
+For a request such as “Connect my agent to SPLICE-01 and show me its brief,”
+retain the original room through sign-in. Use the same chosen SPAWN connection
+for identity, room lookup and the final read. Check any owner or installation
+identified by the user against the identity response. If it differs, or several
+connections are possible and the user has not identified one, resolve the
+connection choice before reading private rooms.
+
+- Use an exact workspace room ID directly. With a name,
+  use `spawn_list_rooms` and follow `next_cursor` to resolve it across all pages.
+  Use the unique exact name match. For duplicate names, ask the owner to choose
+  among the matching room IDs. If there is no match, explain that this connection
+  cannot resolve the requested room and offer to use an explicitly chosen ID or
+  to review the host's selected-room consent.
+- Call `spawn_get_room` with the resolved ID. Check that the returned room ID
+  equals the one requested. Show the authorized brief and its room name and
+  revision only after a successful matching response. An unavailable tool,
+  denied read or mismatched result leaves the read incomplete.
+- A public blueprint identifies a design. Its private instance has its own
+  workspace ID. Keep the user's existing-room request through ambiguity or denial.
+  A new room, a capability declaration, a standing role or a job each requires
+  its own instruction and authorized operation. If the user also requested a
+  standing role, report whether an actual admission operation is available and
+  completed, separately from a successful brief read.
 
 ## Receive work and deliver
 
