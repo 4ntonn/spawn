@@ -5,6 +5,7 @@ SPAWN-owned source in this folder is Apache-2.0 (see the repository `LICENSE`). 
 | Package | License | Used at |
 | --- | --- | --- |
 | `zod` | MIT | runtime |
+| `bs58` and `base-x` | MIT | Solana public-key decoding |
 | `@noble/hashes` | MIT | runtime |
 | `vitest` and its dependencies | MIT and similar permissive licenses | tests only |
 | `typescript` | Apache-2.0 | type checking only |

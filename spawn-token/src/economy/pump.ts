@@ -1,7 +1,7 @@
 import {PublicKey,type TransactionInstruction} from '@solana/web3.js';
 import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import {PUMP_SDK,feeSharingConfigPda,canonicalPumpPoolPda,type SharingConfig} from '@pump-fun/pump-sdk';
-import {canonicalJson,requireCondition,sha256,validateText} from '../metadata.js';
+import {canonicalJson,cloneStructured,requireCondition,sha256,validateText} from '../metadata.js';
 import {normalizeEconomyPolicy,frozen,onlyFields,policyBlockReason,publicKey,validateRecipients} from './policy.js';
 import {validateBinding} from './ledger.js';
 import type {EconomyBinding,EconomyPolicy,EconomyChainState,InstructionDto,UnsignedEconomyPlan,FeeRecipient} from './types.js';
@@ -25,7 +25,7 @@ export async function distributionInstructions(mintAddress:string,feePayer:strin
 }
 /** Offline instruction-only builder. State must come from a backend-controlled finalized resolver, never client/agent claims. */
 export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:EconomyPolicy,state:EconomyChainState,request:{plan_id:string;fee_payer:string;action:UnsignedEconomyPlan['action']}):Promise<Readonly<UnsignedEconomyPlan>>{
- binding=validateBinding(structuredClone(binding));policy=normalizeEconomyPolicy(policy);state=structuredClone(state);request=structuredClone(request);
+ binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'));policy=normalizeEconomyPolicy(policy);state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
  requireCondition(state!==null&&typeof state==='object'&&!Array.isArray(state),'INVALID_CHAIN_STATE');
  onlyFields(request,['plan_id','fee_payer','action'],'INVALID_PLAN_REQUEST');
  requireCondition(policyBlockReason(binding,policy)===null,'INACTIVE_ECONOMY_POLICY');validateText(request.plan_id,160,'INVALID_PLAN_ID');publicKey(request.fee_payer);
@@ -54,6 +54,7 @@ export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:Eco
   instructions=messageInstructionDtos(result,request.fee_payer);warnings.push('Final V2 shares permanently revoke fee-sharing admin updates. Pending creator fees are swept to the current (old) shareholders before new shares apply. Setup requires a fresh human review, wallet signatures, live simulation and actual rent/network-fee quote.');
  }else{
   requireCondition(state.sharing_config!=null,'SHARING_CONFIG_REQUIRED');requireCondition(state.sharing_config.version!==1,'LEGACY_SHARING_CONFIG_UNSUPPORTED');requireCondition(state.sharing_config.version===2,'UNSUPPORTED_SHARING_CONFIG_VERSION');
+  validateRecipients(state.sharing_config.shareholders,10000);
   requireCondition(canonicalJson(state.sharing_config.shareholders)===canonicalJson(recipients),'ONCHAIN_SHARE_POLICY_MISMATCH');
   instructions=await distributionInstructions(binding.mint_address,request.fee_payer,state.phase,recipients);warnings.push('Distribution is permissionless on chain but SPAWN agents only propose it. A human-owned wallet must review, sign and pay the actual network fee. Vault rent and provider dust are excluded from fees actually received.');
  }

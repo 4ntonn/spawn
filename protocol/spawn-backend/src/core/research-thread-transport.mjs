@@ -137,6 +137,7 @@ export class ResearchThreadTransport {
           }
         }
       }
+      require(!this.#one('SELECT 1 FROM research_outbox_v1 WHERE ns=? AND thread=? AND message=?',this.#ns,e.thread_id,e.message_id),'RESEARCH_ORIGINAL_CONFLICT');
       let deliveryState='queued';
       if(stop){
         const root=this.#one('SELECT attempts FROM research_outbox_v1 WHERE ns=? AND thread=? AND seq=1',this.#ns,e.thread_id);

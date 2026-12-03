@@ -130,4 +130,43 @@ describe("research-thread-transport clock and delivery-id guards", () => {
       db.close();
     }
   });
+
+  it("maps duplicate message_id in the same thread to RESEARCH_ORIGINAL_CONFLICT instead of a raw SQLite error", () => {
+    const { db, transport } = makeTransport(() => 1000);
+    try {
+      const m1 = makeEnvelope(50_000);
+      const r1 = transport.append(m1, "sub");
+      transport.next("sub");
+      transport.acknowledge(r1, "sub");
+
+      const clarify2Payload = { kind: "clarify", text: "clarify-2" };
+      const m2 = {
+        ...m1,
+        message_id: "msg-2",
+        reply_to: "msg-1",
+        sequence: 2,
+        original_key: "orig-2",
+        payload: clarify2Payload,
+        payload_sha256: sha256(wire.canonicalJson(clarify2Payload)),
+      };
+      const r2 = transport.append(m2, "sub");
+      transport.next("sub");
+      transport.acknowledge(r2, "sub");
+
+      const clarify3Payload = { kind: "clarify", text: "clarify-3" };
+      const m3DuplicateId = {
+        ...m1,
+        message_id: "msg-1",
+        reply_to: "msg-2",
+        sequence: 3,
+        original_key: "orig-3",
+        payload: clarify3Payload,
+        payload_sha256: sha256(wire.canonicalJson(clarify3Payload)),
+      };
+
+      expect(() => transport.append(m3DuplicateId, "sub")).toThrow("RESEARCH_ORIGINAL_CONFLICT");
+    } finally {
+      db.close();
+    }
+  });
 });

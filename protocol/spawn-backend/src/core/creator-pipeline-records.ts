@@ -228,7 +228,7 @@ export class CreatorPipelineRecords {
   retentionRuns<T>(room: string): T[] {
     return rows<{ id: string; room: string }>(
       this.sql,
-      "SELECT id,room FROM creator_records WHERE kind='run' AND owner=? AND project=? AND (room=? OR (json_extract(body,'$.run.shared_budget_id') IS NOT NULL AND json_extract(body,'$.run.state')<>'running')) ORDER BY rowid LIMIT 200",
+      "SELECT id,room FROM creator_records WHERE kind='run' AND owner=? AND project=? AND (room=? OR CASE WHEN json_valid(body) THEN json_extract(body,'$.run.shared_budget_id') IS NOT NULL AND json_extract(body,'$.run.state')<>'running' ELSE 1 END) ORDER BY rowid LIMIT 200",
       this.scope.owner_id,
       this.scope.project_id,
       room,
@@ -319,8 +319,19 @@ export class CreatorPipelineRecords {
       "CREATOR_RETENTION_INVALID",
       422,
     );
+    assert(
+      !rows(
+        this.sql,
+        "SELECT 1 FROM creator_records WHERE kind='review' AND owner=? AND project=? AND room=? AND NOT json_valid(body) LIMIT 1",
+        this.scope.owner_id,
+        this.scope.project_id,
+        room,
+      ).length,
+      "CREATOR_RECORD_CORRUPT",
+      500,
+    );
     this.sql.exec(
-      "DELETE FROM creator_records WHERE kind='review' AND owner=? AND project=? AND room=? AND json_extract(body,'$.expires_at')<=?",
+      "DELETE FROM creator_records WHERE kind='review' AND owner=? AND project=? AND room=? AND json_valid(body) AND json_extract(body,'$.expires_at')<=?",
       this.scope.owner_id,
       this.scope.project_id,
       room,

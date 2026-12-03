@@ -46,7 +46,8 @@ for(const path of files){
   staged.set(path,bytes);
 }
 staged.set('README.md',staged.get('protocol/docs/offline-workbench.md'));
-const sums=Object.fromEntries([...staged].sort(([a],[b])=>a.localeCompare(b)).map(([p,b])=>[p,createHash('sha256').update(b).digest('hex')]));
+// Ordinal path order: localeCompare would make the file depend on the host locale.
+const sums=Object.fromEntries([...staged].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([p,b])=>[p,createHash('sha256').update(b).digest('hex')]));
 mkdirSync(out);
 try{
   for(const [path,bytes] of staged){const dest=join(out,path);mkdirSync(dirname(dest),{recursive:true});writeFileSync(dest,bytes,{flag:'wx'});}
