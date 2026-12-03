@@ -1,9 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { hash } from "../src/common";
+import { inspectGeneratedMediaBytes } from "../src/social/media-export";
 import { routeAgentConversations } from "../src/external-work/agent-conversation-http";
 import { AgentConversationStore } from "../src/external-work/agent-conversations";
 import {
@@ -17,6 +19,21 @@ import {
 } from "../src/external-work/bull-peer-commission";
 import { TestSql } from "./sql";
 import type { ExternalPrincipal } from "../src/external-work/contracts";
+
+const videoFixture = JSON.parse(readFileSync(new URL("./fixtures/bull-synthetic-video.json", import.meta.url), "utf8")) as {
+  source: { base64: string; size_bytes: number; sha256: string; duration_seconds: number };
+  cut: { base64: string; size_bytes: number; sha256: string; duration_seconds: number };
+};
+const byteDigest = (bytes: Uint8Array) => "sha256:" + createHash("sha256").update(bytes).digest("hex");
+function videoBytes(record: typeof videoFixture.source) {
+  const bytes = Uint8Array.from(Buffer.from(record.base64, "base64"));
+  expect(bytes.byteLength).toBe(record.size_bytes);
+  expect(byteDigest(bytes)).toBe("sha256:" + record.sha256);
+  expect(inspectGeneratedMediaBytes(bytes)).toMatchObject({
+    mime_type: "video/mp4", duration_seconds: record.duration_seconds, width: 32, height: 32,
+  });
+  return bytes;
+}
 
 function openSql(path: string) {
   const sql = new TestSql();
@@ -40,6 +57,7 @@ it.each([
     "Edit notes for take 2, seconds 8 through 12.",
     "release",
   ],
+  ["SPLICE-01", "CLIPS-00", "Video cut", "", "release"],
   ["PORTAGE-79", "LATCH-03", "Expired adapter review", "", "refund"],
   ["PORTAGE-79", "LATCH-03", "Premature third-party release", "", "discrepancy"],
 ])("reconciles %s → %s: %s", async (source, target, title, output, outcome) => {
@@ -47,6 +65,13 @@ it.each([
   let parentSql = openSql(join(dir, "parent.sqlite"));
   let childSql = openSql(join(dir, "provider.sqlite"));
   try {
+    const isVideo = title === "Video cut";
+    const sourceBytes = isVideo ? videoBytes(videoFixture.source) : new TextEncoder().encode("selected excerpt");
+    const resultBytes = isVideo ? videoBytes(videoFixture.cut) : new TextEncoder().encode(output);
+    if (isVideo) {
+      expect(byteDigest(resultBytes)).not.toBe(byteDigest(sourceBytes));
+      writeFileSync(join(dir, "selected-footage.mp4"), sourceBytes);
+    }
     const req: PeerCommissionRequest = {
       parent_order_id: "parent-order",
       stage_id: "review-edit",
@@ -64,22 +89,23 @@ it.each([
       selected_input: {
         artifact_id: "input",
         revision: 2,
-        content_hash: hash("selected excerpt"),
+        content_hash: byteDigest(sourceBytes),
         export_grant_id: "approved-file",
         export_grant_epoch: 4,
-        license_hash: hash("license"),
+        license_hash: hash(isVideo ? "original synthetic color footage test fixture" : "license"),
         classification: "private",
       },
       ...(target === "CLIPS-00"
         ? {
             selected_input_policy: {
               schema: "bull_peer_selected_input.v1" as const,
-              media_type: "text/plain" as const,
-              byte_length: new TextEncoder().encode("selected excerpt").byteLength,
-              max_bytes: 64,
+              media_type: isVideo ? "video/mp4" as const : "text/plain" as const,
+              byte_length: sourceBytes.byteLength,
+              max_bytes: isVideo ? 4096 : 64,
             },
           }
         : {}),
+      ...(isVideo ? { selected_output_policy: { schema: "bull_peer_selected_output.v1" as const, media_type: "video/mp4" as const, max_bytes: 1024 } } : {}),
       service_revision: hash("service revision"),
       max_micro_usdc: "25000000",
     };
@@ -194,8 +220,8 @@ it.each([
       proposal: {
         title,
         summary: "Review selected source",
-        deliverable: "One artifact",
-        acceptance_criteria: ["Check the pinned revision"],
+        deliverable: isVideo ? "One-second cut from selected footage" : "One artifact",
+        acceptance_criteria: [isVideo ? "Keep only the red second" : "Check the pinned revision"],
         proposed_micro_usdc: "25000000",
       },
     });
@@ -233,8 +259,11 @@ it.each([
     if (req.selected_input_policy) {
       expect(() => parent.bind({
         ...req,
-        selected_input_policy: { ...req.selected_input_policy!, max_bytes: 65 },
+        selected_input_policy: { ...req.selected_input_policy!, max_bytes: req.selected_input_policy!.max_bytes + 1 },
       }, terms)).toThrow("BULL_PEER_TERMS_MISMATCH");
+    }
+    if (req.selected_output_policy) {
+      expect(() => parent.bind({ ...req, selected_output_policy: { ...req.selected_output_policy!, max_bytes: 1025 } }, terms)).toThrow("BULL_PEER_TERMS_MISMATCH");
     }
     canCommission = false;
     expect(() => parent.bind(req, terms)).toThrow(
@@ -323,8 +352,31 @@ it.each([
     expect((await submit(true))?.status).toBe(200);
     expect((await submit(true))?.status).toBe(200);
     const readOrder = async (orderId: string) => child.read(orderId);
-    const selected = async () => new TextEncoder().encode(output);
-    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+    const selected = async () => isVideo
+      ? Uint8Array.from(readFileSync(join(dir, "provider-cut.mp4")))
+      : new Uint8Array(resultBytes);
+    function streamSource(bytes: Uint8Array, media_type: string) {
+      return {
+        media_type,
+        byte_length: bytes.byteLength,
+        body: new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (let i = 0; i < bytes.length; i += 257)
+              controller.enqueue(bytes.slice(i, i + 257));
+            controller.close();
+          },
+        }),
+      };
+    }
+    const receive = (
+      orderId: string,
+      read: typeof readOrder,
+      bytes: () => Promise<Uint8Array>,
+    ) => isVideo
+      ? parent.receiveBounded(orderId, read, async () =>
+          streamSource(await bytes(), "video/mp4"))
+      : parent.receive(orderId, read, bytes);
+    await expect(receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_RETURN_PENDING",
     );
     const lock = {
@@ -352,8 +404,9 @@ it.each([
       scopes: ["artifacts:read_selected"],
       expires_at_ms: 4e12,
     };
-    const selectedInput = async () =>
-      new TextEncoder().encode("selected excerpt");
+    const selectedInput = async () => isVideo
+      ? Uint8Array.from(readFileSync(join(dir, "selected-footage.mp4")))
+      : new Uint8Array(sourceBytes);
     const release = (
       actor: ExternalPrincipal,
       read: () => Promise<Uint8Array>,
@@ -460,7 +513,7 @@ it.each([
       const noFiles = async () => {
         throw Error("refund read private bytes");
       };
-      const refund = await parent.receive(id, readOrder, noFiles);
+      const refund = await receive(id, readOrder, noFiles);
       expect(refund).toMatchObject({
         outcome: "refunded",
         principal_micro_usdc: "25000000",
@@ -469,7 +522,7 @@ it.each([
       parentSql.db.close();
       parentSql = openSql(join(dir, "parent.sqlite"));
       parent = parentStore();
-      expect(await parent.receive(id, readOrder, noFiles)).toEqual(refund);
+      expect(await receive(id, readOrder, noFiles)).toEqual(refund);
       expect(
         parentSql.db.prepare("SELECT disposition FROM holds").get(),
       ).toEqual({ disposition: "refunded" });
@@ -478,9 +531,16 @@ it.each([
       });
       return;
     }
+    if (isVideo) {
+      // Provider fixture owns only the exact bytes released under the selected grant.
+      writeFileSync(join(dir, "provider-input.mp4"), await release(recipient, selectedInput));
+      expect(byteDigest(readFileSync(join(dir, "provider-input.mp4")))).toBe(req.selected_input.content_hash);
+      // Pre-rendered FFmpeg cut, not a simulated text or reference URL.
+      writeFileSync(join(dir, "provider-cut.mp4"), resultBytes);
+    }
     const firstDelivery = {
       revision: 1,
-      artifact_hash: hash("incomplete result"),
+      artifact_hash: isVideo ? byteDigest(sourceBytes) : hash("incomplete result"),
       receipt_id: "first-delivery",
     };
     child.recordDelivery(id, firstDelivery);
@@ -501,7 +561,7 @@ it.each([
       .toEqual(await selectedInput());
     const delivery = {
       revision: 2,
-      artifact_hash: hash(output),
+      artifact_hash: byteDigest(resultBytes),
       receipt_id: "selected-file",
     };
     child.recordDelivery(id, delivery);
@@ -515,7 +575,7 @@ it.each([
     });
     await expect(release(recipient, selectedInput))
       .rejects.toThrow("BULL_PEER_JOB_NOT_ACTIVE");
-    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+    await expect(receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_RETURN_PENDING",
     );
     child.planSettlement(id, "release", tx("d"));
@@ -533,24 +593,57 @@ it.each([
       contract: terms.contract,
     }));
 
+    if (isVideo) {
+      await expect(parent.receive(id, readOrder, selected)).rejects.toThrow("BULL_PEER_BOUNDED_OUTPUT_REQUIRED");
+      await expect(parent.receiveBounded(id, readOrder, async () => streamSource(resultBytes, "text/plain"))).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+      await expect(parent.receiveBounded(id, readOrder, async () => streamSource(sourceBytes, "video/mp4"))).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+      await expect(parent.receiveBounded(id, readOrder, async () => streamSource(new Uint8Array(resultBytes.length), "video/mp4"))).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+      expect(parentSql.db.prepare("SELECT applied FROM stage").get()).toEqual({ applied: 0 });
+
+      // The producer sends a prefix but never closes; its cancellation hook
+      // also never resolves. The consumer deadline must still reject promptly.
+      let cancelled = false;
+      vi.useFakeTimers();
+      try {
+        const stalled = parent.receiveBounded(id, readOrder, async () => ({
+          media_type: "video/mp4",
+          byte_length: resultBytes.byteLength,
+          body: new ReadableStream<Uint8Array>({
+            start(controller) { controller.enqueue(resultBytes.slice(0, 32)); },
+            cancel() { cancelled = true; return new Promise<void>(() => {}); },
+          }),
+        }));
+        const rejected = expect(stalled).rejects.toThrow("BULL_PEER_READ_TIMEOUT");
+        await vi.advanceTimersByTimeAsync(30_001);
+        await rejected;
+        expect(cancelled).toBe(true);
+        expect(parentSql.db.prepare("SELECT applied,artifact,receipt FROM stage").get()).toEqual({
+          applied: 0, artifact: null, receipt: null,
+        });
+        expect(parentSql.db.prepare("SELECT receipt FROM bull_peer_commissions").get()).toEqual({ receipt: null });
+        expect(parentSql.db.prepare("SELECT disposition FROM holds").get()).toEqual({ disposition: "held" });
+      } finally {
+        vi.useRealTimers();
+      }
+    }
     await expect(
-      parent.receive(id, readOrder, async () => new Uint8Array()),
+      receive(id, readOrder, async () => new Uint8Array()),
     ).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
     await expect(
-      parent.receive(id, readOrder, async () => {
+      receive(id, readOrder, async () => {
         canRead = false;
         return selected();
       }),
     ).rejects.toThrow("BULL_PEER_RETURN_DENIED");
     canRead = true;
     parentSql.exec("UPDATE stage SET revision=4");
-    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+    await expect(receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_STAGE_CHANGED",
     );
     parentSql.exec("UPDATE stage SET revision=3");
     const [first, duplicate] = await Promise.all([
-      parent.receive(id, readOrder, selected),
-      parent.receive(id, readOrder, selected),
+      receive(id, readOrder, selected),
+      receive(id, readOrder, selected),
     ]);
     expect(first).toEqual(duplicate);
     expect(first.outcome).toBe("returned");
@@ -563,7 +656,7 @@ it.each([
     parentSql = openSql(join(dir, "parent.sqlite"));
     child = childStore();
     parent = parentStore();
-    const replay = await parent.receive(
+    const replay = await receive(
       id,
       async () => {
         throw Error("unexpected child request");
@@ -578,9 +671,15 @@ it.each([
     );
     const stage = parentSql.db.prepare("SELECT * FROM stage").get()!;
     expect(stage).toMatchObject({ applied: 1, receipt: delivery.receipt_id });
-    expect(new TextDecoder().decode(stage.artifact as Uint8Array)).toBe(output);
+    expect(Uint8Array.from(stage.artifact as Uint8Array)).toEqual(resultBytes);
+    if (isVideo) {
+      expect(first).toMatchObject({ artifact_hash: byteDigest(resultBytes), artifact_media: { media_type: "video/mp4", byte_length: videoFixture.cut.size_bytes, duration_seconds: 1, width: 32, height: 32 } });
+      expect(child.read(id)?.terminal?.amount_micro).toBe("25000000");
+      expect(parentSql.db.prepare("SELECT * FROM holds").all()).toHaveLength(1);
+      expect(parentSql.db.prepare("SELECT * FROM bull_peer_commissions").all()).toHaveLength(1);
+    }
     canRead = false;
-    await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
+    await expect(receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_RETURN_DENIED",
     );
   } finally {
