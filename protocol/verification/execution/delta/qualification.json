@@ -1,0 +1,118 @@
+{
+  "work_item": "Spawn-Backrooms/spawn#481",
+  "classification": "exploratory local qualification",
+  "host": "shared AMD EPYC 9V74, x86-64 Linux",
+  "rule": "spawn.check.delta-w6-collinear.v1",
+  "upstream": "a6ced61f917a0e0e1d4e2b795cd4561629f98f35",
+  "billed_cost": null,
+  "coverage": "Per-prover wall clock, peak child RSS and retained proof bytes. Direct Python is a mean of 2,000 in-process checks on resident input. RISC Zero verification is a median of five fresh CLI processes. OpenVM verifier is an unoptimized build. Compilation, queueing, network, independent operator time and provider prices were not measured.",
+  "candidates": [
+    {
+      "case": "pass",
+      "input_sha256": "sha256:620d8f224cd8f0cfb50f50a689b0ca375cc37e03ae2758fa08a27428a84e87ea",
+      "input_bytes": 9,
+      "expected_result": "pass",
+      "python_check_us": 4.35,
+      "assignment_id": "assignment-w6-1",
+      "delivery_message_id": "delivery-1",
+      "envelope_sha256": "sha256:70f20fa87f9361bf5575661cad447a8bf847fef2a74f5d7670004a5c24d30dad",
+      "candidate_revision": 1
+    },
+    {
+      "case": "reject",
+      "input_sha256": "sha256:aab8607b8a358155ca0e6113f03471953ff97560ca8060014740c3fbd084b250",
+      "input_bytes": 17,
+      "expected_result": "reject",
+      "python_check_us": 9.07,
+      "assignment_id": "assignment-w6-1",
+      "delivery_message_id": "delivery-2",
+      "envelope_sha256": "sha256:166df60da1df679b3528bebe5df1e26f3d40fc236c89f286005a6175010871d0",
+      "candidate_revision": 2
+    },
+    {
+      "case": "quad",
+      "input_sha256": "sha256:f6ecf37f8aeff1e8242f354f88057a2b5ed4cfd88550a867f167ae4580404650",
+      "input_bytes": 33,
+      "expected_result": "pass",
+      "python_check_us": 41.11,
+      "assignment_id": "assignment-w6-quad",
+      "delivery_message_id": "delivery-1",
+      "envelope_sha256": "sha256:c2842a932e68f7c603b88315a7c6e412499382f176426e729c3e4d78ed1fb5fe",
+      "candidate_revision": 1
+    }
+  ],
+  "proving_attempts": [
+    {
+      "case": "pass",
+      "engine": "RISC Zero 3.1.0 native composite",
+      "rayon_threads": 2,
+      "outcome": "verified",
+      "wall_seconds": 24.51,
+      "peak_rss_kib": 315184,
+      "receipt_bytes": 209750,
+      "receipt_sha256": "sha256:c56ffbb412e79b9e23281fd801deae4d381308116618041c8c1d0f11d1bf3aba",
+      "verify_cli_ms": 113.86
+    },
+    {
+      "case": "pass",
+      "engine": "OpenVM 2.1.0 native application",
+      "rayon_threads": 2,
+      "outcome": "verified",
+      "wall_seconds": 151.723,
+      "peak_rss_kib": 2628380,
+      "receipt_bytes": 559765,
+      "receipt_sha256": "sha256:4cdfff193c82ecb8601de3fbfa958e092060922ffad06952d0ba6bda5a6a97a7"
+    },
+    {
+      "case": "reject",
+      "engine": "RISC Zero 3.1.0 native composite",
+      "rayon_threads": 2,
+      "outcome": "verified",
+      "wall_seconds": 24.53,
+      "peak_rss_kib": 314920,
+      "receipt_bytes": 209750,
+      "receipt_sha256": "sha256:7e064fcb1c998a7012bed5b1323ba6f9204e9979d008094fc4579b0b72eda127",
+      "verify_cli_ms": 79.95
+    },
+    {
+      "case": "reject",
+      "engine": "OpenVM 2.1.0 native application",
+      "rayon_threads": 2,
+      "outcome": "verified",
+      "wall_seconds": 149.467,
+      "peak_rss_kib": 2627896,
+      "receipt_bytes": 559765,
+      "receipt_sha256": "sha256:867c88dacce134c76cb764001fc38858c5428ed9b7867b9df79b7dba93d14fcb"
+    },
+    {
+      "case": "quad",
+      "engine": "RISC Zero 3.1.0 native composite",
+      "rayon_threads": 2,
+      "outcome": "verified",
+      "wall_seconds": 27.39,
+      "peak_rss_kib": 315504,
+      "receipt_bytes": 209750,
+      "receipt_sha256": "sha256:88ea7fb77500c5e0ecac62770b914abaf0253eb2ec01037adfea0d3c61cd133c",
+      "verify_cli_ms": 80.3
+    },
+    {
+      "case": "quad",
+      "engine": "OpenVM 2.1.0 native application",
+      "rayon_threads": 2,
+      "outcome": "interrupted without receipt",
+      "wall_seconds": 108.715,
+      "peak_rss_kib": 2631440,
+      "process_exit": -9
+    },
+    {
+      "case": "quad",
+      "engine": "OpenVM 2.1.0 native application",
+      "rayon_threads": 1,
+      "outcome": "verified",
+      "wall_seconds": 285.086,
+      "peak_rss_kib": 2627840,
+      "receipt_bytes": 560790,
+      "receipt_sha256": "sha256:e97e49d373dc2fdc4b5f86f764b3cb394f2e93eade662f1dd95f7d5e9947f37c"
+    }
+  ]
+}

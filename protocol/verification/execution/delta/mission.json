@@ -1,0 +1,14 @@
+{
+  "mission_id": "delta-w6-collinearity",
+  "rule": "spawn.check.delta-w6-collinear.v1",
+  "statement": "The supplied W6 signature certificate passes the bounded ProximityPrize collinearity verifier.",
+  "upstream_repository": "SlopDotCash/proximityprize",
+  "upstream_commit": "a6ced61f917a0e0e1d4e2b795cd4561629f98f35",
+  "upstream_file": "scripts/probes/probe_w6_kfour_collinear_cpsat.py",
+  "upstream_file_sha256": "4045ec2ef7453727ca3ae3714602892c376419f4cb0bc6839138555ce99cbd1f",
+  "upstream_function": "verify",
+  "encoding": "w6-signatures-u8.v1",
+  "min_signatures": 1,
+  "max_signatures": 13,
+  "output": "u32-le: 1 pass, 0 reject"
+}
