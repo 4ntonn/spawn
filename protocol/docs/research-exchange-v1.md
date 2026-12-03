@@ -25,3 +25,5 @@ From the public repository root, run `cd protocol && npm ci --ignore-scripts && 
 ## Native handoff
 
 Keep existing collaboration v1 contracts, room delegation, native assignment authority, private disclosure policy, accounting and artifact validation unchanged. Port reviewed code into the canonical private source/export manifest. Next: mounted two-project + same-owner/different-room tests with durable inbox/outbox and exact independent read grants; qualified private disclosure; actual specialist capability admission; host and checker adapters. Use #62/#63 for separate official checker qualification and #50 for original-effect invariants. No live compute, funding, upstream submission or public result is authorized by this change.
+
+The [detached execution receipt example](../verification/execution/README.md) verifies one candidate and stage with a native RISC Zero STARK. It uses the existing canonical delivery envelope and selected file locator.

@@ -1,0 +1,91 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { openSync, closeSync, fstatSync, readSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
+
+export const PROFILE = 'spawn.execution.count-lf.risc0-3.1.0-composite.v1';
+export const RULE = 'spawn.check.count-lf.v1';
+const DOMAIN = 'SPAWN execution receipt v1\0';
+const sha = value => createHash('sha256').update(value).digest();
+const tagged = value => 'sha256:' + sha(value).toString('hex');
+export const policyDigest = tagged(RULE);
+
+function boundedFile(path, limit) {
+  const fd = openSync(path, 'r');
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > limit) throw Error('file exceeds profile limits');
+    const bytes = Buffer.alloc(stat.size);
+    let pos = 0;
+    while (pos < bytes.length) {
+      const count = readSync(fd, bytes, pos, bytes.length - pos, null);
+      if (count === 0) throw Error('incomplete file');
+      pos += count;
+    }
+    if (readSync(fd, Buffer.alloc(1), 0, 1, null) !== 0) throw Error('file changed size');
+    return bytes;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// The caller obtains the original delivery and stage from its own retained work.
+export async function prepare(delivery, stage, input, selectedArtifact) {
+  const { envelope, envelope_sha256 } = await verifyEnvelope(delivery, tagged);
+  if (!['candidate', 'correction'].includes(envelope.payload.kind)) throw Error('expected a candidate delivery');
+  if (typeof stage !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(stage)) throw Error('invalid stage');
+  const candidate = envelope.payload.candidate;
+  if (candidate.checker_policy_sha256 !== policyDigest) throw Error('unapproved checker policy');
+  if (input.length > 4096 || selectedArtifact.length !== 4) throw Error('wrong fixture size');
+  if (candidate.source.kind !== 'file' || candidate.source.size_bytes !== 4 ||
+      candidate.source.sha256 !== tagged(selectedArtifact)) throw Error('selected candidate bytes mismatch');
+  const context = sha(DOMAIN + canonicalJson({ envelope_sha256, rule: RULE, stage }));
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(input.length);
+  return {
+    original: { envelope_sha256, stage, rule: RULE },
+    guestInput: Buffer.concat([context, length, input]),
+    expectedJournal: Buffer.concat([context, sha(input), selectedArtifact]),
+  };
+}
+
+export async function run(args) {
+  const [operation, deliveryPath, stage, inputPath, artifactPath, receiptPath, verifierPath] = args;
+  if (!((operation === 'input' && args.length === 5) || (operation === 'verify' && args.length === 7))) {
+    throw Error('usage: handoff.mjs input DELIVERY STAGE INPUT ARTIFACT | verify DELIVERY STAGE INPUT ARTIFACT RECEIPT LOCAL_VERIFIER');
+  }
+  const raw = boundedFile(deliveryPath, 32769).toString('utf8');
+  const delivery = JSON.parse(raw);
+  if (raw !== canonicalJson(delivery) && raw !== canonicalJson(delivery) + '\n') throw Error('expected canonical delivery JSON');
+  const { original, guestInput, expectedJournal } = await prepare(
+    delivery, stage, boundedFile(inputPath, 4096), boundedFile(artifactPath, 4),
+  );
+  if (operation === 'input') return guestInput;
+  // Policy ships beside the adapter. The evidence supplies neither verifier nor image ID.
+  const { image_id, verifier_sha256 } = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
+  const receipt = boundedFile(receiptPath, 8 * 1024 * 1024);
+  // Execute the very same open inode we hashed. A renamed pathname cannot
+  // substitute another program between the digest check and execution.
+  const fd = openSync(resolve(verifierPath), 'r');
+  let verified;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 16 * 1024 * 1024 ||
+        sha(readFileSync(fd)).toString('hex') !== verifier_sha256) throw Error('unapproved local verifier');
+    verified = spawnSync('/proc/self/fd/3', [image_id, expectedJournal.toString('hex')], {
+      input: receipt, encoding: 'utf8', timeout: 60000, maxBuffer: 65536, stdio: ['pipe', 'pipe', 'pipe', fd],
+    });
+  } finally {
+    closeSync(fd);
+  }
+  if (verified.error) throw verified.error;
+  if (verified.status !== 0) throw Error('native receipt verification failed: ' + (verified.stderr || verified.signal));
+  return Buffer.from(JSON.stringify({ ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' }) + '\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try { process.stdout.write(await run(process.argv.slice(2))); }
+  catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
+}

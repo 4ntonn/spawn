@@ -1,0 +1,3 @@
+Delta public fixture
+second record
+last record without terminator

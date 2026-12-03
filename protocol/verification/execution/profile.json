@@ -1,0 +1,6 @@
+{
+  "profile": "spawn.execution.count-lf.risc0-3.1.0-composite.v1",
+  "image_id": "02ad72268c9d0b8e868d5f0f85202f4b116a3ed63e6332f7654246989a9c84bb",
+  "program_binary_sha256": "55b02cd6be2286d70f86271f011de7b736ee055fe19077908c6a743dc012e08e",
+  "verifier_sha256": "92ad7e6dc4b910d5379da4bdb8efc7b39145748e5364a7032a9b0a62f0dca2c6"
+}
