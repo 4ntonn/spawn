@@ -151,4 +151,50 @@ describe("creator-pipeline-records guards", () => {
       db.close();
     }
   });
+
+  it("maps corrupt JSON in retentionRuns() and pruneReviews() to DomainError 500 CREATOR_RECORD_CORRUPT", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      db.prepare("INSERT INTO creator_records VALUES(?,?,?,?,?,?,?)").run(
+        "run",
+        "bad-run-1",
+        scope.owner_id,
+        scope.project_id,
+        "room-2",
+        "{corrupt",
+        "sha256:0",
+      );
+      let caughtRun: unknown;
+      try {
+        records.retentionRuns("room-1");
+      } catch (err) {
+        caughtRun = err;
+      }
+      expect(caughtRun).toBeInstanceOf(DomainError);
+      expect((caughtRun as DomainError).code).toBe("CREATOR_RECORD_CORRUPT");
+      expect((caughtRun as DomainError).status).toBe(500);
+
+      db.prepare("INSERT INTO creator_records VALUES(?,?,?,?,?,?,?)").run(
+        "review",
+        "bad-rev-1",
+        scope.owner_id,
+        scope.project_id,
+        "room-1",
+        "{corrupt",
+        "sha256:0",
+      );
+      let caughtReview: unknown;
+      try {
+        records.pruneReviews("room-1", 1_700_000_000_000);
+      } catch (err) {
+        caughtReview = err;
+      }
+      expect(caughtReview).toBeInstanceOf(DomainError);
+      expect((caughtReview as DomainError).code).toBe("CREATOR_RECORD_CORRUPT");
+      expect((caughtReview as DomainError).status).toBe(500);
+    } finally {
+      db.close();
+    }
+  });
 });

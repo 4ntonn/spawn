@@ -140,6 +140,33 @@ export class ContentWorkflowRecords {
     )[0].n;
   }
 
+  /** A record ID is written once. Re-sending the stored record (same canonical
+   * hash) is an idempotent replay; other content under that ID is a conflict. */
+  private replayed(
+    kind: "workflow" | "evaluation",
+    id: string,
+    room: string,
+    workflow: string,
+    value: unknown,
+  ): boolean {
+    const stored = rows<RecordRow>(
+      this.sql,
+      "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind=? AND id=?",
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+      kind,
+      id,
+    )[0];
+    if (!stored) return false;
+    assert(
+      stored.workflow === workflow && stored.body_hash === hash(value),
+      "CONTENT_WORKFLOW_RECORD_CONFLICT",
+      409,
+    );
+    return true;
+  }
+
   private insert(
     kind: "workflow" | "evaluation",
     id: string,
@@ -174,6 +201,16 @@ export class ContentWorkflowRecords {
   }
 
   add(entry: ContentWorkflowEntry): void {
+    if (
+      this.replayed(
+        "workflow",
+        entry.workflow_id,
+        entry.room_id,
+        entry.workflow_id,
+        entry,
+      )
+    )
+      return;
     assert(
       this.count(entry.room_id, "workflow") <
         CONTENT_WORKFLOW_LIMITS.workflowsPerRoom,
@@ -192,6 +229,16 @@ export class ContentWorkflowRecords {
   addEvaluation(evaluation: ContentWorkflowEvaluation): void {
     const room = evaluation.room_id;
     this.get(room, evaluation.workflow_id);
+    if (
+      this.replayed(
+        "evaluation",
+        evaluation.evaluation_id,
+        room,
+        evaluation.workflow_id,
+        evaluation,
+      )
+    )
+      return;
     assert(
       this.count(room, "evaluation") <
         CONTENT_WORKFLOW_LIMITS.evaluationsPerRoom &&

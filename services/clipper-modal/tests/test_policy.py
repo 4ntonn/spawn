@@ -106,6 +106,16 @@ class PolicyTest(unittest.TestCase):
             refuse_publish_environment({"BILLING_ENABLED": "1"})
         refuse_publish_environment({"BILLING_ENABLED": "0"})
 
+    def test_moment_picker_falls_back_for_unparseable_llm_base(self):
+        self.assertEqual(
+            moment_picker({"LLM_BASE_URL": "https://[llm.example.com/v1"}),
+            ("transcript_windows_no_llm", False),
+        )
+        self.assertEqual(
+            moment_picker({"LLM_BASE_URL": "http://[::1]:8000/v1"}),
+            ("local_llm", False),
+        )
+
     def test_transcript_windows_are_bounded_and_unscored(self):
         segments = [
             {"start_ms": 0, "end_ms": 8_000, "text": "Hello"},

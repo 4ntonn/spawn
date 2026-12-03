@@ -105,4 +105,10 @@ describe('frontend narrow WalletBridge adapter',()=>{
    expect(api.createFrontendWalletBridge(copy).availability().available).toBe(false);
   }
  });
+ it('refuses a non-cloneable backend launch envelope with LaunchError instead of DataCloneError',async()=>{
+  const f=await setup();
+  const bridge=api.createFrontendWalletBridge(f.options);
+  const badEnvelope={...f.envelope,prepared_launch:{...(f.envelope.prepared_launch as Record<string,unknown>),extra:()=>{}}} as unknown as typeof f.envelope;
+  await expect(bridge.reviewAndSubmit(badEnvelope)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_STATE'});
+ });
 });

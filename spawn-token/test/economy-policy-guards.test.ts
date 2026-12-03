@@ -145,4 +145,21 @@ describe('economy policy stored audit and registry guards', () => {
       ).toThrow('INVALID_ECONOMY_LIST');
     }
   });
+
+  it('refuses a non-cloneable policy input with a LaunchError, not a DataCloneError', () => {
+    const badInput = {
+      economy_id: binding.economy_id,
+      owner_id: binding.owner_id,
+      version: 1,
+      other_recipients: [{ address: WALLET, share_bps: 8000, sneaky: () => {} }],
+    };
+    let caught: unknown;
+    try {
+      createEconomyPolicy(badInput as never);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(LaunchError);
+    expect((caught as LaunchError).code).toBe('INVALID_ECONOMY_POLICY');
+  });
 });

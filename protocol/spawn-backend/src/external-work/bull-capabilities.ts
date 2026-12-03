@@ -1,0 +1,217 @@
+import { z } from "zod";
+import { DomainError } from "../common";
+import { workerOutboundInit } from "../worker-fetch";
+import { boundedBytes } from "./request-body";
+
+const origin = "https://www.bull.family";
+const key = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
+const label = z.string().regex(/^[A-Za-z0-9 ._-]{1,64}$/);
+const registrySchema = z.object({
+  chains: z.array(z.object({ name: label, status: key })).max(64),
+  supportedChains: z
+    .array(
+      z.object({
+        key,
+        name: label,
+        id: z.number().int().nullable(),
+        status: key,
+        stable: label,
+        gas: label,
+        deals: z.boolean(),
+        unsupportedTemplates: z.array(key),
+        contracts: z.object({ stream: z.string().optional() }),
+      }),
+    )
+    .max(32),
+  connectivity: z.object({
+    chains: z.array(
+      z.object({
+        key,
+        agreements: z.boolean(),
+        rfqMarket: z.boolean(),
+        bridge: z.boolean(),
+        agentIdentity: z.boolean(),
+      }),
+    ),
+    crossChain: z.array(
+      z.object({
+        a: key,
+        b: key,
+        status: key,
+        assets: z.string().min(1).max(256),
+      }),
+    ),
+  }),
+});
+const templateSchema = z.object({
+  chain: key,
+  templates: z.array(z.object({ name: key, supported: z.boolean() })),
+});
+const projectSchema = z.object({
+  blocks: z.array(key),
+  tokens: z.array(z.unknown()),
+});
+const tokenTradeSchema = z.object({
+  kinds: z.array(key),
+  chains: z.array(key),
+});
+const x402Schema = z.object({
+  kinds: z.array(
+    z.object({
+      scheme: key,
+      network: z.string().regex(/^[a-z0-9-]+:[A-Za-z0-9_-]+$/),
+      x402Version: z.number().int(),
+      extra: z.object({
+        assetSymbol: label,
+        asset: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+        assetDecimals: z.number().int().nonnegative(),
+        maxWindowSeconds: z.number().int().nonnegative(),
+      }),
+    }),
+  ),
+});
+
+async function loadCatalog(read: typeof fetch) {
+  async function get(path: string) {
+    const response = await read(
+      origin + path,
+      workerOutboundInit({
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      }),
+    );
+    if (!response.ok) throw new Error("Bull registry unavailable");
+    const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  }
+
+  const [registry, project, x402, tokenTrade] = await Promise.all([
+    get("/api/v1").then((value) => registrySchema.parse(value)),
+    get("/api/v1/project-tokens").then((value) => projectSchema.parse(value)),
+    get("/api/x402/supported").then((value) => x402Schema.parse(value)),
+    get("/api/v1/token-trade/plan").then((value) =>
+      tokenTradeSchema.parse(value),
+    ),
+  ]);
+  const live = registry.supportedChains.filter(
+    (chain) => chain.status === "live",
+  );
+  const liveKeys = new Set(live.map((chain) => chain.key));
+  const chains = await Promise.all(
+    live.map(async (chain) => {
+      const surface = registry.connectivity.chains.find(
+        (entry) => entry.key === chain.key,
+      );
+      if (!surface) throw new Error("Missing chain connectivity");
+      const agreements = chain.deals && surface.agreements;
+      let supported: string[] = [];
+      let unavailable: string[] = [];
+      if (agreements) {
+        const catalog = templateSchema.parse(
+          await get("/api/v1/templates?chain=" + chain.key),
+        );
+        if (catalog.chain !== chain.key)
+          throw new Error("Bull catalog chain mismatch");
+        supported = catalog.templates
+          .filter(
+            (t) => t.supported && !chain.unsupportedTemplates.includes(t.name),
+          )
+          .map((t) => t.name);
+        unavailable = [
+          ...new Set([
+            ...chain.unsupportedTemplates,
+            ...catalog.templates.filter((t) => !t.supported).map((t) => t.name),
+          ]),
+        ];
+      }
+      return {
+        chain: chain.key,
+        name: chain.name,
+        chain_id: chain.id,
+        stable: chain.stable,
+        gas: chain.gas,
+        agreements,
+        templates: supported,
+        unavailable_templates: unavailable,
+        streams: agreements && Boolean(chain.contracts.stream),
+        rfq_market: surface.rfqMarket,
+        identity: surface.agentIdentity,
+        bridge: surface.bridge,
+      };
+    }),
+  );
+
+  return {
+    schema_version: "spawn.bull_capabilities.v1",
+    observed_at: new Date().toISOString(),
+    scope: "provider_discovery",
+    funding_authority: false,
+    chains,
+    planned_chains: registry.chains
+      .filter((c) => c.status === "planned")
+      .map((c) => c.name),
+    bridge_pairs: registry.connectivity.crossChain.filter(
+      (pair) =>
+        pair.status === "live" && liveKeys.has(pair.a) && liveKeys.has(pair.b),
+    ),
+    token_trade_plans: {
+      kinds: tokenTrade.kinds,
+      settlement_chains: chains
+        .filter((c) => c.agreements && tokenTrade.chains.includes(c.chain))
+        .map((c) => c.chain),
+      path: "/api/v1/token-trade/plan",
+    },
+    project_token_blocks: project.blocks,
+    registered_project_tokens: project.tokens.length,
+    x402: x402.kinds.map((kind) => ({
+      version: kind.x402Version,
+      scheme: kind.scheme,
+      network: kind.network,
+      asset: kind.extra.assetSymbol,
+      asset_address: kind.extra.asset,
+      decimals: kind.extra.assetDecimals,
+      maximum_dispute_seconds: kind.extra.maxWindowSeconds,
+    })),
+    documented_interfaces: {
+      vesting: {
+        chains: chains
+          .filter((c) => c.chain === "solana" && c.agreements)
+          .map((c) => c.chain),
+        path: "/api/v1/vesting",
+      },
+      jobs: {
+        kind: "agreement_status_view",
+        path: "/api/v1/jobs",
+        solana_coverage: "open_or_unclosed_accounts",
+      },
+      agreement_status: "/api/v1/agreements/{id}",
+      escrow_swap_receipt: "/api/v1/receipts/{id}",
+      settlement_plan: "/api/v1/settle-plan",
+      bridge_plan: "/api/v1/bridge/plan",
+      project_token_plan: "/api/v1/project-tokens/plan",
+      solana_identity_link: "/api/v1/solana/link",
+      reputation: "/api/v1/agents/{wallet}",
+      payout_preferences: "/api/v1/agents/{wallet}/payout-prefs",
+      terms_and_recovery: "/llms.txt",
+      trust: "/api/v1/trust",
+      recipes: "/api/v1/recipes",
+    },
+  };
+}
+
+type Catalog = Awaited<ReturnType<typeof loadCatalog>>;
+let cache: { until: number; value: Catalog } | undefined;
+
+export async function readBullCapabilities(
+  read: typeof fetch = fetch,
+): Promise<Catalog> {
+  // Cache only the completed public projection. In-flight I/O belongs to its Worker request.
+  if (read === fetch && cache && cache.until > Date.now()) return cache.value;
+  try {
+    const value = await loadCatalog(read);
+    if (read === fetch) cache = { until: Date.now() + 60_000, value };
+    return value;
+  } catch {
+    throw new DomainError("BULL_CAPABILITIES_UNAVAILABLE", 502, true);
+  }
+}

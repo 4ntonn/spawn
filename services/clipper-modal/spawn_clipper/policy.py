@@ -457,7 +457,10 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
-        host = (urlparse(base).hostname or "").lower()
+        try:
+            host = (urlparse(base).hostname or "").lower()
+        except ValueError:
+            return "transcript_windows_no_llm", False
         leaves = host not in ("localhost", "127.0.0.1", "::1")
         return "local_llm", leaves
     return "transcript_windows_no_llm", False

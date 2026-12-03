@@ -125,4 +125,58 @@ describe('createSolanaRpcAdapters boundary guards', () => {
     const quote = await f3.adapters.launch.simulateAndQuote(f3.tx);
     expect(quote.account_rent_lamports).toBeNull();
   });
+
+  it('rejects valid base64 that is not a serialized Solana Message in getFeeForMessage with INVALID_MESSAGE_BASE64', async () => {
+    const f = await makeFixture();
+    await expect(f.adapters.launch.getFeeForMessage('AAAA')).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'INVALID_MESSAGE_BASE64',
+    });
+  });
+
+  it('guards malformed getLatestBlockhash responses with INVALID_BLOCKHASH_RESPONSE', async () => {
+    const f = await makeFixture();
+    for (const bad of [null, {}, { blockhash: '', lastValidBlockHeight: 100 }, { blockhash: BLOCKHASH, lastValidBlockHeight: -1 }, { blockhash: BLOCKHASH, lastValidBlockHeight: 1.5 }]) {
+      f.connection.getLatestBlockhash = async () => bad;
+      await expect(f.adapters.launch.getLatestBlockhash()).rejects.toMatchObject({
+        name: 'LaunchError',
+        code: 'INVALID_BLOCKHASH_RESPONSE',
+      });
+    }
+  });
+
+  it('guards sparse signatures, array meta, and malformed message in getTransaction without raw TypeError', async () => {
+    const f = await makeFixture();
+    const sparse = new Array<string>(2);
+    sparse[0] = 'sig';
+    f.connection.getTransaction = async () => ({
+      slot: 51,
+      meta: { err: null },
+      transaction: { message: f.tx.compileMessage(), signatures: sparse },
+    });
+    await expect(f.adapters.receipt.getTransaction('sig')).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'INVALID_TRANSACTION_SIGNATURES',
+    });
+
+    const arrayMeta = Object.assign([], { err: null });
+    f.connection.getTransaction = async () => ({
+      slot: 51,
+      meta: arrayMeta,
+      transaction: { message: f.tx.compileMessage(), signatures: ['sig'] },
+    });
+    await expect(f.adapters.receipt.getTransaction('sig')).resolves.toBeNull();
+
+    for (const badMessage of [null, undefined, {}, { serialize: () => 'not-bytes' }, { serialize: () => { throw new Error('boom'); } }]) {
+      f.connection.getTransaction = async () => ({
+        slot: 51,
+        meta: { err: null },
+        transaction: { message: badMessage, signatures: ['sig'] },
+      });
+      await expect(f.adapters.receipt.getTransaction('sig')).rejects.toMatchObject({
+        name: 'LaunchError',
+        code: 'MALFORMED_TRANSACTION_MESSAGE',
+      });
+    }
+  });
 });

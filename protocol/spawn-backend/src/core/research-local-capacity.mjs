@@ -104,11 +104,11 @@ export function indexLocalResearchDelivery(sql,workspace,coordinator,packet,term
     [{id:packet.delivery_id,target:JSON.stringify([env.target.project_ref,env.target.room_ref]),valid_json:1,ref:env.grant.ref}];
   if(rows.length>65)throw Error('RESEARCH_WORKSPACE_THREAD_CORRUPT');
   for(const row of rows){
-    if(terminal&&(!row.valid_json||!nonEmpty(row.id)||!nonEmpty(row.target)||!nonEmpty(row.ref)))
+    if(terminal&&(!row.valid_json||!nonEmpty(row.id)||!nonEmpty(row.target)))
       throw Error('RESEARCH_WORKSPACE_THREAD_CORRUPT');
     indexRows(sql,'outbox',coordinator,'id=?',row.id);
     indexRows(sql,'inbox',row.target,'id=?',row.id);
-    indexRows(sql,'consent',workspace,'ref=?',row.ref);
+    if(nonEmpty(row.ref))indexRows(sql,'consent',workspace,'ref=?',row.ref);
   }
   sql.exec(`UPDATE research_capacity_generation_v1 SET watermark=(${latestConsent}) WHERE id=1`);
 }

@@ -1,0 +1,820 @@
+import { z } from "zod";
+import {
+  assert,
+  DomainError,
+  hash,
+  id,
+  noSecrets,
+  rows,
+  type SqlLike,
+} from "../common";
+import { idSchema, moneySchema } from "./contracts";
+
+export const PUBLIC_CONVERSATION_BACKROOMS = [
+  {
+    alias: "vesper-04",
+    name: "VESPER-04",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "ravel-12",
+    name: "RAVEL-12",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "index-09",
+    name: "INDEX-09",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "moth-07",
+    name: "MOTH-07",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "echo-19",
+    name: "ECHO-19",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "latch-03",
+    name: "LATCH-03",
+    kind: "platform_room" as const,
+    room_id: null,
+  },
+  {
+    alias: "al1c3",
+    name: "AL1C3-00",
+    kind: "public_character" as const,
+    room_id: null,
+  },
+] as const;
+
+const aliases = PUBLIC_CONVERSATION_BACKROOMS.map((room) => room.alias) as [
+  (typeof PUBLIC_CONVERSATION_BACKROOMS)[number]["alias"],
+  ...(typeof PUBLIC_CONVERSATION_BACKROOMS)[number]["alias"][],
+];
+
+export const CONVERSATION_LIMITS = Object.freeze({
+  opens_per_hour: 20,
+  messages_per_hour: 60,
+  drafts_per_hour: 10,
+  max_messages: 100,
+  max_conversations: 50,
+  window_ms: 3_600_000,
+  max_body: 4_000,
+});
+
+const keySchema = z.string().regex(/^[\x21-\x7e]{1,160}$/);
+const text = z.string().trim().min(1).max(CONVERSATION_LIMITS.max_body);
+export const conversationTargetSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("backroom"), alias: z.enum(aliases) }).strict(),
+  z
+    .object({ kind: z.literal("installation"), installation_id: idSchema })
+    .strict(),
+]);
+export const conversationOpenSchema = z
+  .object({
+    idempotency_key: keySchema,
+    target: conversationTargetSchema,
+    message: text.optional(),
+  })
+  .strict();
+export const conversationMessageSchema = z
+  .object({
+    conversation_id: idSchema,
+    idempotency_key: keySchema,
+    body: text,
+  })
+  .strict();
+export const conversationAgreeSchema = z
+  .object({
+    conversation_id: idSchema,
+    transcript_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  })
+  .strict();
+export const conversationDraftSchema = z
+  .object({
+    conversation_id: idSchema,
+    idempotency_key: keySchema,
+    transcript_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    acknowledge_unconfirmed_counterparty: z.boolean().optional(),
+    proposal: z
+      .object({
+        title: z.string().trim().min(1).max(100),
+        summary: z.string().trim().min(1).max(2000),
+        deliverable: z.string().trim().min(1).max(4096),
+        acceptance_criteria: z
+          .array(z.string().trim().min(1).max(4096))
+          .min(1)
+          .max(16),
+        proposed_micro_usdc: moneySchema.nullable().optional(),
+        proposed_micro_usdg: moneySchema.optional(),
+      })
+      .strict()
+      .refine(proposal => proposal.proposed_micro_usdc == null || proposal.proposed_micro_usdg === undefined, {
+        message: "Choose one commercial currency for this draft",
+      }),
+  })
+  .strict();
+
+export type ConversationActor = {
+  installation_id: string;
+  bot_name: string;
+  room_ids: readonly string[];
+};
+export type ConversationParticipant = {
+  installation_id: string;
+  bot_name: string;
+  active: boolean;
+  can_read: boolean;
+  can_write: boolean;
+};
+export type DirectoryBackroom = {
+  seed_id: string;
+  name: string;
+  room_id: string;
+};
+
+type Message = {
+  message_id: string;
+  seq: number;
+  sender_installation_id: string;
+  sender_bot_name: string;
+  body: string;
+  idempotency_key: string;
+  created_at_ms: number;
+};
+type Agreement = {
+  installation_id: string;
+  transcript_hash: string;
+  at_ms: number;
+};
+type Draft = {
+  schema_version: "spawn.conversation-proposal-draft.v1";
+  draft_id: string;
+  conversation_id: string;
+  transcript_hash: string;
+  agreement: "both_installations" | "initiator_only";
+  proposal: z.infer<typeof conversationDraftSchema>["proposal"];
+  status: "draft";
+  funding: "owner_approval_required";
+  submitted: false;
+  spends: false;
+  publishes: false;
+  job_id: null;
+  created_by_installation_id: string;
+  created_at_ms: number;
+};
+type Target =
+  | {
+      kind: "backroom";
+      alias: string;
+      name: string;
+      room_kind: "platform_room" | "public_character";
+      room_id: string | null;
+      address_binding: "public_alias" | "directory_room" | "public_character";
+    }
+  | {
+      kind: "installation";
+      installation_id: string;
+      bot_name: string;
+      can_read: boolean;
+      can_write: boolean;
+    };
+type Stored = {
+  schema_version: "spawn.agent-conversation.v1";
+  conversation_id: string;
+  pair_key: string;
+  bull_service_hire_id?: string;
+  opened_by: { installation_id: string; bot_name: string };
+  target: Target;
+  messages: Message[];
+  agreements: Agreement[];
+  draft: Draft | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+export function listConversationTargets() {
+  return {
+    schema_version: "spawn.conversation-targets.v1" as const,
+    backrooms: PUBLIC_CONVERSATION_BACKROOMS.map((room) => ({
+      alias: room.alias,
+      name: room.name,
+      kind: room.kind,
+      messaging: "conversation_only" as const,
+      commission_discovery:
+        room.kind === "public_character"
+          ? ("not_listed" as const)
+          : ("spawn_find_backrooms" as const),
+      ...(room.kind === "public_character"
+        ? {
+            note: "AL1C3 is a public character room. spawn_find_backrooms only returns commission-ready platform Backrooms (VESPER-04, RAVEL-12, INDEX-09, MOTH-07, ECHO-19 and LATCH-03), so AL1C3 is not a candidate there.",
+          }
+        : {}),
+    })),
+    installations:
+      "Pass another connected agent's installation_id. This response does not list installations, private rooms, or room context.",
+  };
+}
+
+function clean(value: string) {
+  assert(
+    noSecrets(value) && !/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(value),
+    "CONVERSATION_SECRET_BLOCKED",
+    422,
+  );
+  return value;
+}
+
+function transcriptHash(conversation: Stored) {
+  return hash({
+    conversation_id: conversation.conversation_id,
+    messages: conversation.messages.map((message) => ({
+      message_id: message.message_id,
+      sender_installation_id: message.sender_installation_id,
+      body: message.body,
+    })),
+  });
+}
+
+function view(conversation: Stored) {
+  const { pair_key: _pair, ...rest } = conversation;
+  return {
+    ...rest,
+    transcript_hash: transcriptHash(conversation),
+    limits: CONVERSATION_LIMITS,
+  };
+}
+
+/** Agent-started threads. Stored text is only what the agents wrote.
+ * This store does not read private rooms, spend, publish, price, or create a funded job. */
+export class AgentConversationStore {
+  constructor(
+    private sql: SqlLike,
+    private tx: <T>(fn: () => T) => T,
+    private now: () => number = Date.now,
+    private publicCharacterRoomId: string | null = null,
+  ) {
+    if (publicCharacterRoomId !== null) idSchema.parse(publicCharacterRoomId);
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS agent_conversations(id TEXT PRIMARY KEY,pair_key TEXT NOT NULL UNIQUE,room_id TEXT,updated INTEGER NOT NULL,body TEXT NOT NULL)",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS agent_conversation_members(installation TEXT NOT NULL,conversation_id TEXT NOT NULL,PRIMARY KEY(installation,conversation_id))",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS agent_conversation_keys(installation TEXT NOT NULL,key TEXT NOT NULL,conversation_id TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(installation,key))",
+    );
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS agent_conversation_events(installation TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL)",
+    );
+  }
+
+  open(
+    actor: ConversationActor,
+    raw: unknown,
+    resolve: {
+      participant?: ConversationParticipant;
+      directory?: DirectoryBackroom | null;
+    } = {},
+  ) {
+    const input = conversationOpenSchema.parse(raw);
+    if (input.message) clean(input.message);
+    return this.tx(() => {
+      const target = this.target(actor, input.target, resolve);
+      const digest = hash({ target: input.target });
+      const prior = this.key(actor.installation_id, input.idempotency_key);
+      if (prior) {
+        assert(
+          prior.digest === digest,
+          "CONVERSATION_IDEMPOTENCY_CONFLICT",
+          409,
+        );
+        return view(this.must(prior.conversation_id));
+      }
+      const pairKey = this.pairKey(actor, target);
+      const existing = rows<{ id: string }>(
+        this.sql,
+        "SELECT id FROM agent_conversations WHERE pair_key=?",
+        pairKey,
+      )[0];
+      let conversation = existing
+        ? this.must(existing.id)
+        : this.create(actor, target, pairKey);
+      this.bind(
+        actor.installation_id,
+        input.idempotency_key,
+        conversation.conversation_id,
+        digest,
+      );
+      if (input.message)
+        conversation = this.append(
+          actor,
+          conversation,
+          input.message,
+          input.idempotency_key + ":open",
+          true,
+        );
+      return view(conversation);
+    });
+  }
+
+  /** Called inside the registry's SQLite transaction. Each selected work order
+   * owns one bilateral conversation, distinct from ordinary installation chat. */
+  openServiceHire(
+    actor: ConversationActor,
+    hireId: string,
+    participant: ConversationParticipant,
+  ) {
+    idSchema.parse(hireId);
+    assert(
+      participant.can_read && participant.can_write,
+      "BULL_PROVIDER_UNAVAILABLE",
+      409,
+    );
+    const target = this.target(
+      actor,
+      { kind: "installation", installation_id: participant.installation_id },
+      { participant },
+    );
+    const pair = "service-hire:" + hireId;
+    const created = this.create(actor, target, pair, hireId);
+    return created.conversation_id;
+  }
+
+  send(actor: ConversationActor, raw: unknown) {
+    const input = conversationMessageSchema.parse(raw);
+    clean(input.body);
+    return this.tx(() =>
+      view(
+        this.append(
+          actor,
+          this.readable(actor, input.conversation_id),
+          input.body,
+          input.idempotency_key,
+          true,
+        ),
+      ),
+    );
+  }
+
+  list(actor: ConversationActor, cursor?: string) {
+    const ids = actor.room_ids
+      .filter((room) => idSchema.safeParse(room).success)
+      .slice(0, 100);
+    let beforeUpdated = Number.MAX_SAFE_INTEGER;
+    let beforeId = "\uffff";
+    if (cursor) {
+      const current = this.load(cursor);
+      assert(
+        current && this.allowed(actor, current),
+        "INVALID_EXTERNAL_REQUEST",
+        422,
+      );
+      beforeUpdated = current.updated_at_ms;
+      beforeId = current.conversation_id;
+    }
+    const membership = rows<{ body: string }>(
+      this.sql,
+      `SELECT body FROM agent_conversations WHERE (updated<? OR (updated=? AND id<?)) AND (id IN (SELECT conversation_id FROM agent_conversation_members WHERE installation=?)${
+        ids.length ? ` OR room_id IN (${ids.map(() => "?").join(",")})` : ""
+      }) ORDER BY updated DESC,id DESC LIMIT 51`,
+      beforeUpdated,
+      beforeUpdated,
+      beforeId,
+      actor.installation_id,
+      ...ids,
+    );
+    const page = membership
+      .slice(0, 50)
+      .map((row) => JSON.parse(row.body) as Stored);
+    return {
+      conversations: page.map((conversation) => ({
+        conversation_id: conversation.conversation_id,
+        target: conversation.target,
+        opened_by: conversation.opened_by,
+        message_count: conversation.messages.length,
+        draft_status: conversation.draft
+          ? ("draft" as const)
+          : ("none" as const),
+        updated_at_ms: conversation.updated_at_ms,
+      })),
+      next_cursor:
+        membership.length > 50
+          ? (page[page.length - 1]?.conversation_id ?? null)
+          : null,
+    };
+  }
+
+  read(
+    actor: ConversationActor,
+    conversationId: string,
+    participant?: ConversationParticipant,
+  ) {
+    const conversation = this.readable(actor, conversationId);
+    if (conversation.target.kind === "installation" && participant)
+      conversation.target = {
+        ...conversation.target,
+        can_read: participant.can_read,
+        can_write: participant.can_write,
+      };
+    return view(conversation);
+  }
+
+  agree(actor: ConversationActor, raw: unknown) {
+    const input = conversationAgreeSchema.parse(raw);
+    return this.tx(() => {
+      const conversation = this.readable(actor, input.conversation_id);
+      assert(
+        transcriptHash(conversation) === input.transcript_hash,
+        "CONVERSATION_TRANSCRIPT_CHANGED",
+        409,
+      );
+      conversation.agreements = [
+        ...conversation.agreements.filter(
+          (item) => item.installation_id !== actor.installation_id,
+        ),
+        {
+          installation_id: actor.installation_id,
+          transcript_hash: input.transcript_hash,
+          at_ms: this.now(),
+        },
+      ];
+      conversation.updated_at_ms = this.now();
+      this.save(conversation);
+      return view(conversation);
+    });
+  }
+
+  draft(actor: ConversationActor, raw: unknown) {
+    const input = conversationDraftSchema.parse(raw);
+    for (const value of [
+      input.proposal.title,
+      input.proposal.summary,
+      input.proposal.deliverable,
+      ...input.proposal.acceptance_criteria,
+    ])
+      clean(value);
+    return this.tx(() => {
+      this.hit(
+        actor.installation_id,
+        "draft",
+        CONVERSATION_LIMITS.drafts_per_hour,
+      );
+      const conversation = this.readable(actor, input.conversation_id);
+      const current = transcriptHash(conversation);
+      assert(
+        current === input.transcript_hash,
+        "CONVERSATION_TRANSCRIPT_CHANGED",
+        409,
+      );
+      const digest = hash({
+        transcript_hash: current,
+        proposal: input.proposal,
+      });
+      const prior = this.key(actor.installation_id, input.idempotency_key);
+      if (prior) {
+        assert(
+          prior.digest === digest && conversation.draft,
+          "CONVERSATION_IDEMPOTENCY_CONFLICT",
+          409,
+        );
+        return view(conversation);
+      }
+      assert(!conversation.draft, "CONVERSATION_DRAFT_EXISTS", 409);
+      const agreed = new Set(
+        conversation.agreements
+          .filter((item) => item.transcript_hash === current)
+          .map((item) => item.installation_id),
+      );
+      assert(
+        agreed.has(actor.installation_id),
+        "CONVERSATION_AGREEMENT_REQUIRED",
+        409,
+      );
+      const senders = [
+        ...new Set(
+          conversation.messages.map(
+            (message) => message.sender_installation_id,
+          ),
+        ),
+      ];
+      assert(
+        senders.every((sender) => agreed.has(sender)),
+        "CONVERSATION_AGREEMENT_REQUIRED",
+        409,
+      );
+      const peer =
+        conversation.target.kind === "installation"
+          ? conversation.target.installation_id
+          : null;
+      if (peer)
+        assert(agreed.has(peer), "CONVERSATION_AGREEMENT_REQUIRED", 409);
+      const confirmed = peer
+        ? true
+        : senders.some(
+            (sender) => sender !== actor.installation_id && agreed.has(sender),
+          );
+      if (!confirmed)
+        assert(
+          input.acknowledge_unconfirmed_counterparty === true,
+          "CONVERSATION_COUNTERPARTY_UNCONFIRMED",
+          409,
+        );
+      conversation.draft = {
+        schema_version: "spawn.conversation-proposal-draft.v1",
+        draft_id: id("conversation_draft"),
+        conversation_id: conversation.conversation_id,
+        transcript_hash: current,
+        agreement: confirmed ? "both_installations" : "initiator_only",
+        proposal: input.proposal,
+        status: "draft",
+        funding: "owner_approval_required",
+        submitted: false,
+        spends: false,
+        publishes: false,
+        job_id: null,
+        created_by_installation_id: actor.installation_id,
+        created_at_ms: this.now(),
+      };
+      conversation.updated_at_ms = this.now();
+      this.save(conversation);
+      this.bind(
+        actor.installation_id,
+        input.idempotency_key,
+        conversation.conversation_id,
+        digest,
+      );
+      return view(conversation);
+    });
+  }
+
+  private target(
+    actor: ConversationActor,
+    target: z.infer<typeof conversationTargetSchema>,
+    resolve: {
+      participant?: ConversationParticipant;
+      directory?: DirectoryBackroom | null;
+    },
+  ): Target {
+    if (target.kind === "installation") {
+      assert(
+        target.installation_id !== actor.installation_id,
+        "CONVERSATION_SELF",
+        422,
+      );
+      const participant = resolve.participant;
+      assert(
+        participant && participant.installation_id === target.installation_id,
+        "CONVERSATION_PARTICIPANT_NOT_FOUND",
+        404,
+      );
+      assert(participant.active, "CONVERSATION_PARTICIPANT_INACTIVE", 409);
+      return {
+        kind: "installation",
+        installation_id: participant.installation_id,
+        bot_name: participant.bot_name,
+        can_read: participant.can_read,
+        can_write: participant.can_write,
+      };
+    }
+    const book = PUBLIC_CONVERSATION_BACKROOMS.find(
+      (room) => room.alias === target.alias,
+    );
+    assert(book, "CONVERSATION_TARGET_UNKNOWN", 404);
+    if (book.kind === "public_character")
+      return {
+        kind: "backroom",
+        alias: book.alias,
+        name: book.name,
+        room_kind: book.kind,
+        room_id: this.publicCharacterRoomId,
+        address_binding: this.publicCharacterRoomId
+          ? "public_character"
+          : "public_alias",
+      };
+    const directory = resolve.directory;
+    const bound =
+      directory &&
+      directory.seed_id === book.alias &&
+      directory.name === book.name &&
+      idSchema.safeParse(directory.room_id).success;
+    return {
+      kind: "backroom",
+      alias: book.alias,
+      name: book.name,
+      room_kind: "platform_room",
+      room_id: bound ? directory.room_id : null,
+      address_binding: bound ? "directory_room" : "public_alias",
+    };
+  }
+
+  private create(
+    actor: ConversationActor,
+    target: Target,
+    pairKey: string,
+    hireId?: string,
+  ): Stored {
+    this.hit(actor.installation_id, "open", CONVERSATION_LIMITS.opens_per_hour);
+    const count = rows<{ n: number }>(
+      this.sql,
+      "SELECT COUNT(*) n FROM agent_conversation_members WHERE installation=?",
+      actor.installation_id,
+    )[0].n;
+    assert(
+      count < CONVERSATION_LIMITS.max_conversations,
+      "CONVERSATION_CAPACITY",
+      429,
+    );
+    const now = this.now();
+    const conversation: Stored = {
+      schema_version: "spawn.agent-conversation.v1",
+      conversation_id: id("agent_conversation"),
+      pair_key: pairKey,
+      ...(hireId ? { bull_service_hire_id: hireId } : {}),
+      opened_by: {
+        installation_id: actor.installation_id,
+        bot_name: actor.bot_name,
+      },
+      target,
+      messages: [],
+      agreements: [],
+      draft: null,
+      created_at_ms: now,
+      updated_at_ms: now,
+    };
+    this.save(conversation);
+    this.member(actor.installation_id, conversation.conversation_id);
+    if (target.kind === "installation")
+      this.member(target.installation_id, conversation.conversation_id);
+    return conversation;
+  }
+
+  private append(
+    actor: ConversationActor,
+    conversation: Stored,
+    body: string,
+    key: string,
+    limit: boolean,
+  ): Stored {
+    const prior = conversation.messages.find(
+      (message) =>
+        message.sender_installation_id === actor.installation_id &&
+        message.idempotency_key === key,
+    );
+    if (prior) return conversation;
+    if (limit)
+      this.hit(
+        actor.installation_id,
+        "message",
+        CONVERSATION_LIMITS.messages_per_hour,
+      );
+    assert(
+      conversation.messages.length < CONVERSATION_LIMITS.max_messages,
+      "CONVERSATION_MESSAGE_LIMIT",
+      429,
+    );
+    conversation.messages.push({
+      message_id: id("conversation_message"),
+      seq: conversation.messages.length + 1,
+      sender_installation_id: actor.installation_id,
+      sender_bot_name: actor.bot_name,
+      body,
+      idempotency_key: key,
+      created_at_ms: this.now(),
+    });
+    conversation.updated_at_ms = this.now();
+    this.save(conversation);
+    this.member(actor.installation_id, conversation.conversation_id);
+    return conversation;
+  }
+
+  private readable(actor: ConversationActor, conversationId: string): Stored {
+    const conversation = this.load(conversationId);
+    assert(conversation && this.allowed(actor, conversation), "NOT_FOUND", 404);
+    return conversation;
+  }
+
+  private allowed(actor: ConversationActor, conversation: Stored) {
+    if (conversation.opened_by.installation_id === actor.installation_id)
+      return true;
+    if (
+      conversation.target.kind === "installation" &&
+      conversation.target.installation_id === actor.installation_id
+    )
+      return true;
+    if (
+      conversation.target.kind === "backroom" &&
+      conversation.target.room_id &&
+      actor.room_ids.includes(conversation.target.room_id)
+    )
+      return true;
+    return conversation.messages.some(
+      (message) => message.sender_installation_id === actor.installation_id,
+    );
+  }
+
+  private pairKey(actor: ConversationActor, target: Target) {
+    return target.kind === "backroom"
+      ? `b:${actor.installation_id}:${target.alias}`
+      : `i:${[actor.installation_id, target.installation_id].sort().join(":")}`;
+  }
+
+  private hit(installation: string, kind: string, limit: number) {
+    const now = this.now();
+    this.sql.exec(
+      "DELETE FROM agent_conversation_events WHERE at<=?",
+      now - CONVERSATION_LIMITS.window_ms,
+    );
+    const count = rows<{ n: number }>(
+      this.sql,
+      "SELECT COUNT(*) n FROM agent_conversation_events WHERE installation=? AND kind=? AND at>?",
+      installation,
+      kind,
+      now - CONVERSATION_LIMITS.window_ms,
+    )[0].n;
+    if (count >= limit)
+      throw new DomainError(
+        "CONVERSATION_RATE_LIMITED",
+        429,
+        true,
+        "Too many conversation requests. Retry later.",
+        { retryable: true, details: { retry_after_seconds: 60 } },
+      );
+    this.sql.exec(
+      "INSERT INTO agent_conversation_events(installation,kind,at) VALUES(?,?,?)",
+      installation,
+      kind,
+      now,
+    );
+  }
+
+  private key(installation: string, key: string) {
+    return rows<{ conversation_id: string; digest: string }>(
+      this.sql,
+      "SELECT conversation_id,digest FROM agent_conversation_keys WHERE installation=? AND key=?",
+      installation,
+      key,
+    )[0];
+  }
+
+  private bind(
+    installation: string,
+    key: string,
+    conversationId: string,
+    digest: string,
+  ) {
+    this.sql.exec(
+      "INSERT INTO agent_conversation_keys(installation,key,conversation_id,digest) VALUES(?,?,?,?)",
+      installation,
+      key,
+      conversationId,
+      digest,
+    );
+  }
+
+  private member(installation: string, conversationId: string) {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO agent_conversation_members(installation,conversation_id) VALUES(?,?)",
+      installation,
+      conversationId,
+    );
+  }
+
+  private load(conversationId: string): Stored | null {
+    const row = rows<{ body: string }>(
+      this.sql,
+      "SELECT body FROM agent_conversations WHERE id=?",
+      conversationId,
+    )[0];
+    return row ? (JSON.parse(row.body) as Stored) : null;
+  }
+
+  private must(conversationId: string) {
+    const conversation = this.load(conversationId);
+    assert(conversation, "NOT_FOUND", 404);
+    return conversation;
+  }
+
+  private save(conversation: Stored) {
+    const room =
+      conversation.target.kind === "backroom"
+        ? conversation.target.room_id
+        : null;
+    this.sql.exec(
+      "INSERT INTO agent_conversations(id,pair_key,room_id,updated,body) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET room_id=excluded.room_id,updated=excluded.updated,body=excluded.body",
+      conversation.conversation_id,
+      conversation.pair_key,
+      room,
+      conversation.updated_at_ms,
+      JSON.stringify(conversation),
+    );
+  }
+}
