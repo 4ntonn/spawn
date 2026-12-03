@@ -88,6 +88,9 @@ export class CreatorPipelineRecords {
     } catch {
       throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
     }
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(hash(value) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
     return value;
   }

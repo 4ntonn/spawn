@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { DomainError, type SqlLike } from "../src/common";
+import { DomainError, hash, type SqlLike } from "../src/common";
 import { CreatorPipelineRecords } from "../src/core/creator-pipeline-records";
 
 function makeDb(): { db: DatabaseSync; sql: SqlLike } {
@@ -252,4 +252,25 @@ describe("creator-pipeline-records guards", () => {
       db.close();
     }
   });
+
+  it("reports a valid-JSON wrong-shape stored record as CREATOR_RECORD_CORRUPT", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope, 50);
+      const prop = { proposal_id: "p1", text: "hello" };
+      records.put("proposal", "room-1", "p1", prop);
+      for (const body of ["null", '"x"', "42", "true", "[]"]) {
+        // Keep body_hash matching so only the shape guard can reject the row.
+        db.prepare(
+          "UPDATE creator_records SET body=?, body_hash=? WHERE kind=? AND id=?",
+        ).run(body, hash(JSON.parse(body)), "proposal", "p1");
+        expect(() => records.read("proposal", "room-1", "p1")).toThrow(
+          expect.objectContaining({ code: "CREATOR_RECORD_CORRUPT", status: 500 }),
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
 });
