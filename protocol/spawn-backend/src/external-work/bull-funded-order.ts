@@ -256,6 +256,17 @@ export class BullFundedOrderStore {
     )[0];
     if (!row) return null;
     const order = this.decode<BullOrder>(row.body);
+    // A stored row that parses as an object but carries no usable terms is
+    // corrupt: every downstream consumer dereferences order.terms.* before
+    // any fail-closed check can run, so it surfaced as a raw TypeError
+    // (e.g. in the Bull settlement/attestation paths) instead of
+    // BULL_ORDER_CORRUPT. A full-shape schema is deliberately not enforced
+    // here — stored rows from older writers must keep reading — only the
+    // exact crash precondition (terms missing, null, or not an object).
+    const terms: unknown = (order as { terms?: unknown }).terms;
+    if (terms === null || typeof terms !== "object" || Array.isArray(terms)) {
+      throw new DomainError("BULL_ORDER_CORRUPT", 500);
+    }
     order.deferred_credit ??= null;
     return order;
   }
