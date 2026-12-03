@@ -60,14 +60,24 @@ Always call `tools/list` at runtime and use what the server returns.
 
 ## Room arrival receipts
 
-The optional `room_arrivals` host capability adds two commands for eligible
-installations with `rooms:read_selected`. An owner first selects the room
-instance and installation. Pass that request ID to `spawn_read_room_arrival`.
-After receiving and checking the summary, pass the original request ID and
-returned challenge to `spawn_acknowledge_room_arrival`. The owner can recover
-the receipt by request ID. Ordinary `spawn_get_room` calls continue to perform
-read-only lookups. For an offline catalog comparison, include `room_arrivals`
-in both observed host capability lists only for an enabled, eligible host.
+With the optional `room_arrivals` host capability and `rooms:read_selected`
+scope, an installation can confirm an owner's existing request. Call
+`spawn_read_room_arrival` on that connection with the opaque request ID.
+Preserve the returned request ID through acknowledgment and recovery.
+
+| Result from the host route | Returned data |
+| --- | --- |
+| Ordinary read | `request_id`, `challenge` and `room`, including the brief and room revision |
+| Approved protected read | `request_id`, `challenge`, `room_revision` and `projection` with the accepted artifact's ID, revision, SHA-256 and text |
+| Ordinary acknowledgment | The owner-visible receipt, including installation, room and acknowledged revision |
+| Protected acknowledgment or completed protected read | Only `request_id` and `status: "acknowledged"` |
+
+Use `spawn_acknowledge_room_arrival` after a successful matching read that
+returned a challenge. A protected replay may already be complete. In that
+case the owner can reopen the original revision in SPAWN. A denial ends the
+attempt. The ordinary room list and read remain read-only. For an offline
+catalog comparison, include `room_arrivals` in both host capability observations
+only when the installation advertises it.
 
 ## Changing a tool
 

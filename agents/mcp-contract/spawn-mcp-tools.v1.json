@@ -318,7 +318,7 @@
     },
     {
       "name": "spawn_acknowledge_room_arrival",
-      "description": "Confirm receipt of the room summary for the same owner-requested visit. Use the challenge from the successful matching read on this installation. Return the original acknowledgment on retry.",
+      "description": "Confirm receipt of the authorized room summary or selected protected projection. Use the request ID and challenge from the successful matching read on this installation. Retrying returns the original acknowledgment.",
       "required_scopes": [
         "rooms:read_selected"
       ],
@@ -3109,7 +3109,7 @@
     },
     {
       "name": "spawn_read_room_arrival",
-      "description": "Read the authorized room summary for the owner's existing arrival request on this installation. Retain its request ID, room ID, revision and challenge for acknowledgment after checking the returned room.",
+      "description": "Read the owner's authorized room summary or selected protected projection for this request and installation. After checking the returned content, acknowledge it using the request ID and challenge. An already completed request returns its acknowledgment.",
       "required_scopes": [
         "rooms:read_selected"
       ],
