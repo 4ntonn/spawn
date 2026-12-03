@@ -458,9 +458,7 @@ const AAC_SAMPLE_RATES = [
 ];
 
 /** The most media an AAC-LC priming trim skips, in samples: ffmpeg's encoder
- * delays 1024 samples, fdk-aac 2048 and Apple's 2112. An audio media tick is
- * a sample (the track's timescale is its sampling rate), so this bounds the
- * edit's start in ticks too. */
+ * delays 1024 samples, fdk-aac 2048 and Apple's 2112. */
 const AAC_PRIMING_SAMPLES = 2112;
 
 /** Deliberately supports progressive, self-contained MP4 with one video track.
@@ -539,10 +537,9 @@ class Mp4Inspection {
     );
     return count;
   }
-  /** The sampling rate of an MPEG-4 AAC-LC sample entry (ISO 14496-3 audio
-   * object type 2), read from the AudioSpecificConfig in its `esds`; undefined
-   * for any other codec, a rate it does not read or an unreadable config. */
-  private aacSamplingRate(entry: Box) {
+  /** Decoded samples per AAC-LC frame, when media ticks use the codec's
+   * sampling rate. Both values come from the entry's AudioSpecificConfig. */
+  private aacFrameSamples(entry: Box, timescale: number) {
     if (entry.type !== "mp4a" || entry.end - entry.data < 28) return undefined;
     const configs = this.boxes(entry.data + 28, entry.end).filter(
       (box) => box.type === "esds",
@@ -591,16 +588,18 @@ class Mp4Inspection {
       this.bytes[specific.start] >> 3 !== 2
     )
       return undefined;
-    return AAC_SAMPLE_RATES[
-      ((this.bytes[specific.start] & 0x07) << 1) |
-        (this.bytes[specific.start + 1] >> 7)
-    ];
+    const configByte = this.bytes[specific.start + 1];
+    const rateIndex =
+      ((this.bytes[specific.start] & 0x07) << 1) | (configByte >> 7);
+    if (AAC_SAMPLE_RATES[rateIndex] !== timescale) return undefined;
+    return configByte & 0x04 ? 960 : 1024; // GASpecificConfig.frameLengthFlag
   }
   private samples(
     stbl: Box[],
     mdhdTicks: number,
     mdats: Box[],
     editStart?: number,
+    aacFrameSamples?: number,
   ) {
     const stsz = this.one(stbl, "stsz");
     this.full(stsz, 12);
@@ -621,6 +620,15 @@ class Mp4Inspection {
       const count = this.u32(stts.data + 8 + i * 8);
       const delta = this.u32(stts.data + 12 + i * 8);
       requireValue(count > 0 && delta > 0);
+      if (aacFrameSamples !== undefined) {
+        // FFmpeg can shorten the last packet to omit encoder padding.
+        const lastPacket = i === timingCount - 1 && count === 1;
+        requireValue(
+          delta === aacFrameSamples || (lastPacket && delta < aacFrameSamples),
+          "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
+          415,
+        );
+      }
       countedSamples += count;
       ticks += count * delta;
       requireValue(Number.isSafeInteger(ticks));
@@ -824,14 +832,12 @@ class Mp4Inspection {
               (mediaTime.ticks * movieTime.timescale) / mediaTime.timescale,
           ) <= 1,
         );
+      const frameSamples = trimmedAudio
+        ? this.aacFrameSamples(entry, mediaTime.timescale)
+        : undefined;
       if (trimmedAudio)
-        // The priming bound is in samples (see AAC_PRIMING_SAMPLES) and fits
-        // AAC-LC alone; a leading trim on any other codec is not measured.
-        // A tick is a sample only because the track's timescale is the codec's
-        // sampling rate, which is what ffmpeg writes: on a coarser clock the
-        // same number of ticks would be seconds of audio.
         requireValue(
-          this.aacSamplingRate(entry) === mediaTime.timescale,
+          frameSamples !== undefined,
           "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED",
           415,
         );
@@ -942,6 +948,7 @@ class Mp4Inspection {
         mediaTime.ticks,
         mdats,
         edit && !trimmedAudio ? editStart : undefined,
+        frameSamples,
       );
     }
     requireValue(video && longestTrack === movieTime.ticks);

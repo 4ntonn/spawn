@@ -86,6 +86,8 @@ interface Audio {
   mediaTicks?: number;
   /** Audio ticks the stts box accounts for; defaults to the media duration. */
   timingTicks?: number;
+  /** Full AAC packet duration in media ticks, before any short final packet. */
+  frameTicks?: number;
   /** elst media_rate_integer. */
   rate?: number;
   /** The sample entry: its type and the boxes after its 28 fixed bytes. Defaults
@@ -111,7 +113,8 @@ function mp4({ edit, ctts, audio, movieTimescale = TIMESCALE }: Fixture = {}): U
   const audioMedia = audio
     ? audio.mediaTicks ?? audio.delay + (segment * audioTimescale) / movieTimescale
     : 0;
-  const frameTicks = audio ? Math.round((AAC_FRAME_TICKS * audioTimescale) / AUDIO_TIMESCALE) : 0;
+  const frameTicks = audio?.frameTicks ??
+    Math.round((AAC_FRAME_TICKS * audioTimescale) / AUDIO_TIMESCALE);
   const audioSamples = audio ? Math.ceil(audioMedia / frameTicks) : 0;
   const audioSizes = Array<number>(audioSamples).fill(AUDIO_SAMPLE_BYTES);
   const audioTimingTicks = audio?.timingTicks ?? audioMedia;
@@ -445,6 +448,16 @@ describe("MP4 audio edit-list measurement", () => {
     );
   });
 
+  it("measures 960-sample AAC frames when the codec declares short frames", () => {
+    const frame960 = Buffer.from(ESDS);
+    frame960[27] |= 0x04; // AAC-LC GASpecificConfig.frameLengthFlag
+    const audio = { delay: 960, frameTicks: 960 };
+    expect(inspectGeneratedMediaBytes(mp4({
+      audio: { ...audio, entry: { type: "mp4a", description: box("esds", frame960) } },
+    }))).toEqual(MEASURED);
+    refusal(mp4({ audio }), "SOCIAL_MEDIA_MP4_MEASUREMENT_UNSUPPORTED", 415);
+  });
+
   it("reads the sampling rate from the AudioSpecificConfig", () => {
     // The four bits after the audio object type select it (ISO 14496-3): 7 is
     // 22050 Hz. That is the rate the decoder uses, so it is the one compared
@@ -456,7 +469,7 @@ describe("MP4 audio edit-list measurement", () => {
     const entry = { type: "mp4a", description: box("esds", aac22050) };
     expect(
       inspectGeneratedMediaBytes(
-        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, timescale: 22050, entry } }),
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY, timescale: 22050, frameTicks: 1024, entry } }),
       ),
     ).toEqual(MEASURED);
     // The same track on a 44.1 kHz clock.
