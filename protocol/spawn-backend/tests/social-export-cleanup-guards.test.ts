@@ -194,4 +194,85 @@ describe("social export cleanup clock, origin, and receipt guards", () => {
       }),
     ).toThrow("SOCIAL_EXPORT_RECEIPT_CONFLICT");
   });
+
+  it("does not sweep an initially unattached export if a review attaches to it during bucket.head()", async () => {
+    const { sql, tx } = makeSqlite();
+    const nowMs = 1_700_000_000_000;
+    const journal = new SocialJournal(sql, tx, () => nowMs);
+    const url = `https://app.example/_social/media/${HEX64}`;
+    const key = (await socialExportKey(url, "https://app.example"))!;
+
+    journal.exports.register({
+      key,
+      url,
+      scope: SCOPE,
+      artifact_id: "art-1",
+      content_sha256: SHA64,
+      expires_at_ms: nowMs,
+    });
+    journal.exports.confirm(key, SCOPE);
+
+    const deletedKeys: string[] = [];
+    const requestHash = `sha256:${SHA64}`;
+    const shaBytes = Uint8Array.from(
+      SHA64.match(/.{2}/g)!.map((h) => Number.parseInt(h, 16)),
+    ).buffer;
+
+    const cleanup = new SocialExportCleanup({
+      scope: SCOPE,
+      origin: "https://app.example",
+      journal,
+      bucket: {
+        async head(k) {
+          // Attach and approve the review while the object metadata read is pending.
+          journal.create({
+            id: "rev-attached",
+            scope: SCOPE,
+            body: { targets: [{ account_id: "acct-1" }], media: [{ url }] },
+            request_hash: requestHash,
+            idempotency_key: "idem-attached",
+            expires_at_ms: nowMs + 60_000,
+            export_expires_at_ms: nowMs,
+            approved: false,
+            preview: { url, content_sha256: SHA64 },
+            artifact: { artifact_id: "art-1", content_sha256: SHA64 },
+            targets: [{ account_id: "acct-1" }],
+          });
+          journal.approve(SCOPE, "rev-attached", requestHash);
+          return {
+            key: k,
+            size: 128,
+            checksums: { sha256: shaBytes },
+            customMetadata: {
+              schema: "spawn-social-export-v1",
+              owner_id: SCOPE.owner_id,
+              project_id: SCOPE.project_id,
+              artifact_id: "art-1",
+              content_sha256: SHA64,
+              expires_at_ms: String(nowMs),
+              size_bytes: "128",
+            },
+          } as unknown as R2Object;
+        },
+        async delete(k) {
+          deletedKeys.push(String(k));
+        },
+      },
+      now: () => nowMs,
+    });
+
+    const res = await cleanup.run();
+    expect(res.scanned).toBe(1);
+    expect(res.deleted).toBe(0);
+    expect(res.completed).toBe(0);
+    expect(deletedKeys).toEqual([]);
+    const row = Array.from(
+      sql.exec<{ review_id: string | null }>(
+        "SELECT review_id FROM social_export_receipts WHERE key = ?",
+        key,
+      ),
+    )[0];
+    expect(row?.review_id).toBe("rev-attached");
+    expect(journal.get(SCOPE, "rev-attached")?.approved).toBe(true);
+  });
 });

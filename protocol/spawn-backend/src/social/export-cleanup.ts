@@ -213,6 +213,16 @@ export class SocialExportLedger {
       receipt.project_id,
     );
   }
+  reviewId(receipt: ReceiptRow): string | null | undefined {
+    const row = rows<{ review_id: string | null }>(
+      this.sql,
+      "SELECT review_id FROM social_export_receipts WHERE key=? AND owner_id=? AND project_id=?",
+      receipt.key,
+      receipt.owner_id,
+      receipt.project_id,
+    )[0];
+    return row ? row.review_id : undefined;
+  }
   next(scope: SocialScope): number | undefined {
     return (
       rows<{ due: number | null }>(
@@ -413,11 +423,12 @@ export class SocialExportCleanup {
           if (!published(review, post)) continue;
         } else if (review && review.expires_at_ms > this.currentTime()) continue;
         const object = await bucket.head(receipt.key);
-        // Recheck the synchronous journal after remote reads. No new approval can be swept.
+        // Recheck the synchronous journal after remote reads. No new approval or attachment can be swept.
         if (
-          review &&
-          JSON.stringify(journal.get(scope, review.id)) !==
-            JSON.stringify(review)
+          journal.exports.reviewId(receipt) !== receipt.review_id ||
+          (review &&
+            JSON.stringify(journal.get(scope, review.id)) !==
+              JSON.stringify(review))
         )
           continue;
         if (!object) {
