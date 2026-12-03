@@ -394,7 +394,7 @@ export class AgentConversationStore {
     );
     const page = membership
       .slice(0, 50)
-      .map((row) => JSON.parse(row.body) as Stored);
+      .map((row) => this.decode(row.body));
     return {
       conversations: page.map((conversation) => ({
         conversation_id: conversation.conversation_id,
@@ -788,13 +788,21 @@ export class AgentConversationStore {
     );
   }
 
+  private decode(body: string): Stored {
+    try {
+      return JSON.parse(body) as Stored;
+    } catch {
+      throw new DomainError("CONVERSATION_CORRUPT", 500);
+    }
+  }
+
   private load(conversationId: string): Stored | null {
     const row = rows<{ body: string }>(
       this.sql,
       "SELECT body FROM agent_conversations WHERE id=?",
       conversationId,
     )[0];
-    return row ? (JSON.parse(row.body) as Stored) : null;
+    return row ? this.decode(row.body) : null;
   }
 
   private must(conversationId: string) {

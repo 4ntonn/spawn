@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import {
   bullHireChains,
   bullHireInput,
@@ -9,6 +9,8 @@ import {
 import type { AgentConversationStore } from "./agent-conversations";
 import {
   verifyBaseBullFunding,
+  baseBullReviewCheckpoint,
+  discoverBaseBullSettlement,
   observeBaseBullSettlement,
   verifyBaseBullCreditClaim,
   type BaseBullCredit,
@@ -169,6 +171,7 @@ export interface BullOrder {
     | "delivered"
     | "reviewed"
     | "settlement_intent"
+    | "released_unreviewed"
     | "released"
     | "refunded";
   job_id: string | null;
@@ -180,6 +183,20 @@ export interface BullOrder {
     kind: BullSettlementKind;
     transaction_hash: string;
     review_receipt_id: string | null;
+  } | null;
+  review_checkpoint?: {
+    review_receipt_id: string;
+    recorded_at_ms: number;
+    block_hash: string;
+    block_number: number;
+  } | null;
+  observed_settlement?: {
+    receipt: z.infer<typeof terminalSchema>;
+    caller: string;
+    transaction_index: number;
+    block_timestamp_seconds: number;
+    review_receipt_id: string | null;
+    review_chronology: "prior" | "unproven" | "refund";
   } | null;
   deferred_credit: BaseBullCredit | null;
   terminal: z.infer<typeof terminalSchema> | null;
@@ -218,6 +235,14 @@ export class BullFundedOrderStore {
       PRIMARY KEY(order_id,revision,kind))`);
   }
 
+  private decode<T>(body: string): T {
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      throw new DomainError("BULL_ORDER_CORRUPT", 500);
+    }
+  }
+
   read(orderId: string): BullOrder | null {
     const row = rows<{ body: string }>(
       this.sql,
@@ -225,7 +250,7 @@ export class BullFundedOrderStore {
       orderId,
     )[0];
     if (!row) return null;
-    const order = JSON.parse(row.body) as BullOrder;
+    const order = this.decode<BullOrder>(row.body);
     order.deferred_credit ??= null;
     return order;
   }
@@ -241,7 +266,7 @@ export class BullFundedOrderStore {
     );
     return history.map((row) => ({
       kind: row.kind,
-      receipt: JSON.parse(row.body),
+      receipt: this.decode(row.body),
     }));
   }
 
@@ -484,6 +509,7 @@ export class BullFundedOrderStore {
       );
       order.delivery = delivery;
       order.review = null;
+      order.review_checkpoint = null;
       order.status = "delivered";
     });
   }
@@ -520,6 +546,124 @@ export class BullFundedOrderStore {
     });
   }
 
+  /** Capture the latest chain tip after the signed acceptance has committed.
+   * A late or reorged tip cannot prove the review preceded a permissionless release. */
+  async checkpointBaseReview(
+    orderId: string,
+    reviewReceipt: string,
+    rpc: BullBaseRpc,
+  ) {
+    const original = this.must(orderId);
+    assert(
+      original.review?.decision === "accept" &&
+        original.review.receipt_id === reviewReceipt,
+      "BULL_ACCEPTED_DELIVERY_REQUIRED",
+      409,
+    );
+    if (
+      original.review_checkpoint ||
+      original.observed_settlement ||
+      original.terminal
+    )
+      return original;
+    const recordedAt = this.now();
+    const checkpoint = await baseBullReviewCheckpoint(rpc);
+    assert(
+      original.lock && checkpoint.block_number >= original.lock.block_number,
+      "BULL_CURRENT_LOCK_REQUIRED",
+      409,
+    );
+    return this.change(orderId, (order) => {
+      assert(
+        hash(order.review) === hash(original.review),
+        "BULL_CURRENT_DELIVERY_REQUIRED",
+        409,
+      );
+      if (!order.observed_settlement && !order.terminal)
+        order.review_checkpoint ??= {
+          ...checkpoint,
+          review_receipt_id: reviewReceipt,
+          recorded_at_ms: recordedAt,
+        };
+    });
+  }
+
+  /** Read the original funding and actual finalized disposition independent of any proposed settlement hash. */
+  async reconcileBaseSettlement(orderId: string, rpc: BullBaseRpc) {
+    const original = this.must(orderId);
+    if (original.terminal || original.deferred_credit) return original;
+    assert(original.funding_tx, "BULL_FUNDING_INTENT_REQUIRED", 409);
+    const found = await discoverBaseBullSettlement(
+      original.terms,
+      original.funding_tx,
+      rpc,
+      original.review_checkpoint,
+    );
+    if (!found) return this.must(orderId);
+    const { lock, observed } = found;
+    return this.change(orderId, (order) => {
+      assert(
+        order.funding_tx === lock.transaction_hash &&
+          (!order.lock || hash(order.lock) === hash(lock)),
+        "BULL_LOCK_CONFLICT",
+        409,
+      );
+      if (order.terminal || order.deferred_credit) {
+        const prior = order.deferred_credit?.receipt ?? order.terminal;
+        assert(
+          hash(prior) === hash(observed.receipt),
+          "BULL_TERMINAL_MISMATCH",
+          409,
+        );
+        return;
+      }
+      const { receipt } = observed;
+      const reviewed =
+        order.review?.decision === "accept" &&
+        order.delivery &&
+        hash(order.review.delivery) === hash(order.delivery);
+      // A pinned hash could already have been broadcast before the host recorded it.
+      // Discovery grants workflow credit only with causal evidence for this revision.
+      const priorReview =
+        reviewed &&
+        found.priorReview &&
+        original.review_checkpoint &&
+        original.review_checkpoint.recorded_at_ms <
+          found.block_timestamp_seconds * 1000 &&
+        hash(original.review_checkpoint) === hash(order.review_checkpoint) &&
+        order.review!.receipt_id ===
+          original.review_checkpoint.review_receipt_id;
+      order.lock = lock;
+      order.observed_settlement = {
+        receipt,
+        caller: found.caller,
+        transaction_index: found.transaction_index,
+        block_timestamp_seconds: found.block_timestamp_seconds,
+        review_receipt_id: order.review?.receipt_id ?? null,
+        review_chronology:
+          receipt.kind === "refund"
+            ? "refund"
+            : priorReview
+              ? "prior"
+              : "unproven",
+      };
+      if (observed.type === "credit") {
+        order.deferred_credit = observed;
+        order.status = "settlement_intent";
+        order.settlement_check = "credit_unclaimed";
+      } else {
+        order.terminal = receipt;
+        order.status =
+          receipt.kind === "refund"
+            ? "refunded"
+            : priorReview
+              ? "released"
+              : "released_unreviewed";
+        order.settlement_check = "confirmed";
+      }
+    });
+  }
+
   /** A host verifies the signed settlement transaction before using this atomic pre-broadcast pin. */
   planSettlement(
     orderId: string,
@@ -537,7 +681,14 @@ export class BullFundedOrderStore {
         );
         return;
       }
-      assert(order.lock && !order.terminal, "BULL_LOCK_REQUIRED", 409);
+      assert(
+        order.lock &&
+          !order.terminal &&
+          !order.deferred_credit &&
+          !order.observed_settlement,
+        "BULL_LOCK_REQUIRED",
+        409,
+      );
       const expired = order.terms.expires_at_seconds * 1000 <= this.now();
       if (kind === "release") {
         assert(
@@ -581,7 +732,7 @@ export class BullFundedOrderStore {
         409,
       );
       this.change(orderId, (current) => {
-        if (current.terminal) return;
+        if (current.terminal || current.observed_settlement) return;
         assert(
           !current.deferred_credit ||
             hash(current.deferred_credit) === hash(observed),
@@ -650,7 +801,12 @@ export class BullFundedOrderStore {
       );
       order.terminal = receipt;
       order.settlement_check = "confirmed";
-      order.status = receipt.kind === "release" ? "released" : "refunded";
+      order.status =
+        receipt.kind === "refund"
+          ? "refunded"
+          : order.observed_settlement?.review_chronology === "unproven"
+            ? "released_unreviewed"
+            : "released";
     });
   }
 
@@ -661,7 +817,7 @@ export class BullFundedOrderStore {
     ) => Promise<z.infer<typeof terminalSchema> | null>,
   ) {
     const original = this.must(orderId);
-    if (original.terminal) return original;
+    if (original.terminal || original.observed_settlement) return original;
     assert(original.settlement_intent, "BULL_SETTLEMENT_INTENT_REQUIRED", 409);
     let observed: z.infer<typeof terminalSchema> | null;
     try {

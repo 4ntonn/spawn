@@ -50,7 +50,13 @@ export class PrivateEngineeringCoordination {
     need(row,'PRIVATE_ENGINEERING_NOT_FOUND');let r;try{r=JSON.parse(row.body)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
     need(r!==null&&typeof r==='object'&&!Array.isArray(r)&&r.terms!==null&&typeof r.terms==='object'&&!Array.isArray(r.terms)&&this.#H(r.terms)===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
       (r.state==='dispatched'?!!r.original:r.state==='revoked'||r.original===null)&&
-      (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');return r;
+      (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
+    // A terms object whose hash matches is not proof it has the shape offer()
+    // validated: without engineering/coordinator/executor, #live calls
+    // scope(t.engineering) and throws a raw TypeError instead of failing
+    // closed. Re-validate the stored terms and refuse the row as changed.
+    try{this.#terms(r.terms)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
+    return r;
   }
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
   #clock(){const t=this.now();need(nat(t),'PRIVATE_ENGINEERING_CLOCK');return t}

@@ -41,7 +41,8 @@ const noEffect = (r,authority) => ({...binding(r),status:'ORIGINAL_NO_EFFECT',fe
 const unknown = (r,reason='NO_FINAL_EVIDENCE') => ({...binding(r),status:'UNKNOWN',reason});
 const inaccessible = r => ({...binding(r),status:'INACCESSIBLE',reason:'CURRENT_AUTHORITY_REQUIRED'});
 function checkObservation(raw,r){
-  const o=clean(raw);require(o.original_id===r.original_id&&o.request_sha256===r.request_sha256,'OFFLINE_OBSERVATION_CHANGED');
+  let o;try{o=clean(raw);}catch{throw Error('OFFLINE_OBSERVATION_CHANGED');}
+  require(o&&typeof o==='object'&&!Array.isArray(o)&&o.original_id===r.original_id&&o.request_sha256===r.request_sha256,'OFFLINE_OBSERVATION_CHANGED');
   if(o.status==='APPLIED')require(eq(o,applied(r)),'OFFLINE_OBSERVATION_CHANGED');
   else if(o.status==='ORIGINAL_NO_EFFECT')require(eq(o,noEffect(r,'recipient')),'OFFLINE_OBSERVATION_CHANGED');
   else if(o.status==='UNKNOWN')require(['NO_FINAL_EVIDENCE','EFFECT_PENDING','NATIVE_JOURNAL_UNAVAILABLE'].includes(o.reason)&&eq(o,unknown(r,o.reason)),'OFFLINE_OBSERVATION_CHANGED');
@@ -74,7 +75,7 @@ export class ConversationJournal {
     this.sql.exec('CREATE TABLE IF NOT EXISTS offline_conversation_seal_requests_v1(id TEXT PRIMARY KEY,ref TEXT NOT NULL)');
   }
   gate(action,subject,ref){require(this.authorize(action,subject,ref)===true,'OFFLINE_NOT_AUTHORIZED');}
-  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');const p=parsePacket(parseJson(r.packet));require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
+  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');let p;try{p=parsePacket(parseJson(r.packet));}catch{throw Error('OFFLINE_CORRUPT');}require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
   inbox(ref){const r=one(this.sql,'SELECT * FROM offline_conversation_inbox_v1 WHERE id=?',ref.original_id);if(!r)return null;require(eq(parseJson(r.ref),ref),'OFFLINE_ORIGINAL_CONFLICT');const o=checkObservation(parseJson(r.result),ref);require(o.status==='APPLIED'?r.packet!==null&&eq(parsePacket(parseJson(r.packet)).reference,ref):o.status==='ORIGINAL_NO_EFFECT'&&r.packet===null,'OFFLINE_CORRUPT');return {...r,o};}
   capacity(){return one(this.sql,"SELECT count(*) retained, sum(CASE WHEN state NOT IN ('applied','no_effect') THEN 1 ELSE 0 END) unresolved, sum(CASE WHEN state='unknown' OR (attempts>0 AND state='leased') THEN 1 ELSE 0 END) uncertain FROM offline_conversation_outbox_v1");}
   counts(){const c=this.capacity();return {retained:c.retained,unresolved:c.unresolved??0,uncertain:c.uncertain??0,charged:c.unresolved??0,capacity:this.limit,retention:this.retention};}

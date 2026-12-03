@@ -177,11 +177,10 @@ async function verifyAgreementState(
  * arbiter escrow in Base USDC is eligible. No provider response is accepted.
  * null means the transaction does not yet have a canonical finalized receipt.
  */
-export async function verifyBaseBullFunding(
+async function readOriginalLock(
   expected: BaseBullFundingTerms,
   transactionHash: string,
   rpc: BullBaseRpc,
-  mode: "admit" | "recover_expired_open" = "admit",
 ) {
   const terms = checkedTerms(expected),
     tx = digest.parse(transactionHash);
@@ -221,6 +220,31 @@ export async function verifyBaseBullFunding(
   const id = event.topics[1].slice(2);
   requireMatch(BigInt("0x" + id) > 0n);
 
+  return {
+    terms,
+    id,
+    tx,
+    block,
+    finalized,
+    fundingIndex: receipt.transactionIndex,
+    lock: {
+      agreement_id: BigInt("0x" + id).toString(),
+      transaction_hash: tx,
+      block_hash: block.hash,
+      block_number: Number(block.number),
+    },
+  };
+}
+
+export async function verifyBaseBullFunding(
+  expected: BaseBullFundingTerms,
+  transactionHash: string,
+  rpc: BullBaseRpc,
+  mode: "admit" | "recover_expired_open" = "admit",
+) {
+  const original = await readOriginalLock(expected, transactionHash, rpc);
+  if (!original) return null;
+  const { terms, id, finalized } = original;
   // Late observation must still recover the original lock for refund. Use a
   // finalized post-expiry view for that purpose, never for work admission.
   if (mode === "recover_expired_open") {
@@ -239,12 +263,7 @@ export async function verifyBaseBullFunding(
     );
     await verifyAgreementState(terms, id, "open", head.hash, rpc);
   }
-  return {
-    agreement_id: BigInt("0x" + id).toString(),
-    transaction_hash: tx,
-    block_hash: block.hash,
-    block_number: Number(block.number),
-  };
+  return original.lock;
 }
 
 const released =
@@ -486,5 +505,156 @@ export async function verifyBaseBullCreditClaim(
     transaction_hash: tx,
     block_hash: block.hash,
     block_number: Number(block.number),
+  };
+}
+
+/** Capture the latest block only after the exact accepted revision is durable.
+ * Reconciliation verifies this block is still canonical before crediting the workflow. */
+export async function baseBullReviewCheckpoint(rpc: BullBaseRpc) {
+  requireMatch(quantity.parse(await rpc("eth_chainId", [])) === 8453n);
+  const block = headerSchema.parse(
+    await rpc("eth_getBlockByNumber", ["latest", false]),
+  );
+  requireMatch(block.number <= BigInt(Number.MAX_SAFE_INTEGER));
+  return { block_hash: block.hash, block_number: Number(block.number) };
+}
+
+type ReviewCheckpoint = Awaited<ReturnType<typeof baseBullReviewCheckpoint>>;
+async function blockAt(number: bigint, rpc: BullBaseRpc) {
+  const block = headerSchema.parse(
+    await rpc("eth_getBlockByNumber", ["0x" + number.toString(16), false]),
+  );
+  requireMatch(block.number === number);
+  return block;
+}
+
+/** Search monotonic v5 state by block, then query logs for exactly one block.
+ * The execution node needs historical state for the original funding interval. */
+export async function discoverBaseBullSettlement(
+  expected: BaseBullFundingTerms,
+  fundingTx: string,
+  rpc: BullBaseRpc,
+  checkpoint?: ReviewCheckpoint | null,
+) {
+  const original = await readOriginalLock(expected, fundingTx, rpc);
+  if (!original) return null;
+  const { terms, id, lock, finalized } = original;
+  const fields = [
+    terms.payer,
+    terms.payee,
+    terms.token,
+    terms.amount_micro,
+    terms.expires_at_seconds,
+  ];
+  const prefix = "0x" + fields.map(word).join("");
+  const encoded = [1, 2, 3].map(
+    (code) => prefix + word(code) + terms.terms_hash.slice(2),
+  );
+  const statusAt = async (blockHash: string) => {
+    const response = await rpc("eth_call", [
+      { to: agreement, data: "0xd5a7420d" + id },
+      { blockHash, requireCanonical: true },
+    ]);
+    const index =
+      typeof response === "string"
+        ? encoded.indexOf(response.toLowerCase())
+        : -1;
+    requireMatch(index >= 0);
+    return index;
+  };
+  const status = await statusAt(finalized.hash);
+  if (!status) return null;
+  let start = original.block.number,
+    end = finalized.number;
+  while (start < end) {
+    const middle = (start + end) / 2n;
+    const state = await statusAt((await blockAt(middle, rpc)).hash);
+    requireMatch(state === 0 || state === status);
+    if (state === 0) start = middle + 1n;
+    else end = middle;
+  }
+  const block = await blockAt(start, rpc);
+  const kind = status === 1 ? "release" : "refund";
+  requireMatch(
+    kind === "release"
+      ? block.timestamp <= BigInt(terms.expires_at_seconds)
+      : block.timestamp > BigInt(terms.expires_at_seconds),
+  );
+  const eventTopic = kind === "release" ? released : refunded;
+  const logs = z
+    .array(positionedLog)
+    .length(1)
+    .parse(
+      await rpc("eth_getLogs", [
+        {
+          address: agreement,
+          blockHash: block.hash,
+          topics: [eventTopic, "0x" + id],
+        },
+      ]),
+    );
+  const [event] = logs;
+  const beneficiary = kind === "release" ? terms.payee : terms.payer;
+  requireMatch(
+    event.address === agreement &&
+      event.blockHash === block.hash &&
+      event.blockNumber === start &&
+      event.topics.length === 3 &&
+      event.topics[0] === eventTopic &&
+      event.topics[1] === "0x" + id &&
+      event.topics[2] === "0x" + word(beneficiary) &&
+      event.data === "0x" + word(terms.amount_micro) &&
+      (start > original.block.number ||
+        event.transactionIndex > original.fundingIndex),
+  );
+  const tx = event.transactionHash;
+  const observed = await observeBaseBullSettlement(
+    terms,
+    lock.agreement_id,
+    kind,
+    tx,
+    rpc,
+  );
+  if (!observed) return null;
+  const raw = claimTransaction
+    .extend({ blockNumber: quantity, transactionIndex: quantity })
+    .parse(await rpc("eth_getTransactionByHash", [tx]));
+  const verifiedReceipt = receiptSchema.parse(
+    await rpc("eth_getTransactionReceipt", [tx]),
+  );
+  requireMatch(
+    raw.hash === tx &&
+      raw.blockHash === block.hash &&
+      raw.blockNumber === start &&
+      raw.from === verifiedReceipt.from &&
+      raw.to === agreement &&
+      raw.value === 0n &&
+      raw.input === (kind === "release" ? "0x37bdc99b" : "0x278ecde1") + id &&
+      raw.transactionIndex === event.transactionIndex &&
+      verifiedReceipt.transactionIndex === event.transactionIndex &&
+      verifiedReceipt.blockHash === block.hash &&
+      verifiedReceipt.transactionHash === tx &&
+      observed.receipt.block_hash === block.hash &&
+      observed.receipt.block_number === Number(start) &&
+      block.timestamp <= BigInt(Number.MAX_SAFE_INTEGER),
+  );
+  // A reorged or absent review checkpoint cannot unlock the delivered bytes.
+  let priorReview = false;
+  if (
+    kind === "release" &&
+    checkpoint &&
+    checkpoint.block_number < Number(start)
+  ) {
+    priorReview =
+      (await blockAt(BigInt(checkpoint.block_number), rpc)).hash ===
+      checkpoint.block_hash;
+  }
+  return {
+    lock,
+    observed,
+    priorReview,
+    caller: raw.from,
+    transaction_index: Number(raw.transactionIndex),
+    block_timestamp_seconds: Number(block.timestamp),
   };
 }

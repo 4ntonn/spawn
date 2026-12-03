@@ -1,4 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  assessBullRoomCoverage,
+  bullCoverageCatalogue,
+  type BullCoverageReader,
+} from "../src/external-work/bull-room-coverage";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -343,7 +348,9 @@ it.each(["same", "re-enrolled"])(
     reopen();
     expect(await select()).toEqual(replacement);
     expect(await call(cancelPath, {})).toEqual(cancelled);
-    await expect(resume(original.hire_id)).rejects.toThrow("BULL_HIRE_CANCELLED");
+    await expect(resume(original.hire_id)).rejects.toThrow(
+      "BULL_HIRE_CANCELLED",
+    );
     const connected = await resume(replacement.hire_id);
     expect(connected.conversation_id).not.toBe(original.conversation_id);
   },
@@ -478,3 +485,250 @@ it.each([
     ).rejects.toThrow("BULL_SELECTED_TERMS_CHANGED");
   },
 );
+
+const atlas = bullCoverageCatalogue.parse(
+  JSON.parse(
+    readFileSync(
+      new URL(
+        "../../../backrooms/catalogue/bull-atlas.v1.json",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  ),
+);
+
+it("accounts for every released blueprint, stage and direction without assuming an installation", async () => {
+  const report = await assessBullRoomCoverage(atlas);
+  expect(report.rooms).toHaveLength(100);
+  expect(atlas.rooms.flatMap((r) => r.stages)).toHaveLength(325);
+  expect(report.directions).toHaveLength(101);
+  expect(
+    report.directions.filter((r) => r.target_kind === "native"),
+  ).toHaveLength(23);
+  expect(
+    report.rooms.every(
+      (r) => r.status === "directory_not_checked" && !r.qualified.length,
+    ),
+  ).toBe(true);
+  expect(
+    report.directions.every(
+      (r) => r.recipient_status === "directory_not_checked",
+    ),
+  ).toBe(true);
+  expect(
+    report.rooms.filter((r) => r.assistance === "specialist_assisted"),
+  ).toHaveLength(71);
+  expect(
+    report.rooms.filter((r) => r.assistance === "human_assisted"),
+  ).toHaveLength(26);
+  expect(
+    report.rooms.filter((r) => r.assistance === "agent_work"),
+  ).toHaveLength(3);
+});
+
+it("requires exact current publication and independent accepted sample through the mounted directory", async () => {
+  const blueprint = atlas.rooms.find((r) => r.id === "SPLICE-01")!;
+  const original = {
+    schema: "bull_service_qualification.v1",
+    definition_hash: blueprint.definition_hash,
+    service_card_hash: hash(source!.provider.card),
+    reviewer_id: source!.provider.reviewer_id,
+    input_hash: hash("input"),
+    artifact_hash: hash("selected output"),
+    review_hash: hash("review receipt"),
+    stages: blueprint.stages.map((s) => ({ ...s, receipt_hash: hash(s.id) })),
+  };
+  let sample = structuredClone(original);
+  source!.provider.qualification_evidence_hash = hash(sample);
+  await enroll();
+  const reader: BullCoverageReader = {
+    bindings: async (id, revision) =>
+      id === blueprint.id && revision === blueprint.definition_hash
+        ? ["engineering"]
+        : [],
+    page: async (room, after) =>
+      call("/bull-services/" + room + (after ? "?after=" + after : "")),
+    acceptedQualification: async () => sample,
+  };
+  const lookup = async () =>
+    (await assessBullRoomCoverage(atlas, reader)).rooms.find(
+      (r) => r.id === blueprint.id,
+    )!;
+  expect((await lookup()).status).toBe("qualified_offer");
+  let withheldDuringReview = false;
+  const withdrawn = await assessBullRoomCoverage(atlas, {
+    ...reader,
+    acceptedQualification: async () => {
+      withheldDuringReview = true;
+      return sample;
+    },
+    operatorWithheld: async (id) => id === blueprint.id && withheldDuringReview,
+  });
+  expect(withdrawn.rooms.find((r) => r.id === blueprint.id)).toMatchObject({
+    status: "operator_withheld",
+    qualified: [],
+  });
+  reopen();
+  expect((await lookup()).qualified[0].service_revision).toBe(
+    (await call(servicePath)).offers[0].service_revision,
+  );
+  sample.stages = sample.stages.filter((s) => s.evidence !== "video");
+  expect((await lookup()).status).toBe("work_sample_unverified");
+  source!.provider.qualification_evidence_hash = hash(sample);
+  await enroll(1);
+  expect((await lookup()).status).toBe("work_sample_unverified");
+  sample = {
+    ...original,
+    definition_hash: hash("another definition"),
+    stages: original.stages,
+  };
+  source!.provider.qualification_evidence_hash = hash(sample);
+  await enroll(2);
+  expect((await lookup()).status).toBe("work_sample_unverified");
+  source!.grant_expires_at_ms = now;
+  expect((await lookup()).status).toBe("no_available_offer");
+  const other = (await assessBullRoomCoverage(atlas, reader)).rooms.find(
+    (r) => r.id === "PORTAGE-79",
+  )!;
+  expect(other.status).toBe("no_visible_installation");
+  const ownerReport = await assessBullRoomCoverage(atlas, {
+    ...reader,
+    operatorWithheld: async (id) => id === blueprint.id,
+  });
+  expect(ownerReport.rooms.find((r) => r.id === blueprint.id)?.status).toBe(
+    "operator_withheld",
+  );
+});
+
+it("follows empty filtered pages once per native directory and surfaces incomplete reads", async () => {
+  let reads = 0;
+  const reader: BullCoverageReader = {
+    bindings: async () => [],
+    page: async (_room, after) => {
+      reads++;
+      return { offers: [], next_cursor: after ? null : "room_next" };
+    },
+    acceptedQualification: async () => null,
+  };
+  const report = await assessBullRoomCoverage(atlas, reader);
+  const nativeIds = new Set(
+    report.directions
+      .filter((r) => r.target_kind === "native")
+      .map((r) => r.to),
+  );
+  expect(reads).toBe(nativeIds.size * 2);
+  expect(
+    report.directions.find((r) => r.to === "CLIPS-00")?.recipient_status,
+  ).toBe("no_available_offer");
+  await expect(
+    assessBullRoomCoverage(atlas, {
+      ...reader,
+      page: async () => ({ offers: [], next_cursor: "same" }),
+    }),
+  ).rejects.toThrow("cursor");
+  await expect(
+    assessBullRoomCoverage(atlas, {
+      ...reader,
+      page: async () => {
+        throw Error("directory offline");
+      },
+    }),
+  ).rejects.toThrow("directory offline");
+  await expect(
+    assessBullRoomCoverage({
+      ...atlas,
+      rooms: [...atlas.rooms, atlas.rooms[0]],
+    }),
+  ).rejects.toThrow("Duplicate");
+  await expect(
+    assessBullRoomCoverage({
+      ...atlas,
+      rooms: [
+        {
+          ...atlas.rooms[0],
+          exchanges: [{ target: "invisible", request: "no target" }],
+        },
+      ],
+    }),
+  ).rejects.toThrow("Unknown exchange target");
+});
+
+it("reads hosted template discovery while binding each public card to its installed room and both revisions", async () => {
+  const blueprint = atlas.rooms.find((r) => r.id === "PORTAGE-79")!;
+  await enroll();
+  const listed = (await registry.list("engineering")).offers[0];
+  const card = { ...listed.card, room_id: blueprint.id };
+  const sample = {
+    schema: "bull_service_qualification.v1",
+    definition_hash: blueprint.definition_hash,
+    service_card_hash: hash(card),
+    reviewer_id: listed.reviewer_id,
+    input_hash: hash("work"),
+    artifact_hash: hash("result"),
+    review_hash: hash("review"),
+    stages: blueprint.stages.map((s) => ({ ...s, receipt_hash: hash(s) })),
+  };
+  const published = {
+    ...listed,
+    card,
+    target_template_id: blueprint.id,
+    room_id: "room_accepted_install",
+    room_source: "materialized_blueprint" as const,
+    definition_hash: blueprint.definition_hash,
+    service_revision: hash("native published revision"),
+    enrollment_revision: listed.service_revision,
+    qualification_evidence_hash: hash(sample),
+  };
+  const latch = atlas.native_targets.find((t) => t.id === "LATCH-03")!;
+  const native = {
+    ...published,
+    card: { ...card, room_id: latch.id },
+    target_template_id: latch.id,
+    room_id: latch.room_id,
+    room_source: "published_native_room" as const,
+    definition_hash: hash("native directory"),
+  };
+  const seen = new Set<string>();
+  const inspect = () =>
+    assessBullRoomCoverage(atlas, {
+      discover: async (target, after) => {
+        seen.add(target);
+        const offers =
+          target === blueprint.id
+            ? [published]
+            : target === latch.id
+              ? [native]
+              : [];
+        return after
+          ? { offers, next_cursor: null }
+          : { offers: [], next_cursor: "next" };
+      },
+      acceptedQualification: async () => sample,
+    });
+  let report = await inspect();
+  expect(seen.size).toBe(108);
+  expect(report.rooms.find((r) => r.id === blueprint.id)?.qualified).toEqual([
+    {
+      room_id: published.room_id,
+      service_id: card.service_id,
+      service_revision: published.service_revision,
+      enrollment_revision: published.enrollment_revision,
+      qualification_evidence_hash: hash(sample),
+    },
+  ]);
+  expect(
+    report.directions.find((d) => d.from === blueprint.id && d.to === latch.id)
+      ?.recipient_status,
+  ).toBe("listed_native_offer");
+  published.definition_hash = hash("changed blueprint");
+  native.room_id = "room_differs_from_canonical_native_directory";
+  report = await inspect();
+  expect(report.rooms.find((r) => r.id === blueprint.id)?.qualified).toEqual(
+    [],
+  );
+  expect(
+    report.directions.find((d) => d.from === blueprint.id && d.to === latch.id)
+      ?.recipient_status,
+  ).toBe("no_available_offer");
+});

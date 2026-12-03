@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { DomainError, type SqlLike } from "../src/common";
+import { DomainError, hash, type SqlLike } from "../src/common";
 import { CreatorPipelineRecords } from "../src/core/creator-pipeline-records";
 import {
   creatorContinuations,
@@ -109,6 +109,42 @@ describe("creator-pipeline-continuation corrupt stored JSON", () => {
       }
     } finally {
       db.close();
+    }
+  });
+
+  it("fails closed with CREATOR_RECORD_CORRUPT on hash-matching null or missing-run JSON rows", () => {
+    for (const payload of [null, {}, { continuation_session: session, run: null }]) {
+      const { db, sql } = makeDb();
+      try {
+        const runId = seedRun(sql);
+        db.prepare("UPDATE creator_records SET body=?, body_hash=? WHERE kind='run' AND id=?").run(
+          JSON.stringify(payload),
+          hash(payload),
+          runId,
+        );
+        expect(() => creatorContinuations(sql, scope, 2000)).toThrow(
+          expect.objectContaining({
+            code: "CREATOR_RECORD_CORRUPT",
+            status: 500,
+          }),
+        );
+        const original: CreatorContinuation = {
+          run_id: runId,
+          room_id: "room-1",
+          session,
+          next_at: 1000,
+        };
+        expect(() =>
+          recordCreatorContinuationFailure(sql, scope, original, new Error("boom"), 2000),
+        ).toThrow(
+          expect.objectContaining({
+            code: "CREATOR_RECORD_CORRUPT",
+            status: 500,
+          }),
+        );
+      } finally {
+        db.close();
+      }
     }
   });
 });

@@ -604,6 +604,7 @@ class Mp4Inspection {
     mdats: Box[],
     editStart?: number,
     aacFrameSamples?: number,
+    trimmedAudio = false,
   ) {
     const stsz = this.one(stbl, "stsz");
     this.full(stsz, 12);
@@ -680,6 +681,22 @@ class Mp4Inspection {
       requireValue(
         Number.isSafeInteger(next) && next === editStart + mdhdTicks,
       );
+    }
+    if (trimmedAudio) {
+      // A trimmed AAC track presents its samples as they decode: the edit
+      // only skips priming, so a composition offset would move audio outside
+      // the measured duration. ffmpeg writes no ctts for AAC; refuse any
+      // nonzero offset rather than silently ignore it. All-zero offsets
+      // change nothing, so they still measure.
+      const cttsBoxes = stbl.filter((box) => box.type === "ctts");
+      requireValue(cttsBoxes.length <= 1);
+      if (cttsBoxes.length === 1) {
+        const ctts = cttsBoxes[0];
+        const entries = this.table(ctts, 8);
+        requireValue(this.u32(ctts.data) === 0 && entries > 0);
+        for (let i = 0; i < entries; i++)
+          requireValue(this.u32(ctts.data + 12 + i * 8) === 0);
+      }
     }
     const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
     requireValue(offsets.length === 1);
@@ -945,14 +962,16 @@ class Mp4Inspection {
         );
         video = dimensions;
       }
-      // The audio trim is bounded as AAC-LC priming; the presentation check
-      // in samples() is for a video delay.
+      // The audio trim is bounded as AAC-LC priming, and samples() refuses
+      // any nonzero ctts offset on it; the presentation tiling check is for
+      // a video delay.
       this.samples(
         tables,
         mediaTime.ticks,
         mdats,
         edit && !trimmedAudio ? editStart : undefined,
         frameSamples,
+        trimmedAudio,
       );
     }
     requireValue(video && longestTrack === movieTime.ticks);

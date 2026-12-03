@@ -19,6 +19,42 @@ const exists = (sql: SqlLike) =>
     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='creator_run_continuations'",
   ).length > 0;
 
+function parseStoredRunRecord(
+  body: string,
+  bodyHash: string,
+): { run: CreatorRun; continuation_session?: CoreSessionBinding } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    assert(false, "CREATOR_RECORD_CORRUPT", 500);
+  }
+  assert(hash(parsed) === bodyHash, "CREATOR_RECORD_CORRUPT", 500);
+  assert(
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+    "CREATOR_RECORD_CORRUPT",
+    500,
+  );
+  const record = parsed as {
+    run?: unknown;
+    continuation_session?: CoreSessionBinding;
+  };
+  assert(
+    record.run !== null &&
+      typeof record.run === "object" &&
+      !Array.isArray(record.run) &&
+      typeof (record.run as { run_id?: unknown }).run_id === "string" &&
+      typeof (record.run as { room_id?: unknown }).room_id === "string" &&
+      Array.isArray((record.run as { nodes?: unknown }).nodes),
+    "CREATOR_RECORD_CORRUPT",
+    500,
+  );
+  return record as {
+    run: CreatorRun;
+    continuation_session?: CoreSessionBinding;
+  };
+}
+
 export function creatorContinuationNextAt(
   sql: SqlLike,
   scope: Scope,
@@ -59,19 +95,7 @@ export function creatorContinuations(
     now,
     limit,
   ).map((row) => {
-    let stored: {
-      run: CreatorRun;
-      continuation_session: CoreSessionBinding;
-    };
-    try {
-      stored = JSON.parse(row.body) as {
-        run: CreatorRun;
-        continuation_session: CoreSessionBinding;
-      };
-    } catch {
-      assert(false, "CREATOR_RECORD_CORRUPT", 500);
-    }
-    assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+    const stored = parseStoredRunRecord(row.body, row.body_hash);
     const session = sessionBinding(stored.continuation_session);
     assert(
       session.scope.owner_id === scope.owner_id &&
@@ -109,19 +133,7 @@ export function recordCreatorContinuationFailure(
     original.room_id,
   )[0];
   if (!row) return;
-  let stored: {
-    run: CreatorRun;
-    continuation_session?: CoreSessionBinding;
-  };
-  try {
-    stored = JSON.parse(row.body) as {
-      run: CreatorRun;
-      continuation_session?: CoreSessionBinding;
-    };
-  } catch {
-    assert(false, "CREATOR_RECORD_CORRUPT", 500);
-  }
-  assert(hash(stored) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+  const stored = parseStoredRunRecord(row.body, row.body_hash);
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
     (stored.run.progression !== "automatic" &&

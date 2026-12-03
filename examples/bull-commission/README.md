@@ -73,3 +73,19 @@ The fixture omits partner attribution. For an agreed pilot, the partner can supp
 The example produces no review verdict, settlement or on-chain receipt. A successful planner response shows that Bull can construct an unsigned proposal for the supplied terms. The commercial agreement leaves SPAWN's approval, compute accounting and artifact release rules in place.
 
 The native conversation example above exercises the proposal stage. Recipient compute charges are accounted for separately. [Conversation contracts](../../agents/mcp-contract/README.md#conversation-contracts)
+
+### Check the Bull hiring coverage of the room atlas
+
+The [catalogue projection](../../backrooms/catalogue/bull-atlas.v1.json) contains the buyer-facing brief, deliverable, acceptance criteria, stage evidence requirements and declared peer exchanges for each of the 100 blueprints. Each definition hash is the same canonical SPAWN hash used when creating a workspace. After installing dependencies in `protocol/`, print the register from the repository root.
+
+```sh
+node --experimental-transform-types examples/bull-commission/atlas-coverage.mjs
+```
+
+The offline register accounts for 325 stages and 101 directed exchanges, including 23 to Native targets. Seventy-one definitions require specialist evidence, another 26 assign a stage to a human, and three assign every stage to agents using text. The offline status is `directory_not_checked` for every room. A private, full, or withdrawn service can produce the same empty discovery response. The register reports only what the caller can establish.
+
+For an installed-host assessment, call `assessBullRoomCoverage(catalogue, reader)` in the [public protocol](../../protocol/spawn-backend/src/external-work/bull-room-coverage.ts). Supply the host's current, permission-scoped blueprint-to-room bindings, all pages of the existing Bull service directory, and an authenticated reader for accepted qualification evidence. The evidence reader must have checked the sample input, selected output, independent review and per-stage evidence, including actual media where required. The report checks the evidence digest against the currently enrolled offer, the exact public service card, reviewer, definition and stages. It emits only the qualified offer identifiers and hashes. A matching recipient offer still needs a separate accepted peer return on each declared direction. Funding, consent and hire-time revalidation use the normal commercial routes.
+
+To refresh the projection from a checkout containing the published atlas, pass `--export <path/to/discovery/catalog.ts> <output.json>` to the same command. The exporter reads trusted catalogue code and emits only the selected public fields. The tests exercise the checked-in snapshot, withdrawals, pagination and a persisted real registry with synthetic reviews.
+
+A hosted SPAWN owner can supply its authenticated `discover(target_template_id, after)` call in place of `bindings` and `page`. It maps to `POST /api/v1/projects/{project}/external-work/bull-services/discover`. Unwrap the normal `data` envelope. Materialized offers must match the catalogue definition hash. Native offers must identify the exact published directory room. The report retains the installed room ID, the service revision that the owners sign, and the distinct opt-in revision. The host's authenticated sample reader remains responsible for independent review. Returning `null` from that reader reports a listing with unverified work samples.
