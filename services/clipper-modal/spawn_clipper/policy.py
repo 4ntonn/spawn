@@ -430,9 +430,7 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         try:
             host = (urlparse(base).hostname or "").lower()
         except ValueError:
-            # urlparse raises on a malformed URL (e.g. an unclosed IPv6
-            # literal). A bad config value must fall back, not abort planning.
-            return "local_llm", False
+            return "transcript_windows_no_llm", False
         leaves = host not in ("localhost", "127.0.0.1", "::1")
         return "local_llm", leaves
     return "transcript_windows_no_llm", False
