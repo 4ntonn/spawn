@@ -28,6 +28,16 @@ function isRealCalendarTimestamp(value: string): boolean {
   );
 }
 
+const preferenceHash = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
+export const workPreferenceSchema = v.strictObject({
+  version: v.literal('spawn.accepted-work-preference.v1'), selectionId: identifier, releaseId: identifier, operationId: identifier,
+  manifestSha256: preferenceHash, revisionBindingDigest: preferenceHash, objectSha256: preferenceHash,
+  source: v.strictObject({ ownerId: identifier, projectId: identifier, roomId: preferenceHash }),
+  recipient: v.strictObject({ ownerId: identifier, projectId: identifier, audienceId: identifier }), childId: identifier,
+  acceptedRevision: preferenceHash, reviewReceipt: preferenceHash, acceptanceReceipt: preferenceHash, authorityReceipt: preferenceHash,
+});
+export type AcceptedWorkPreference = v.InferOutput<typeof workPreferenceSchema>;
+
 export const bindingSchema = v.strictObject({
   version: v.literal('spawn.native-runtime-binding.v1'),
   binding_ref: identifier,
@@ -48,6 +58,7 @@ export const bindingSchema = v.strictObject({
   max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
   deadline_ms: time,
   message: v.pipe(v.string(), v.minLength(1), v.maxLength(32_768)),
+  work_preference: v.optional(workPreferenceSchema),
 });
 export type NativeWorkBinding = v.InferOutput<typeof bindingSchema>;
 
@@ -134,6 +145,15 @@ export interface NativeAuthority {
   resolveConversation(conversationId: string): Promise<unknown>;
   executeModel(request: NativeModelRequest): Promise<unknown>;
   executeTool(request: NativeToolRequest): Promise<unknown>;
+  /** Each preference method must preserve its ordinary operation's grants and original identity.
+   * Prepare atomically pins this exact binding/pin per work command, checks current recipient acceptance,
+   * disclosure destination, retrieval purpose, epoch, correction and expiry before releasing the UTF-8 text.
+   * Re-check those permissions at each effect or disclosure, including retries. An installed host that
+   * cannot fence an effect must refuse it. Previously accepted plaintext is not a new grant. */
+  preparePreferenceDispatch?(intent: NativeDispatchIntent, pin: AcceptedWorkPreference): Promise<string>;
+  executePreferenceModel?(request: NativeModelRequest, pin: AcceptedWorkPreference): Promise<unknown>;
+  executePreferenceTool?(request: NativeToolRequest, pin: AcceptedWorkPreference): Promise<unknown>;
+  readPreferenceAdmission?(intent: NativeDispatchIntent, pin: AcceptedWorkPreference): Promise<unknown>;
   stop(bindingRef: string): Promise<void>;
 }
 

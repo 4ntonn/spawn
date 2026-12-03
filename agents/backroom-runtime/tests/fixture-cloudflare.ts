@@ -6,7 +6,7 @@ import {
 } from './native-fixture.ts';
 import {
   canonicalJson, requireCondition, sha256,
-  type NativeAuthority, type NativeDispatchIntent, type NativeDispatchReceipt, type NativeModelRequest,
+  type AcceptedWorkPreference, type NativeAuthority, type NativeDispatchIntent, type NativeDispatchReceipt, type NativeModelRequest,
   type NativeToolRequest, type NativeWorkBinding,
 } from '../src/contracts.ts';
 
@@ -76,6 +76,34 @@ export class SyntheticNativeRecords extends DurableObject<FixtureEnv> {
       input => this.env.GATEWAY_RECORDS.getByName('gateway').execute(input));
   }
 
+  configurePreference(binding: NativeWorkBinding, text: string) {
+    requireCondition(binding.work_preference, 'FIXTURE_PREFERENCE_REQUIRED');
+    this.authority.configure(binding, 'text');
+    this.records.set('preference:' + binding.binding_ref, { pin: binding.work_preference, text });
+  }
+  revokePreference(ref: string) { this.records.set('preference:' + ref, null); }
+  private preference(ref: string, pin: AcceptedWorkPreference) {
+    const row = this.records.get<{ pin: AcceptedWorkPreference; text: string }>('preference:' + ref);
+    requireCondition(row && canonicalJson(row.pin) === canonicalJson(pin), 'NATIVE_PREFERENCE_REVOKED');
+    return row.text;
+  }
+  async preparePreferenceDispatch(intent: NativeDispatchIntent, pin: AcceptedWorkPreference) {
+    this.preference(intent.binding_ref, pin);
+    await this.authority.prepareDispatch(intent);
+    return this.preference(intent.binding_ref, pin);
+  }
+  executePreferenceModel(req: NativeModelRequest, pin: AcceptedWorkPreference) {
+    this.preference(req.binding_ref, pin);
+    return this.authority.executeModel(req);
+  }
+  executePreferenceTool(req: NativeToolRequest, pin: AcceptedWorkPreference) {
+    this.preference(req.binding_ref, pin);
+    return this.authority.executeTool(req);
+  }
+  readPreferenceAdmission(intent: NativeDispatchIntent, pin: AcceptedWorkPreference) {
+    this.preference(intent.binding_ref, pin);
+    return this.authority.readAdmission(intent.binding_ref);
+  }
   configure(binding: NativeWorkBinding, scenario: FixtureScenario) { this.authority.configure(binding, scenario); }
   resolveWork(ref: string, action: 'dispatch' | 'read' | 'abort') { return this.authority.resolveWork(ref, action); }
   prepareDispatch(intent: NativeDispatchIntent) { return this.authority.prepareDispatch(intent); }
@@ -91,6 +119,18 @@ export class SyntheticNativeRecords extends DurableObject<FixtureEnv> {
 
 export class SyntheticNativeService extends WorkerEntrypoint<FixtureEnv> implements NativeAuthority {
   private records() { return this.env.NATIVE_RECORDS.getByName('authority'); }
+  preparePreferenceDispatch(intent: NativeDispatchIntent, pin: AcceptedWorkPreference) {
+    return this.records().preparePreferenceDispatch(intent, pin);
+  }
+  executePreferenceModel(req: NativeModelRequest, pin: AcceptedWorkPreference) {
+    return this.records().executePreferenceModel(req, pin);
+  }
+  executePreferenceTool(req: NativeToolRequest, pin: AcceptedWorkPreference) {
+    return this.records().executePreferenceTool(req, pin);
+  }
+  readPreferenceAdmission(intent: NativeDispatchIntent, pin: AcceptedWorkPreference) {
+    return this.records().readPreferenceAdmission(intent, pin);
+  }
   resolveWork(ref: string, action: 'dispatch' | 'read' | 'abort') { return this.records().resolveWork(ref, action); }
   prepareDispatch(intent: NativeDispatchIntent) { return this.records().prepareDispatch(intent); }
   recordAdmission(intent: NativeDispatchIntent, receipt: NativeDispatchReceipt) { return this.records().recordAdmission(intent, receipt); }

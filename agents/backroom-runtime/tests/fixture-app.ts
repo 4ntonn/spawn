@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { init, instrument } from '@flue/runtime';
 import { Backroom } from '../src/agents/backroom.ts';
-import { bindingIdentity, parseBinding } from '../src/contracts.ts';
+import { bindingIdentity, parseBinding, sha256 } from '../src/contracts.ts';
 import { fixtureBinding, type FixtureScenario } from './native-fixture.ts';
 import type { FixtureEnv } from './fixture-cloudflare.ts';
 
@@ -26,6 +26,24 @@ export default {
       if (request.method !== 'POST') return new Response('Not found', { status: 404 });
       const body = await request.json() as { name: string; ref: string; scenario: FixtureScenario;
         submissionId: string; message?: string; deadlineInMs?: number };
+      if (path === '/configure-preference') {
+        const text = 'Prefer a written handoff.';
+        const digest = (await sha256(text)).slice(7);
+        const binding = await fixtureBinding(body.name, { work_preference: {
+          version: 'spawn.accepted-work-preference.v1', selectionId: 'handoff', releaseId: 'release-1',
+          operationId: 'delivery-1', manifestSha256: '1'.repeat(64), revisionBindingDigest: '2'.repeat(64),
+          objectSha256: digest, source: { ownerId: 'donor', projectId: 'source', roomId: '3'.repeat(64) },
+          recipient: { ownerId: 'tenant_fixture', projectId: 'project', audienceId: 'room_fixture' },
+          childId: 'child', acceptedRevision: '4'.repeat(64), reviewReceipt: '5'.repeat(64),
+          acceptanceReceipt: '6'.repeat(64), authorityReceipt: '7'.repeat(64),
+        } });
+        await records.configurePreference(binding, text);
+        return Response.json(binding);
+      }
+      if (path === '/revoke-preference') {
+        await records.revokePreference(body.ref);
+        return Response.json({ revoked: true });
+      }
       if (path === '/configure') {
         const binding = await fixtureBinding(body.name, {
           ...(body.message ? { message: body.message } : {}),
