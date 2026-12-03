@@ -60,26 +60,24 @@ test("coordinateKnowledgeFork calls refuseInvalid instead of stranding pending o
   expect(refusedInvalid).toBe(1);
 });
 
-test("verifiedKnowledgeForkPort rejects sparse release.selection before calling authorize or readObject", async () => {
+test("verifiedKnowledgeForkPort refuses absent or malformed release data before authorizing", async () => {
   let authorizeCalls = 0;
   let readObjectCalls = 0;
 
   const sparseSelection = new Array<{ selectionId: string }>(2);
   sparseSelection[0] = { selectionId: "sel_1" };
 
-  const codec: QualifiedReleaseCodec = {
-    decodeCanonicalKnowledgeReleaseSelection() {
-      return {
-        schemaVersion: "backrooms.knowledge.release-selection.v1",
-        authority: "context_only",
-        releaseId: REQUEST.releaseId,
-        recipient: SCOPE,
-        childState: "inactive",
-        issuedAt: "100",
-        expiresAt: "1000",
-        selection: sparseSelection,
-      };
-    },
+  const release = {
+    schemaVersion: "backrooms.knowledge.release-selection.v1",
+    authority: "context_only",
+    releaseId: REQUEST.releaseId,
+    recipient: SCOPE,
+    childState: "inactive",
+    issuedAt: "100",
+    expiresAt: "1000",
+    selection: [{ selectionId: "sel_1" }],
+  };
+  const codec: Pick<QualifiedReleaseCodec, "verifyReleasedObjectBytes"> = {
     async verifyReleasedObjectBytes() {
       throw new Error("should not verify");
     },
@@ -118,16 +116,21 @@ test("verifiedKnowledgeForkPort rejects sparse release.selection before calling 
     },
   };
 
-  const port = verifiedKnowledgeForkPort(codec, host);
-  await expect(port.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
-    state: "refused",
-    reason: "invalid_selection",
-  });
+  for (const decoded of [null, { ...release, recipient: null }, { ...release, selection: sparseSelection }]) {
+    const port = verifiedKnowledgeForkPort({
+      ...codec,
+      decodeCanonicalKnowledgeReleaseSelection: () => decoded as never,
+    }, host);
+    await expect(port.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+      state: "refused",
+      reason: "invalid_selection",
+    });
+  }
   expect(authorizeCalls).toBe(0);
   expect(readObjectCalls).toBe(0);
 });
 
-test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by reserveVerified", async () => {
+test("verifiedKnowledgeForkPort keeps incomplete or mismatched reservation replies pending", async () => {
   const codec: QualifiedReleaseCodec = {
     decodeCanonicalKnowledgeReleaseSelection() {
       return {
@@ -153,6 +156,14 @@ test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by r
 
   // Sparse array with same length (1) bypasses Array.prototype.every in sameObjects
   const tamperedObjects = new Array<ForkObject>(1);
+  const reservation: ForkReservation = {
+    operationId: "op_1",
+    recipient: SCOPE,
+    releaseId: REQUEST.releaseId,
+    manifestSha256: REQUEST.manifestSha256,
+    fence: "fence_1",
+    objects: tamperedObjects,
+  };
   const host: VerifiedForkHost = {
     async readOriginal() {
       return { state: "absent" };
@@ -170,17 +181,7 @@ test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by r
       state: "reserved";
       reservation: ForkReservation;
     }> {
-      return {
-        state: "reserved",
-        reservation: {
-          operationId: "op_1",
-          recipient: SCOPE,
-          releaseId: REQUEST.releaseId,
-          manifestSha256: REQUEST.manifestSha256,
-          fence,
-          objects: tamperedObjects,
-        },
-      };
+      return { state: "reserved", reservation: { ...reservation, fence } };
     },
     now: () => "500",
     async readSelected() {
@@ -201,6 +202,27 @@ test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by r
   await expect(port.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
     state: "pending",
   });
+  for (const reply of [null, { state: "reserved", reservation: null }, {
+    state: "reserved", reservation: { ...reservation, recipient: null },
+  }]) {
+    let effects = 0;
+    const pendingPort = verifiedKnowledgeForkPort(codec, {
+      ...host,
+      reserveVerified: async () => reply as never,
+      readSelected: async () => { effects++; return { state: "refused" }; },
+      stageSelected: async () => { effects++; return "refused"; },
+      commitInactive: async () => { effects++; return { state: "refused", reason: "invalid_selection" }; },
+      refuseInvalid: async () => { effects++; return { state: "refused", reason: "invalid_selection" }; },
+    });
+    await expect(coordinateKnowledgeFork(pendingPort, SCOPE, REQUEST)).resolves.toEqual({ state: "pending" });
+    expect(effects).toBe(0);
+  }
+  const lostOriginal = verifiedKnowledgeForkPort(codec, {
+    ...host,
+    readOriginal: async () => null as never,
+    readManifest: async () => { throw new Error("unknown original cannot admit a new reservation"); },
+  });
+  await expect(lostOriginal.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({ state: "pending" });
 });
 
 test("coordinateKnowledgeFork keeps unknown readSelected outcomes pending instead of calling refuseInvalid", async () => {
@@ -242,7 +264,16 @@ test("coordinateKnowledgeFork keeps unknown readSelected outcomes pending instea
 });
 
 test("coordinateKnowledgeFork keeps a null, undefined or reservation-less reserveOrRead outcome pending instead of throwing TypeError", async () => {
-  for (const outcome of [null, undefined, { state: "weird" }]) {
+  const reservation = {
+    operationId: "op_1", recipient: SCOPE, releaseId: REQUEST.releaseId,
+    manifestSha256: REQUEST.manifestSha256, fence: "fence_1",
+    objects: [{ selectionId: "sel_1", sha256: OBJ_SHA, bytes: OBJ_BYTES.length }],
+  };
+  for (const outcome of [
+    null, undefined, { state: "weird" }, { state: "weird", reservation },
+    { state: "reserved", reservation: null },
+    { state: "reserved", reservation: { ...reservation, recipient: null } },
+  ]) {
     let calls = 0;
     const port: KnowledgeForkPort = {
       async reserveOrRead() {
