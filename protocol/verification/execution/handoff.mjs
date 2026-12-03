@@ -84,13 +84,18 @@ export async function run(args) {
   if (!((operation === 'input' && args.length === 5) || (operation === 'verify' && args.length === 7))) {
     throw Error('usage: handoff.mjs input DELIVERY STAGE INPUT ARTIFACT | verify DELIVERY STAGE INPUT ARTIFACT RECEIPT LOCAL_VERIFIER');
   }
-  const { original, guestInput, expectedJournal } = await readHandoff(deliveryPath, stage, inputPath, artifactPath);
-  if (operation === 'input') return guestInput;
+  const prepared = await readHandoff(deliveryPath, stage, inputPath, artifactPath);
+  if (operation === 'input') return prepared.guestInput;
+  const receipt = boundedFile(receiptPath, 8 * 1024 * 1024);
+  const verdict = verifyRiscZeroReceipt(prepared, receipt, verifierPath);
+  return Buffer.from(JSON.stringify(verdict) + '\n');
+}
+
+export function verifyRiscZeroReceipt({ original, expectedJournal }, receipt, verifierPath) {
   // Policy ships beside the adapter. The evidence supplies neither verifier nor image ID.
   const { image_id, verifier_sha256 } = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
-  const receipt = boundedFile(receiptPath, 8 * 1024 * 1024);
   runPinnedVerifier(verifierPath, verifier_sha256, [image_id, expectedJournal.toString('hex')], receipt, 'native receipt');
-  return Buffer.from(JSON.stringify({ ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' }) + '\n');
+  return { ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

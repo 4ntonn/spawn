@@ -1,8 +1,22 @@
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PROFILE as RISC_ZERO_PROFILE, run } from './handoff.mjs';
+import { PROFILE as RISC_ZERO_PROFILE, prepare, run, verifyRiscZeroReceipt } from './handoff.mjs';
 
 export const OPENVM_PROFILE = 'spawn.execution.count-lf.openvm-2.1.0-app.v1';
+
+/** Byte entry point for a host holding an immutable snapshot of the original work. */
+export async function verifyDeliveryBytes(profile, { delivery, stage, input, artifact, receipt, localVerifier }) {
+  if (!(receipt instanceof Uint8Array) || !receipt.length || receipt.length > 8 * 1024 * 1024)
+    throw Error('invalid execution receipt size');
+  if (!(input instanceof Uint8Array) || !(artifact instanceof Uint8Array) ||
+      input.length > 4096 || artifact.length !== 4) throw Error('invalid execution input');
+  const proof = Buffer.from(receipt);
+  if (profile !== RISC_ZERO_PROFILE && profile !== OPENVM_PROFILE) throw Error('unsupported execution proof profile');
+  const prepared = await prepare(structuredClone(delivery), stage, Buffer.from(input), Buffer.from(artifact));
+  if (profile === RISC_ZERO_PROFILE) return verifyRiscZeroReceipt(prepared, proof, localVerifier);
+  const { verifyOpenVmReceipt } = await import('./openvm/verify.mjs');
+  return verifyOpenVmReceipt(prepared, proof, localVerifier);
+}
 
 export async function verifyDelivery(profile, ...paths) {
   if (paths.length !== 6) {

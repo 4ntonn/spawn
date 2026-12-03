@@ -8,8 +8,12 @@ const policy = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url
 const verifyingKey = fileURLToPath(new URL('./fixtures/app.vk', import.meta.url));
 
 export async function verifyOpenVmDelivery(delivery, stage, input, artifact, proof, localVerifier) {
-  const { original, expectedJournal } = await readHandoff(delivery, stage, input, artifact);
+  const prepared = await readHandoff(delivery, stage, input, artifact);
   const receipt = boundedFile(proof, 8 * 1024 * 1024);
+  return verifyOpenVmReceipt(prepared, receipt, localVerifier);
+}
+
+export function verifyOpenVmReceipt({ original, expectedJournal }, receipt, localVerifier) {
   runPinnedVerifier(localVerifier, policy.verifierSha256, [
     verifyingKey, policy.verifyingKeySha256, policy.exeCommit, expectedJournal.toString('hex'),
   ], receipt, 'OpenVM application proof');

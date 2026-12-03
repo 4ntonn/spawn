@@ -85,3 +85,20 @@ These timings exclude compilation, network transfer and queueing. No provider pr
 For another Linux build, a receiver reviews the pinned verifier source and locks, reproduces the image commitment, tests the genuine fixture plus rejection cases against its reviewed binary, and registers that binary's digest in its locally administered profile. This registration belongs to the receiver's trust configuration. Preserve the previous profile and its decisions for historical review. Quarantine affected profiles for future acceptance when an upstream advisory changes the security assessment. Each supported platform needs its own qualification.
 
 The public fixture establishes local native execution for this predicate. The proving host sees its inputs. Core's full hosted attachment, distinct-owner review, other checkers and the cross-engine economic decision have separate evidence requirements. [Core #479](https://github.com/Spawn-Backrooms/spawn/issues/479) · [Rings #19](https://github.com/Spawn-Backrooms/backroom-rings/issues/19) · [RISC Zero security model](https://dev.risczero.com/api/security-model)
+
+## Retain the receipt on the original stage
+
+A host that receives a candidate back on its coordinating workbench can attach a verified proof before acknowledging delivery. Use `ResearchStageEvidence` from `stage-evidence.mjs` with that `OfflineWorkspace` and a synchronous stage-authority lookup against the receiving store.
+
+1. Append, lease and receive the normal contribution through the research transport. The candidate or correction must be present in the recipient inbox.
+2. Call `evidence.attach(subject, lease, stage, proofBytes)`. For the `attach` lookup, resolve the expected stage, approved profile, verifier executable, input bytes and selected result bytes from the host's original work. Return these as `{stage, profile, verifier, input, artifact, fence}`. The fence is an opaque version of the current selection and authority. Changes to the selection, lease, profile or permission must invalidate an in-flight admission.
+3. The native verifier runs outside the write transaction. Immediately before insertion, the adapter checks the original transport lease, current inbox read authority and stage selection again. The attachment identity includes the endpoints, full assignment, stage, candidate ID and revision. A SQLite transaction persists the full proof and its binding together. A duplicate returns the existing record. An incompatible original is refused.
+4. After a lost response or restart, call `evidence.read(subject, deliveryId, stage)` for the exact original or `evidence.reverify(subject, deliveryId, stage)` to run the native verifier over it again. Return literal `true` from the `read` lookup only for a currently authorized historical disclosure. The `reverify` lookup resolves the original bytes and currently approved historical verifier. A corrected revision has a separate identity.
+
+The retained workbench database contains the full proof, result metadata and digests. Apply the host's ordinary storage and disclosure policy. The host retains the selected input and result bytes. Authority reads must share the receiving transaction or an equivalent atomic fence. The operation records execution evidence. The ordinary reviewer, mission supervisor and settlement system control their own decisions.
+
+Run the transport, lost-response, fresh-process restart, correction, cancellation and stale-lease checks with an approved native verifier:
+
+```sh
+SPAWN_RECEIPT_VERIFIER="$PWD/target/release/spawn-receipt-verifier" node --test stage-evidence.test.mjs
+```
