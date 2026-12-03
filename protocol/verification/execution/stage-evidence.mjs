@@ -113,16 +113,32 @@ export class ResearchStageEvidence {
     });
   }
 
-  async reverify(subject, deliveryId, stage) {
-    const { context, selection, retained } = this.store.atomic(() => {
-      const context = this.#context(subject, deliveryId, stage);
-      const selection = this.#selection('reverify', subject, context);
-      const retained = this.#load(context);
-      if (!retained || selection.profile !== retained.record.verification.profile ||
-          selection.input_sha256 !== retained.record.input_sha256 ||
-          selection.artifact_sha256 !== retained.record.artifact_sha256) throw Error('historical stage selection mismatch');
-      return { context, selection, retained };
+  #historical(subject, deliveryId, stage) {
+    const context = this.#context(subject, deliveryId, stage);
+    const selection = this.#selection('reverify', subject, context);
+    const retained = this.#load(context);
+    if (!retained || selection.profile !== retained.record.verification.profile ||
+        selection.input_sha256 !== retained.record.input_sha256 ||
+        selection.artifact_sha256 !== retained.record.artifact_sha256) throw Error('historical stage selection mismatch');
+    return { context, selection, retained };
+  }
+
+  // Compose a dependent commit with the same live historical verifier selection.
+  // A change of grant epoch, local executable or exact authorized bytes changes this fence.
+  historicalFence(subject, deliveryId, stage) {
+    return this.store.atomic(() => {
+      const { context, selection, retained } = this.#historical(subject, deliveryId, stage);
+      if (this.resolveStage('read', subject, structuredClone(context)) !== true) throw Error('stage authority denied');
+      return { record_sha256: sha(canonicalJson(retained.record)), profile: selection.profile,
+        rule: selection.rule ?? retained.record.verification.rule, requirement: selection.requirement ?? 'independent_receipt',
+        verifier: selection.localVerifier, fence: selection.fence,
+        input_sha256: selection.input_sha256, artifact_sha256: selection.artifact_sha256,
+        receipt_sha256: retained.record.verification.receipt_sha256 };
     });
+  }
+
+  async reverify(subject, deliveryId, stage) {
+    const { context, selection, retained } = this.store.atomic(() => this.#historical(subject, deliveryId, stage));
     const verdict = await verifyDeliveryBytes(selection.profile, {
       ...selection, delivery: context.delivery, stage, receipt: retained.proof,
     });
