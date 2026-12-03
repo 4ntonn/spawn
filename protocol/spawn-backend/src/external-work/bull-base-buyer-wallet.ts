@@ -1,6 +1,7 @@
 import { Transaction } from "ethers/transaction";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { BullFundedOrderStore, type BullOrder } from "./bull-funded-order";
+import { readBullAttestationHold } from "./bull-base-attestation-reservation";
 import type { BullBaseRpc } from "./bull-base-funding";
 import {
   BULL_BASE_FEE_SIGNER,
@@ -69,6 +70,18 @@ function check(ok: unknown, code: string): asserts ok {
   assert(ok, code, 409);
 }
 
+/** All Base wallet actions reserve nonces in the same SQLite transaction. Older
+ * databases can have only the journals that have already been instantiated. */
+export function requireUnusedBullWalletNonce(sql: SqlLike, sender: string, nonce: number) {
+  for (const table of ["bull_buyer_wallet_requests", "bull_settlement_wallet_requests",
+    "bull_credit_wallet_requests", "bull_attestation_wallet_requests"]) {
+    if (rows(sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", table).length) {
+      check(!rows(sql, "SELECT 1 FROM " + table + " WHERE sender=? AND nonce=?", sender, nonce).length,
+        "BULL_WALLET_NONCE_RESERVED");
+    }
+  }
+}
+
 /** Trusted wallet-side store. Keep signed bytes private; expose only original hash/status to room clients. */
 export class BullBaseBuyerWalletJournal {
   constructor(
@@ -81,6 +94,8 @@ export class BullBaseBuyerWalletJournal {
       order_id TEXT NOT NULL, step TEXT NOT NULL, sender TEXT NOT NULL, nonce INTEGER NOT NULL,
       body TEXT NOT NULL, gas_bound TEXT NOT NULL, signed TEXT, tx_hash TEXT UNIQUE,
       PRIMARY KEY(order_id,step), UNIQUE(sender,nonce))`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_attestation_fee_coverage(
+      order_id TEXT PRIMARY KEY, funding_request_id TEXT NOT NULL)`);
   }
   private entry(id: string, step: BullBuyerStep) {
     return rows<Row>(
@@ -129,12 +144,29 @@ export class BullBaseBuyerWalletJournal {
   }
   read(orderId: string, step: BullBuyerStep) {
     const row = this.entry(orderId, step);
-    return row
-      ? {
-          request: this.request(row),
-          transaction_hash: row.tx_hash,
-        }
-      : null;
+    if (!row) return null;
+    const request = this.request(row);
+    if (row.tx_hash !== null || row.signed !== null) {
+      try {
+        const tx = Transaction.from(row.signed!);
+        if (!tx.isSigned() || tx.hash !== row.tx_hash || tx.serialized !== row.signed ||
+          tx.unsignedSerialized !== request.unsigned_transaction || tx.from?.toLowerCase() !== request.sender) throw Error();
+      } catch { throw new DomainError("BULL_WALLET_REQUEST_CORRUPT", 500); }
+    }
+    return { request, transaction_hash: row.tx_hash };
+  }
+  requireAttestationFeeCoverage(order: BullOrder) {
+    const id = order.terms.order_id;
+    const covered = rows<{ funding_request_id: string }>(this.sql,
+      "SELECT funding_request_id FROM bull_attestation_fee_coverage WHERE order_id=?", id)[0];
+    const fund = this.entry(id, "fund");
+    check(covered && fund && fund.tx_hash && fund.tx_hash === order.funding_tx &&
+      covered.funding_request_id === this.request(fund).request_id, "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  }
+  readAttestation(order: BullOrder) {
+    // A later attestation reservation cannot establish coverage for an earlier untracked fund.
+    this.requireAttestationFeeCoverage(order);
+    return readBullAttestationHold(this.sql, order);
   }
   prepare(
     orderId: string,
@@ -184,24 +216,7 @@ export class BullBaseBuyerWalletJournal {
         );
         return request;
       }
-      // Both journals use the same SQLite database and transaction boundary.
-      // Preserve previously reserved settlement nonces, even after a restart.
-      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_settlement_wallet_requests'").length) {
-        check(
-          !rows(this.sql, "SELECT 1 FROM bull_settlement_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-          "BULL_WALLET_NONCE_RESERVED",
-        );
-      }
-      check(
-        !rows(this.sql, "SELECT 1 FROM bull_buyer_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-        "BULL_WALLET_NONCE_RESERVED",
-      );
-      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_credit_wallet_requests'").length) {
-        check(
-          !rows(this.sql, "SELECT 1 FROM bull_credit_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-          "BULL_WALLET_NONCE_RESERVED",
-        );
-      }
+      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
       const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
       if (peer) {
         const peerNonce = Transaction.from(
@@ -240,6 +255,9 @@ export class BullBaseBuyerWalletJournal {
         JSON.stringify(request),
         bound.toString(),
       );
+      if (step === "fund") {
+        this.sql.exec("INSERT INTO bull_attestation_fee_coverage(order_id,funding_request_id) VALUES(?,?)", orderId, request.request_id);
+      }
       return request;
     });
   }

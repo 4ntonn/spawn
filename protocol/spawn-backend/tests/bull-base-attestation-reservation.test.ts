@@ -1,0 +1,121 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Transaction } from "ethers/transaction";
+import { Wallet } from "ethers/wallet";
+import { afterEach, expect, it, vi } from "vitest";
+import { BullBaseAttestationWalletJournal } from "../src/external-work/bull-base-attestation-reservation";
+import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
+import { BullBaseSettlementWalletJournal } from "../src/external-work/bull-base-settlement-wallet";
+import { attestationFixture, attestationGas as gas } from "./bull-base-attestation-fixture";
+import { TestSql } from "./sql";
+
+const payer = new Wallet("0x" + "42".repeat(32));
+const allow = { allows: () => true };
+const terminal = { ...allow, signOnly: async () => { throw Error("unexpected wallet request"); },
+  submitWithinFeeBound: async () => { throw Error("unexpected send"); } };
+const txGas = { ...gas, nonce: gas.nonce + 1 };
+const cleanup: (() => void)[] = [];
+afterEach(() => { for (const close of cleanup.splice(0)) close(); vi.restoreAllMocks(); });
+
+async function mounted() {
+  const initial = attestationFixture();
+  const id = initial.terms.order_id;
+  const signed = async (step: "approve" | "fund") => Transaction.from(await payer.signTransaction(
+    Transaction.from(initial.journal.read(id, step).request.unsigned_transaction)));
+  const fund = await signed("fund");
+  const x = attestationFixture(fund.hash!);
+  const dir = mkdtempSync(join(tmpdir(), "bull-attestation-"));
+  let db: DatabaseSync;
+  cleanup.push(() => { db.close(); rmSync(dir, { recursive:true, force:true }); });
+  let now = x.now;
+  const open = () => {
+    const sql = new TestSql(); sql.db.close(); db = new DatabaseSync(join(dir, "wallet.sqlite")); sql.db = db;
+    const tx = <T>(fn: () => T) => sql.transaction(fn);
+    return {sql, attest:new BullBaseAttestationWalletJournal(sql, tx, () => now * 1000),
+      settle:new BullBaseSettlementWalletJournal(sql, tx, () => now * 1000)};
+  };
+  const initialDb = open();
+  // Original order and wallet evidence normally written by the funded-order / buyer journals.
+  initialDb.sql.exec("INSERT INTO bull_funded_orders(order_id,chain,body) VALUES(?,?,?)", id, "base", JSON.stringify(x.order));
+  initialDb.sql.exec("INSERT INTO bull_order_work_receipts(order_id,revision,kind,body) VALUES(?,?,?,?)",
+    id, 1, "review", JSON.stringify(x.order.review));
+  for (const step of ["approve","fund"] as const) {
+    const request = x.journal.read(id, step).request;
+    const tx = step === "fund" ? fund : await signed(step);
+    initialDb.sql.exec("INSERT INTO bull_buyer_wallet_requests(order_id,step,sender,nonce,body,gas_bound,signed,tx_hash) VALUES(?,?,?,?,?,?,?,?)",
+      id, step, x.terms.payer, tx.nonce, JSON.stringify(request), "80100", tx.serialized, tx.hash);
+  }
+  initialDb.sql.exec("INSERT INTO bull_attestation_fee_coverage(order_id,funding_request_id) VALUES(?,?)",
+    id, x.journal.read(id, "fund").request.request_id);
+  return { ...x, id, ...initialDb, reopen:() => { db.close(); return open(); }, expire:() => { now = x.terms.expires_at_seconds + 1; },
+    beforeExpiry:() => { now = x.now; } };
+}
+
+it("recovers the exact signed attestation and reserves its cost before releasing", async () => {
+  const x = await mounted();
+  const request = await x.attest.prepare(x.id, gas, "100", allow, x.rpc);
+  expect(request.prior_gas_bound_wei).toBe("160200");
+  expect(() => x.settle.prepare(x.id, "release", txGas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
+  const { attest, settle } = x.reopen();
+  expect(await attest.prepare(x.id, gas, "100", allow, async () => { throw Error("original anchor was lost"); })).toEqual(request);
+  await expect(attest.prepare(x.id, txGas, "100", allow, x.rpc)).rejects.toThrow("BULL_ORIGINAL_ATTESTATION_REQUIRED");
+  const wrong = await payer.signTransaction(Transaction.from(request.unsigned_transaction));
+  expect(() => attest.acceptSignature(x.id, wrong, allow)).toThrow("BULL_ATTESTATION_SIGNATURE_MISMATCH");
+  const signed = await x.arbiter.signTransaction(Transaction.from(request.unsigned_transaction));
+  const txHash = attest.acceptSignature(x.id, signed, allow);
+  expect(await attest.confirm(x.id, x.rpc)).toBeNull();
+  x.mine(txHash);
+  const receipt = await attest.confirm(x.id, x.rpc);
+  expect(receipt?.transaction_hash).toBe(txHash);
+  expect(await attest.confirm(x.id, async () => { throw Error("finalized receipt was lost"); })).toEqual(receipt);
+  expect(() => settle.prepare(x.id, "release", gas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
+  const release = settle.prepare(x.id, "release", txGas, "200", terminal);
+  expect(release).toMatchObject({ attestation_request_id:request.request_id, attestation_transaction_hash:txHash,
+    prior_gas_bound_wei:"240300", aggregate_gas_bound_wei:"320500" });
+});
+
+it("rejects conflicting nonces and preserves unconfirmed exposure through expiry", async () => {
+  const x = await mounted();
+  x.sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
+    "another-order", x.arbiter.address.toLowerCase(), gas.nonce, "{}");
+  await expect(x.attest.prepare(x.id, gas, "1", allow, x.rpc)).rejects.toThrow("BULL_WALLET_NONCE_RESERVED");
+  await expect(x.attest.prepare(x.id, txGas, "1", {allows:()=>false}, x.rpc)).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+  await x.attest.prepare(x.id, txGas, "1", allow, x.rpc);
+  x.expire();
+  const refundGas = { ...gas, nonce: 4 };
+  const feesWithoutAttest = (BigInt(x.terms.max_gas_cost_wei) - 160200n - 80000n).toString();
+  expect(() => x.settle.prepare(x.id, "refund", refundGas, feesWithoutAttest, terminal)).toThrow("BULL_AGGREGATE_GAS_LIMIT");
+  expect(x.settle.prepare(x.id, "refund", refundGas, "0", terminal).prior_gas_bound_wei).toBe("240201");
+});
+
+it("cannot acquire fee coverage via a later hold on a restored legacy order", async () => {
+  const x = await mounted();
+  const req = await x.attest.prepare(x.id, gas, "10", allow, x.rpc);
+  const signed = await x.arbiter.signTransaction(Transaction.from(req.unsigned_transaction));
+  // Restore the two historical shapes: an unsigned attestation already present, then no hold at all.
+  x.sql.exec("DELETE FROM bull_attestation_fee_coverage WHERE order_id=?", x.id);
+  expect(x.attest.read(x.id)?.request).toEqual(req);
+  expect(() => x.attest.acceptSignature(x.id, signed, allow)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  x.expire();
+  expect(() => x.settle.prepare(x.id, "refund", {...txGas, nonce:4}, "0", terminal)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  x.beforeExpiry();
+  x.sql.exec("DELETE FROM bull_attestation_wallet_requests WHERE order_id=?", x.id);
+  await expect(x.attest.prepare(x.id, gas, "10", allow, x.rpc)).rejects.toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  expect(x.attest.read(x.id)).toBeNull();
+});
+
+it("records delayed finality for the original review without granting a superseding review its release", async () => {
+  const x = await mounted();
+  const request = await x.attest.prepare(x.id, gas, "5", allow, x.rpc);
+  const tx = await x.arbiter.signTransaction(Transaction.from(request.unsigned_transaction));
+  const txHash = x.attest.acceptSignature(x.id, tx, allow);
+  const orders = new BullFundedOrderStore(x.sql, fn => x.sql.transaction(fn), () => x.now * 1000);
+  const delivery = {...x.order.delivery!, revision: 2, receipt_id:"delivery-2"};
+  orders.recordDelivery(x.id, delivery);
+  orders.recordReview(x.id, {...x.order.review!, delivery, receipt_id:"review-2"});
+  x.mine(txHash);
+  expect((await x.attest.confirm(x.id, x.rpc))?.request_id).toBe(request.request_id);
+  expect(() => x.settle.prepare(x.id, "release", txGas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
+});

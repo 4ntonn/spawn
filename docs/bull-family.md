@@ -317,31 +317,41 @@ The reconciler performs read-only RPC calls and never resubmits either transacti
 
 ### Direct Base settlement wallet journal (candidate)
 
-For the two-step buyer profile, the settlement journal reconstructs the canonical direct `release(id)` or `refund(id)` request against the original buyer fee reservations. It requires the same trusted SQLite database and transaction boundary as the buyer and funded-order journals. Each sender/nonce is reserved across both journals; one immutable terminal request is retained per order. The signature and original settlement hash are committed atomically before submission. A lost response is recovered using the same request and hash. Read-only observation is distinct from current signing authority and finalized settlement evidence.
+For the two-step buyer profile, the settlement journal reconstructs the canonical direct `release(id)` or `refund(id)` request against the original buyer fee reservations. It requires the same trusted SQLite database and transaction boundary as the buyer and funded-order journals. Each sender/nonce is reserved across the buyer, attestation, terminal and deferred-credit journals; one immutable terminal request is retained per order. The signature and original settlement hash are committed atomically before submission. A lost response is recovered using the same request and hash. Read-only observation is distinct from current signing authority and finalized settlement evidence.
 
-The settlement mandate must recheck current signer/owner authority and enforce additional Base fees atomically at submission. An ordinary RPC broadcaster or gas estimate is not a qualified implementation. Missing chain observations do not prove no effect and never release a reservation or permit a replacement. Separate attestation, deferred-credit claim signing, external wallet histories, and a real fee-enforcing host remain outside this direct-call candidate. No live spending is enabled by these interfaces.
+The settlement mandate must recheck current signer/owner authority and enforce additional Base fees atomically at submission. An ordinary RPC broadcaster or gas estimate is not a qualified implementation. Missing chain observations do not prove no effect and never release a reservation or permit a replacement. Separate attestation and deferred-credit signing use the journals below. External wallet histories and a live fee-enforcing host still require qualification. No live spending is enabled by these interfaces.
 
 ### Deferred Base credit signing (candidate, no submit)
 
-A deferred transfer creates a pool credit, not a completed payment. The new wallet journal requires the original finalized credit, matching saved buyer approval/funding and terminal signing records, an independently verified exclusive unspent pool snapshot, current beneficiary authority and the remaining aggregate gas budget. It constructs only a self-directed `claim(asset)`, retains its request and nonce across all three wallet journals and pins a verified original signature/hash. It never exports signed bytes or broadcasts. Existing canonical transfer verification alone can mark the claim paid. A snapshot does not enforce the pooled amount at inclusion; a real guarded submission mechanism (and separately qualified alternate destination policy) remains required. No ordinary EOA send or raw-RPC fallback is enabled. Separate arbiter-attestation ABI/finality and its fee reservation remain under #415.
+A deferred transfer creates a pool credit, not a completed payment. The new wallet journal requires the original finalized credit, matching saved buyer approval/funding and terminal signing records, an independently verified exclusive unspent pool snapshot, current beneficiary authority and the remaining aggregate gas budget. It constructs only a self-directed `claim(asset)`, retains its request and nonce across the wallet journals and pins a verified original signature/hash. It never exports signed bytes or broadcasts. Existing canonical transfer verification alone can mark the claim paid. A snapshot does not enforce the pooled amount at inclusion; a real guarded submission mechanism (and separately qualified alternate destination policy) remains required. No ordinary EOA send or raw-RPC fallback is enabled. The separate attestation fee hold counts toward the same order limit.
 
-### Read-only Base attestation and credit history evidence
+### Original arbiter attestation
 
-The existing un-attested admission predicate remains unchanged. A separate
-`observeBaseBullAttestedOpen` rechecks the original finalized funding
-transaction, the exact agreement and sole condition at a canonical finalized
-block, and reports an already-met condition zero. It does not identify or
-authorize the attestation transaction, prove the review chronology, reserve
-its fees, or grant release authority.
+The operator journal binds the accepted delivery revision and its review checkpoint
+to the original finalized funding transaction, agreement, condition zero and named
+arbiter. Bull v5 exposes the nonpayable `attest(uint256,uint256)` method
+(`0xa3bb24cc`). The journal reserves the nonce and maximum fee before a wallet
+signature can be recorded. A new funding request also records the start of its
+fee history. An older order with incomplete attestation fee history can recover
+its existing evidence, but cannot use an assumed zero fee to authorize a new
+transaction. The journal can reconcile the exact reserved transaction after
+restart. The contract emits an event even on a repeat call. Confirmation checks
+that the condition was unset in the parent block and that this transaction made
+the first matching attestation in its block. A finalized observation alone
+grants no authority to sign. [Bull v5 ABI and source](https://sourcify.dev/server/v2/contract/8453/0x6d2497adD067d06490b6D9Ed2a1F80710b4Ec404?fields=all)
 
-The first-credit-only `observeBaseBullExclusiveCreditHistory` re-reads the
-original deferred disposition and scans bounded canonical v5 history from the
-pinned deployment block through a fixed finalized snapshot. Other credits for
-that beneficiary/asset, missing original evidence, later claim events for the
-asset, and excessive history are ineligible. It deliberately rejects even
-unrelated later asset claims when owner attribution is ambiguous. This
-conservative snapshot can be used to qualify a trusted wallet-side evidence
-adapter; it is not proof of the pool at transaction inclusion, not a universal
-pooled-balance reconciler, and no broadcast is added. The ABI for the write-side
-attestation and a guarded submission mechanism still require independent
-qualification.
+### Deferred-credit history checkpoints
+
+The wallet’s built-in history reader scans from the v5 deployment, up to 131,072
+blocks per invocation, and saves a completed prefix in its trusted SQLite database.
+A retryable `BULL_CREDIT_HISTORY_CATCHING_UP` means a verified prefix was saved.
+Retry the same order against the same database. A restart resumes at the next
+block after confirming the stored block hash. The checkpoint is specific to the
+original credit. An additional credit, a later ambiguous claim, missing original
+evidence or an inconsistent chain view cannot produce an exclusive-pool receipt.
+
+The receipt describes a finalized block. Bull’s `claim(asset)` sweeps the balance
+at execution, and a standard Base transaction cannot cap the L1 data fee.
+Attestation and credit journals provide no broadcast operation. Live use still
+requires the actual order and authorized operator, and a qualified mechanism that
+enforces the approved exposure at inclusion. [Base network fees](https://docs.base.org/specifications/transactions/network-fees) · [OP Stack L1 data fee](https://docs.optimism.io/op-stack/transactions/fees#l1-data-fee)

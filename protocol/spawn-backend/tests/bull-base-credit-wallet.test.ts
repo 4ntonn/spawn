@@ -67,7 +67,7 @@ describe("deferred-credit sign-only wallet journal", () => {
     reopen(); orders.reserve(terms, approvals(terms));
   });
   afterEach(() => { sql.db.close(); rmSync(dir, { recursive: true, force: true }); });
-  async function defer() {
+  async function defer(blockOffset = 0) {
     buyer.prepare(id, "approve", gas, quote, "2000", buyerMandate);
     await buyer.sign(id, "approve", buyerMandate, buyerRpc);
     buyer.prepare(id, "fund", {...gas, nonce: gas.nonce + 1}, quote, "3000", buyerMandate);
@@ -78,7 +78,7 @@ describe("deferred-credit sign-only wallet journal", () => {
     now = (terms.expires_at_seconds + 1) * 1000;
     terminal.prepare(id, "refund", terminalGas, "7000", settlementMandate);
     await terminal.sign(id, settlementMandate);
-    const fixture = deferredPayment(orders.read(id)!, "refund", terms.payer);
+    const fixture = deferredPayment(orders.read(id)!, "refund", terms.payer, blockOffset);
     await orders.confirmBaseSettlement(id, fixture.rpc);
     return fixture;
   }
@@ -105,6 +105,20 @@ describe("deferred-credit sign-only wallet journal", () => {
     expect(orders.read(id)?.settlement_check).toBe("credit_unclaimed");
     expect(credit.read(id)?.transaction_hash).toBe(h);
     expect("submit" in credit).toBe(false);
+  });
+  it("checks canonical history on the ordinary sign path and only invokes the wallet for an exclusive credit", async () => {
+    const f = await defer(64_410_952);
+    credit.prepare(id, claimGas, "0", mandate);
+    const signOnly = vi.fn(mandate.signOnly);
+    await expect(credit.sign(id, {...mandate, signOnly}, f.rpc)).rejects.toThrow("BULL_CREDIT_POOL_NOT_EXCLUSIVE");
+    expect(signOnly).not.toHaveBeenCalled();
+    // A separate fixture view of the same disposition before a claim exists.
+    f.history.length = 0;
+    await expect(credit.sign(id, {...mandate, signOnly}, f.rpc)).resolves.toMatch(/^0x[0-9a-f]{64}$/);
+    expect(signOnly).toHaveBeenCalledTimes(1);
+    expect(sql.exec("SELECT through_block FROM bull_credit_history_v1"))
+      .toEqual([{through_block: 64_410_952 + 0x25}]);
+    expect(orders.read(id)?.terminal).toBeNull();
   });
   it("refuses pooled credit, changed destination, revoked authority, and excess gas before marking a signature", async () => {
     const f = await defer();

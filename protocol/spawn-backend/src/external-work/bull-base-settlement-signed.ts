@@ -15,6 +15,7 @@ const abi = new Interface([
 const address = /^0x[0-9a-f]{40}$/;
 const txHash = /^0x[0-9a-f]{64}$/;
 type BuyerJournal = Pick<BullBaseBuyerWalletJournal, "read">;
+type TerminalJournal = Pick<BullBaseBuyerWalletJournal, "read" | "readAttestation">;
 
 function check(ok: unknown, code = "BULL_SETTLEMENT_SIGNING_MISMATCH"): asserts ok {
   assert(ok, code, 409);
@@ -85,6 +86,15 @@ export function readBaseBullBuyerFeeReservations(order: BullOrder, journal: Buye
   throw new Error("unreachable");
 }
 
+export function readBaseBullTerminalFeeReservations(order: BullOrder, journal: TerminalJournal) {
+  const prior = readBaseBullBuyerFeeReservations(order, journal);
+  check(typeof journal.readAttestation === "function", "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  const attestation = journal.readAttestation(order);
+  check(attestation === null || (attestation && attestation.buyer_held === prior.held &&
+    attestation.approval_transaction_hash === prior.approvalHash), "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  return { ...prior, attestation, held: prior.held + (attestation?.bound ?? 0n) };
+}
+
 /** Canonical, sign-only direct terminal call for the already admitted Base v5 profile.
  * The caller must persist the entire request before asking a wallet to sign;
  * this pure adapter does not grant wallet authority or submit to a node.
@@ -94,7 +104,7 @@ export function prepareBaseBullSettlementRequest(
   kind: BullSettlementKind,
   gas: BullBaseGas,
   additionalFeeBoundWei: string,
-  journal: BuyerJournal,
+  journal: TerminalJournal,
   nowSeconds: number,
 ) {
   const { terms, lock, review, delivery } = order;
@@ -127,7 +137,12 @@ export function prepareBaseBullSettlementRequest(
     check(kind === "refund" && nowSeconds > terms.expires_at_seconds,
       "BULL_REFUND_NOT_AVAILABLE");
   }
-  const prior = readBaseBullBuyerFeeReservations(order, journal);
+  const prior = readBaseBullTerminalFeeReservations(order, journal);
+  if (kind === "release") {
+    check(prior.attestation?.finalized && prior.attestation.transaction_hash &&
+      txHash.test(prior.attestation.transaction_hash) && gas.nonce > prior.attestation.nonce,
+      "BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
+  }
   const limit = uint(gas.gas_limit), maxFee = uint(gas.max_fee_per_gas_wei);
   const priority = uint(gas.max_priority_fee_per_gas_wei);
   check(
@@ -151,6 +166,8 @@ export function prepareBaseBullSettlementRequest(
     order_digest: order.order_digest,
     agreement_id: lock.agreement_id,
     kind,
+    ...(prior.attestation ? { attestation_request_id: prior.attestation.request_id } : {}),
+    ...(kind === "release" && prior.attestation ? { attestation_transaction_hash: prior.attestation.transaction_hash } : {}),
     sender: kind === "release" ? terms.arbiter : terms.payer,
     review_receipt_id: review?.receipt_id ?? null,
     review_digest: review ? hash(review) : null,
@@ -176,7 +193,7 @@ export function verifyBaseBullSettlementSignature(
   order: BullOrder,
   request: BullBaseSettlementRequest,
   raw: string,
-  journal: BuyerJournal,
+  journal: TerminalJournal,
   nowSeconds: number,
 ) {
   const unsigned = Transaction.from(request.unsigned_transaction);

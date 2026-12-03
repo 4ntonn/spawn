@@ -2,10 +2,10 @@ import { Interface } from "ethers/abi";
 import { Transaction } from "ethers/transaction";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { BullFundedOrderStore, type BullOrder } from "./bull-funded-order";
-import { BullBaseBuyerWalletJournal } from "./bull-base-buyer-wallet";
+import { BullBaseBuyerWalletJournal, requireUnusedBullWalletNonce } from "./bull-base-buyer-wallet";
 import { BullBaseSettlementWalletJournal } from "./bull-base-settlement-wallet";
-import { observeBaseBullSettlement, type BullBaseRpc } from "./bull-base-funding";
-import { readBaseBullBuyerFeeReservations } from "./bull-base-settlement-signed";
+import { observeBaseBullExclusiveCreditHistory, observeBaseBullSettlement, type BullBaseRpc } from "./bull-base-funding";
+import { readBaseBullTerminalFeeReservations } from "./bull-base-settlement-signed";
 import type { BullBaseGas } from "./bull-base-signed";
 import { bullHireChains } from "./bull-hire";
 
@@ -137,12 +137,15 @@ export class BullBaseCreditWalletJournal {
       receipt.agreement_id === lock.agreement_id && receipt.transaction_hash === intent.transaction_hash &&
       txHash.test(receipt.transaction_hash) && receipt.block_number >= lock.block_number,
       "BULL_CREDIT_WALLET_EVIDENCE_MISMATCH");
-    const prior = readBaseBullBuyerFeeReservations(order, this.buyer);
+    const prior = readBaseBullTerminalFeeReservations(order, this.buyer);
     const terminal = this.settlement.read(terms.order_id);
     check(terminal && terminal.transaction_hash === receipt.transaction_hash &&
       terminal.request.order_digest === order.order_digest &&
       terminal.request.agreement_id === lock.agreement_id &&
       terminal.request.kind === intent.kind &&
+      terminal.request.attestation_request_id === prior.attestation?.request_id &&
+      (intent.kind !== "release" || (prior.attestation?.finalized &&
+        terminal.request.attestation_transaction_hash === prior.attestation.transaction_hash)) &&
       terminal.request.review_receipt_id === intent.review_receipt_id &&
       terminal.request.approval_transaction_hash === prior.approvalHash &&
       terminal.request.funding_transaction_hash === lock.transaction_hash &&
@@ -206,22 +209,26 @@ export class BullBaseCreditWalletJournal {
         check(decode(old).request_id === request.request_id, "BULL_ORIGINAL_CREDIT_WALLET_REQUEST_REQUIRED");
         return request;
       }
-      for (const table of ["bull_buyer_wallet_requests", "bull_settlement_wallet_requests", "bull_credit_wallet_requests"]) {
-        check(!rows(this.sql, "SELECT 1 FROM " + table + " WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
-          "BULL_WALLET_NONCE_RESERVED");
-      }
+      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
       this.sql.exec("INSERT INTO bull_credit_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
         id, request.sender, gas.nonce, JSON.stringify(request));
       return request;
     });
   }
-  private async preflight(order: BullOrder, request: BullBaseCreditRequest, pool: BullBaseCreditPoolVerifier, rpc: BullBaseRpc) {
+  private async preflight(order: BullOrder, request: BullBaseCreditRequest, pool: BullBaseCreditPoolVerifier | undefined, rpc: BullBaseRpc) {
     const actual = await observeBaseBullSettlement(order.terms, request.agreement_id,
       order.deferred_credit!.receipt.kind, request.settlement_transaction_hash, rpc);
     check(actual?.type === "credit" && hash(actual) === request.credit_digest, "BULL_CREDIT_WALLET_EVIDENCE_MISMATCH");
-    check(await pool.verifyExclusive(Object.freeze({ ...request })) === true, "BULL_CREDIT_POOL_NOT_EXCLUSIVE");
+    const exclusive = pool ? await pool.verifyExclusive(Object.freeze({ ...request })) === true
+      : await observeBaseBullExclusiveCreditHistory(order.terms, actual, rpc, this.sql) !== null;
+    check(exclusive, "BULL_CREDIT_POOL_NOT_EXCLUSIVE");
   }
-  async sign(id: string, mandate: BullBaseCreditMandate, pool: BullBaseCreditPoolVerifier, rpc: BullBaseRpc) {
+  sign(id: string, mandate: BullBaseCreditMandate, rpc: BullBaseRpc): Promise<string>;
+  sign(id: string, mandate: BullBaseCreditMandate, pool: BullBaseCreditPoolVerifier, rpc: BullBaseRpc): Promise<string>;
+  async sign(id: string, mandate: BullBaseCreditMandate, verifier: BullBaseCreditPoolVerifier | BullBaseRpc, suppliedRpc?: BullBaseRpc) {
+    const pool = typeof verifier === "function" ? undefined : verifier;
+    const rpc = typeof verifier === "function" ? verifier : suppliedRpc;
+    check(rpc, "BULL_BASE_RPC_REQUIRED");
     const original = this.must(id);
     this.allowed(mandate, original.request);
     if (original.row.tx_hash) return original.row.tx_hash;

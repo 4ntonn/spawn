@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
 
 /** An operator-selected Base execution node. Returns JSON-RPC result, throws on RPC error. */
@@ -99,6 +99,12 @@ function checkedTerms(expected: BaseBullFundingTerms) {
   );
   return terms;
 }
+
+export {
+  blockAt as baseBullBlockAt, finalizedReceipt as finalizedBaseBullReceipt,
+  readOriginalLock as readOriginalBaseBullLock, positionedLog as baseBullPositionedLog,
+  claimTransaction as baseBullTransaction, quantity as baseBullQuantity,
+};
 
 async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
   requireMatch(quantity.parse(await rpc("eth_chainId", [])) === 8453n);
@@ -705,6 +711,7 @@ export async function observeBaseBullExclusiveCreditHistory(
   terms: BaseBullFundingTerms,
   original: BaseBullCredit,
   rpc: BullBaseRpc,
+  checkpoints?: SqlLike,
 ) {
   const credit = original.receipt;
   const refreshed = await observeBaseBullSettlement(
@@ -727,16 +734,40 @@ export async function observeBaseBullExclusiveCreditHistory(
   const first = BigInt(credit.block_number);
   const index = BigInt(original.transaction_index);
   if (first < baseV5DeploymentBlock || first > finalized.number ||
-    finalized.number - baseV5DeploymentBlock + 1n > creditHistoryMaxBlocks ||
     finalized.number > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  const blockHex = (n: bigint) => "0x" + n.toString(16);
+  // This key comes from independently re-observed evidence. Cursors never come
+  // from an applicant, a wallet request or the RPC provider.
+  const key = hash(refreshed);
+  let startBlock = baseV5DeploymentBlock;
+  type Checkpoint = { through_block: number; block_hash: string };
+  let saved: Checkpoint | undefined;
+  if (checkpoints) {
+    checkpoints.exec(`CREATE TABLE IF NOT EXISTS bull_credit_history_v1 (
+      credit_key TEXT PRIMARY KEY, through_block INTEGER NOT NULL, block_hash TEXT NOT NULL)`);
+    [saved] = rows<Checkpoint>(checkpoints,
+      "SELECT through_block, block_hash FROM bull_credit_history_v1 WHERE credit_key=?", key);
+    if (saved) {
+      requireMatch(Number.isSafeInteger(saved.through_block) &&
+        BigInt(saved.through_block) >= baseV5DeploymentBlock &&
+        BigInt(saved.through_block) <= finalized.number &&
+        (await blockAt(BigInt(saved.through_block), rpc)).hash === saved.block_hash);
+      startBlock = BigInt(saved.through_block) + 1n;
+    }
+  }
+  const lastInWindow = startBlock + creditHistoryMaxBlocks - 1n;
+  if (!checkpoints && lastInWindow < finalized.number) return null;
+  const endBlock = lastInWindow < finalized.number ? lastInWindow : finalized.number;
+  const anchor = endBlock === finalized.number ? finalized : await blockAt(endBlock, rpc);
   const asset = "0x" + word(credit.token), beneficiary = "0x" + word(credit.recipient);
   const positioned = z.array(positionedLog).max(creditHistoryMaxLogs);
-  const blockHex = (n: bigint) => "0x" + n.toString(16);
-  let creditMatches = 0;
+  // A checkpoint at or beyond the original receipt exists only after that
+  // complete prefix contained exactly one matching original credit.
+  let creditMatches = startBlock > first ? 1 : 0;
   let scannedLogs = 0;
-  for (let from = baseV5DeploymentBlock; from <= finalized.number; from += creditHistoryChunk) {
-    const to = from + creditHistoryChunk - 1n < finalized.number
-      ? from + creditHistoryChunk - 1n : finalized.number;
+  for (let from = startBlock; from <= endBlock; from += creditHistoryChunk) {
+    const to = from + creditHistoryChunk - 1n < endBlock
+      ? from + creditHistoryChunk - 1n : endBlock;
     const scan = async (topics: string[], start: bigint) => {
       const logs = positioned.parse(await rpc("eth_getLogs", [{
         address: agreement, topics, fromBlock: blockHex(start), toBlock: blockHex(to),
@@ -762,11 +793,21 @@ export async function observeBaseBullExclusiveCreditHistory(
         (log.blockNumber === first && log.transactionIndex >= index))) return null;
     }
   }
-  if (creditMatches !== 1) return null;
-  // Refuse an inconsistent chain snapshot. Never silently slide to a new head.
-  const canonical = headerSchema.parse(await rpc("eth_getBlockByNumber", [blockHex(finalized.number), false]));
-  requireMatch(canonical.hash === finalized.hash && canonical.number === finalized.number &&
-    canonical.timestamp === finalized.timestamp);
+  if (creditMatches !== (endBlock >= first ? 1 : 0)) return null;
+  const canonical = await blockAt(endBlock, rpc);
+  requireMatch(canonical.hash === anchor.hash && canonical.timestamp === anchor.timestamp);
+  if (saved && startBlock <= endBlock) {
+    requireMatch((await blockAt(BigInt(saved.through_block), rpc)).hash === saved.block_hash);
+  }
+  if (checkpoints && startBlock <= endBlock) {
+    // A delayed worker cannot replace a newer, already verified cursor.
+    checkpoints.exec(`INSERT INTO bull_credit_history_v1(credit_key,through_block,block_hash)
+      VALUES(?,?,?) ON CONFLICT(credit_key) DO UPDATE SET
+      through_block=excluded.through_block, block_hash=excluded.block_hash
+      WHERE bull_credit_history_v1.through_block < excluded.through_block`,
+      key, Number(endBlock), canonical.hash);
+  }
+  if (endBlock < finalized.number) throw new DomainError("BULL_CREDIT_HISTORY_CATCHING_UP", 503, true);
   return {
     credit_transaction_hash: credit.transaction_hash,
     agreement_id: credit.agreement_id,

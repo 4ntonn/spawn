@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { TestSql } from "./sql";
 import { describe, expect, it, vi } from "vitest";
 import {
   observeBaseBullSettlement,
@@ -504,9 +508,8 @@ describe("conservative exclusive deferred credit history snapshot", () => {
   const deployed = 64410952;
   const hex = (n: number) => "0x" + n.toString(16);
   const claimTopic = "0xf7a40077ff7a04c7e61f6f26fb13774259ddf1b6bce9ecf26a8276cdd3992683";
-  async function historyFixture() {
+  async function historyFixture(first = deployed + 2050) {
     const f = terminal("refund");
-    const first = deployed + 2050;
     f.state.canonical.number = hex(first);
     f.state.receipt.blockNumber = hex(first);
     f.state.finalized.number = hex(first + 10);
@@ -517,7 +520,7 @@ describe("conservative exclusive deferred credit history snapshot", () => {
     const credits = [own];
     const claims: typeof credits = [];
     let inconsistent = false;
-    const rpc: BullBaseRpc = vi.fn(async (method, params) => {
+    const rpc = vi.fn<BullBaseRpc>(async (method, params) => {
       if (method === "eth_getBlockByNumber" && params[0] === hex(first)) return f.state.canonical;
       if (method === "eth_getBlockByNumber" && params[0] === f.state.finalized.number)
         return inconsistent ? {...f.state.finalized, hash: digest("ee")} : f.state.finalized;
@@ -534,6 +537,76 @@ describe("conservative exclusive deferred credit history snapshot", () => {
     if (credit?.type !== "credit") throw Error("expected original credit");
     return {f, rpc, credit, own, credits, claims, first, changeAnchor: () => { inconsistent = true; }};
   }
+  // Supply canonical headers for intermediate ranges in the long-history fixture.
+  function pagedRpc(x: Awaited<ReturnType<typeof historyFixture>>): BullBaseRpc {
+    const initialHead = { ...x.f.state.finalized };
+    return async (method, params) => {
+      if (method === "eth_getBlockByNumber" && params[0] === initialHead.number) return initialHead;
+      if (method === "eth_getBlockByNumber" && typeof params[0] === "string" &&
+        /^0x/.test(params[0]) && params[0] !== hex(x.first) && params[0] !== x.f.state.finalized.number) {
+        return { number: params[0], hash: "0x" + word(params[0]), timestamp: params[0] };
+      }
+      return x.rpc(method, params);
+    };
+  }
+  it("reopens an empty verified prefix and finds a recent first credit past the old cutoff", async () => {
+    const height = 65_513_373; // Real finalized Base height at qualification; the credit is a fixture.
+    const x = await historyFixture(height - 10);
+    const rpc = pagedRpc(x);
+    const dir = mkdtempSync(join(tmpdir(), "bull-checkpoint-"));
+    const path = join(dir, "history.sqlite");
+    const sql = new TestSql();
+    sql.db.close();
+    sql.db = new DatabaseSync(path);
+    try {
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql))
+        .rejects.toThrow("BULL_CREDIT_HISTORY_CATCHING_UP");
+      sql.db.close();
+      sql.db = new DatabaseSync(path);
+      x.rpc.mockClear();
+      for (let i = 1; i < Math.ceil((height - deployed + 1) / 131072) - 1; i++) {
+        await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql))
+          .rejects.toThrow("BULL_CREDIT_HISTORY_CATCHING_UP");
+      }
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql))
+        .resolves.toMatchObject({ finalized_block_number: height, credit_transaction_hash: tx });
+      const ranges = x.rpc.mock.calls.filter(([method]) => method === "eth_getLogs");
+      expect(ranges[0]?.[1][0]).toMatchObject({ fromBlock: hex(deployed + 131072) });
+      // A newly finalized claim still invalidates the saved prefix.
+      x.f.state.finalized.number = hex(height + 1);
+      x.claims.push({...x.own, topics: [claimTopic, encode(terms.token), encode(terms.payee)],
+        blockNumber: hex(height + 1), transactionHash: digest("ff")});
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql)).resolves.toBeNull();
+    } finally {
+      sql.db.close();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+  it("refuses an inconsistent saved anchor and never checkpoints a failed or ambiguous page", async () => {
+    const last = deployed + 131072 - 1;
+    const x = await historyFixture();
+    const rpc = pagedRpc(x);
+    x.f.state.finalized.number = hex(last + 1);
+    const sql = new TestSql();
+    try {
+      const wrong: BullBaseRpc = async (method, params) => {
+        if (method === "eth_getBlockByNumber" && params[0] === hex(last))
+          return {number: hex(last), hash: digest("fc"), timestamp: hex(last)};
+        return rpc(method, params);
+      };
+      x.credits.unshift({...x.own, transactionHash: digest("fe"), blockNumber: hex(deployed)});
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql)).resolves.toBeNull();
+      expect(sql.exec("SELECT * FROM bull_credit_history_v1")).toHaveLength(0);
+      x.credits.shift();
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql))
+        .rejects.toThrow("BULL_CREDIT_HISTORY_CATCHING_UP");
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, wrong, sql))
+        .rejects.toThrow("BULL_BASE_FUNDING_EVIDENCE_MISMATCH");
+      expect(sql.exec("SELECT through_block FROM bull_credit_history_v1")).toEqual([{through_block: last}]);
+      await expect(observeBaseBullExclusiveCreditHistory(terms, x.credit, rpc, sql))
+        .resolves.toMatchObject({finalized_block_number: last + 1});
+    } finally { sql.db.close(); }
+  });
   it("accepts only the exact original credit in bounded history pinned to finality", async () => {
     const x = await historyFixture();
     expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toMatchObject({

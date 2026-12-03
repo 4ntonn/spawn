@@ -55,6 +55,9 @@ describe("direct Base settlement sign-only adapter", () => {
   it("binds refund bytes, original buyer holds and the aggregate fee ceiling", async () => {
     const { order, journal, approval, funding } = await fixture();
     const expiry = terms.expires_at_seconds + 1;
+    // @ts-expect-error A pre-upgrade JavaScript adapter cannot prove an absent attestation hold.
+    expect(() => prepareBaseBullSettlementRequest(order, "refund", terminalGas, "7000", { read: journal.read.bind(journal) }, expiry))
+      .toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
     const req = prepareBaseBullSettlementRequest(order, "refund", terminalGas, "7000", journal, expiry);
     expect(req).toMatchObject({
       sender: terms.payer, approval_transaction_hash: approval, funding_transaction_hash: funding,
@@ -72,30 +75,37 @@ describe("direct Base settlement sign-only adapter", () => {
     expect(() => prepareBaseBullSettlementRequest(order, "refund", terminalGas, terms.max_gas_cost_wei, journal, expiry)).toThrow("BULL_AGGREGATE_GAS_LIMIT");
     expect(() => prepareBaseBullSettlementRequest(order, "refund", { ...terminalGas, nonce: gas.nonce + 1 }, "0", journal, expiry)).toThrow();
     expect(() => prepareBaseBullSettlementRequest(order, "refund", terminalGas, "0", journal, terms.expires_at_seconds)).toThrow("BULL_REFUND_NOT_AVAILABLE");
-    expect(() => prepareBaseBullSettlementRequest(order, "refund", terminalGas, "0", { read: () => null }, expiry)).toThrow("BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED");
+    expect(() => prepareBaseBullSettlementRequest(order, "refund", terminalGas, "0", { read: () => null, readAttestation: () => null }, expiry)).toThrow("BULL_ORIGINAL_BUYER_FEE_EVIDENCE_REQUIRED");
     const otherSigned = await wrong.signTransaction(tx);
     expect(() => verifyBaseBullSettlementSignature(order, req, otherSigned, journal, expiry)).toThrow();
   });
   it("requires the current independently accepted delivery and binds the arbiter, not the buyer", async () => {
-    const { orders, order, journal, lock } = await fixture();
+    const { orders, order, journal, lock, approval } = await fixture();
     const delivery = { revision: 1, artifact_hash: hash("artifact"), receipt_id: "artifact-1" };
     await orders.admitWork(id, async () => lock, () => id);
     orders.recordDelivery(id, delivery);
     const review = { delivery, order_digest: order.order_digest, arbiter: terms.arbiter, owner_id: "independent-owner", decision: "accept" as const, receipt_id: "review-1" };
     orders.recordReview(id, review);
     const accepted = orders.read(id)!;
-    const req = prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "7000", journal, now);
+    expect(() => prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "7000", journal, now))
+      .toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
+    // The wallet-journal suite exercises the concrete reader and its finalized receipt.
+    const verified = { read: journal.read.bind(journal), readAttestation: () => ({
+      request_id: hash("attestation"), transaction_hash: "0x" + "aa".repeat(32),
+      approval_transaction_hash: approval, buyer_held: 805000n, nonce: terminalGas.nonce - 1, bound: 50000n, finalized: true,
+    }) };
+    const req = prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "7000", verified, now);
     expect(req.sender).toBe(terms.arbiter);
     expect(req.review_digest).toBe(hash(review));
     expect(Transaction.from(req.unsigned_transaction).data).toBe(abi.encodeFunctionData("release", [21]));
     const buyerSigned = await payer.signTransaction(Transaction.from(req.unsigned_transaction));
-    expect(() => verifyBaseBullSettlementSignature(accepted, req, buyerSigned, journal, now)).toThrow();
+    expect(() => verifyBaseBullSettlementSignature(accepted, req, buyerSigned, verified, now)).toThrow();
     for (const bad of [
       { ...accepted, review: null },
       { ...accepted, review: {...review, decision: "reject" as const} },
       { ...accepted, delivery: {...delivery, revision: 2} },
       { ...accepted, review: {...review, owner_id: accepted.approvals.buyer.owner_id} },
-    ]) expect(() => prepareBaseBullSettlementRequest(bad, "release", terminalGas, "0", journal, now)).toThrow("BULL_ACCEPTED_DELIVERY_REQUIRED");
-    expect(() => prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "0", journal, terms.expires_at_seconds)).toThrow();
+    ]) expect(() => prepareBaseBullSettlementRequest(bad, "release", terminalGas, "0", verified, now)).toThrow("BULL_ACCEPTED_DELIVERY_REQUIRED");
+    expect(() => prepareBaseBullSettlementRequest(accepted, "release", terminalGas, "0", verified, terms.expires_at_seconds)).toThrow();
   });
 });
