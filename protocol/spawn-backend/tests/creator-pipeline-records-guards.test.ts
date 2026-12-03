@@ -197,4 +197,59 @@ describe("creator-pipeline-records guards", () => {
       db.close();
     }
   });
+
+  it("refuses to archive a proposal that was never stored", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      expect(() =>
+        records.archive("proposal", "room-1", "never-stored", { title: "phantom" }, "2026-12-02T00:00:00.000Z"),
+      ).toThrow(expect.objectContaining({ code: "NOT_FOUND", status: 404 }));
+      expect(
+        db.prepare("SELECT COUNT(*) AS n FROM creator_record_archive").get() as { n: number },
+      ).toEqual({ n: 0 });
+      records.put("proposal", "room-1", "never-stored", { title: "real" });
+      expect(records.read<{ title: string }>("proposal", "room-1", "never-stored")).toEqual({ title: "real" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses to archive a planning_goal that was never stored", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      expect(() =>
+        records.archive("planning_goal", "room-1", "never-stored-goal", { goal: "phantom" }, "2026-12-02T00:00:00.000Z"),
+      ).toThrow(expect.objectContaining({ code: "NOT_FOUND", status: 404 }));
+    } finally {
+      db.close();
+    }
+  });
+
+  it("still archives a stored proposal and reads it back", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      records.put("proposal", "room-1", "prop-1", { title: "hello" });
+      records.archive("proposal", "room-1", "prop-1", { title: "hello" }, "2026-12-02T00:00:00.000Z");
+      expect(records.read<{ title: string }>("proposal", "room-1", "prop-1")).toEqual({ title: "hello" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps the existing run guard: a never-stored run still fails scope conflict", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      expect(() =>
+        records.archive("run", "room-1", "never-stored-run",
+          { run: { run_id: "never-stored-run", pipeline_id: "pipe-1" } },
+          "2026-12-02T00:00:00.000Z"),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_SCOPE_CONFLICT", status: 409 }));
+    } finally {
+      db.close();
+    }
+  });
 });
