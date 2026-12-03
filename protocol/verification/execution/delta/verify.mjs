@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { boundedFile, readDelivery, runPinnedVerifier } from '../handoff.mjs';
 import { canonicalJson, verifyEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
 
@@ -71,7 +71,16 @@ export async function verifyDeltaRiscZeroDelivery(deliveryPath, stage, inputPath
     receipt: boundedFile(receiptPath, MAX_RECEIPT), localVerifier });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file
+// alias or a checkout reached through a directory alias compared unequal here and the CLI
+// exited 0 without producing the guest input or a verdict.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try {
     const [action, ...args] = process.argv.slice(2);
     if (action === 'input' && args.length === 4) {

@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { PROFILE as RISC_ZERO_PROFILE, prepare, run, verifyRiscZeroReceipt } from './handoff.mjs';
 
 export const DELTA_RISC_ZERO_PROFILE = 'spawn.execution.delta-w6-collinear.risc0-3.1.0-composite.v1';
@@ -48,7 +49,16 @@ export async function verifyDelivery(profile, ...paths) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file
+// alias or a checkout reached through a directory alias compared unequal here and the CLI
+// exited 0 without verifying the receipt or reporting a usage error.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try { process.stdout.write(JSON.stringify(await verifyDelivery(...process.argv.slice(2))) + '\n'); }
   catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
 }

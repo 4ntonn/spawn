@@ -18,6 +18,8 @@ node evaluate.mjs spawn.check.count-lf.v1 fixtures/delivery.json stage-01 fixtur
 
 File evaluation returns a verdict to the caller. Use the workbench API above for lease authority and durable storage. The preference applies to the count-LF and bounded Delta W6 rules.
 
+The CLIs in this directory and in `delta/` and `openvm/` run the same whether Node is given their real path, a symlink to the file or a directory alias such as a linked worktree. `node --test cli-entry.test.mjs` checks this for every CLI without a native verifier.
+
 ## Choose a verification profile
 
 The unified CLI takes the receiver's explicit profile, original delivery, stage, input, selected artifact, receipt and local verifier executable. Each profile uses its own pinned verifier and proof format. The OpenVM guest reveals the SHA-256 digest of the same 68-byte journal the RISC Zero guest reveals directly.

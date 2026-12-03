@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { openSync, closeSync, fstatSync, readSync, readFileSync } from 'node:fs';
+import { openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
 
 export const PROFILE = 'spawn.execution.count-lf.risc0-3.1.0-composite.v1';
@@ -100,7 +100,16 @@ export function verifyRiscZeroReceipt({ original, expectedJournal }, receipt, ve
   return { ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file
+// alias or a checkout reached through a directory alias compared unequal here and the CLI
+// exited 0 without producing the guest input or a verdict.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try { process.stdout.write(await run(process.argv.slice(2))); }
   catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
 }

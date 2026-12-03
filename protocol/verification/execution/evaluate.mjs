@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { boundedFile, prepare, PROFILE, readDelivery, RULE } from './handoff.mjs';
 import { prepareDelta, RULE as DELTA_RULE } from './delta/verify.mjs';
 import { DELTA_OPENVM_PROFILE, DELTA_RISC_ZERO_PROFILE, OPENVM_PROFILE, verifyDelivery } from './verify.mjs';
@@ -56,7 +57,16 @@ export async function evaluateFiles(rule, deliveryPath, stage, inputPath, artifa
   return verifyDelivery(receiptProfile(rule, options[3]), deliveryPath, stage, inputPath, artifactPath, options[1], options[2]);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file
+// alias or a checkout reached through a directory alias compared unequal here and the CLI
+// exited 0 without returning a verdict.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   try { process.stdout.write(JSON.stringify(await evaluateFiles(...process.argv.slice(2))) + '\n'); }
   catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
 }
