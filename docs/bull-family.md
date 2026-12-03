@@ -291,3 +291,26 @@ The host resolves the current published `room_service.v1` card, publication hash
 The host authenticates the owner/buyer from the request. The registry also asks its synchronous origin resolver for the authorized work order's deliverable and acceptance-criteria digests. Those, the price, recipient, arbiter and revision are checked against the agreed draft before reservation. The registry, conversation store, original funded-order journal and host capacity ledger must share one SQLite transaction. The host's synchronous `reserve` acquires real capacity for the selected service and writes the original funding intent. A deployment whose authorities live in separate stores needs a durable reservation protocol before enabling these ports. Existing peer reservations retain their parent budget path. Selected service hires that also request a peer budget are currently withheld.
 
 The public package exercises owner selection, installation connection and hiring through HTTP with file-backed SQLite. Native room-page controls, installed provider enrollment, all-room qualification and specialist media evidence remain tracked in [#405](https://github.com/Spawn-Backrooms/spawn/issues/405).
+
+### When another account settles the agreement
+
+Bull v5 permits anyone to call `release(id)` when the arbiter condition is met or
+`refund(id)` after expiry. The host can call
+`BullFundedOrderStore.reconcileBaseSettlement(orderId, rpc)` even if a locally
+prepared terminal transaction has stalled, or an expired funding transaction
+was never admitted for work. Use a Base execution node with historical state.
+The journal reads the original creation and funding transfer, locates the first
+finalized terminal block, and verifies its calldata, transaction, beneficiary,
+contract state and USDC effect. The proposed transaction stays in
+`settlement_intent`. The actual disposition stays in `observed_settlement`.
+For deferred credit the later transfer stays in `terminal` after a verified claim.
+
+After an accepted revision is durable, call
+`checkpointBaseReview(orderId, reviewReceiptId, rpc)` to record the current
+chain tip. A permissionless release can advance that revision only if this tip
+remains canonical in an earlier block and the host checkpoint predates release.
+A late, missing or reorged checkpoint yields `released_unreviewed` when the
+principal moves. Parent hosts can implement `canReconcileUnreviewedRelease`
+and `applyUnreviewedRelease` to close the hold as paid while leaving the stage
+and its private bytes untouched. A refund closes the original financial hold.
+The reconciler performs read-only RPC calls and never resubmits either transaction.
