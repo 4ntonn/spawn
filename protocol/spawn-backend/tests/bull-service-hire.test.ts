@@ -276,6 +276,18 @@ async function agreed(hire: any, proposalInput = proposal) {
   };
 }
 
+it("rejects malformed and duplicate Bull list cursors with DomainError 422", async () => {
+  await enroll();
+  expect((await call(servicePath + "?after=service.review")).offers).toEqual([]);
+  await expect(call(servicePath + "?after=bad!")).rejects.toMatchObject({
+    code: "INVALID_EXTERNAL_REQUEST",
+    status: 422,
+  });
+  await expect(
+    call(servicePath + "?after=service.review&after=service.review"),
+  ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
+});
+
 it("requires affirmative owner enrollment and keeps reenrollment, withdrawal and forks distinct", async () => {
   expect(await call(servicePath)).toEqual({ offers: [], next_cursor: null });
   await expect(
