@@ -248,10 +248,17 @@ export class BullBaseCreditWalletJournal {
       check(request.request_id === original.request.request_id &&
         typeof raw === "string" && raw.length <= 4098 && /^0x02(?:[0-9a-fA-F]{2})+$/.test(raw),
         "BULL_CREDIT_SIGNATURE_MISMATCH");
-      const signed = Transaction.from(raw);
+      let signed: Transaction;
+      let sender: string | undefined;
+      try {
+        signed = Transaction.from(raw);
+        sender = signed.from?.toLowerCase();
+      } catch {
+        check(false, "BULL_CREDIT_SIGNATURE_MISMATCH");
+      }
       check(signed.isSigned() && signed.type === 2 && signed.chainId === BigInt(base.id) &&
         signed.serialized === raw.toLowerCase() && signed.unsignedSerialized === request.unsigned_transaction &&
-        signed.from?.toLowerCase() === request.sender && signed.hash,
+        sender === request.sender && signed.hash,
         "BULL_CREDIT_SIGNATURE_MISMATCH");
       if (row.tx_hash) {
         check(row.tx_hash === signed.hash && row.signed === signed.serialized, "BULL_ORIGINAL_CREDIT_SIGNATURE_REQUIRED");

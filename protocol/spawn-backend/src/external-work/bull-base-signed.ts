@@ -127,9 +127,13 @@ function fundingCall(
       ],
     ),
   );
-  check(
-    verifyMessage(getBytes(quoteHash), q.signature).toLowerCase() === feeSigner,
-  );
+  let recovered: string;
+  try {
+    recovered = verifyMessage(getBytes(quoteHash), q.signature);
+  } catch {
+    check(false);
+  }
+  check(recovered.toLowerCase() === feeSigner);
   return {
     to: t.contract,
     value: fee,
@@ -201,13 +205,20 @@ function signedEnvelope(t: BullSigningTerms, raw: string) {
       raw.length <= 8194 &&
       /^0x02(?:[0-9a-fA-F]{2})+$/.test(raw),
   );
-  const tx = Transaction.from(raw);
+  let tx: Transaction;
+  let sender: string | undefined;
+  try {
+    tx = Transaction.from(raw);
+    sender = tx.from?.toLowerCase();
+  } catch {
+    check(false);
+  }
   check(
     tx.type === 2 &&
       tx.chainId === BigInt(base.id) &&
       tx.isSigned() &&
       tx.serialized === raw.toLowerCase() &&
-      tx.from?.toLowerCase() === t.payer &&
+      sender === t.payer &&
       tx.accessList?.length === 0 &&
       tx.maxFeePerGas !== null &&
       tx.maxFeePerGas > 0n &&
@@ -217,6 +228,20 @@ function signedEnvelope(t: BullSigningTerms, raw: string) {
       tx.gasLimit * tx.maxFeePerGas <= amount(t.max_gas_cost_wei),
   );
   return tx;
+}
+
+function decodeFundingQuote(data: string): BullFeeQuote {
+  try {
+    // Materialize deferred ABI values before leaving the decoder boundary.
+    const [, quote] = abi.decodeFunctionData("createAgreement", data).toArray(true);
+    return {
+      fee_wei: String(quote[0]),
+      expires_at_seconds: Number(quote[1]),
+      signature: String(quote[2]),
+    };
+  } catch {
+    check(false);
+  }
 }
 
 /** Independent decode of signed type-2 bytes. This checks the L2 execution ceiling.
@@ -232,13 +257,7 @@ export function verifyBaseBullFundingEnvelope(
     expiry(nowSeconds) < t.expires_at_seconds &&
       tx.to?.toLowerCase() === t.contract,
   );
-  const decoded = abi.decodeFunctionData("createAgreement", tx.data);
-  const q = decoded[1];
-  const quote = {
-    fee_wei: String(q[0]),
-    expires_at_seconds: Number(q[1]),
-    signature: String(q[2]),
-  };
+  const quote = decodeFundingQuote(tx.data);
   const call = fundingCall(t, quote, feeSigner, nowSeconds);
   // Full re-encoding also rejects reordered offsets, extra conditions, and trailing calldata.
   check(tx.data === call.data && tx.value === call.value);
@@ -299,12 +318,7 @@ export function verifyBaseBullQuoteSteps(
   );
   const data = c.data.toLowerCase();
   check(data.length <= 8194);
-  const q = abi.decodeFunctionData("createAgreement", data)[1];
-  const quote = {
-    fee_wei: String(q[0]),
-    expires_at_seconds: Number(q[1]),
-    signature: String(q[2]),
-  };
+  const quote = decodeFundingQuote(data);
   const call = fundingCall(t, quote, feeSigner, nowSeconds);
   check(data === call.data && c.value === call.value.toString());
   return quote;
