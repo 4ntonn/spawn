@@ -187,7 +187,7 @@ async function json(path) {
   try {
     return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
-    throw new Error(`${path}: not valid JSON (${error.message})`);
+    throw new Error(`not valid JSON (${error.message})`);
   }
 }
 async function jsonFiles(dir, errors) {
@@ -211,10 +211,18 @@ async function jsonFiles(dir, errors) {
 
 async function main() {
   const errors = [];
-  const catalogue = await json(join(here, "catalogue/platform-rooms.v1.json"));
-  const taken = { ids: new Set(), names: new Set() };
   const catalogueWhere = "catalogue/platform-rooms.v1.json";
+  let catalogue;
+  let catalogueParsed = false;
+  try {
+    catalogue = await json(join(here, catalogueWhere));
+    catalogueParsed = true;
+  } catch (error) {
+    errors.push(`${catalogueWhere}: ${error.message}`);
+  }
+  const taken = { ids: new Set(), names: new Set() };
   if (
+    catalogueParsed &&
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
     check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
   ) {
@@ -239,7 +247,13 @@ async function main() {
   for (const rawPath of proposals) {
     const path = resolve(rawPath);
     const where = relative(here, path);
-    const template = await json(path);
+    let template;
+    try {
+      template = await json(path);
+    } catch (error) {
+      errors.push(`${where}: ${error.message}`);
+      continue;
+    }
     errors.push(...checkTemplate(template, where, "proposed"));
     // A non-object JSON value is already reported by checkTemplate. The
     // field checks below assume an object and would throw on null/[]/42.
