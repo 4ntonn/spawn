@@ -137,6 +137,10 @@ export class BullBaseSettlementWalletJournal {
       check(!rows(this.sql, "SELECT 1 FROM bull_buyer_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length &&
         !rows(this.sql, "SELECT 1 FROM bull_settlement_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
         "BULL_WALLET_NONCE_RESERVED");
+      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_credit_wallet_requests'").length) {
+        check(!rows(this.sql, "SELECT 1 FROM bull_credit_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
+          "BULL_WALLET_NONCE_RESERVED");
+      }
       this.sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
         id, request.sender, gas.nonce, JSON.stringify(request));
       return request;
