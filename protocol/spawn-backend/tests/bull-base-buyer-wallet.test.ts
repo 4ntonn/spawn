@@ -23,6 +23,7 @@ import {
   prepareBaseBullBuyerTransaction,
   verifyBaseBullFundingEnvelope,
 } from "../src/external-work/bull-base-signed";
+import { qualifyCircleBullBaseBuyerSignature, type CircleBullBuyerConnection } from "../src/external-work/bull-circle-base-buyer";
 import { historical, terms, quote, quoted } from "./bull-base-signed-fixtures";
 import { TestSql } from "./sql";
 
@@ -295,6 +296,72 @@ describe("Base buyer mandate and original wallet requests", () => {
     rmSync(directory, { recursive: true, force: true });
   });
   const id = terms.order_id;
+
+  type CircleUserWallet = Extract<CircleBullBuyerConnection, { product: "user-controlled" }>;
+  const circleWallet = (readOriginal: CircleUserWallet["readOriginal"]): CircleUserWallet => ({
+    product: "user-controlled", accountType: "EOA", blockchain: "EVM",
+    address: testPayer.address, readOriginal,
+  });
+
+  it("journals one exact user-approved Circle funding envelope and recovers the hash without broadcasting", async () => {
+    allowance = BigInt(terms.amount_micro);
+    const authority = { allows: mandate.allows };
+    const original = journal.prepare(id, "fund", gas, quote, "2000", authority);
+    const signed = await testPayer.signTransaction(Transaction.from(original.unsigned_transaction));
+    const readOriginal = vi.fn<CircleUserWallet["readOriginal"]>(async requestId => ({
+      requestId, signedTransaction: signed,
+    }));
+    const connection = circleWallet(readOriginal);
+    const digest = Transaction.from(signed).hash;
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc)).resolves.toBe(digest);
+    expect(readOriginal).toHaveBeenCalledWith(original.request_id, {
+      blockchain: "EVM", walletAddress: terms.payer, rawTransaction: original.unsigned_transaction,
+    });
+    expect(orders.read(id)?.funding_tx).toBe(digest);
+    sql.db.close();
+    open();
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc)).resolves.toBe(digest);
+    expect(readOriginal).toHaveBeenCalledTimes(1);
+    expect(observed.size).toBe(0);
+  });
+
+  it("holds the Circle CLI, smart accounts, wrong payer and unaffordable requests before a challenge", async () => {
+    const readOriginal = vi.fn<CircleUserWallet["readOriginal"]>();
+    const wallet = circleWallet(readOriginal);
+    const authority = { allows: mandate.allows };
+    const sign = (connection: CircleBullBuyerConnection) =>
+      qualifyCircleBullBaseBuyerSignature(journal, id, "approve", connection, authority, rpc);
+    expect(() => journal.prepare(id, "approve", gas, quote, terms.max_gas_cost_wei, authority))
+      .toThrow("BULL_AGGREGATE_GAS_LIMIT");
+    journal.prepare(id, "approve", gas, quote, "0", authority);
+    await expect(sign({ product: "agent-cli" })).rejects.toThrow("BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE");
+    await expect(sign({ ...wallet, accountType: "SCA" })).rejects.toThrow("BULL_CIRCLE_EVM_EOA_REQUIRED");
+    await expect(sign({ ...wallet, blockchain: "SOL" })).rejects.toThrow("BULL_CIRCLE_EVM_EOA_REQUIRED");
+    await expect(sign({ ...wallet, address: terms.payee })).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(readOriginal).not.toHaveBeenCalled();
+    expect(journal.read(id, "approve")?.transaction_hash).toBeNull();
+  });
+
+  it("rejects a substituted Circle result, changed transaction and revoked approval", async () => {
+    let active = true;
+    const authority = { allows: () => active };
+    const original = journal.prepare(id, "approve", gas, quote, "0", authority);
+    const tx = Transaction.from(original.unsigned_transaction);
+    const signed = await testPayer.signTransaction(tx);
+    const changed = await testPayer.signTransaction({ ...tx.toJSON(), nonce: tx.nonce + 1 });
+    const sign = (readOriginal: CircleUserWallet["readOriginal"]) =>
+      qualifyCircleBullBaseBuyerSignature(journal, id, "approve", circleWallet(readOriginal), authority, rpc);
+    await expect(sign(async () => null)).rejects.toThrow("BULL_CIRCLE_ORIGINAL_SIGNATURE_PENDING");
+    await expect(sign(async () => ({ requestId: "other", signedTransaction: signed })))
+      .rejects.toThrow("BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+    await expect(sign(async requestId => ({ requestId, signedTransaction: changed })))
+      .rejects.toThrow("BULL_BASE_SIGNING_MISMATCH");
+    await expect(sign(async requestId => {
+      active = false;
+      return { requestId, signedTransaction: signed };
+    })).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(journal.read(id, "approve")?.transaction_hash).toBeNull();
+  });
   it("seals requests and the original funding hash before effects, recovers lost signing and broadcast replies", async () => {
     const pending = journal.prepare(id, "approve", gas, quote, "2000", mandate);
     const fund = journal.prepare(

@@ -355,3 +355,29 @@ at execution, and a standard Base transaction cannot cap the L1 data fee.
 Attestation and credit journals provide no broadcast operation. Live use still
 requires the actual order and authorized operator, and a qualified mechanism that
 enforces the approved exposure at inclusion. [Base network fees](https://docs.base.org/specifications/transactions/network-fees) · [OP Stack L1 data fee](https://docs.optimism.io/op-stack/transactions/fees#l1-data-fee)
+
+### Circle wallet qualification for a Base buyer
+
+The buyer journal accepts a signing-only credential for its signing step. Use
+`qualifyCircleBullBaseBuyerSignature` with the trusted host's Circle user-controlled EOA
+on the generic `EVM` rail and a current buyer mandate. Its `readOriginal` port
+receives the persisted SPAWN request ID and the exact Circle sign/transaction
+body (payer address and raw Base transaction). The host binds that request to
+one user-approved Circle challenge. The lookup returns its signed envelope, or
+`null` while the challenge is pending or its outcome is unknown. A lookup must
+never start another challenge. The adapter verifies the original through the
+existing journal and returns only its hash. Reopening the journal recovers that
+hash without another provider lookup. Circle's production challenge binding
+and issuer integration remain operator work. [Circle signing endpoint](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/sign-user-transaction)
+
+Circle Agent Wallet CLI 1.4.0 exposes `message` and `typed-data` in
+`circle wallet sign --help`. Its `wallet execute` command writes, and its
+`--estimate` mode returns a fee estimate. These commands cannot return the
+buyer's exact signed EIP-1559 transaction before submission. The adapter
+therefore reports `BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE` for the CLI.
+[Published CLI 1.4.0](https://www.npmjs.com/package/@circle-fin/cli/v/1.4.0)
+
+The signing adapter provides no broadcast operation. A separate
+`BullBaseBuyerSubmissionMandate` must recheck current authority and enforce
+the authorized additional Base fees at inclusion for the journal's original.
+The journal's public tests use an offline EOA and a simulated challenge result.
