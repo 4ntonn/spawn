@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import {
   bullHireChains,
   bullHireInput,
@@ -218,6 +218,14 @@ export class BullFundedOrderStore {
       PRIMARY KEY(order_id,revision,kind))`);
   }
 
+  private decode<T>(body: string): T {
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      throw new DomainError("BULL_ORDER_CORRUPT", 500);
+    }
+  }
+
   read(orderId: string): BullOrder | null {
     const row = rows<{ body: string }>(
       this.sql,
@@ -225,7 +233,7 @@ export class BullFundedOrderStore {
       orderId,
     )[0];
     if (!row) return null;
-    const order = JSON.parse(row.body) as BullOrder;
+    const order = this.decode<BullOrder>(row.body);
     order.deferred_credit ??= null;
     return order;
   }
@@ -241,7 +249,7 @@ export class BullFundedOrderStore {
     );
     return history.map((row) => ({
       kind: row.kind,
-      receipt: JSON.parse(row.body),
+      receipt: this.decode(row.body),
     }));
   }
 
