@@ -366,6 +366,20 @@ export class CreatorPipelineRecords {
         indexed.project === this.scope.project_id && indexed.room === room,
         "CREATOR_RECORD_SCOPE_CONFLICT", 409);
     }
+    // Archive moves a stored record: a never-stored id must not gain an
+    // archive row that read() would later return as if it had been stored.
+    // Runs already prove existence through the run-index check above; this
+    // covers proposal and planning_goal, which have no index.
+    const live = rows<{ id: string }>(
+      this.sql,
+      "SELECT id FROM creator_records WHERE kind=? AND id=? AND owner=? AND project=? AND room=?",
+      kind,
+      id,
+      this.scope.owner_id,
+      this.scope.project_id,
+      room,
+    )[0];
+    assert(live, "NOT_FOUND", 404);
     const body = JSON.stringify(value);
     assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
     assert(
