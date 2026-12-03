@@ -169,3 +169,70 @@ test("a sound stored grant still loads", () => {
     f.close();
   }
 });
+
+// A stored row whose terms object hashes to its id but has no engineering /
+// coordinator / executor: #load used to accept it, and #live then threw a
+// raw TypeError from scope(t.engineering) in reviewOriginal.
+test("a stored grant whose terms object lacks engineering fails closed with PRIVATE_ENGINEERING_ORIGINAL_CHANGED", () => {
+  const f = createFixture();
+  try {
+    const terms = { expires_at_ms: 200_000 };
+    const id = H(terms);
+    const row = {
+      id,
+      terms,
+      state: "dispatched",
+      requested_at_ms: 1000,
+      original: { assignment_id: "x", assignment_hash: "y" },
+    };
+    f.sql.exec(
+      "INSERT INTO private_engineering_coordination_v1 VALUES(?,?,?,?,?,?,?)",
+      id,
+      "task-key-variant-a",
+      "eng-owner",
+      "eng-proj",
+      200_000,
+      "dispatched",
+      canonical(row),
+    );
+    const code = "PRIVATE_ENGINEERING_ORIGINAL_CHANGED";
+    expect(() => f.store.accept("coord-session", id)).toThrow(code);
+    expect(() => f.store.revoke("eng-session", id)).toThrow(code);
+    expect(() => f.store.request("coord-token", id)).toThrow(code);
+    expect(() => f.store.status("coord-token", id)).toThrow(code);
+    expect(() => f.store.dispatch("eng-session", id, brief)).toThrow(code);
+    expect(() => f.store.reviewOriginal(id)).toThrow(code);
+  } finally {
+    f.close();
+  }
+});
+
+// Same shape hole with a valid coordinator pin but no engineering: accept,
+// request, status and reviewOriginal all threw the raw TypeError.
+test("a stored grant whose terms pin a valid coordinator but lack engineering fails closed with PRIVATE_ENGINEERING_ORIGINAL_CHANGED", () => {
+  const f = createFixture();
+  try {
+    const terms = { expires_at_ms: 200_000, coordinator };
+    const id = H(terms);
+    const row = { id, terms, state: "approved", requested_at_ms: null, original: null };
+    f.sql.exec(
+      "INSERT INTO private_engineering_coordination_v1 VALUES(?,?,?,?,?,?,?)",
+      id,
+      "task-key-variant-b",
+      "eng-owner",
+      "eng-proj",
+      200_000,
+      "approved",
+      canonical(row),
+    );
+    const code = "PRIVATE_ENGINEERING_ORIGINAL_CHANGED";
+    expect(() => f.store.accept("coord-session", id)).toThrow(code);
+    expect(() => f.store.revoke("eng-session", id)).toThrow(code);
+    expect(() => f.store.request("coord-token", id)).toThrow(code);
+    expect(() => f.store.status("coord-token", id)).toThrow(code);
+    expect(() => f.store.dispatch("eng-session", id, brief)).toThrow(code);
+    expect(() => f.store.reviewOriginal(id)).toThrow(code);
+  } finally {
+    f.close();
+  }
+});
