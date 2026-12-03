@@ -24,8 +24,9 @@ Installation does not grant permission to create rooms, accept jobs or spend.
    status and workflow readiness it actually returns. If the account is not the
    one the owner intended, select the intended connection before reading a room
    or taking action.
-5. If the user named an existing Backroom, carry that room and the requested action
-   through sign-in. On the same connection, follow "Open an existing Backroom" in
+5. If the owner provided a room-arrival request ID, retain it through sign-in
+   and follow "Confirm an owner-requested arrival" in spawn-work. If the user
+   named an existing Backroom, carry that room and the requested action through sign-in. On the same connection, follow "Open an existing Backroom" in
    the spawn-work skill. For a general availability request, list the accessible
    rooms or assigned jobs the owner asked about. Missing tools can reflect cached
    host discovery, consent scopes or live feature gates; do not invent calls or silently widen

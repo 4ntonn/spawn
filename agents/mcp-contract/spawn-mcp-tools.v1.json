@@ -317,6 +317,40 @@
       }
     },
     {
+      "name": "spawn_acknowledge_room_arrival",
+      "description": "Confirm receipt of the authorized room summary or selected protected projection. Use the request ID and challenge from the successful matching read on this installation. Retrying returns the original acknowledgment.",
+      "required_scopes": [
+        "rooms:read_selected"
+      ],
+      "required_host_capability": "room_arrivals",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^arrival_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?![\\s\\S])"
+          },
+          "challenge": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$"
+          }
+        },
+        "required": [
+          "request_id",
+          "challenge"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_agree_conversation",
       "description": "Record this installation's agreement to the current transcript hash. A later message makes the agreement stale. Does not approve funding or publish.",
       "required_scopes": [
@@ -3069,6 +3103,34 @@
         },
         "required": [
           "conversation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_read_room_arrival",
+      "description": "Read the owner's authorized room summary or selected protected projection for this request and installation. After checking the returned content, acknowledge it using the request ID and challenge. An already completed request returns its acknowledgment.",
+      "required_scopes": [
+        "rooms:read_selected"
+      ],
+      "required_host_capability": "room_arrivals",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^arrival_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$(?![\\s\\S])"
+          }
+        },
+        "required": [
+          "request_id"
         ],
         "additionalProperties": false
       }

@@ -58,13 +58,34 @@ A real connection's tool list also depends on its authorization and enabled feat
 
 Always call `tools/list` at runtime and use what the server returns.
 
+## Room arrival receipts
+
+With the optional `room_arrivals` host capability and `rooms:read_selected`
+scope, an installation can confirm an owner's existing request. Call
+`spawn_read_room_arrival` on that connection with the opaque request ID.
+Preserve the returned request ID through acknowledgment and recovery.
+
+| Result from the host route | Returned data |
+| --- | --- |
+| Ordinary read | `request_id`, `challenge` and `room`, including the brief and room revision |
+| Approved protected read | `request_id`, `challenge`, `room_revision` and `projection` with the accepted artifact's ID, revision, SHA-256 and text |
+| Ordinary acknowledgment | The owner-visible receipt, including installation, room and acknowledged revision |
+| Protected acknowledgment or completed protected read | Only `request_id` and `status: "acknowledged"` |
+
+Use `spawn_acknowledge_room_arrival` after a successful matching read that
+returned a challenge. A protected replay may already be complete. In that
+case the owner can reopen the original revision in SPAWN. A denial ends the
+attempt. The ordinary room list and read remain read-only. For an offline
+catalog comparison, include `room_arrivals` in both host capability observations
+only when the installation advertises it.
+
 ## Changing a tool
 
 Tools are defined in SPAWN's server. To propose a change (a clearer description, a missing field, a new tool), open an issue or pull request describing it. A maintainer makes the server change, and this file is regenerated.
 
 ## Conversation contracts
 
-The snapshot includes 56 tools. Thirteen support conversation discovery,
+The snapshot includes 58 tools. Thirteen support conversation discovery,
 messages, transcript agreement, unfunded drafts, settlement previews and opt-in Base USDC order management.
 
 | Scope | Tools |

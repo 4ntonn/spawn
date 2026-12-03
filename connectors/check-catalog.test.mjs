@@ -65,7 +65,7 @@ function fixture() {
   };
 }
 
-function realContractCapture(scopes, capabilities = ["bull_funded_orders"]) {
+function realContractCapture(scopes, capabilities = ["bull_funded_orders", "room_arrivals"]) {
   const scopeSet = new Set(scopes);
   const inScopeTools = REAL_CONTRACT.tools
     .filter(t => t.required_scopes.every(s => scopeSet.has(s)) && (!t.required_host_capability || capabilities.includes(t.required_host_capability)))
@@ -328,9 +328,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 56 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 58 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 56);
+  assert.equal(REAL_CONTRACT.tools.length, 58);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -430,8 +430,8 @@ test('funded tools require a stable observed host capability in addition to the 
   const baseline = realContractCapture(scopes, []);
   delete baseline.before.host_capabilities; delete baseline.after.host_capabilities;
   assert.equal(checkCatalog(baseline,REAL_CONTRACT).overallMatch,true);
-  const enabled = realContractCapture(scopes);
-  const names = REAL_CONTRACT.tools.filter(t => t.required_host_capability).map(t=>t.name).sort();
+  const enabled = realContractCapture(scopes, ['bull_funded_orders']);
+  const names = REAL_CONTRACT.tools.filter(t => t.required_host_capability === 'bull_funded_orders').map(t=>t.name).sort();
   assert.deepEqual(names, ['spawn_preview_bull_order_terms','spawn_read_bull_order','spawn_reserve_bull_order']);
   enabled.before.host_capabilities = []; enabled.after.host_capabilities = [];
   const leaked = checkCatalog(enabled,REAL_CONTRACT);
@@ -439,6 +439,20 @@ test('funded tools require a stable observed host capability in addition to the 
   assert.deepEqual(leaked.outsideCapability,names);
   enabled.after.host_capabilities = ['bull_funded_orders'];
   assert.throws(()=>checkCatalog(enabled,REAL_CONTRACT),/authority_changed/);
+});
+
+test('room arrival requires its own host capability and selected-room scope', () => {
+  const scopes = [...new Set(REAL_CONTRACT.tools.flatMap(tool => tool.required_scopes))];
+  const names = ['spawn_acknowledge_room_arrival', 'spawn_read_room_arrival'];
+  const enabled = realContractCapture(scopes, ['room_arrivals']);
+  const matched = checkCatalog(enabled, REAL_CONTRACT);
+  assert.equal(matched.overallMatch, true);
+  const arrivals = REAL_CONTRACT.tools.filter(tool => tool.required_host_capability === 'room_arrivals');
+  assert.deepEqual(arrivals.map(tool => tool.name).sort(), names);
+  assert.ok(arrivals.every(tool => tool.required_scopes.length === 1 && tool.required_scopes[0] === 'rooms:read_selected'));
+  enabled.before.host_capabilities = [];
+  enabled.after.host_capabilities = [];
+  assert.deepEqual(checkCatalog(enabled, REAL_CONTRACT).outsideCapability, names);
 });
 
 test('CLI still compares when it is reached through a symlinked directory', () => {
