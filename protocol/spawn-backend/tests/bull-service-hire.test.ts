@@ -478,3 +478,25 @@ it.each([
     ).rejects.toThrow("BULL_SELECTED_TERMS_CHANGED");
   },
 );
+
+it("reports a corrupt stored hire as BULL_HIRE_CORRUPT", async () => {
+  await enroll();
+  const hire = await select();
+  sql.db
+    .prepare("UPDATE bull_service_hires SET body=? WHERE id=?")
+    .run("{broken", hire.hire_id);
+  expect(() => registry.read(requester, hire.hire_id)).toThrow(
+    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
+  );
+  expect(() =>
+    registry.select(requester, {
+      origin_room_id: "origin",
+      work_order_id: "order1",
+      room_id: "engineering",
+      service_id: "service.review",
+      service_revision: hire.service_revision,
+    }),
+  ).toThrow(
+    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
+  );
+});
