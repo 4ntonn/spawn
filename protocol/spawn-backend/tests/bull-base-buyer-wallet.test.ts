@@ -313,16 +313,39 @@ describe("Base buyer mandate and original wallet requests", () => {
     }));
     const connection = circleWallet(readOriginal);
     const digest = Transaction.from(signed).hash;
-    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc)).resolves.toBe(digest);
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc))
+      .resolves.toEqual({ transactionHash: digest, source: "verified_circle_result" });
     expect(readOriginal).toHaveBeenCalledWith(original.request_id, {
       blockchain: "EVM", walletAddress: terms.payer, rawTransaction: original.unsigned_transaction,
     });
     expect(orders.read(id)?.funding_tx).toBe(digest);
     sql.db.close();
     open();
-    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc)).resolves.toBe(digest);
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", connection, authority, rpc))
+      .resolves.toEqual({ transactionHash: digest, source: "existing_journal" });
     expect(readOriginal).toHaveBeenCalledTimes(1);
     expect(observed.size).toBe(0);
+  });
+
+  it("rechecks the caller's current grant when a concurrent signer journals the original during allowance lookup", async () => {
+    allowance = BigInt(terms.amount_micro);
+    const request = journal.prepare(id, "fund", gas, quote, "0", mandate);
+    const signed = await testPayer.signTransaction(Transaction.from(request.unsigned_transaction));
+    let active = true;
+    const lookup = vi.fn<CircleUserWallet["readOriginal"]>();
+    const concurrent: typeof rpc = async (method, args) => {
+      if (method === "eth_call" && active) {
+        await journal.acceptSignature(id, "fund", signed, mandate, rpc);
+        active = false;
+      }
+      return rpc(method, args);
+    };
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", circleWallet(lookup),
+      { allows: () => active }, concurrent)).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(lookup).not.toHaveBeenCalled();
+    await expect(qualifyCircleBullBaseBuyerSignature(journal, id, "fund", circleWallet(lookup), mandate, rpc))
+      .resolves.toEqual({ transactionHash: Transaction.from(signed).hash, source: "existing_journal" });
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it("holds the Circle CLI, smart accounts, wrong payer and unaffordable requests before a challenge", async () => {

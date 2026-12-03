@@ -25,7 +25,11 @@ export type CircleBullBuyerConnection =
       }>) => Promise<{ requestId: string; signedTransaction: string } | null>;
     };
 
-/** Qualify or recover the original buyer signature. Returns the journaled hash without submitting. */
+/** A previously journaled hash carries no evidence of which provider signed it. */
+export type CircleBullBuyerSignatureResult = {
+  transactionHash: string;
+  source: "verified_circle_result" | "existing_journal";
+};
 export async function qualifyCircleBullBaseBuyerSignature(
   journal: BullBaseBuyerWalletJournal,
   orderId: string,
@@ -33,7 +37,7 @@ export async function qualifyCircleBullBaseBuyerSignature(
   connection: CircleBullBuyerConnection,
   authority: BullBaseBuyerAuthority,
   rpc: BullBaseRpc,
-): Promise<string> {
+): Promise<CircleBullBuyerSignatureResult> {
   assert(connection.product === "user-controlled", "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE", 409);
   assert(connection.accountType === "EOA" && connection.blockchain === "EVM",
     "BULL_CIRCLE_EVM_EOA_REQUIRED", 409);
@@ -43,7 +47,8 @@ export async function qualifyCircleBullBaseBuyerSignature(
   const allows: BullBaseBuyerAuthority["allows"] = request =>
     request.sender === payer && authority.allows(request);
 
-  return journal.sign(orderId, step, {
+  let verifiedCircleResult = false;
+  const transactionHash = await journal.sign(orderId, step, {
     allows,
     async signOnly(request) {
       assert(allows(request), "BULL_WALLET_MANDATE_REQUIRED", 409);
@@ -56,7 +61,9 @@ export async function qualifyCircleBullBaseBuyerSignature(
       assert(result.requestId === request.request_id, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED", 409);
       assert(typeof result.signedTransaction === "string" && result.signedTransaction.startsWith("0x02"),
         "BULL_CIRCLE_SIGNED_TRANSACTION_REQUIRED", 409);
+      verifiedCircleResult = true;
       return result.signedTransaction;
     },
   }, rpc);
+  return { transactionHash, source: verifiedCircleResult ? "verified_circle_result" : "existing_journal" };
 }

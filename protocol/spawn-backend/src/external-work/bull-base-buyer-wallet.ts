@@ -333,12 +333,12 @@ export class BullBaseBuyerWalletJournal {
     this.current(order, request, null);
     if (step === "fund") await checkAllowance(order, step, rpc);
     const current = this.must(orderId, step);
-    if (current.row.tx_hash) return current.row.tx_hash;
-    this.current(current.order, request, null);
     check(
-      mandate.allows(Object.freeze({ ...request })),
+      mandate.allows(Object.freeze({ ...current.request })),
       "BULL_WALLET_MANDATE_REQUIRED",
     );
+    if (current.row.tx_hash) return current.row.tx_hash;
+    this.current(current.order, current.request, null);
     const raw = await mandate.signOnly(Object.freeze({ ...request }));
     return this.acceptSignature(orderId, step, raw, mandate, rpc);
   }

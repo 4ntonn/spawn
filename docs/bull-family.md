@@ -366,8 +366,8 @@ body (payer address and raw Base transaction). The host binds that request to
 one user-approved Circle challenge. The lookup returns its signed envelope, or
 `null` while the challenge is pending or its outcome is unknown. A lookup must
 never start another challenge. The adapter verifies the original through the
-existing journal and returns only its hash. Reopening the journal recovers that
-hash without another provider lookup. Circle's production challenge binding
+existing journal and labels it `verified_circle_result`. Reopening the journal
+returns the hash as `existing_journal`, which supplies no provider attribution. Circle's production challenge binding
 and issuer integration remain operator work. [Circle signing endpoint](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/sign-user-transaction)
 
 Circle Agent Wallet CLI 1.4.0 exposes `message` and `typed-data` in
