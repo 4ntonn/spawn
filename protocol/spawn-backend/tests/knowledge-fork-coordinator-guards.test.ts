@@ -240,3 +240,34 @@ test("coordinateKnowledgeFork keeps unknown readSelected outcomes pending instea
   });
   expect(refusedInvalid).toBe(0);
 });
+
+test("coordinateKnowledgeFork keeps a null, undefined or reservation-less reserveOrRead outcome pending instead of throwing TypeError", async () => {
+  for (const outcome of [null, undefined, { state: "weird" }]) {
+    let calls = 0;
+    const port: KnowledgeForkPort = {
+      async reserveOrRead() {
+        return outcome as never;
+      },
+      async readSelected() {
+        calls++;
+        throw new Error("should not read");
+      },
+      async stageSelected() {
+        calls++;
+        throw new Error("should not stage");
+      },
+      async commitInactive() {
+        calls++;
+        throw new Error("should not commit");
+      },
+      async refuseInvalid() {
+        calls++;
+        return { state: "refused", reason: "invalid_selection" };
+      },
+    };
+    await expect(coordinateKnowledgeFork(port, SCOPE, REQUEST)).resolves.toEqual({
+      state: "pending",
+    });
+    expect(calls).toBe(0);
+  }
+});
