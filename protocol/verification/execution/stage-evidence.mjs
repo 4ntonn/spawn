@@ -63,9 +63,10 @@ export class ResearchStageEvidence {
       context.original)[0];
     if (!row) return null;
     if (row.delivery !== context.deliveryId) throw Error('stage original already belongs to another delivery');
-    const record = JSON.parse(row.record);
+    let record;
+    try { record = JSON.parse(row.record); } catch { throw Error('corrupt stage evidence'); }
     const proof = bytes(row.proof, 8 * 1024 * 1024);
-    if (sha(row.record) !== row.record_sha256 || canonicalJson(record.assignment) !== canonicalJson(context.delivery.assignment) ||
+    if (!record || typeof record !== 'object' || Array.isArray(record) || sha(row.record) !== row.record_sha256 || canonicalJson(record.assignment) !== canonicalJson(context.delivery.assignment) ||
         !isRef(record.verification?.profile) || !isRef(record.verification?.rule) ||
         record.version !== version || record.delivery_id !== row.delivery || record.stage !== context.stage ||
         record.envelope_sha256 !== sha(canonicalJson(context.delivery)) ||
