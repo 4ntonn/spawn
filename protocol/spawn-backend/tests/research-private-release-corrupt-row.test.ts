@@ -123,6 +123,50 @@ describe("research-private-release stored rows", () => {
     expect(dest.read(offer, "owner-b")).toBe(text);
     expect(dest.observe(offer, "svc")).toMatchObject({ source_sha256: offer.source_sha256 });
   });
+  it("reports a sha-matching row with a missing offer as PRIVATE_RELEASE_CORRUPT, not a raw error", () => {
+    // Destination: offer_sha256 matches this row, but `offer` is absent, so
+    // #load hashed undefined instead of failing PRIVATE_RELEASE_CORRUPT.
+    const sql = open();
+    const dest = new PrivateResearchDestination(sql, hash, ports, () => 1000);
+    dest.accept(offer, "owner-b");
+    sql.exec(
+      "UPDATE research_private_received_v1 SET body=?",
+      JSON.stringify({
+        offer_sha256: hash(offer),
+        policy_sha256: hash("policy-1"),
+        state: "accepted",
+        permit_sha256: null,
+        issued_at_ms: null,
+        valid_until_ms: null,
+        received_at_ms: null,
+      }),
+    );
+    expect(() => dest.accept(offer, "owner-b")).toThrow("PRIVATE_RELEASE_CORRUPT");
+    expect(() => dest.permit(offer, "svc")).toThrow("PRIVATE_RELEASE_CORRUPT");
+    expect(() => dest.observe(offer, "svc")).toThrow("PRIVATE_RELEASE_CORRUPT");
+    expect(() => dest.read(offer, "owner-b")).toThrow("PRIVATE_RELEASE_CORRUPT");
+    expect(() => dest.revoke(offer, "owner-b")).toThrow("PRIVATE_RELEASE_CORRUPT");
+  });
+
+  it("reports a source row with a missing offer as PRIVATE_RELEASE_CORRUPT", () => {
+    const sql = open();
+    const source = new PrivateResearchSource(sql, hash, ports, () => 1000);
+    expect(source.status(offer, "owner-a")).toBeNull();
+    sql.exec(
+      "INSERT INTO research_private_issued_v1 VALUES(?,?,?,?)",
+      hash(offer),
+      "owner-a",
+      "proj-a",
+      JSON.stringify({
+        offer_sha256: hash(offer),
+        permit: { permit_sha256: hash("p1"), issued_at_ms: 1000, valid_until_ms: 2000 },
+        state: "issued_unknown",
+        receipt: null,
+      }),
+    );
+    expect(() => source.status(offer, "owner-a")).toThrow("PRIVATE_RELEASE_CORRUPT");
+  });
+
 });
 
 describe("research-private-release purge of stored rows", () => {
