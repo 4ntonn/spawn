@@ -202,3 +202,41 @@ test("verifiedKnowledgeForkPort catches sparse reservation.objects returned by r
     state: "pending",
   });
 });
+
+test("coordinateKnowledgeFork keeps unknown readSelected outcomes pending instead of calling refuseInvalid", async () => {
+  let refusedInvalid = 0;
+  const port: KnowledgeForkPort = {
+    async reserveOrRead() {
+      return {
+        state: "reserved",
+        reservation: {
+          operationId: "op_1",
+          recipient: SCOPE,
+          releaseId: REQUEST.releaseId,
+          manifestSha256: REQUEST.manifestSha256,
+          fence: "fence_1",
+          objects: [{ selectionId: "sel_1", sha256: OBJ_SHA, bytes: OBJ_BYTES.length }],
+        },
+      };
+    },
+    async readSelected() {
+      return { state: "unknown" } as never;
+    },
+    async stageSelected() {
+      throw new Error("should not stage");
+    },
+    async commitInactive() {
+      throw new Error("should not commit");
+    },
+    async refuseInvalid() {
+      refusedInvalid++;
+      return { state: "refused", reason: "invalid_selection" };
+    },
+  };
+
+  await expect(coordinateKnowledgeFork(port, SCOPE, REQUEST)).resolves.toEqual({
+    state: "pending",
+    operationId: "op_1",
+  });
+  expect(refusedInvalid).toBe(0);
+});
