@@ -389,6 +389,28 @@ it("retains the exact work order across connection, cancellation, access denial 
   );
   await expect(resume(one.hire_id)).rejects.toThrow("BULL_ORIGIN_WORK_CHANGED");
 });
+it("reports invalid stored hire JSON on read and repeated selection", async () => {
+  await enroll();
+  const hire = await select();
+  sql.db
+    .prepare("UPDATE bull_service_hires SET body=? WHERE id=?")
+    .run("{broken", hire.hire_id);
+  expect(() => registry.read(requester, hire.hire_id)).toThrow(
+    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
+  );
+  expect(() =>
+    registry.select(requester, {
+      origin_room_id: "origin",
+      work_order_id: "order1",
+      room_id: "engineering",
+      service_id: "service.review",
+      service_revision: hire.service_revision,
+    }),
+  ).toThrow(
+    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
+  );
+});
+
 it("binds original terms at reserve, rechecks changes during approval, and recovers once after restart", async () => {
   await enroll();
   const hire = await resume((await select()).hire_id);
@@ -478,25 +500,3 @@ it.each([
     ).rejects.toThrow("BULL_SELECTED_TERMS_CHANGED");
   },
 );
-
-it("reports a corrupt stored hire as BULL_HIRE_CORRUPT", async () => {
-  await enroll();
-  const hire = await select();
-  sql.db
-    .prepare("UPDATE bull_service_hires SET body=? WHERE id=?")
-    .run("{broken", hire.hire_id);
-  expect(() => registry.read(requester, hire.hire_id)).toThrow(
-    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
-  );
-  expect(() =>
-    registry.select(requester, {
-      origin_room_id: "origin",
-      work_order_id: "order1",
-      room_id: "engineering",
-      service_id: "service.review",
-      service_revision: hire.service_revision,
-    }),
-  ).toThrow(
-    expect.objectContaining({ code: "BULL_HIRE_CORRUPT", status: 500 }),
-  );
-});
