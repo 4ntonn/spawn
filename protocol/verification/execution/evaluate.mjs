@@ -1,0 +1,62 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { boundedFile, prepare, PROFILE, readDelivery, RULE } from './handoff.mjs';
+import { prepareDelta, RULE as DELTA_RULE } from './delta/verify.mjs';
+import { DELTA_OPENVM_PROFILE, DELTA_RISC_ZERO_PROFILE, OPENVM_PROFILE, verifyDelivery } from './verify.mjs';
+
+const profiles = new Map([
+  [RULE, [PROFILE, OPENVM_PROFILE]],
+  [DELTA_RULE, [DELTA_RISC_ZERO_PROFILE, DELTA_OPENVM_PROFILE]],
+]);
+
+export function receiptProfile(rule, override) {
+  const approved = profiles.get(rule);
+  if (!approved) throw Error('unsupported receiver rule');
+  if (override === undefined) return approved[0];
+  if (!approved.includes(override)) throw Error('unsupported receipt profile for receiver rule');
+  return override;
+}
+
+const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+
+function replayDelta(input) {
+  const script = fileURLToPath(new URL('./delta/baseline.py', import.meta.url));
+  const child = spawnSync('python3', ['-E', '-S', '-B', script, '-'], {
+    input, encoding: 'utf8', timeout: 10000, maxBuffer: 4096,
+  });
+  if (child.error) throw child.error;
+  if (child.status !== 0 || !['0\n', '1\n'].includes(child.stdout)) throw Error('Delta replay checker failed');
+  return Number(child.stdout.trim());
+}
+
+export async function replayDeliveryBytes(rule, { delivery, stage, input, artifact }) {
+  if (!profiles.has(rule)) throw Error('unsupported receiver rule');
+  if (!(input instanceof Uint8Array) || input.length > 4096 ||
+      !(artifact instanceof Uint8Array) || artifact.length !== 4) throw Error('invalid execution input');
+  const originalDelivery = structuredClone(delivery);
+  const selected = Buffer.from(input);
+  const claimed = Buffer.from(artifact);
+  const delta = rule === DELTA_RULE;
+  const { original } = await (delta ? prepareDelta : prepare)(originalDelivery, stage, selected, claimed);
+  const observed = delta ? replayDelta(selected) : selected.reduce((count, byte) => count + Number(byte === 10), 0);
+  if (observed !== claimed.readUInt32LE()) throw Error('direct replay disagrees with claimed artifact');
+  return { ...original, input_sha256: digest(selected), artifact_sha256: digest(claimed), verdict: 'direct_replay_matched' };
+}
+
+export async function evaluateFiles(rule, deliveryPath, stage, inputPath, artifactPath, ...options) {
+  if (options.length === 0) {
+    return replayDeliveryBytes(rule, { delivery: readDelivery(deliveryPath), stage,
+      input: boundedFile(inputPath, 4096), artifact: boundedFile(artifactPath, 4) });
+  }
+  if (options[0] !== '--require-receipt' || ![3, 4].includes(options.length)) {
+    throw Error('expected --require-receipt RECEIPT LOCAL_VERIFIER [PROFILE]');
+  }
+  return verifyDelivery(receiptProfile(rule, options[3]), deliveryPath, stage, inputPath, artifactPath, options[1], options[2]);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try { process.stdout.write(JSON.stringify(await evaluateFiles(...process.argv.slice(2))) + '\n'); }
+  catch (error) { process.stderr.write(error.message + '\n'); process.exitCode = 1; }
+}

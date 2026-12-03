@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import { canonicalJson } from '../../spawn-backend/src/core/research-exchange.mjs';
 import { OfflineWorkspace } from '../../spawn-backend/src/core/offline-workbench.mjs';
 import { ResearchStageEvidence } from './stage-evidence.mjs';
-import { PROFILE } from './handoff.mjs';
+import { RULE as DELTA_RULE } from './delta/verify.mjs';
+import { PROFILE, RULE } from './handoff.mjs';
 import { DELTA_RISC_ZERO_PROFILE, DELTA_OPENVM_PROFILE } from './verify.mjs';
 
 const here = fileURLToPath(import.meta.url);
@@ -43,11 +44,16 @@ function session(dir) {
     if (subject !== service || context.stage !== stage || canonicalJson(context.delivery.assignment) !== canonicalJson(candidate.assignment)) return null;
     if (action === 'read') return true;
     const fence = receiver.store.getMeta('proof-fence');
-    if (!fence || (action === 'attach' && receiver.store.getMeta('corrected') === '1' && context.delivery.payload.kind !== 'correction')) return null;
-    if (revised && context.delivery.payload.kind === 'correction') {
-      return { stage, profile, verifier, fence, input: fixture('reject.bin'), artifact: fixture('reject.le32') };
+    if (!fence || ((action === 'attach' || action === 'evaluate') && receiver.store.getMeta('corrected') === '1' && context.delivery.payload.kind !== 'correction')) return null;
+    const correction = revised && context.delivery.payload.kind === 'correction';
+    const selected = { stage, fence, input: correction ? fixture('reject.bin') : input,
+      artifact: correction ? fixture('reject.le32') : artifact };
+    if (action === 'evaluate') {
+      const requirement = receiver.store.getMeta('requirement') ?? undefined;
+      return { ...selected, requirement, rule: deltaFixture ? DELTA_RULE : RULE,
+        ...(requirement === 'independent_receipt' ? { verifier, profile: openVm ? profile : undefined } : {}) };
     }
-    return { stage, profile, verifier, fence, input, artifact };
+    return { ...selected, profile, verifier };
   }
   const evidence = new ResearchStageEvidence(receiver, select);
   function message(kind, sequence, sourceEndpoint, target, messageId, replyTo, payload) {
@@ -106,6 +112,40 @@ if (process.argv[2] === '--recover') {
     t.after(() => { h.close(); rmSync(dir,{recursive:true,force:true}); });
     return {dir,h,lease:h.admit()};
   }
+
+  test('the receiving host replays by default and retains a receipt only when its policy requires one', async t => {
+    const {h, lease} = setup(t);
+    const id = lease.packet.delivery_id;
+    const direct = await h.evidence.evaluate(service, lease, stage);
+    assert.equal(direct.verification.verdict, 'direct_replay_matched');
+    assert.equal(direct.verification.input_sha256, hash(input));
+    assert.equal(h.evidence.read(service, id, stage), null);
+    await assert.rejects(h.evidence.evaluate(service, lease, stage, proof), /receipt supplied for direct replay/);
+
+    h.receiver.store.setMeta('requirement', 'independent_receipt');
+    await assert.rejects(h.evidence.evaluate(service, lease, stage), /invalid stage evidence bytes/);
+    const corrupt = Buffer.from(proof);
+    corrupt[0] ^= 1;
+    await assert.rejects(h.evidence.evaluate(service, lease, stage, corrupt), /verification failed/);
+    assert.equal(h.evidence.read(service, id, stage), null);
+    const retained = await h.evidence.evaluate(service, lease, stage, proof);
+    assert.equal(retained.verification.profile, profile);
+    assert.equal(retained.verification.verdict, 'execution_verified');
+    assert.deepEqual(await h.evidence.reverify(service, id, stage), retained);
+  });
+
+  test('a policy change or cancellation during replay prevents returning a stale verdict', async t => {
+    const {h, lease} = setup(t);
+    const pending = h.evidence.evaluate(service, lease, stage);
+    h.receiver.store.setMeta('requirement', 'independent_receipt');
+    await assert.rejects(pending, /selection changed/);
+    h.receiver.store.setMeta('requirement', 'typo');
+    await assert.rejects(h.evidence.evaluate(service, lease, stage), /invalid stage evidence requirement/);
+    h.receiver.store.setMeta('requirement', 'direct_replay');
+    const cancelled = h.evidence.evaluate(service, lease, stage);
+    h.cancel();
+    await assert.rejects(cancelled, /LEASE_STALE/);
+  });
 
   test('ordinary contribution transport attaches one verified receipt; a fresh process recovers it after a correction', async t => {
     const {dir,h,lease} = setup(t);

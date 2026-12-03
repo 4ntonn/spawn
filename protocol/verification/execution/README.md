@@ -2,6 +2,22 @@
 
 A recipient can verify either a RISC Zero 3.1.0 native composite receipt or an OpenVM 2.1.0 native application STARK for the same public candidate. The guest counts literal LF octets, including consecutive LF octets, in up to 4,096 input bytes. Its four-byte result uses unsigned little-endian encoding. The example input has two LF octets and a final unterminated line.
 
+## Apply the receiving Backroom’s preference
+
+Call `ResearchStageEvidence.evaluate(subject, lease, stage[, receipt])` on the coordinating workbench. Its synchronous `evaluate` authority lookup supplies `{stage, rule, fence, input, artifact}` from the receiver’s selected work. An omitted `requirement` defaults to `direct_replay`. The receiver recomputes the rule and compares the exact four result bytes. A match returns `verification.verdict === "direct_replay_matched"`. For Delta W6 the receiver runs the checked-in Python 3 baseline, and `check_outcome` distinguishes a passing certificate from a correctly reported rejection. Replay leaves the receipt store empty for a new stage.
+
+When the receiver needs evidence it can retain and independently reverify, its lookup returns `requirement: "independent_receipt"` and a locally approved `verifier` path. The caller supplies the receipt bytes. Each supported rule defaults to its pinned RISC Zero profile. A receiver that has qualified OpenVM can set its exact `profile` for that rule. A verified receipt is retained on the original stage and produces `verification.verdict === "execution_verified"`. A missing or invalid receipt fails this operation. The host checks its selection, fence, transport lease and inbox grant again before returning a replay result or committing a proof. The existing explicit `attach` and `reverify` APIs continue to admit only verified receipts.
+
+To evaluate retained files from this directory, supply the rule and original work from receiver policy. These examples use the same public input and result.
+
+```sh
+node evaluate.mjs spawn.check.count-lf.v1 fixtures/delivery.json stage-01 fixtures/input.txt fixtures/count.le32
+node evaluate.mjs spawn.check.count-lf.v1 fixtures/delivery.json stage-01 fixtures/input.txt fixtures/count.le32 \
+  --require-receipt fixtures/count-lf.receipt "$SPAWN_RECEIPT_VERIFIER"
+```
+
+File evaluation returns a verdict to the caller. Use the workbench API above for lease authority and durable storage. The preference applies to the count-LF and bounded Delta W6 rules.
+
 ## Choose a verification profile
 
 The unified CLI takes the receiver's explicit profile, original delivery, stage, input, selected artifact, receipt and local verifier executable. Each profile uses its own pinned verifier and proof format. The OpenVM guest reveals the SHA-256 digest of the same 68-byte journal the RISC Zero guest reveals directly.

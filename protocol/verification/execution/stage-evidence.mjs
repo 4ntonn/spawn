@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../spawn-backend/src/core/research-exchange.mjs';
+import { receiptProfile, replayDeliveryBytes } from './evaluate.mjs';
 import { verifyDeliveryBytes } from './verify.mjs';
 
 const version = 'spawn.research.stage-execution-evidence.v1';
@@ -12,7 +13,7 @@ function bytes(value, limit) {
 }
 
 // resolveStage is a trusted, synchronous host port in the workbench transaction.
-// attach/reverify return the receiver's frozen selection and local verifier.
+// evaluate/attach/reverify return the receiver's frozen selection and policy.
 // read returns true only for a currently authorized historical disclosure.
 export class ResearchStageEvidence {
   constructor(workspace, resolveStage) {
@@ -38,13 +39,22 @@ export class ResearchStageEvidence {
 
   #selection(action, subject, context) {
     const host = this.resolveStage(action, subject, structuredClone(context));
-    if (!host || host.stage !== context.stage || !isRef(host.fence) ||
-        !isRef(host.profile) || typeof host.verifier !== 'string' || !host.verifier) {
-      throw Error('stage authority denied');
+    if (!host || host.stage !== context.stage || !isRef(host.fence)) throw Error('stage authority denied');
+    const defaultRequirement = action === 'evaluate' ? 'direct_replay' : 'independent_receipt';
+    const requirement = host.requirement === undefined ? defaultRequirement : host.requirement;
+    if (requirement !== 'independent_receipt' && !(action === 'evaluate' && requirement === 'direct_replay')) {
+      throw Error('invalid stage evidence requirement');
     }
-    const input = bytes(host.input, 5 * 1024 * 1024);
-    const artifact = bytes(host.artifact, 5 * 1024 * 1024);
-    return { input, artifact, localVerifier: host.verifier, profile: host.profile, fence: host.fence,
+    let profile;
+    if (requirement === 'direct_replay') {
+      if (!isRef(host.rule) || host.profile !== undefined || host.verifier !== undefined) throw Error('invalid replay selection');
+    } else {
+      profile = host.rule === undefined && action !== 'evaluate' ? host.profile : receiptProfile(host.rule, host.profile);
+      if (!isRef(profile) || typeof host.verifier !== 'string' || !host.verifier) throw Error('stage authority denied');
+    }
+    const input = bytes(host.input, 4096);
+    const artifact = bytes(host.artifact, 4);
+    return { input, artifact, localVerifier: host.verifier, profile, requirement, rule: host.rule, fence: host.fence,
       input_sha256: sha(input), artifact_sha256: sha(artifact) };
   }
 
@@ -74,21 +84,43 @@ export class ResearchStageEvidence {
     });
   }
 
-  #live(lease, subject, stage) {
+  #live(action, lease, subject, stage) {
     this.queue.assertLease(lease, subject);
     const context = this.#context(subject, lease.packet.delivery_id, stage);
     if (sha(canonicalJson(context.delivery)) !== lease.packet.envelope_sha256)
       throw Error('lease and inbox delivery do not match');
-    return { context, selection: this.#selection('attach', subject, context) };
+    return { context, selection: this.#selection(action, subject, context) };
   }
 
-  async attach(subject, originalLease, stage, receipt) {
+  evaluate(subject, lease, stage, receipt) {
+    return this.#admit('evaluate', subject, lease, stage, receipt);
+  }
+
+  attach(subject, lease, stage, receipt) {
+    return this.#admit('attach', subject, lease, stage, receipt);
+  }
+
+  async #admit(action, subject, originalLease, stage, receipt) {
     const lease = structuredClone(originalLease);
+    const { context, selection } = this.store.atomic(() => this.#live(action, lease, subject, stage));
+    const original = { ...selection, delivery: context.delivery, stage };
+    const checkCurrent = () => {
+      const current = this.#live(action, lease, subject, stage);
+      for (const key of ['requirement', 'rule', 'profile', 'localVerifier', 'fence', 'input_sha256', 'artifact_sha256']) {
+        if (current.selection[key] !== selection[key]) throw Error('stage selection changed');
+      }
+      return current.context;
+    };
+    if (selection.requirement === 'direct_replay') {
+      if (receipt !== undefined) throw Error('receipt supplied for direct replay');
+      const verification = await replayDeliveryBytes(selection.rule, original);
+      return this.store.atomic(() => {
+        checkCurrent();
+        return { delivery_id: context.deliveryId, stage, verification };
+      });
+    }
     const proof = bytes(receipt, 8 * 1024 * 1024);
-    const { context, selection } = this.store.atomic(() => this.#live(lease, subject, stage));
-    const verification = await verifyDeliveryBytes(selection.profile, {
-      ...selection, delivery: context.delivery, stage, receipt: proof,
-    });
+    const verification = await verifyDeliveryBytes(selection.profile, { ...original, receipt: proof });
     const record = { version, delivery_id: context.deliveryId, stage, assignment: context.delivery.assignment,
       envelope_sha256: sha(canonicalJson(context.delivery)), candidate_sha256: sha(canonicalJson(context.delivery.payload.candidate)),
       input_sha256: selection.input_sha256, artifact_sha256: selection.artifact_sha256, verification };
@@ -97,11 +129,7 @@ export class ResearchStageEvidence {
         verification.receipt_sha256 !== sha(proof)) throw Error('stage proof binding mismatch');
     return this.store.atomic(() => {
       // Verification can outlive a lease, grant, candidate selection or local policy.
-      const current = this.#live(lease, subject, stage);
-      for (const key of ['profile', 'localVerifier', 'fence', 'input_sha256', 'artifact_sha256']) {
-        if (current.selection[key] !== selection[key]) throw Error('stage selection changed');
-      }
-      const prior = this.#load(current.context);
+      const prior = this.#load(checkCurrent());
       if (prior) {
         if (canonicalJson(prior.record) !== canonicalJson(record)) throw Error('stage original conflict');
         return prior.record;
