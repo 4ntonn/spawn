@@ -1,6 +1,7 @@
+import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { hash } from "./plan.mjs";
 const coverageModule = new URL(
@@ -107,8 +108,18 @@ async function main(args) {
       "\n}\n",
   );
 }
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href
-)
-  await main(process.argv.slice(2));
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed,
+// so a lexical comparison skipped main() for a linked script or directory: the
+// command printed nothing and exited 0, which reads as an empty register.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+
+if (isCliEntry(process.argv[1])) await main(process.argv.slice(2));
