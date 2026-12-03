@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import { routeAgentConversations } from "../src/external-work/agent-conversation-http";
+import { AgentConversationStore } from "../src/external-work/agent-conversations";
+import type { ExternalPrincipal } from "../src/external-work/contracts";
+import { DomainError } from "../src/common";
+import { TestSql } from "./sql";
+const principal = {
+  owner_id: "owner",
+  project_id: "project",
+  bot_id: "bot",
+  installation_id: "sender",
+  grant_id: "sender",
+  grant_epoch: 1,
+  room_ids: [],
+  job_ids: [],
+  expires_at_ms: 1900000000000,
+  scopes: ["conversations:read", "conversations:write"],
+} as ExternalPrincipal;
+const actor = { installation_id: "sender", bot_name: "Sender", room_ids: [] };
+function fixture() {
+  const sql = new TestSql();
+  let now = 1800000000000;
+  const store = new AgentConversationStore(
+    sql,
+    (fn) => sql.transaction(fn),
+    () => ++now,
+  );
+  let revoked = false;
+  const ports = {
+    enabled: true,
+    store,
+    authorize: async () => {
+      if (revoked) throw new DomainError("INVALID_TOKEN", 401);
+      return principal;
+    },
+    installation: async () => ({
+      installation_id: "sender",
+      bot_name: "Sender",
+    }),
+    participant: async (installation_id: string) => ({
+      installation_id,
+      bot_name: "Peer",
+      active: true,
+      can_read: true,
+      can_write: true,
+    }),
+    directory: async () => [],
+  };
+  const snapshot = () =>
+    JSON.stringify(
+      [
+        "agent_conversations",
+        "agent_conversation_members",
+        "agent_conversation_keys",
+        "agent_conversation_events",
+      ].map((t) => [...sql.exec(`SELECT * FROM ${t}`)]),
+    );
+  return {
+    store,
+    ports,
+    snapshot,
+    revoke: () => {
+      revoked = true;
+    },
+  };
+}
+const req = (path: string, body: unknown) =>
+  new Request("https://spawn.test/api/v1/external-work/conversations" + path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+describe("conversation HTTP mutation authority", () => {
+  for (const target of ["directory", "participant"] as const)
+    it(`rechecks authority after ${target} lookup before persisting open`, async () => {
+      const f = fixture();
+      const before = f.snapshot();
+      if (target === "directory")
+        f.ports.directory = async () => {
+          await Promise.resolve();
+          f.revoke();
+          return [];
+        };
+      else
+        f.ports.participant = async (id) => {
+          await Promise.resolve();
+          f.revoke();
+          return {
+            installation_id: id,
+            bot_name: "Peer",
+            active: true,
+            can_read: true,
+            can_write: true,
+          };
+        };
+      const body = {
+        idempotency_key: "open",
+        message: "Hello",
+        target:
+          target === "directory"
+            ? { kind: "backroom", alias: "al1c3" }
+            : { kind: "installation", installation_id: "peer" },
+      };
+      await expect(
+        routeAgentConversations(req("", body), f.ports),
+      ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+      expect(f.snapshot()).toBe(before);
+    });
+  for (const action of ["messages", "agreement", "proposal-draft"])
+    it(`rechecks authority after installation lookup before ${action}`, async () => {
+      const f = fixture();
+      const opened = f.store.open(actor, {
+        idempotency_key: "seed",
+        target: { kind: "backroom", alias: "al1c3" },
+      });
+      f.store.agree(actor, {
+        conversation_id: opened.conversation_id,
+        transcript_hash: opened.transcript_hash,
+      });
+      const common = { conversation_id: opened.conversation_id };
+      const body =
+        action === "messages"
+          ? { ...common, idempotency_key: "message", body: "Hello" }
+          : action === "agreement"
+            ? { ...common, transcript_hash: opened.transcript_hash }
+            : {
+                ...common,
+                idempotency_key: "draft",
+                transcript_hash: opened.transcript_hash,
+                acknowledge_unconfirmed_counterparty: true,
+                proposal: {
+                  title: "Title",
+                  summary: "Summary",
+                  deliverable: "Document",
+                  acceptance_criteria: ["Reviewed"],
+                },
+              };
+      const before = f.snapshot();
+      f.ports.installation = async () => {
+        await Promise.resolve();
+        f.revoke();
+        return { installation_id: "sender", bot_name: "Sender" };
+      };
+      await expect(
+        routeAgentConversations(
+          req("/" + opened.conversation_id + "/" + action, body),
+          f.ports,
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+      expect(f.snapshot()).toBe(before);
+    });
+  it("rejects a changed authority snapshot before persisting open", async () => {
+    const f = fixture();
+    const before = f.snapshot();
+    f.ports.directory = async () => {
+      f.ports.authorize = async () => ({ ...principal, grant_epoch: 2 });
+      return [];
+    };
+    await expect(
+      routeAgentConversations(
+        req("", {
+          idempotency_key: "open",
+          target: { kind: "backroom", alias: "al1c3" },
+        }),
+        f.ports,
+      ),
+    ).rejects.toMatchObject({ code: "CONVERSATION_INSTALLATION_CHANGED" });
+    expect(f.snapshot()).toBe(before);
+  });
+  it("persists an authorized open and preserves idempotency", async () => {
+    const f = fixture(),
+      body = {
+        idempotency_key: "open",
+        target: { kind: "backroom", alias: "al1c3" },
+        message: "Hello",
+      };
+    const first = await routeAgentConversations(req("", body), f.ports);
+    const before = f.snapshot();
+    const second = await routeAgentConversations(req("", body), f.ports);
+    expect(first?.status).toBe(200);
+    expect(second?.status).toBe(200);
+    expect(f.snapshot()).toBe(before);
+  });
+});

@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fixture } from './demo.mjs';
+import { planCommission } from './plan.mjs';
+import { summarizeFixtureQuote } from './probe.mjs';
+
+const plan = planCommission(fixture());
+const now = fixture().now;
+const payer = plan.request.body.payer;
+const response = {
+  cluster: 'mainnet-beta',
+  agreement: '6uhj2rB3axeVpHrF4vye1o8nrPkCHHUKNL8HazqDVWvf',
+  asset: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  amountRaw: '25000000',
+  termsHash: plan.expectedSolanaTermsHash,
+  quoteExpiresAt: now / 1000 + 600,
+  steps: [{ name: 'createAgreement', transaction: { feePayer: payer, from: payer } }],
+};
+
+test('reports matching quote metadata and discards transactions', () => {
+  const summary = summarizeFixtureQuote(plan, response, now);
+  assert.equal(summary.state, 'unsigned_quote');
+  assert.equal(summary.termsHash, plan.expectedSolanaTermsHash);
+  assert.equal('steps' in summary, false);
+});
+
+test('rejects substituted quote metadata, steps and payer', () => {
+  for (const key of ['agreement', 'cluster', 'asset', 'amountRaw', 'termsHash']) {
+    assert.throws(() => summarizeFixtureQuote(plan, { ...response, [key]: 'different' }, now));
+  }
+  assert.throws(() => summarizeFixtureQuote(plan, { ...response, steps: [] }, now));
+  const steps = [{ name: 'createAgreement', transaction: { from: payer, feePayer: 'other' } }];
+  assert.throws(() => summarizeFixtureQuote(plan, { ...response, steps }, now));
+});
+
+test('rejects an expired quote at the exact deadline', () => {
+  assert.throws(() => summarizeFixtureQuote(plan, response, response.quoteExpiresAt * 1000), /expired/);
+});

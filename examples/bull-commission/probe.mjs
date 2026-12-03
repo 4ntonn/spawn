@@ -1,0 +1,54 @@
+import { fixture } from './demo.mjs';
+import { planCommission } from './plan.mjs';
+
+// Bull publishes the program in /api/v1/trust. This probe only compares public
+// quote metadata for the example. It discards all returned transaction bytes.
+const solanaAgreement = '6uhj2rB3axeVpHrF4vye1o8nrPkCHHUKNL8HazqDVWvf';
+const solanaUsdc = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
+  const { payer, amount } = plan.request.body;
+  const [whole, fraction = ''] = amount.split('.');
+  const atomic = BigInt(whole + fraction.padEnd(6, '0')).toString();
+  if (quote?.cluster !== 'mainnet-beta' || quote.agreement !== solanaAgreement ||
+      quote.asset !== solanaUsdc || quote.amountRaw !== atomic ||
+      quote.termsHash !== plan.expectedSolanaTermsHash) {
+    throw new Error('Bull quote metadata does not match the example commission');
+  }
+  const quoteExpiry = quote.quoteExpiresAt;
+  if (!Number.isSafeInteger(quoteExpiry) || quoteExpiry <= Math.floor(now / 1_000)) {
+    throw new Error('Bull quote is missing its expiry or has expired');
+  }
+  const step = quote.steps?.[0];
+  if (quote.steps?.length !== 1 || step?.name !== 'createAgreement' ||
+      step.transaction?.feePayer !== payer || step.transaction?.from !== payer) {
+    throw new Error('Expected one createAgreement step for the example payer');
+  }
+  return {
+    state: 'unsigned_quote',
+    chain: 'solana',
+    asset: 'USDC',
+    amount,
+    orderHash: plan.orderHash,
+    termsHash: quote.termsHash,
+    quoteExpiresAt: quoteExpiry,
+    agreementProgram: quote.agreement,
+  };
+}
+
+if (import.meta.main) {
+  const sample = fixture();
+  const deliveryWindow = sample.order.deadline_at - sample.now;
+  sample.now = Date.now();
+  sample.order.deadline_at = sample.now + deliveryWindow;
+  const plan = planCommission(sample);
+  const response = await fetch(plan.request.url, {
+    method: plan.request.method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(plan.request.body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error('Bull template planner returned HTTP ' + response.status);
+  console.log(JSON.stringify(summarizeFixtureQuote(plan, await response.json()), null, 2));
+}

@@ -2,7 +2,7 @@
   "repository": "https://github.com/Spawn-Backrooms/spawn",
   "base": "33881dbd800f05e2fc910da3b3bdef42415c4407",
   "files": {
-    "protocol/spawn-backend/src/core/research-exchange.mjs": "d6d73885555eef19e92e7c8d7152dbf3b61511c5",
+    "protocol/spawn-backend/src/core/research-exchange.mjs": "b1ad4b6a380b09992661761a7ff6e11ab6028580",
     "protocol/spawn-backend/src/core/research-exchange.d.mts": "c12df26b7dadd02347927758d14ac9c617990b0b",
     "protocol/spawn-backend/src/core/research-thread-transport.mjs": "b8845ce36aa903b58856c32749612602fc51d264",
     "protocol/spawn-backend/src/core/research-thread-transport.d.mts": "728c6f224eca328fad8317e694f45db8e24fd899",
@@ -13,11 +13,11 @@
   "fullFiles": {
     "protocol/spawn-backend/src/core/private-engineering-automation.mjs": "0f19c6ec992d4b90b975e2e4c35ab8c8c381febf",
     "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "fb569e513db08ed2b7da3ea699cf3909e8c2332a",
-    "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "03ee0bad6ad3af6bb2d50a0e97ba5a036ebbdef1",
+    "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "d839d64b4f8e187c1bb56210b546050a4b304748",
     "protocol/spawn-backend/src/core/research-file-handoff.mjs": "a7a6cd66edfceaaaa09232e60bd3a7c84e2117ff",
-    "protocol/spawn-backend/src/core/research-git-handoff.mjs": "b667826dd174da2749ca547f1cf7c09b063480d4",
+    "protocol/spawn-backend/src/core/research-git-handoff.mjs": "89bea7ca1c8038269484fe34319807349f4f5dae",
     "protocol/spawn-backend/src/core/research-participation-authority.mjs": "86edcb2c27ac99bbbff74fa792ccfc3506f6b5d1",
-    "protocol/spawn-backend/src/core/research-private-release.mjs": "df2e4d37e9215939e5e3c712457011b2af54330e",
+    "protocol/spawn-backend/src/core/research-private-release.mjs": "b0094570aabfb80b8a9e12c4985442998a184fce",
     "protocol/spawn-backend/tests/private-engineering-automation.test.mjs": "a18b34c19b515b80d43f51a18bd4c64f2d67862c",
     "protocol/spawn-backend/tests/private-engineering-coordination.test.mjs": "4c7991217edc781cedde34e5126e203c0f0b3849",
     "protocol/spawn-backend/tests/research-cross-workspace.test.mjs": "29554ce4d4c70c602d4c42df409cde69073fc904",

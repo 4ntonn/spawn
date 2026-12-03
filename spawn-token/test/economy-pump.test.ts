@@ -31,6 +31,11 @@ describe('official unsigned Pump fee route plans',()=>{
  it('does not assume a treasury or remaining allocation',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,{...p(),platform_recipient:null},state(),req())).rejects.toThrow('PLATFORM_RECIPIENT_REQUIRED');await expect(api.buildUnsignedEconomyPlan!(b,{...p(),other_recipients:[]},state(),req())).rejects.toThrow('INCOMPLETE_RECIPIENT_ALLOCATION');});
  it.each([{genesis_hash:'wrong'},{slot:41},{holder_rewards:true},{cashback:true},{mayhem:true},{quote_mint:PLATFORM},{creator_public_key:PLATFORM}])('rejects unsafe state %j',async change=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state(change),req())).rejects.toThrow();});
  it('blocks updates to revoked admin and stale allocation assumptions',async()=>{await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:sharing}),req())).rejects.toThrow('SHARING_ADMIN_REVOKED');await expect(api.buildUnsignedEconomyPlan!(b,p(),state({creator_public_key:config,sharing_config:{...sharing,shareholders:[{address:WALLET,share_bps:10000}]}}),req('distribute_creator_fees'))).rejects.toThrow('ONCHAIN_SHARE_POLICY_MISMATCH');});
+ it('refuses non-cloneable plan inputs with a LaunchError, not a DataCloneError',async()=>{
+  await expect(api.buildUnsignedEconomyPlan!({...b,sneaky:()=>{}},p(),state(),req())).rejects.toThrow('INVALID_ECONOMY_BINDING');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state({sneaky:()=>{}}),req())).rejects.toThrow('INVALID_CHAIN_STATE');
+  await expect(api.buildUnsignedEconomyPlan!(b,p(),state(),{...req(),sneaky:()=>{}})).rejects.toThrow('INVALID_PLAN_REQUEST');
+ });
 });
 describe('finalized official fee receipt reconciliation',()=>{
  it('verifies actual recipient lamports and offsets fee-payer network debit',async()=>{const plan=await distribution();const result=await api.verifyEconomyFeeReceipt!(b,p(),plan,SIG,rpc(await observation(plan)));expect(result.status).toBe('finalized');expect(result.receipt.eligible_received_lamports).toBe('100');expect(result.receipt.platform_received_lamports).toBe('20');expect(result.receipt.source_dust_lamports).toBe('0');expect(result.receipt.receipt_id).toContain(SIG);});

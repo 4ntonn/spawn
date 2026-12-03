@@ -82,9 +82,10 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
     requireCondition(clock!==null&&typeof clock==='object'&&typeof clock.now==='function','INVALID_VERIFICATION_CLOCK');
-    const verifiedAt=clock.now();
-    requireCondition(verifiedAt instanceof Date && Number.isFinite(verifiedAt.getTime()),'INVALID_VERIFICATION_CLOCK');
-    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:verifiedAt.toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
+    // Like prepareLaunch's quoteTime: duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm.
+    const verifiedAt:unknown=clock.now();
+    requireCondition(verifiedAt !== null && typeof verifiedAt === 'object' && typeof (verifiedAt as Date).getTime === 'function' && typeof (verifiedAt as Date).toISOString === 'function' && Number.isFinite((verifiedAt as Date).getTime()),'INVALID_VERIFICATION_CLOCK');
+    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:(verifiedAt as Date).toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
   }catch(error){
     if(error instanceof RpcReadError) return {status:'inconclusive',reason:error.message};
     return {status:'rejected',reason:error instanceof LaunchError?error.code:'MALFORMED_TRANSACTION_OR_ACCOUNT'};

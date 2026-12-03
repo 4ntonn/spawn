@@ -245,6 +245,19 @@ export class SocialJournal implements SocialJournalPort {
       const review = this.get(scope, id);
       if (!review?.approved || (review.post_id && review.post_id !== postId))
         throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
+      // One review per publisher post, as one post per review above: post()
+      // resolves a post ID to a single review.
+      if (
+        rows(
+          this.sql,
+          "SELECT 1 FROM social_publish_reviews WHERE post_id=? AND owner_id=? AND project_id=? AND id<>? LIMIT 1",
+          postId,
+          scope.owner_id,
+          scope.project_id,
+          id,
+        ).length
+      )
+        throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
       review.post_id = postId;
       this.sql.exec(
         "UPDATE social_publish_reviews SET post_id=?,body=? WHERE id=? AND owner_id=? AND project_id=?",
