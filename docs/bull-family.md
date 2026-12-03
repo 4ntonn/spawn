@@ -314,3 +314,9 @@ principal moves. Parent hosts can implement `canReconcileUnreviewedRelease`
 and `applyUnreviewedRelease` to close the hold as paid while leaving the stage
 and its private bytes untouched. A refund closes the original financial hold.
 The reconciler performs read-only RPC calls and never resubmits either transaction.
+
+### Direct Base settlement wallet journal (candidate)
+
+For the two-step buyer profile, the settlement journal reconstructs the canonical direct `release(id)` or `refund(id)` request against the original buyer fee reservations. It requires the same trusted SQLite database and transaction boundary as the buyer and funded-order journals. Each sender/nonce is reserved across both journals; one immutable terminal request is retained per order. The signature and original settlement hash are committed atomically before submission. A lost response is recovered using the same request and hash. Read-only observation is distinct from current signing authority and finalized settlement evidence.
+
+The settlement mandate must recheck current signer/owner authority and enforce additional Base fees atomically at submission. An ordinary RPC broadcaster or gas estimate is not a qualified implementation. Missing chain observations do not prove no effect and never release a reservation or permit a replacement. Separate attestation, deferred-credit claim signing, external wallet histories, and a real fee-enforcing host remain outside this direct-call candidate. No live spending is enabled by these interfaces.

@@ -184,6 +184,18 @@ export class BullBaseBuyerWalletJournal {
         );
         return request;
       }
+      // Both journals use the same SQLite database and transaction boundary.
+      // Preserve previously reserved settlement nonces, even after a restart.
+      if (rows(this.sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bull_settlement_wallet_requests'").length) {
+        check(
+          !rows(this.sql, "SELECT 1 FROM bull_settlement_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
+          "BULL_WALLET_NONCE_RESERVED",
+        );
+      }
+      check(
+        !rows(this.sql, "SELECT 1 FROM bull_buyer_wallet_requests WHERE sender=? AND nonce=?", request.sender, gas.nonce).length,
+        "BULL_WALLET_NONCE_RESERVED",
+      );
       const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
       if (peer) {
         const peerNonce = Transaction.from(
