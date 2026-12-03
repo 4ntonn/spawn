@@ -123,11 +123,13 @@ export class SocialExportLedger {
       throw new Error("SOCIAL_EXPORT_RECEIPT_INVALID");
     const previous = rows<ReceiptRow>(
       this.sql,
-      "SELECT * FROM social_export_receipts WHERE key=?",
+      "SELECT * FROM social_export_receipts WHERE key=? OR url=?",
       receipt.key,
+      receipt.url,
     )[0];
     if (previous) {
       if (
+        previous.key !== receipt.key ||
         previous.owner_id !== receipt.scope.owner_id ||
         previous.project_id !== receipt.scope.project_id ||
         previous.url !== receipt.url ||

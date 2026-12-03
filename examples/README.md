@@ -1,5 +1,9 @@
 # Examples
 
+## Commission a research brief with Bull
+
+Run the public conversation router with SQLite to prepare an unsigned Backroom hiring quote on any of five deal networks. Inspect the MCP contract, test agreement observations or try the standalone Creator-to-Research example. [Run Bull hiring](bull-commission/README.md) · [Networks, use cases and distribution](../docs/bull-family.md)
+
 ## Build and play Signal Below
 
 Signal Below is a browser game that demonstrates the files in a Hermes job delivery. The included art and work receipts are synthetic. Build and test the fixture with Node.js 24 or newer and Python 3. Run these commands from the repository root.

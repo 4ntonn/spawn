@@ -26,6 +26,7 @@ const state=(sharing_config:unknown):EconomyChainState=>({
  quote_mint:NATIVE_MINT.toBase58(),sharing_config:sharing_config as EconomyChainState['sharing_config'],
 });
 const setup=(sharing_config:unknown)=>buildUnsignedEconomyPlan(binding,policy,state(sharing_config),{plan_id:'plan_01',fee_payer:WALLET,action:'setup_fee_sharing'});
+const distribute=(sharing_config:unknown)=>buildUnsignedEconomyPlan(binding,policy,state(sharing_config),{plan_id:'plan_02',fee_payer:WALLET,action:'distribute_creator_fees'});
 const {admin:_admin,...withoutAdmin}=observed;
 const {shareholders:_shareholders,...withoutShareholders}=observed;
 
@@ -51,5 +52,16 @@ describe('setup_fee_sharing reads an observed sharing config as it is',()=>{
   expect(existing.instructions).toHaveLength(1);
   expect(existing.irreversible_admin_revocation).toBe(true);
   expect(existing.instructions[0]!.accounts.some(account=>account.public_key===WALLET&&account.is_signer)).toBe(true);
+ });
+});
+
+describe('distribute_creator_fees validates observed sharing config shareholders before comparing',()=>{
+ it.each([
+  ['without a shareholder list',withoutShareholders,'INVALID_RECIPIENTS'],
+  ['with a null shareholder list',{...observed,shareholders:null},'INVALID_RECIPIENTS'],
+  ['with an invalid shareholder public key',{...observed,shareholders:[{address:'not-a-pubkey',share_bps:10000}]},'INVALID_PUBLIC_KEY'],
+  ['with an unknown shareholder field',{...observed,shareholders:[{address:PLATFORM,share_bps:2000,extra:true},{address:WALLET,share_bps:8000}]},'UNKNOWN_RECIPIENT_FIELD'],
+ ])('rejects a sharing config %s with %s',async(_name,sharing,code)=>{
+  await expect(distribute(sharing)).rejects.toMatchObject({name:'LaunchError',code});
  });
 });

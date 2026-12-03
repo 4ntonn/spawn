@@ -130,4 +130,11 @@ describe('strict monetary and hash limits',()=>{
   await expect(api.prepareLaunch(input,rpc({getLatestBlockhash:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['getLatestBlockhash']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_BLOCKHASH'});
   await expect(api.prepareLaunch(input,rpc({simulateAndQuote:async()=>null as unknown as Awaited<ReturnType<LaunchRpc['simulateAndQuote']>>}),clock)).rejects.toMatchObject({name:'LaunchError',code:'SIMULATION_FAILED'});
  });
+ it('refuses non-cloneable launch inputs with LaunchError instead of DataCloneError',async()=>{
+  const uncloneableInput={...input,intent_id:Symbol('bad')} as unknown as typeof input;
+  await expect(api.prepareLaunch(uncloneableInput,rpc(),clock)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_INPUT'});
+  const launch=await api.prepareLaunch(input,rpc(),clock);
+  const uncloneablePrepared={...launch,review:{...launch.review,warning:()=>{}}} as unknown as PreparedLaunch;
+  await expect(api.validatePreparedLaunch(uncloneablePrepared)).rejects.toMatchObject({name:'LaunchError',code:'INVALID_LAUNCH_STATE'});
+ });
 });

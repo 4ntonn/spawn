@@ -1,6 +1,9 @@
 import type { PublicMetadata } from './types.js';
 export class LaunchError extends Error { constructor(public readonly code: string) { super(code); this.name = 'LaunchError'; } }
 export function requireCondition(condition: unknown, code: string): asserts condition { if (!condition) throw new LaunchError(code); }
+export function cloneStructured<T>(value: T, code: string): T {
+  try { return structuredClone(value); } catch { throw new LaunchError(code); }
+}
 export function validateText(value: unknown, maxBytes: number, code: string): asserts value is string {
   requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
 }

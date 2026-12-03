@@ -1,0 +1,349 @@
+import { Transaction } from "ethers/transaction";
+import { assert, hash, rows, type SqlLike } from "../common";
+import { BullFundedOrderStore, type BullOrder } from "./bull-funded-order";
+import type { BullBaseRpc } from "./bull-base-funding";
+import {
+  BULL_BASE_FEE_SIGNER,
+  prepareBaseBullBuyerTransaction,
+  verifyBaseBullBuyerSignature,
+  verifyBaseBullFundingEnvelope,
+  type BullBuyerStep,
+  type BullBaseGas,
+  type BullFeeQuote,
+} from "./bull-base-signed";
+
+export interface BullBuyerWalletRequest {
+  request_id: string;
+  order_id: string;
+  order_digest: string;
+  step: BullBuyerStep;
+  sender: string;
+  unsigned_transaction: string;
+  quote_expiry_seconds: number;
+  additional_fee_bound_wei: string;
+  max_gas_cost_wei: string;
+}
+
+export interface BullBaseBuyerMandate {
+  /** Check the active owner/installation and exact payer, order, step and cumulative fee authority. */
+  allows(request: Readonly<BullBuyerWalletRequest>): boolean;
+  /** Recover an original request by ID or sign its exact bytes without broadcasting. */
+  signOnly(request: Readonly<BullBuyerWalletRequest>): Promise<string>;
+  /** Only a wallet capable of enforcing the extra Base fee ceiling at submission may implement this port.
+   * An ordinary eth_sendRawTransaction transport or current fee estimate cannot enforce that ceiling. */
+  submitWithinFeeBound(
+    request: Readonly<BullBuyerWalletRequest>,
+    signed: string,
+  ): Promise<string>;
+}
+
+type Row = {
+  body: string;
+  signed: string | null;
+  tx_hash: string | null;
+  gas_bound: string;
+};
+async function checkAllowance(
+  order: BullOrder,
+  step: BullBuyerStep,
+  rpc: BullBaseRpc,
+) {
+  check(
+    (await rpc("eth_chainId", [])) === "0x2105",
+    "BULL_BASE_CHAIN_REQUIRED",
+  );
+  const { payer, contract, token, amount_micro } = order.terms;
+  const data =
+    "0xdd62ed3e" +
+    payer.slice(2).padStart(64, "0") +
+    contract.slice(2).padStart(64, "0");
+  const allowance = await rpc("eth_call", [{ to: token, data }, "pending"]);
+  check(
+    typeof allowance === "string" &&
+      /^0x[0-9a-fA-F]{64}$/.test(allowance) &&
+      BigInt(allowance) === (step === "approve" ? 0n : BigInt(amount_micro)),
+    "BULL_ALLOWANCE_MISMATCH",
+  );
+}
+function check(ok: unknown, code: string): asserts ok {
+  assert(ok, code, 409);
+}
+
+/** Trusted wallet-side store. Keep signed bytes private; expose only original hash/status to room clients. */
+export class BullBaseBuyerWalletJournal {
+  constructor(
+    private sql: SqlLike,
+    private tx: <T>(fn: () => T) => T,
+    private orders: BullFundedOrderStore,
+    private now = Date.now,
+  ) {
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_buyer_wallet_requests(
+      order_id TEXT NOT NULL, step TEXT NOT NULL, sender TEXT NOT NULL, nonce INTEGER NOT NULL,
+      body TEXT NOT NULL, gas_bound TEXT NOT NULL, signed TEXT, tx_hash TEXT UNIQUE,
+      PRIMARY KEY(order_id,step), UNIQUE(sender,nonce))`);
+  }
+  private entry(id: string, step: BullBuyerStep) {
+    return rows<Row>(
+      this.sql,
+      "SELECT body,signed,tx_hash,gas_bound FROM bull_buyer_wallet_requests WHERE order_id=? AND step=?",
+      id,
+      step,
+    )[0];
+  }
+  private must(id: string, step: BullBuyerStep) {
+    const row = this.entry(id, step),
+      order = this.orders.read(id);
+    check(row && order, "BULL_WALLET_REQUEST_REQUIRED");
+    return {
+      row,
+      order,
+      request: JSON.parse(row.body) as BullBuyerWalletRequest,
+    };
+  }
+  private current(
+    order: BullOrder,
+    request: BullBuyerWalletRequest,
+    txHash: string | null,
+  ) {
+    const now = Math.floor(this.now() / 1000);
+    check(
+      order.order_digest === request.order_digest &&
+        now < order.terms.expires_at_seconds &&
+        now < request.quote_expiry_seconds &&
+        !order.lock &&
+        (order.status === "funding_intent" ||
+          (order.status === "funding_submitted" &&
+            (request.step === "fund"
+              ? txHash && order.funding_tx === txHash
+              : this.entry(request.order_id, "approve")))),
+      "BULL_WALLET_REQUEST_STALE",
+    );
+  }
+  read(orderId: string, step: BullBuyerStep) {
+    const row = this.entry(orderId, step);
+    return row
+      ? {
+          request: JSON.parse(row.body) as BullBuyerWalletRequest,
+          transaction_hash: row.tx_hash,
+        }
+      : null;
+  }
+  prepare(
+    orderId: string,
+    step: BullBuyerStep,
+    gas: BullBaseGas,
+    quote: BullFeeQuote,
+    additionalFeeBoundWei: string,
+    mandate: BullBaseBuyerMandate,
+  ) {
+    return this.tx(() => {
+      const order = this.orders.read(orderId);
+      check(order, "BULL_ORDER_NOT_FOUND");
+      const unsigned = prepareBaseBullBuyerTransaction(
+        order.terms,
+        step,
+        gas,
+        quote,
+        BULL_BASE_FEE_SIGNER,
+        Math.floor(this.now() / 1000),
+      );
+      check(
+        typeof additionalFeeBoundWei === "string" &&
+          /^(0|[1-9]\d{0,77})$/.test(additionalFeeBoundWei),
+        "BULL_FEE_BOUND_REQUIRED",
+      );
+      const selected = {
+        order_id: orderId,
+        order_digest: order.order_digest,
+        step,
+        sender: order.terms.payer,
+        unsigned_transaction: unsigned,
+        quote_expiry_seconds: quote.expires_at_seconds,
+        additional_fee_bound_wei: additionalFeeBoundWei,
+        max_gas_cost_wei: order.terms.max_gas_cost_wei,
+      };
+      const request = { ...selected, request_id: hash(selected) };
+      const old = this.entry(orderId, step);
+      this.current(order, request, old?.tx_hash ?? null);
+      check(
+        mandate.allows(Object.freeze({ ...request })),
+        "BULL_WALLET_MANDATE_REQUIRED",
+      );
+      if (old) {
+        check(
+          JSON.parse(old.body).request_id === request.request_id,
+          "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED",
+        );
+        return request;
+      }
+      const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
+      if (peer) {
+        const peerNonce = Transaction.from(
+          (JSON.parse(peer.body) as BullBuyerWalletRequest)
+            .unsigned_transaction,
+        ).nonce;
+        check(
+          step === "approve" ? gas.nonce < peerNonce : gas.nonce > peerNonce,
+          "BULL_WALLET_NONCE_ORDER",
+        );
+      }
+      const held = rows<{ gas_bound: string }>(
+        this.sql,
+        "SELECT gas_bound FROM bull_buyer_wallet_requests WHERE order_id=?",
+        orderId,
+      ).reduce((sum, r) => sum + BigInt(r.gas_bound), 0n);
+      const bound =
+        BigInt(gas.gas_limit) * BigInt(gas.max_fee_per_gas_wei) +
+        BigInt(additionalFeeBoundWei);
+      check(
+        held + bound <= BigInt(order.terms.max_gas_cost_wei),
+        "BULL_AGGREGATE_GAS_LIMIT",
+      );
+      this.sql.exec(
+        "INSERT INTO bull_buyer_wallet_requests(order_id,step,sender,nonce,body,gas_bound) VALUES(?,?,?,?,?,?)",
+        orderId,
+        step,
+        request.sender,
+        gas.nonce,
+        JSON.stringify(request),
+        bound.toString(),
+      );
+      return request;
+    });
+  }
+  async acceptSignature(
+    orderId: string,
+    step: BullBuyerStep,
+    raw: string,
+    mandate: BullBaseBuyerMandate,
+    rpc: BullBaseRpc,
+  ) {
+    const original = this.must(orderId, step);
+    if (step === "fund" && !original.row.tx_hash)
+      await checkAllowance(original.order, step, rpc);
+    return this.tx(() => {
+      const { row, order, request } = this.must(orderId, step);
+      const txHash = verifyBaseBullBuyerSignature(
+        order.terms,
+        request.unsigned_transaction,
+        raw,
+      );
+      check(
+        mandate.allows(Object.freeze({ ...request })),
+        "BULL_WALLET_MANDATE_REQUIRED",
+      );
+      if (row.tx_hash) {
+        check(
+          row.tx_hash === txHash,
+          "BULL_ORIGINAL_WALLET_SIGNATURE_REQUIRED",
+        );
+        return txHash;
+      }
+      this.current(order, request, null);
+      if (step === "fund") {
+        verifyBaseBullFundingEnvelope(
+          order.terms,
+          raw,
+          BULL_BASE_FEE_SIGNER,
+          Math.floor(this.now() / 1000),
+        );
+        this.orders.bindFundingTransaction(orderId, txHash);
+      }
+      this.sql.exec(
+        "UPDATE bull_buyer_wallet_requests SET signed=?,tx_hash=? WHERE order_id=? AND step=?",
+        raw.toLowerCase(),
+        txHash,
+        orderId,
+        step,
+      );
+      return txHash;
+    });
+  }
+
+  async sign(
+    orderId: string,
+    step: BullBuyerStep,
+    mandate: BullBaseBuyerMandate,
+    rpc: BullBaseRpc,
+  ) {
+    const { row, order, request } = this.must(orderId, step);
+    check(
+      mandate.allows(Object.freeze({ ...request })),
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
+    if (row.tx_hash) return row.tx_hash;
+    this.current(order, request, null);
+    if (step === "fund") await checkAllowance(order, step, rpc);
+    const current = this.must(orderId, step);
+    if (current.row.tx_hash) return current.row.tx_hash;
+    this.current(current.order, request, null);
+    check(
+      mandate.allows(Object.freeze({ ...request })),
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
+    const raw = await mandate.signOnly(Object.freeze({ ...request }));
+    return this.acceptSignature(orderId, step, raw, mandate, rpc);
+  }
+  async submit(
+    orderId: string,
+    step: BullBuyerStep,
+    mandate: BullBaseBuyerMandate,
+    rpc: BullBaseRpc,
+  ) {
+    const { row, order, request } = this.must(orderId, step);
+    check(row.signed && row.tx_hash, "BULL_SIGNED_ORIGINAL_REQUIRED");
+    check(
+      mandate.allows(Object.freeze({ ...request })),
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
+    const terms = order.terms,
+      tx = Transaction.from(row.signed);
+    check(
+      (await rpc("eth_chainId", [])) === "0x2105",
+      "BULL_BASE_CHAIN_REQUIRED",
+    );
+    const seen = await rpc("eth_getTransactionByHash", [row.tx_hash]);
+    if (seen !== null) {
+      check(
+        typeof seen === "object" && "hash" in seen && seen.hash === row.tx_hash,
+        "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      );
+      return row.tx_hash;
+    }
+    this.current(order, request, row.tx_hash);
+    await checkAllowance(order, step, rpc);
+    const simulation = await rpc("eth_call", [
+      {
+        from: terms.payer,
+        to: tx.to,
+        data: tx.data,
+        gas: "0x" + tx.gasLimit.toString(16),
+        value: "0x" + tx.value.toString(16),
+      },
+      "pending",
+    ]);
+    check(
+      typeof simulation === "string" &&
+        /^0x[0-9a-fA-F]{64}$/.test(simulation) &&
+        (step === "approve"
+          ? BigInt(simulation) === 1n
+          : BigInt(simulation) > 0n),
+      "BULL_WALLET_SIMULATION_FAILED",
+    );
+    const current = this.must(orderId, step);
+    this.current(current.order, current.request, current.row.tx_hash);
+    check(
+      mandate.allows(Object.freeze({ ...request })),
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
+    const result = await mandate.submitWithinFeeBound(
+      Object.freeze({ ...request }),
+      row.signed,
+    );
+    check(
+      typeof result === "string" && result.toLowerCase() === row.tx_hash,
+      "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+    );
+    return row.tx_hash;
+  }
+}

@@ -141,4 +141,57 @@ describe("social export cleanup clock, origin, and receipt guards", () => {
     await expect(cleanup.run()).rejects.toThrow("SOCIAL_EXPORT_CLOCK_INVALID");
     expect(deletedKeys).toEqual([]);
   });
+
+  it("throws SOCIAL_EXPORT_RECEIPT_CONFLICT instead of raw SQLite UNIQUE error when a different key reuses an existing url", () => {
+    const { sql, tx } = makeSqlite();
+    const ledger = new SocialExportLedger(sql, tx);
+    const keyA = `social-exports/v1/${"a".repeat(64)}`;
+    const keyB = `social-exports/v1/${"c".repeat(64)}`;
+    const url = `https://app.example/_social/media/${HEX64}`;
+
+    ledger.register({
+      key: keyA,
+      url,
+      scope: SCOPE,
+      artifact_id: "art-1",
+      content_sha256: SHA64,
+      expires_at_ms: 1_800_000_000_000,
+    });
+
+    // Exact replay with the same key and url remains idempotent.
+    expect(() =>
+      ledger.register({
+        key: keyA,
+        url,
+        scope: SCOPE,
+        artifact_id: "art-1",
+        content_sha256: SHA64,
+        expires_at_ms: 1_800_000_000_000,
+      }),
+    ).not.toThrow();
+
+    // A different key colliding on the same url must raise SOCIAL_EXPORT_RECEIPT_CONFLICT.
+    expect(() =>
+      ledger.register({
+        key: keyB,
+        url,
+        scope: SCOPE,
+        artifact_id: "art-1",
+        content_sha256: SHA64,
+        expires_at_ms: 1_800_000_000_000,
+      }),
+    ).toThrow("SOCIAL_EXPORT_RECEIPT_CONFLICT");
+
+    // Cross-scope collision on the same url must also raise SOCIAL_EXPORT_RECEIPT_CONFLICT.
+    expect(() =>
+      ledger.register({
+        key: keyB,
+        url,
+        scope: { owner_id: "owner-2", project_id: "proj-2" },
+        artifact_id: "art-2",
+        content_sha256: SHA64,
+        expires_at_ms: 1_800_000_000_000,
+      }),
+    ).toThrow("SOCIAL_EXPORT_RECEIPT_CONFLICT");
+  });
 });
