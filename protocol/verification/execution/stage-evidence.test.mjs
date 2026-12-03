@@ -188,7 +188,16 @@ if (process.argv[2] === '--recover') {
     assert.throws(() => h.evidence.read(service,lease.packet.delivery_id,stage),/corrupt stage evidence/);
   });
 
-  for (const change of ['cancel','expire','rotate','corrupt']) {
+    test('refuses a stored stage record that is not a JSON object', async t => {
+    const {h,lease}=setup(t);
+    await h.evidence.attach(service,lease,stage,proof);
+    for (const corrupt of ['not json','null']) {
+      h.receiver.store.sql.exec('UPDATE research_stage_execution_v1 SET record=?',corrupt);
+      assert.throws(() => h.evidence.read(service,lease.packet.delivery_id,stage),/corrupt stage evidence/);
+    }
+  });
+
+for (const change of ['cancel','expire','rotate','corrupt']) {
     test('refuses attachment through '+change+' and preserves the empty stage', async t => {
       const {h,lease}=setup(t);
       const original=Buffer.from(proof);
