@@ -10,20 +10,27 @@ import { canonicalJson } from '../../spawn-backend/src/core/research-exchange.mj
 import { OfflineWorkspace } from '../../spawn-backend/src/core/offline-workbench.mjs';
 import { ResearchStageEvidence } from './stage-evidence.mjs';
 import { PROFILE } from './handoff.mjs';
+import { DELTA_RISC_ZERO_PROFILE, DELTA_OPENVM_PROFILE } from './verify.mjs';
 
 const here = fileURLToPath(import.meta.url);
-const fixtures = process.env.SPAWN_STAGE_FIXTURE_DIR || fileURLToPath(new URL('./fixtures/', import.meta.url));
-const fixture = name => readFileSync(join(fixtures, name));
-const candidate = JSON.parse(fixture(process.env.SPAWN_STAGE_DELIVERY || 'delivery.json'));
-const stage = process.env.SPAWN_STAGE_ID || 'stage-01';
-const proof = fixture(process.env.SPAWN_STAGE_PROOF || 'count-lf.receipt');
-const input = fixture(process.env.SPAWN_STAGE_INPUT || 'input.txt');
-const artifact = fixture(process.env.SPAWN_STAGE_ARTIFACT || 'count.le32');
+const mode = process.env.SPAWN_STAGE_FIXTURE || 'count-lf';
+assert.ok(['count-lf','delta-risc0','delta-openvm'].includes(mode),'unknown stage fixture');
+const deltaFixture = mode !== 'count-lf';
+const openVm = mode === 'delta-openvm';
+const base = new URL(deltaFixture ? './delta/fixtures/' : './fixtures/',import.meta.url);
+const fixture = name => readFileSync(new URL(name,base));
+const candidate = JSON.parse(fixture(deltaFixture ? 'pass.json' : 'delivery.json'));
+const revised = deltaFixture ? JSON.parse(fixture('reject.json')) : null;
+const stage = deltaFixture ? 'delta-w6-collinear' : 'stage-01';
+const proofFile = name => openVm ? '../openvm/fixtures/'+name+'.app.proof' : name+'.receipt';
+const proof = fixture(deltaFixture ? proofFile('pass') : 'count-lf.receipt');
+const input = fixture(deltaFixture ? 'pass.bin' : 'input.txt');
+const artifact = fixture(deltaFixture ? 'pass.le32' : 'count.le32');
 const hash = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
 const service = Object.freeze({});
-const profile = process.env.SPAWN_STAGE_PROFILE || PROFILE;
-const verifier = process.env.SPAWN_RECEIPT_VERIFIER;
-assert.ok(verifier, 'set SPAWN_RECEIPT_VERIFIER to the approved local verifier');
+const profile = openVm ? DELTA_OPENVM_PROFILE : deltaFixture ? DELTA_RISC_ZERO_PROFILE : PROFILE;
+const verifier = openVm ? process.env.SPAWN_OPENVM_VERIFIER : process.env.SPAWN_RECEIPT_VERIFIER;
+assert.ok(verifier,'set the relevant native verifier path');
 
 function session(dir) {
   let now = 1000;
@@ -36,7 +43,10 @@ function session(dir) {
     if (subject !== service || context.stage !== stage || canonicalJson(context.delivery.assignment) !== canonicalJson(candidate.assignment)) return null;
     if (action === 'read') return true;
     const fence = receiver.store.getMeta('proof-fence');
-    if (!fence || (action === 'attach' && receiver.store.getMeta('corrected') === '1')) return null;
+    if (!fence || (action === 'attach' && receiver.store.getMeta('corrected') === '1' && context.delivery.payload.kind !== 'correction')) return null;
+    if (revised && context.delivery.payload.kind === 'correction') {
+      return { stage, profile, verifier, fence, input: fixture('reject.bin'), artifact: fixture('reject.le32') };
+    }
     return { stage, profile, verifier, fence, input, artifact };
   }
   const evidence = new ResearchStageEvidence(receiver, select);
@@ -70,7 +80,7 @@ function session(dir) {
     const c = {...candidate.payload.candidate, revision:2, parent_sha256:hash(canonicalJson(candidate.payload.candidate))};
     const e = message('correction',4,candidate.source,candidate.target,'correct-1',candidate.message_id,{kind:'correction',candidate:c});
     receiver.store.setMeta('corrected','1');
-    return deliver(e,receiver);
+    return deliver(revised || e,receiver,!revised);
   }
   return {receiver,source,evidence,admit,cancel,correction,
     expire: () => { now += 60000; }, close: () => { receiver.close(); source.close(); } };
@@ -82,6 +92,11 @@ if (process.argv[2] === '--recover') {
     const id = process.argv[4];
     const record = await h.evidence.reverify(service,id,stage);
     assert.deepEqual(h.evidence.read(service,id,stage).proof,proof);
+    if (process.argv[5]) {
+      const next = await h.evidence.reverify(service,process.argv[5],stage);
+      assert.equal(next.verification.check_outcome,'reject');
+      assert.notEqual(next.candidate_sha256,record.candidate_sha256);
+    }
     process.stdout.write(JSON.stringify(record));
   } finally { h.close(); }
 } else {
@@ -105,9 +120,16 @@ if (process.argv[2] === '--recover') {
     h.receiver.research.transport.acknowledge({delivery_id:id,envelope_sha256:first.envelope_sha256},service);
     const correction = h.correction();
     assert.equal(h.evidence.read(service,correction.packet.delivery_id,stage),null);
+    if (revised) {
+      const revisedProof = fixture(proofFile('reject'));
+      await assert.rejects(h.evidence.attach(service,correction,stage,proof),/verification failed/);
+      const decision = await h.evidence.attach(service,correction,stage,revisedProof);
+      assert.equal(first.verification.check_outcome,'pass');
+      assert.equal(decision.verification.check_outcome,'reject');
+    }
     await assert.rejects(h.evidence.attach(service,lease,stage,proof),/LEASE_STALE/);
     h.close();
-    const reopened = spawnSync(process.execPath,[here,'--recover',dir,id],{encoding:'utf8',timeout:60000});
+    const reopened = spawnSync(process.execPath,[here,'--recover',dir,id,...(revised ? [correction.packet.delivery_id] : [])],{encoding:'utf8',timeout:60000});
     assert.equal(reopened.status,0,reopened.stderr);
     assert.deepEqual(JSON.parse(reopened.stdout),first);
   });

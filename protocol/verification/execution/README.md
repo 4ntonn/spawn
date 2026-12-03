@@ -102,3 +102,5 @@ Run the transport, lost-response, fresh-process restart, correction, cancellatio
 ```sh
 SPAWN_RECEIPT_VERIFIER="$PWD/target/release/spawn-receipt-verifier" node --test stage-evidence.test.mjs
 ```
+
+The [Delta W6 certificate profile](delta/README.md) runs a bounded research rule from the public ProximityPrize checker. The two engines verify both a positive result and a correction that fails the mathematical subcheck. The ordinary candidate transport retains each revision's original proof and can reverify both after a process restart.
