@@ -117,12 +117,14 @@ export async function coordinateKnowledgeFork(
   if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) ||
       !opaque(original.releaseId) || !hex(original.manifestSha256)) return refused("invalid_selection");
   const result = await port.reserveOrRead(recipient, original);
+  if (!result || typeof result !== "object") return { state: "pending" };
   if (result.state === "refused") return hostRefusal(result.reason);
   if (result.state === "pending") return { state: "pending" };
   if (result.state === "ready") {
     if (result.active !== false || !opaque(result.childId) || !opaque(result.operationId)) throw Error("FORK_CHILD_INVALID");
     return { state: "ready", operationId: result.operationId, childId: result.childId, active: false };
   }
+  if (!result.reservation || typeof result.reservation !== "object") return { state: "pending" };
   const r = structuredClone(result.reservation);
   if (!sameScope(r.recipient, recipient) || r.releaseId !== original.releaseId ||
       r.manifestSha256 !== original.manifestSha256) return refused("changed_request");
