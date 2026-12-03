@@ -245,7 +245,10 @@ export class ResearchThreadTransport {
     require(validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
       const r=this.#one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.#ns,id);
-      require(r,'RESEARCH_NOT_AUTHORIZED');const p=this.#stored(r.packet);this.#gate('read',subject,p);return p.envelope;
+      require(r,'RESEARCH_NOT_AUTHORIZED');
+      const p=this.#stored(r.packet);
+      require(p.delivery_id===id && same(p.envelope.target,this.#scope),'RESEARCH_INBOX_BINDING');
+      this.#gate('read',subject,p);return p.envelope;
     });
   }
 }
