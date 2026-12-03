@@ -70,6 +70,16 @@ it.each([
         license_hash: hash("license"),
         classification: "private",
       },
+      ...(target === "CLIPS-00"
+        ? {
+            selected_input_policy: {
+              schema: "bull_peer_selected_input.v1" as const,
+              media_type: "text/plain" as const,
+              byte_length: new TextEncoder().encode("selected excerpt").byteLength,
+              max_bytes: 64,
+            },
+          }
+        : {}),
       service_revision: hash("service revision"),
       max_micro_usdc: "25000000",
     };
@@ -220,6 +230,12 @@ it.each([
     expect(() => parent.bind({ ...req, stage_revision: 2 }, terms)).toThrow(
       "BULL_PEER_TERMS_MISMATCH",
     );
+    if (req.selected_input_policy) {
+      expect(() => parent.bind({
+        ...req,
+        selected_input_policy: { ...req.selected_input_policy!, max_bytes: 65 },
+      }, terms)).toThrow("BULL_PEER_TERMS_MISMATCH");
+    }
     canCommission = false;
     expect(() => parent.bind(req, terms)).toThrow(
       "BULL_PEER_COMMISSION_DENIED",
@@ -338,6 +354,28 @@ it.each([
     };
     const selectedInput = async () =>
       new TextEncoder().encode("selected excerpt");
+    const release = (
+      actor: ExternalPrincipal,
+      read: () => Promise<Uint8Array>,
+    ) => {
+      if (!req.selected_input_policy)
+        return parent.releaseInput(id, actor, readOrder, read);
+      return parent.releaseBoundedInput(id, actor, readOrder, async (input, policy) => {
+        expect(input).toEqual(req.selected_input);
+        expect(policy).toEqual(req.selected_input_policy);
+        const bytes = await read();
+        return {
+          media_type: policy.media_type,
+          byte_length: policy.byte_length,
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          }),
+        };
+      });
+    };
     for (const limitedGrant of [
       { room_ids: ["other-room"] },
       { job_ids: ["other-job"] },
@@ -345,40 +383,50 @@ it.each([
       { expires_at_ms: now },
     ]) {
       await expect(
-        parent.releaseInput(
-          id,
-          { ...recipient, ...limitedGrant },
-          readOrder,
-          selectedInput,
-        ),
+        release({ ...recipient, ...limitedGrant }, selectedInput),
       ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
     }
     await expect(
-      parent.releaseInput(
-        id,
-        { ...recipient, project_id: "another-project" },
-        readOrder,
-        selectedInput,
-      ),
+      release({ ...recipient, project_id: "another-project" }, selectedInput),
     ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
     await expect(
-      parent.releaseInput(
-        id,
-        recipient,
-        readOrder,
-        async () => new Uint8Array(),
-      ),
+      release(recipient, async () => new Uint8Array()),
     ).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
     await expect(
-      parent.releaseInput(id, recipient, readOrder, async () => {
+      release(recipient, async () => {
         inputGrant = false;
         return selectedInput();
       }),
     ).rejects.toThrow("BULL_PEER_INPUT_DENIED");
     inputGrant = true;
     expect(
-      await parent.releaseInput(id, recipient, readOrder, selectedInput),
+      await release(recipient, selectedInput),
     ).toEqual(await selectedInput());
+    if (req.selected_input_policy) {
+      // The bounded contract cannot fall back to an unbounded legacy reader.
+      await expect(parent.releaseInput(id, recipient, readOrder, async () => {
+        throw Error("legacy reader invoked");
+      })).rejects.toThrow("BULL_PEER_BOUNDED_INPUT_REQUIRED");
+
+      const policy = req.selected_input_policy;
+      await expect(release(recipient, async () =>
+        new Uint8Array(policy.byte_length + 1),
+      )).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+      let cancelled = false;
+      await expect(parent.releaseBoundedInput(id, recipient, readOrder, async () => ({
+        media_type: "application/json",
+        byte_length: policy.byte_length,
+        body: new ReadableStream<Uint8Array>({
+          cancel() { cancelled = true; },
+        }),
+      }))).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+      expect(cancelled).toBe(true);
+      // A stream that changes the exact bytes but not the metadata or size
+      // must not be released.
+      await expect(release(recipient, async () =>
+        new Uint8Array(policy.byte_length),
+      )).rejects.toThrow("BULL_PEER_ARTIFACT_MISMATCH");
+    }
     if (outcome === "discrepancy") {
       const receipt = { ...lock, kind: "release" as const, block_number: 102, transaction_hash: tx("f"), recipient: terms.payee, token:terms.token, contract:terms.contract, amount_micro:terms.amount_micro };
       const unreviewed = async () => ({...child.read(id)!, status:"released_unreviewed" as const, terminal:receipt, observed_settlement: {receipt, caller:address("4"), transaction_index:0, block_timestamp_seconds: terms.expires_at_seconds, review_chronology:"unproven" as const, review_receipt_id:null}});
@@ -436,7 +484,7 @@ it.each([
       receipt_id: "first-delivery",
     };
     child.recordDelivery(id, firstDelivery);
-    expect(await parent.releaseInput(id, recipient, readOrder, selectedInput))
+    expect(await release(recipient, selectedInput))
       .toEqual(await selectedInput());
     child.recordReview(id, {
       delivery: firstDelivery,
@@ -449,7 +497,7 @@ it.each([
     childSql.db.close();
     childSql = openSql(join(dir, "provider.sqlite"));
     child = childStore();
-    expect(await parent.releaseInput(id, recipient, readOrder, selectedInput))
+    expect(await release(recipient, selectedInput))
       .toEqual(await selectedInput());
     const delivery = {
       revision: 2,
@@ -465,13 +513,13 @@ it.each([
       decision: "accept",
       receipt_id: "review-2",
     });
-    await expect(parent.releaseInput(id, recipient, readOrder, selectedInput))
+    await expect(release(recipient, selectedInput))
       .rejects.toThrow("BULL_PEER_JOB_NOT_ACTIVE");
     await expect(parent.receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_RETURN_PENDING",
     );
     child.planSettlement(id, "release", tx("d"));
-    await expect(parent.releaseInput(id, recipient, readOrder, selectedInput))
+    await expect(release(recipient, selectedInput))
       .rejects.toThrow("BULL_PEER_JOB_NOT_ACTIVE");
     await child.confirmSettlement(id, async () => ({
       ...lock,

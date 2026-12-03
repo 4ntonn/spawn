@@ -15,6 +15,37 @@ const endpoint = z
   })
   .strict();
 
+// Reuse the existing external-work media ceiling. These are byte limits,
+// not a new financial or publication mandate.
+const maxSelectedInputBytes = 16 * 1024 * 1024;
+const maxSelectedInputChunks = 65536;
+const inputByteCount = z.number().int().positive().max(maxSelectedInputBytes);
+export const bullPeerSelectedInputPolicy = z
+  .object({
+    schema: z.literal("bull_peer_selected_input.v1"),
+    media_type: z.enum([
+      "text/plain",
+      "application/json",
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "video/mp4",
+      "application/octet-stream",
+    ]),
+    byte_length: inputByteCount,
+    max_bytes: inputByteCount,
+  })
+  .strict()
+  .refine((policy) => policy.byte_length <= policy.max_bytes);
+export type BullPeerSelectedInputPolicy = z.infer<typeof bullPeerSelectedInputPolicy>;
+
+export interface BullPeerSelectedInputSource {
+  // Authoritative storage metadata, not a claim from the recipient.
+  media_type: string;
+  byte_length: number;
+  body: ReadableStream<Uint8Array>;
+}
+
 export const peerCommissionRequest = z
   .object({
     parent_order_id: idSchema,
@@ -23,6 +54,9 @@ export const peerCommissionRequest = z
     buyer: endpoint,
     provider: endpoint,
     selected_input: inputReferenceSchema,
+    // Optional only to retain the exact hash of historical requests. New
+    // media transfers must use the versioned bounded release entrypoint.
+    selected_input_policy: bullPeerSelectedInputPolicy.optional(),
     service_revision: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     max_micro_usdc: z.string().regex(/^[1-9][0-9]{0,18}$/),
   })
@@ -200,13 +234,10 @@ export class BullPeerCommissions {
     };
   }
 
-  async releaseInput(
+  private inputAccess(
     childOrderId: string,
     recipient: ExternalPrincipal,
     readChild: (id: string) => Promise<BullOrder | null>,
-    readFile: (
-      input: PeerCommissionRequest["selected_input"],
-    ) => Promise<Uint8Array>,
   ) {
     const link = this.original(childOrderId);
     const request = link.request;
@@ -230,6 +261,7 @@ export class BullPeerCommissions {
         order?.terms.order_id === childOrderId &&
           order.order_digest === link.digest &&
           hash(order.terms) === link.digest &&
+          order.terms.peer_request_digest === hash(request) &&
           order.job_id === childOrderId &&
           (order.status === "funded" ||
             order.status === "delivered" ||
@@ -242,20 +274,123 @@ export class BullPeerCommissions {
       );
       checkRecipient();
     };
+    return { request, checkRecipient, checkJob };
+  }
+
+  /** Historical request reader. It cannot be used to bypass the byte policy
+   * of a newly pinned selected input. */
+  async releaseInput(
+    childOrderId: string,
+    recipient: ExternalPrincipal,
+    readChild: (id: string) => Promise<BullOrder | null>,
+    readFile: (
+      input: PeerCommissionRequest["selected_input"],
+    ) => Promise<Uint8Array>,
+  ) {
+    const { request, checkRecipient, checkJob } = this.inputAccess(
+      childOrderId, recipient, readChild,
+    );
     checkRecipient();
+    assert(!request.selected_input_policy, "BULL_PEER_BOUNDED_INPUT_REQUIRED", 409);
     await checkJob();
-    const file = await readFile(request.selected_input);
+    const input = Object.freeze({ ...request.selected_input });
+    const file = await readFile(input);
     assert(file instanceof Uint8Array, "BULL_PEER_ARTIFACT_MISMATCH", 409);
     const bytes = new Uint8Array(file);
     assert(
-      "sha256:" + bytesToHex(sha256(bytes)) ===
-        request.selected_input.content_hash,
+      "sha256:" + bytesToHex(sha256(bytes)) === input.content_hash,
       "BULL_PEER_ARTIFACT_MISMATCH",
       409,
     );
     await checkJob();
     checkRecipient();
     return bytes;
+  }
+
+  /** Read only the originally selected revision. The host opens its
+   * authenticated storage object using the exact signed policy; bytes cannot
+   * be handed to the recipient until the full digest and current grant pass. */
+  async releaseBoundedInput(
+    childOrderId: string,
+    recipient: ExternalPrincipal,
+    readChild: (id: string) => Promise<BullOrder | null>,
+    readFile: (
+      input: Readonly<PeerCommissionRequest["selected_input"]>,
+      policy: Readonly<BullPeerSelectedInputPolicy>,
+    ) => Promise<BullPeerSelectedInputSource>,
+  ) {
+    const { request, checkRecipient, checkJob } = this.inputAccess(
+      childOrderId, recipient, readChild,
+    );
+    checkRecipient();
+    assert(request.selected_input_policy, "BULL_PEER_INPUT_POLICY_REQUIRED", 409);
+    const policy = Object.freeze({ ...request.selected_input_policy });
+    const input = Object.freeze({ ...request.selected_input });
+    await checkJob();
+    const source = await readFile(input, policy);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let done = false;
+    try {
+      // The grant or original funded child may have changed during storage I/O.
+      await checkJob();
+      checkRecipient();
+      assert(
+        source.media_type === policy.media_type &&
+          source.byte_length === policy.byte_length &&
+          source.byte_length <= policy.max_bytes,
+        "BULL_PEER_ARTIFACT_MISMATCH",
+        409,
+      );
+      reader = source.body.getReader();
+      const bytes = new Uint8Array(policy.byte_length);
+      let offset = 0;
+      let chunks = 0;
+      for (;;) {
+        const next = await reader.read();
+        checkRecipient();
+        if (next.done) {
+          done = true;
+          break;
+        }
+        assert(
+          ++chunks <= maxSelectedInputChunks &&
+            next.value instanceof Uint8Array &&
+            next.value.byteLength > 0 &&
+            next.value.byteLength <= bytes.byteLength - offset,
+          "BULL_PEER_ARTIFACT_MISMATCH",
+          409,
+        );
+        bytes.set(next.value, offset);
+        offset += next.value.byteLength;
+      }
+      assert(
+        offset === policy.byte_length &&
+          "sha256:" + bytesToHex(sha256(bytes)) === input.content_hash,
+        "BULL_PEER_ARTIFACT_MISMATCH",
+        409,
+      );
+      await checkJob();
+      checkRecipient();
+      return bytes;
+    } finally {
+      // Do not keep consuming a rejected or revoked stream. A cleanup failure
+      // cannot replace the original verification result.
+      if (reader) {
+        try {
+          if (!done) await reader.cancel();
+        } catch {
+          // The store may have already closed the stream.
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        try {
+          await source.body.cancel();
+        } catch {
+          // The store may have already closed the stream.
+        }
+      }
+    }
   }
 
   private commitOutcome(
