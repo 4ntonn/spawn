@@ -94,6 +94,8 @@ Headers: `x-spawn-timestamp` (unix seconds) and `x-spawn-signature`. Skew is fiv
 
 The suggestion object is `spawn-clip-suggestion-v1`: time ranges, a normalized crop, optional face-track samples, captions, and a transcript. SPAWN may replace the ranges after asking OpenRouter. Applying the suggestion is a separate render job.
 
+Set `analysis_protocol` to `spawn.clip-transcript.v2` with `render_clips: false` to request source-bound transcript evidence. The worker returns `spawn-clip-suggestion-v2` with the source SHA-256 and no proposed clip ranges. It reports how many transcript segments were returned or discarded as empty and rejects excessive or invalid evidence. Leave the field out to keep the v1 response.
+
 Source limits match SPAWN: 128 MiB and 30 minutes. Clips are at most 60 seconds.
 
 ## Word-timed captions
@@ -220,6 +222,8 @@ SPAWN calls OpenRouter itself after the GPU worker returns a transcript. The def
 Applying a suggestion asks Modal to render private 9:16 MP4s with the captions burned in. Those files have to fit the existing clip caps (60 seconds, 64 MiB) and the 1 GiB workspace media quota. Nothing is posted to a social network. Every encode on this path is 8-bit 4:2:0 H.264 whatever the source stores: a 10-bit HDR recording or a 4:2:2/4:4:4 file would otherwise deliver a High 10, High 4:2:2 or High 4:4:4 clip that browsers, phones and social platforms do not decode. The source's colour tags (such as HLG, BT.2020) are kept, nothing is tone-mapped.
 
 Renders are square-pixel 9:16 (720x1280 manual, 1080x1920 contain). The suggested default crop is the centre 9:16 strip of the picture as displayed, so a source that stores non-square pixels (anamorphic DV, HDV or MPEG-TS files) keeps its proportions. A manual crop that is not 9:16 as displayed is stretched to fill the frame, as it already is for square-pixel sources. Every render carries one audio track, the source's first, as the importer's output does; a recording with separate tracks or a dual-language file does not deliver them all.
+
+A signed clip render can include a `spawn.clip-edit.v2` envelope. The worker hashes the supplied manifest JSON and checks its source SHA-256, declared duration, and cut against the signed request. It also verifies the downloaded source bytes against the source SHA-256. V2 accepts one contiguous, normal-speed span with source audio and rejects outer crop or caption overrides. The render receipt includes the accepted manifest digest and the output digest. See the [shared edit fixture](tests/fixtures/clip-edit-v2.json).
 
 ## Worker secret and variable names
 

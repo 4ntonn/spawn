@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import unicodedata
+
+from spawn_clipper.policy import (
+    MAX_CAPTION_WORDS,
+    MAX_CAPTION_WORD_TEXT,
+    MAX_CLIP_MS,
+    MAX_DURATION_MS,
+    PolicyError,
+    validate_caption_style,
+)
+
+EDIT_VERSION = "spawn.clip-edit.v2"
+MAX_MANIFEST_BYTES = 64 * 1024
+_DIGEST = re.compile(r"^[a-f0-9]{64}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,159}$")
+
+
+def _invalid() -> None:
+    raise PolicyError("RENDER_EDIT_MANIFEST_INVALID")
+
+
+def _keys(value: object, required: set[str], optional: set[str] | None = None) -> None:
+    if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - (optional or set()):
+        _invalid()
+
+
+def _integer(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            _invalid()
+        result[key] = value
+    return result
+
+
+def _cues(values: object, duration: int, words: bool = False) -> None:
+    maximum = MAX_CAPTION_WORDS if words else 32
+    if not isinstance(values, list) or len(values) > maximum or (words and not values):
+        _invalid()
+    previous = 0
+    for cue in values:
+        _keys(cue, {"from_ms", "to_ms", "text"})
+        start, end, text = cue["from_ms"], cue["to_ms"], cue["text"]
+        if not _integer(start, previous if words else 0, duration) or not _integer(end, start + 1, duration):
+            _invalid()
+        if not isinstance(text, str) or not text or text != text.strip():
+            _invalid()
+        try:
+            if len(text.encode("utf-16-le")) // 2 > (MAX_CAPTION_WORD_TEXT if words else 240):
+                _invalid()
+        except UnicodeError as error:
+            raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
+        previous = end
+
+
+def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
+                       source_duration_ms: int | None = None) -> dict:
+    _keys(envelope, {"version", "canonical_json", "sha256"})
+    if envelope["version"] != EDIT_VERSION or not isinstance(envelope["canonical_json"], str):
+        _invalid()
+    digest = envelope["sha256"]
+    if not isinstance(digest, str) or not _DIGEST.fullmatch(digest):
+        _invalid()
+    try:
+        body = envelope["canonical_json"].encode("utf-8")
+        if not 1 <= len(body) <= MAX_MANIFEST_BYTES or hashlib.sha256(body).hexdigest() != digest:
+            _invalid()
+        plan = json.loads(body, object_pairs_hook=_unique_object, parse_constant=lambda _value: _invalid())
+    except (UnicodeError, ValueError, TypeError, RecursionError) as error:
+        raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
+    _keys(plan, {"version", "source_sha256", "source_duration_ms", "evidence_sha256",
+                 "reviewed_command_hash", "spans", "duration_ms", "framing", "crop",
+                 "captions", "caption_style", "audio", "export_profile"}, {"caption_words"})
+    if plan["version"] != EDIT_VERSION or plan["audio"] != "source" or plan["export_profile"] != "spawn.clip-vertical.v1":
+        _invalid()
+    for key in ("source_sha256", "evidence_sha256"):
+        if not isinstance(plan[key], str) or not _DIGEST.fullmatch(plan[key]):
+            _invalid()
+    if not isinstance(plan["reviewed_command_hash"], str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", plan["reviewed_command_hash"]):
+        _invalid()
+    if not _integer(plan["source_duration_ms"], 1, MAX_DURATION_MS) or not _integer(plan["duration_ms"], 1000, MAX_CLIP_MS):
+        _invalid()
+    if source_sha256 is not None and plan["source_sha256"] != source_sha256:
+        _invalid()
+    if source_duration_ms is not None and plan["source_duration_ms"] != source_duration_ms:
+        _invalid()
+    if not isinstance(plan["spans"], list) or len(plan["spans"]) != 1:
+        raise PolicyError("RENDER_EDIT_OPERATION_UNSUPPORTED")
+    span = plan["spans"][0]
+    _keys(span, {"occurrence_id", "source_in_ms", "source_out_ms", "rate", "output_in_ms", "output_out_ms"})
+    if not isinstance(span["occurrence_id"], str) or not _IDENTIFIER.fullmatch(span["occurrence_id"]):
+        _invalid()
+    if not _integer(span["source_in_ms"], 0, plan["source_duration_ms"]) or not _integer(span["source_out_ms"], span["source_in_ms"] + 1, plan["source_duration_ms"]):
+        _invalid()
+    if not _integer(span["rate"], 1, 1) or not _integer(span["output_in_ms"], 0, 0) or not _integer(span["output_out_ms"], plan["duration_ms"], plan["duration_ms"]):
+        _invalid()
+    if span["source_out_ms"] - span["source_in_ms"] != plan["duration_ms"]:
+        _invalid()
+    if plan["framing"] not in ("auto", "contain", "manual"):
+        _invalid()
+    crop = plan["crop"]
+    _keys(crop, {"x", "y", "width", "height"})
+    if any(type(value) not in (int, float) or not 0 <= value <= 1 for value in crop.values()):
+        _invalid()
+    if crop["width"] <= 0 or crop["height"] <= 0 or crop["x"] + crop["width"] > 1.000001 or crop["y"] + crop["height"] > 1.000001:
+        _invalid()
+    try:
+        style = validate_caption_style(plan["caption_style"])
+    except PolicyError as error:
+        raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
+    if style != plan["caption_style"]:
+        _invalid()
+    _cues(plan["captions"], plan["duration_ms"])
+    if "caption_words" in plan:
+        _cues(plan["caption_words"], plan["duration_ms"], True)
+        comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
+        if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
+            _invalid()
+    return plan
+
+
+def compiled_render_clip(clip: dict, *, source_sha256: str | None = None,
+                         source_duration_ms: int | None = None, wire: bool = False) -> dict:
+    if "edit_manifest" not in clip:
+        return clip
+    optional = {"put_url"} if wire else {"put_url", "framing", "crop", "captions", "caption_words", "caption_style"}
+    _keys(clip, {"in_ms", "out_ms", "aspect", "edit_manifest"}, optional)
+    plan = read_edit_manifest(clip["edit_manifest"], source_sha256=source_sha256,
+                              source_duration_ms=source_duration_ms)
+    span = plan["spans"][0]
+    if type(clip["in_ms"]) is not int or type(clip["out_ms"]) is not int or clip["in_ms"] != span["source_in_ms"] or clip["out_ms"] != span["source_out_ms"] or clip["aspect"] != "9:16":
+        _invalid()
+    for key in ("framing", "crop", "captions", "caption_words", "caption_style"):
+        if key in clip and clip[key] != plan.get(key):
+            _invalid()
+    return {**clip, "in_ms": span["source_in_ms"], "out_ms": span["source_out_ms"],
+            "framing": plan["framing"], "crop": plan["crop"], "captions": plan["captions"],
+            "caption_style": plan["caption_style"],
+            **({"caption_words": plan["caption_words"]} if "caption_words" in plan else {})}

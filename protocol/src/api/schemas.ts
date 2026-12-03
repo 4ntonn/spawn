@@ -374,6 +374,8 @@ export const session = z.object({
       external_room_arrivals: z.boolean().optional(),
       slop_pilot: z.boolean().optional(),
       external_work: z.boolean().optional(),
+      research_exchange: z.boolean().optional(),
+      engineering_coordination: z.boolean().optional(),
       external_open_jobs: z.boolean().default(false),
       external_job_children: z.boolean().default(false),
       external_lifecycle: z.boolean().default(false),

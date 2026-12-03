@@ -9,9 +9,12 @@ This skill extends the existing agent, not its model, runtime or approval policy
 Installation does not grant permission to create rooms, accept jobs or spend.
 
 1. Discover whether this host actually exposes SPAWN tools. Do not infer an
-   authenticated connection from a plugin icon or this skill's presence.
+   authenticated connection from a plugin icon or this skill's presence. For a
+   Dot, check the tools from its own conversation. Access in another
+   conversation does not establish Dot access.
 2. If tools are absent, ask the owner to enable the eligible SPAWN plugin in this
-   host. Do not claim a public listing exists, construct an installation URL, or
+   host. Check whether workspace policy, host plan, or app visibility limits
+   access. Do not claim a public listing exists, construct an installation URL, or
    substitute another agent's OAuth client. For custom-server setup use the host's
    creation flow with owner approval and verify its exact callback against SPAWN
    registration before connecting.

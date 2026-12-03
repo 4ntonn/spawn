@@ -28,6 +28,7 @@ from spawn_clipper.policy import (
     OPENSHORTS_COMMIT,
     MAX_CAPTION_WORDS,
     MAX_CAPTION_WORD_TEXT,
+    MAX_SUGGESTION_BYTES,
     PolicyError,
     assert_core_checkout,
     assert_direct_source_url,
@@ -37,6 +38,7 @@ from spawn_clipper.policy import (
     validate_caption_words,
     windows_from_transcript,
 )
+from spawn_clipper.transcript import normalize_transcript
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
 MAX_SHORTS_SCAN = 64
@@ -52,7 +54,7 @@ def run_job(job: dict) -> dict:
         _download(job["source_get_url"], source, job["source_bytes"], job["source_sha256"])
         _block_url_ingest()
         transcript, frame, _picked = _openshorts(source, job)
-        clips = windows_from_transcript(
+        clips = [] if job.get("analysis_protocol") else windows_from_transcript(
             transcript.get("segments") or [],
             int(job["duration_ms"]),
             int(job["max_clips"]),
@@ -80,6 +82,8 @@ def run_job(job: dict) -> dict:
             frame=frame,
         )
         body = _canonical_bytes(document)
+        if job.get("analysis_protocol") and len(body) > MAX_SUGGESTION_BYTES:
+            raise PolicyError("SUGGESTION_TOO_LARGE")
         _put(job["suggestion_put_url"], body, "application/json")
         return {
             "state": "succeeded",
@@ -180,7 +184,11 @@ def _openshorts(source: Path, job: dict):
     if hasattr(main, "_download_youtube_video"):
         main._download_youtube_video = _blocked
     transcript_raw = main.transcribe_video(str(source))
-    transcript = _transcript(transcript_raw, int(job["duration_ms"]))
+    transcript = (
+        normalize_transcript(transcript_raw, int(job["duration_ms"]), _transcript_words)
+        if job.get("analysis_protocol") == "spawn.clip-transcript.v2"
+        else _transcript(transcript_raw, int(job["duration_ms"]))
+    )
     frame = _frame(source)
     # Moment picking stays on SPAWN's OpenRouter call. This process does not
     # receive a Gemini or OpenRouter key.
@@ -494,6 +502,7 @@ def render_chosen(job: dict, on_clip=None) -> dict:
                 "index": index,
                 "bytes": len(body),
                 "sha256": hashlib.sha256(body).hexdigest(),
+                **({"edit_manifest_sha256": clip["edit_manifest"]["sha256"]} if "edit_manifest" in clip else {}),
             }
             renders.append(record)
             if on_clip is not None:
@@ -548,6 +557,10 @@ def _probe_size(source: Path) -> tuple[int, int]:
 
 
 def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height: int) -> None:
+    if "edit_manifest" in clip:
+        from spawn_clipper.edit_plan import compiled_render_clip
+
+        clip = compiled_render_clip(clip)
     framing = clip.get("framing", "manual")
     crop = clip.get("crop") or {"x": 0.3, "y": 0, "width": 0.4, "height": 1}
     x = max(0, min(width - 2, int(crop["x"] * width)))
