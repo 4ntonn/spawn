@@ -42,6 +42,17 @@ function runChecker(mutatedCatalogue) {
   }
 }
 
+function runCheckerWithCatalogueText(text) {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    writeFileSync(join(dir, "catalogue", "platform-rooms.v1.json"), text);
+    return spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 test("clean catalogue still passes", () => {
   const result = runChecker();
   assert.equal(result.status, 0, result.stderr);
@@ -215,6 +226,37 @@ test("a non-object proposal is reported as a validation error", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a malformed proposal JSON is reported as a validation error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-malformed-"));
+  try {
+    mkdirSync(join(dir, "proposals"));
+    const file = join(dir, "proposals", "bad.json");
+    writeFileSync(file, "{not valid json");
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), file], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /not valid JSON/);
+    assert.doesNotMatch(result.stderr, /^\s+at /m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a malformed catalogue is reported as a validation error", () => {
+  const result = runCheckerWithCatalogueText("{not valid json");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json: not valid JSON/);
+  assert.doesNotMatch(result.stderr, /^\s+at /m);
+});
+
+test("a catalogue that parses to null is reported as not an object", () => {
+  const result = runCheckerWithCatalogueText("null");
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /must be an object/);
+  assert.doesNotMatch(result.stderr, /^\s+at /m);
 });
 
 test("prototype property names for room kind report a validation error instead of throwing", () => {
