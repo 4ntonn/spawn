@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash, id, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, id, rows, type SqlLike } from "../common";
 import { serviceCardSchema } from "../commissioning/contracts";
 import { evidenceHash, identifier } from "../compute-credit-contracts";
 import { idSchema, moneySchema, type ExternalPrincipal } from "./contracts";
@@ -286,13 +286,21 @@ export class BullServiceRegistry {
     assert(current, "BULL_HIRE_ORIGIN_DENIED", 403);
     return requirements.parse(current);
   }
+  private decode(body: string): Hire {
+    try {
+      return JSON.parse(body) as Hire;
+    } catch {
+      throw new DomainError("BULL_HIRE_CORRUPT", 500);
+    }
+  }
+
   private lookup(id: string) {
     const row = rows<{ body: string }>(
       this.sql,
       "SELECT body FROM bull_service_hires WHERE id=?",
       id,
     )[0];
-    return row ? (JSON.parse(row.body) as Hire) : null;
+    return row ? this.decode(row.body) : null;
   }
   private save(hire: Hire) {
     this.sql.exec(
@@ -315,7 +323,7 @@ export class BullServiceRegistry {
         selection.work_order_id,
       )[0];
       if (prior) {
-        const hire = JSON.parse(prior.body) as Hire;
+        const hire = this.decode(prior.body);
         assert(
           hire.origin_room_id === selection.origin_room_id,
           "BULL_HIRE_SELECTION_CONFLICT",
