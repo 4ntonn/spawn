@@ -702,4 +702,29 @@ describe("funded Bull order through the scoped conversation router", () => {
       "BULL_ACCEPTED_DELIVERY_REQUIRED",
     );
   });
+
+  it("reports a corrupt stored order as BULL_ORDER_CORRUPT", async () => {
+    const order = await reserve(),
+      id = order.terms.order_id;
+    sql.db
+      .prepare("UPDATE bull_funded_orders SET body=? WHERE order_id=?")
+      .run("{broken", id);
+    expect(() => journal.read(id)).toThrow(
+      expect.objectContaining({ code: "BULL_ORDER_CORRUPT", status: 500 }),
+    );
+  });
+
+  it("reports a corrupt stored work receipt as BULL_ORDER_CORRUPT", async () => {
+    const order = await funded(),
+      id = order.terms.order_id;
+    journal.recordDelivery(id, delivery);
+    sql.db
+      .prepare(
+        "UPDATE bull_order_work_receipts SET body=? WHERE order_id=?",
+      )
+      .run("{broken", id);
+    expect(() => journal.workHistory(id)).toThrow(
+      expect.objectContaining({ code: "BULL_ORDER_CORRUPT", status: 500 }),
+    );
+  });
 });
