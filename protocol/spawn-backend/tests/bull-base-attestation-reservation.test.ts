@@ -47,6 +47,8 @@ async function mounted() {
     initialDb.sql.exec("INSERT INTO bull_buyer_wallet_requests(order_id,step,sender,nonce,body,gas_bound,signed,tx_hash) VALUES(?,?,?,?,?,?,?,?)",
       id, step, x.terms.payer, tx.nonce, JSON.stringify(request), "80100", tx.serialized, tx.hash);
   }
+  initialDb.sql.exec("INSERT INTO bull_attestation_fee_coverage(order_id,funding_request_id) VALUES(?,?)",
+    id, x.journal.read(id, "fund").request.request_id);
   return { ...x, id, ...initialDb, reopen:() => { db.close(); return open(); }, expire:() => { now = x.terms.expires_at_seconds + 1; },
     beforeExpiry:() => { now = x.now; } };
 }
@@ -76,11 +78,6 @@ it("recovers the exact signed attestation and reserves its cost before releasing
 
 it("rejects conflicting nonces and preserves unconfirmed exposure through expiry", async () => {
   const x = await mounted();
-  // These legacy rows have signed funding bytes but no attestation-coverage record.
-  x.expire();
-  expect(() => x.settle.prepare(x.id, "refund", {...txGas, nonce:4}, "0", terminal)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
-  x.beforeExpiry();
-  expect(() => x.settle.prepare(x.id, "release", txGas, "0", terminal)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
   x.sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
     "another-order", x.arbiter.address.toLowerCase(), gas.nonce, "{}");
   await expect(x.attest.prepare(x.id, gas, "1", allow, x.rpc)).rejects.toThrow("BULL_WALLET_NONCE_RESERVED");
@@ -91,6 +88,22 @@ it("rejects conflicting nonces and preserves unconfirmed exposure through expiry
   const feesWithoutAttest = (BigInt(x.terms.max_gas_cost_wei) - 160200n - 80000n).toString();
   expect(() => x.settle.prepare(x.id, "refund", refundGas, feesWithoutAttest, terminal)).toThrow("BULL_AGGREGATE_GAS_LIMIT");
   expect(x.settle.prepare(x.id, "refund", refundGas, "0", terminal).prior_gas_bound_wei).toBe("240201");
+});
+
+it("cannot acquire fee coverage via a later hold on a restored legacy order", async () => {
+  const x = await mounted();
+  const req = await x.attest.prepare(x.id, gas, "10", allow, x.rpc);
+  const signed = await x.arbiter.signTransaction(Transaction.from(req.unsigned_transaction));
+  // Restore the two historical shapes: an unsigned attestation already present, then no hold at all.
+  x.sql.exec("DELETE FROM bull_attestation_fee_coverage WHERE order_id=?", x.id);
+  expect(x.attest.read(x.id)?.request).toEqual(req);
+  expect(() => x.attest.acceptSignature(x.id, signed, allow)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  x.expire();
+  expect(() => x.settle.prepare(x.id, "refund", {...txGas, nonce:4}, "0", terminal)).toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  x.beforeExpiry();
+  x.sql.exec("DELETE FROM bull_attestation_wallet_requests WHERE order_id=?", x.id);
+  await expect(x.attest.prepare(x.id, gas, "10", allow, x.rpc)).rejects.toThrow("BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  expect(x.attest.read(x.id)).toBeNull();
 });
 
 it("records delayed finality for the original review without granting a superseding review its release", async () => {

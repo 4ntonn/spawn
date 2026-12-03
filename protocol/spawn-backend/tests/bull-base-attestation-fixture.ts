@@ -154,6 +154,12 @@ export function attestationFixture(funding = digest("aa")) {
     hash: pinned,
     value: "0x0",
     chainId: "0x2105",
+    type: "0x2",
+    nonce: hex(attestationGas.nonce),
+    gas: hex(Number(attestationGas.gas_limit)),
+    maxFeePerGas: hex(Number(attestationGas.max_fee_per_gas_wei)),
+    maxPriorityFeePerGas: hex(Number(attestationGas.max_priority_fee_per_gas_wei)),
+    accessList: [] as { address: string; storageKeys: string[] }[],
     input: "0xa3bb24cc" + words(7, 0).slice(2),
   };
   const state = { finalized: reviewed, priorAttested: false, history: [event] };

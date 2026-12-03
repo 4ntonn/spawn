@@ -75,11 +75,15 @@ export class BullBaseAttestationWalletJournal {
     return order;
   }
   async prepare(id: string, gas: BullBaseGas, additional: string, mandate: Mandate, rpc: BullBaseRpc) {
+    const order = this.order(id);
+    this.buyer.requireAttestationFeeCoverage(order);
     const old = this.read(id);
-    const observed = old?.request ?? await prepareBaseBullAttestation(this.order(id), rpc);
+    const observed = old?.request ?? await prepareBaseBullAttestation(order, rpc);
     return this.tx(() => {
       const current = this.read(id);
-      const request = prepareBaseBullAttestationRequest(this.order(id), current?.request ?? observed, gas,
+      const latest = this.order(id);
+      this.buyer.requireAttestationFeeCoverage(latest);
+      const request = prepareBaseBullAttestationRequest(latest, current?.request ?? observed, gas,
         additional, this.buyer, Math.floor(this.now() / 1000));
       check(mandate.allows(Object.freeze({...request})) === true, "BULL_WALLET_MANDATE_REQUIRED");
       if (current) {
@@ -112,7 +116,9 @@ export class BullBaseAttestationWalletJournal {
         check(row.transaction_hash === signed.hash, "BULL_ORIGINAL_ATTESTATION_REQUIRED");
         return row.transaction_hash;
       }
-      const expected = prepareBaseBullAttestationRequest(this.order(id), request, {
+      const order = this.order(id);
+      this.buyer.requireAttestationFeeCoverage(order);
+      const expected = prepareBaseBullAttestationRequest(order, request, {
         nonce: signed.nonce, gas_limit: signed.gasLimit.toString(), max_fee_per_gas_wei: signed.maxFeePerGas!.toString(),
         max_priority_fee_per_gas_wei: signed.maxPriorityFeePerGas!.toString(),
       }, request.additional_fee_bound_wei, this.buyer, Math.floor(this.now() / 1000));

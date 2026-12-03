@@ -155,17 +155,18 @@ export class BullBaseBuyerWalletJournal {
     }
     return { request, transaction_hash: row.tx_hash };
   }
-  readAttestation(order: BullOrder) {
-    const hold = readBullAttestationHold(this.sql, order);
-    if (hold) return hold;
-    // An absent row proves zero only when this journal tracked the original fund.
+  requireAttestationFeeCoverage(order: BullOrder) {
     const id = order.terms.order_id;
     const covered = rows<{ funding_request_id: string }>(this.sql,
       "SELECT funding_request_id FROM bull_attestation_fee_coverage WHERE order_id=?", id)[0];
     const fund = this.entry(id, "fund");
-    check(covered && fund && covered.funding_request_id === this.request(fund).request_id,
-      "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
-    return null;
+    check(covered && fund && fund.tx_hash && fund.tx_hash === order.funding_tx &&
+      covered.funding_request_id === this.request(fund).request_id, "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  }
+  readAttestation(order: BullOrder) {
+    // A later attestation reservation cannot establish coverage for an earlier untracked fund.
+    this.requireAttestationFeeCoverage(order);
+    return readBullAttestationHold(this.sql, order);
   }
   prepare(
     orderId: string,

@@ -91,3 +91,19 @@ it("reconciles the original finalized first attestation after the durable review
   x.reviewed.hash = x.other;
   await expect(observe()).rejects.toThrow();
 });
+
+it("refuses a mined copy of the call with a different reserved transaction envelope", async () => {
+  const x = attestationFixture();
+  const call = await prepareBaseBullAttestation(x.order, x.rpc);
+  const request = prepareBaseBullAttestationRequest(x.order, call, gas, "700", x.journal, x.now);
+  x.mine(x.pinned);
+
+  for (const field of ["type", "nonce", "gas", "maxFeePerGas", "maxPriorityFeePerGas"] as const) {
+    const original = x.tx[field];
+    x.tx[field] = "0x42";
+    await expect(observeBaseBullAttestation(x.order, request, x.pinned, x.rpc)).rejects.toThrow();
+    x.tx[field] = original;
+  }
+  x.tx.accessList.push({ address: call.to, storageKeys: [] });
+  await expect(observeBaseBullAttestation(x.order, request, x.pinned, x.rpc)).rejects.toThrow();
+});

@@ -198,11 +198,28 @@ export async function observeBaseBullAttestation(
   check(original && hash(original.lock) === hash(order.lock));
   const anchor = await baseBullBlockAt(BigInt(call.anchor_block_number), rpc);
   check(anchor.hash === call.anchor_block_hash && anchor.timestamp < block.timestamp);
+  const reserved = Transaction.from(request.unsigned_transaction);
+  check(
+    !reserved.isSigned() &&
+      reserved.type === 2 &&
+      reserved.unsignedSerialized === request.unsigned_transaction &&
+      reserved.chainId === BigInt(base.id) &&
+      reserved.to?.toLowerCase() === call.to &&
+      reserved.value === 0n &&
+      reserved.data === call.data &&
+      reserved.accessList?.length === 0,
+  );
   const tx = baseBullTransaction
     .extend({
       blockNumber: baseBullQuantity,
       transactionIndex: baseBullQuantity,
       chainId: baseBullQuantity,
+      type: baseBullQuantity,
+      nonce: baseBullQuantity,
+      gas: baseBullQuantity,
+      maxFeePerGas: baseBullQuantity,
+      maxPriorityFeePerGas: baseBullQuantity,
+      accessList: z.tuple([]),
     })
     .parse(await rpc("eth_getTransactionByHash", [txHash]));
   check(
@@ -214,7 +231,12 @@ export async function observeBaseBullAttestation(
       tx.to === call.to &&
       tx.input === call.data &&
       tx.value === 0n &&
-      tx.chainId === BigInt(base.id),
+      tx.chainId === reserved.chainId &&
+      tx.type === 2n &&
+      tx.nonce === BigInt(reserved.nonce) &&
+      tx.gas === reserved.gasLimit &&
+      tx.maxFeePerGas === reserved.maxFeePerGas &&
+      tx.maxPriorityFeePerGas === reserved.maxPriorityFeePerGas,
   );
   const event = abi.encodeEventLog("Attested", [call.agreement_id, 0, call.sender]);
   const matches = (log: (typeof receipt.logs)[number]) =>
