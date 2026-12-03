@@ -754,3 +754,75 @@ it("reads hosted template discovery while binding each public card to its instal
       ?.recipient_status,
   ).toBe("no_available_offer");
 });
+
+
+it("bounds advancing directory pages across the census without inferring absence", async () => {
+  let reads = 0;
+  const report = await assessBullRoomCoverage(atlas, {
+    discover: async () => ({ offers: [], next_cursor: String(++reads).padStart(4, "0") }),
+    acceptedQualification: async () => { throw Error("no candidate"); },
+  }, { maxPages: 2 });
+  expect(reads).toBe(2);
+  expect(report.census).toMatchObject({ complete: false, used: { maxPages: 2 } });
+  expect(report.rooms.every((r) => r.status === "census_incomplete")).toBe(true);
+  expect(report.directions.every((d) => d.recipient_status === "census_incomplete")).toBe(true);
+});
+
+it("bounds offer and sample work and preserves explicit owner withdrawal", async () => {
+  const blueprint = { ...atlas.rooms[0], exchanges: [] };
+  const catalogue = { version: 1, rooms: [blueprint], native_targets: [] };
+  await enroll();
+  const listed = (await registry.list("engineering")).offers[0];
+  let samples = 0;
+  const reader: BullCoverageReader = {
+    bindings: async () => ["engineering"],
+    page: async () => ({ offers: [listed, listed], next_cursor: null }),
+    acceptedQualification: async () => { samples++; return null; },
+  };
+  const cappedOffers = await assessBullRoomCoverage(catalogue, reader, { maxOffers: 1 });
+  expect(samples).toBe(1);
+  expect(cappedOffers.rooms[0].status).toBe("census_incomplete");
+  expect(cappedOffers.census).toMatchObject({ complete: false, used: { maxOffers: 1, maxSamples: 1 } });
+  samples = 0;
+  const cappedSamples = await assessBullRoomCoverage(catalogue, reader, { maxSamples: 1 });
+  expect(samples).toBe(1);
+  expect(cappedSamples.rooms[0].status).toBe("census_incomplete");
+  const withheld = await assessBullRoomCoverage(catalogue, {
+    ...reader,
+    operatorWithheld: async () => true,
+  }, { maxBindings: 0 });
+  expect(withheld.rooms[0]).toMatchObject({ status: "operator_withheld", qualified: [] });
+  expect(withheld.census?.complete).toBe(false);
+  const cappedBindings = await assessBullRoomCoverage(catalogue, reader, { maxBindingReads: 0 });
+  expect(cappedBindings.rooms[0].status).toBe("census_incomplete");
+  await expect(assessBullRoomCoverage(catalogue, reader, { maxPages: -1 })).rejects.toThrow("budget");
+});
+
+it("distinguishes full and unknown hosted capacity and permits exact budget completion", async () => {
+  const blueprint = { ...atlas.rooms[0], exchanges: [] };
+  const catalogue = { version: 1, rooms: [blueprint], native_targets: [] };
+  await enroll();
+  const listed = (await registry.list("engineering")).offers[0];
+  const installed = {
+    ...listed,
+    card: { ...listed.card, room_id: blueprint.id },
+    target_template_id: blueprint.id,
+    room_id: "installed",
+    room_source: "materialized_blueprint" as const,
+    definition_hash: blueprint.definition_hash,
+    enrollment_revision: listed.service_revision,
+  };
+  let slots: number | null = 0;
+  const reader = {
+    discover: async () => ({ offers: [{ ...installed, available_slots: slots }], next_cursor: null }),
+    acceptedQualification: async () => { throw Error("unavailable provider sampled"); },
+  };
+  const limits = { maxPages: 1, maxOffers: 1, maxSamples: 0 };
+  const full = await assessBullRoomCoverage(catalogue, reader, limits);
+  expect(full.rooms[0].status).toBe("no_available_offer");
+  expect(full.census?.complete).toBe(true);
+  slots = null;
+  const unknown = await assessBullRoomCoverage(catalogue, reader, limits);
+  expect(unknown.rooms[0].status).toBe("census_incomplete");
+  expect(unknown.census?.complete).toBe(false);
+});

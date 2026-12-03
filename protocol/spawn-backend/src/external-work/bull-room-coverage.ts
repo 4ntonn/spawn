@@ -56,6 +56,7 @@ export const bullCoverageCatalogue = z
 type Room = z.infer<typeof room>;
 type Availability =
   | "directory_not_checked"
+  | "census_incomplete"
   | "no_visible_installation"
   | "operator_withheld"
   | "no_available_offer"
@@ -64,7 +65,8 @@ type Availability =
 type Assistance = "specialist_assisted" | "human_assisted" | "agent_work";
 type OfferPage = ReturnType<BullServiceRegistry["list"]>;
 type Offer = OfferPage["offers"][number];
-type InstalledOffer = Offer & {
+type InstalledOffer = Omit<Offer, "available_slots"> & {
+  available_slots: number | null;
   target_template_id: string;
   room_id: string;
   definition_hash: string;
@@ -113,29 +115,90 @@ export const bullServiceQualification = z
   })
   .strict();
 
-async function collectPages<T extends Offer>(
+export interface BullCoverageLimits {
+  maxBindingReads: number;
+  maxBindings: number;
+  maxPages: number;
+  maxOffers: number;
+  maxSamples: number;
+}
+
+// Aggregate limits across the entire census, not per room or directory.
+const defaultCoverageLimits: Readonly<BullCoverageLimits> = {
+  maxBindingReads: 256,
+  maxBindings: 1024,
+  maxPages: 512,
+  maxOffers: 4096,
+  maxSamples: 1024,
+};
+
+class CoverageBudget {
+  readonly limits: BullCoverageLimits;
+  readonly used: BullCoverageLimits = {
+    maxBindingReads: 0,
+    maxBindings: 0,
+    maxPages: 0,
+    maxOffers: 0,
+    maxSamples: 0,
+  };
+  incomplete = false;
+
+  constructor(overrides: Partial<BullCoverageLimits>) {
+    this.limits = { ...defaultCoverageLimits, ...overrides };
+    for (const key of Object.keys(defaultCoverageLimits) as (keyof BullCoverageLimits)[]) {
+      const value = this.limits[key];
+      if (!Number.isSafeInteger(value) || value < 0 || value > defaultCoverageLimits[key])
+        throw new Error("Invalid Bull coverage budget: " + key);
+    }
+  }
+
+  take(key: keyof BullCoverageLimits) {
+    if (this.used[key] >= this.limits[key]) {
+      this.incomplete = true;
+      return false;
+    }
+    this.used[key]++;
+    return true;
+  }
+}
+
+type PageScan<T> = { offers: T[]; complete: boolean };
+type AvailableInstalledOffer = InstalledOffer & { available_slots: number };
+
+async function collectPages<T extends Offer | InstalledOffer>(
   pageFor: (
     after: string,
   ) => Promise<{ offers: T[]; next_cursor: string | null }>,
   belongs: (offer: T) => boolean,
-) {
-  const offers: T[] = [];
+  budget: CoverageBudget,
+): Promise<PageScan<T & { available_slots: number }>> {
+  const offers: (T & { available_slots: number })[] = [];
   let after = "";
+  let complete = true;
   for (;;) {
+    if (!budget.take("maxPages")) return { offers, complete: false };
     const page = await pageFor(after);
     for (const offer of page.offers) {
+      if (!budget.take("maxOffers")) return { offers, complete: false };
+      const slots = offer.available_slots;
       if (
         !belongs(offer) ||
         offer.card.availability !== "available" ||
-        !Number.isSafeInteger(offer.available_slots) ||
-        offer.available_slots <= 0 ||
+        (slots !== null && (!Number.isSafeInteger(slots) || slots < 0)) ||
         offer.currency !== "USDC" ||
         offer.chain !== "base"
       )
         throw new Error("Invalid Bull discovery response");
-      offers.push(offer);
+      // A full provider is not a candidate; unknown capacity must not be
+      // reported as proof that no available provider exists.
+      if (slots === null) {
+        complete = false;
+        budget.incomplete = true;
+      } else if (slots > 0) {
+        offers.push({ ...offer, available_slots: slots });
+      }
     }
-    if (page.next_cursor === null) return offers;
+    if (page.next_cursor === null) return { offers, complete };
     if (!page.next_cursor || page.next_cursor <= after)
       throw new Error("Bull directory cursor failed to advance");
     after = page.next_cursor;
@@ -167,17 +230,20 @@ function matchesSample(raw: unknown, blueprint: Room, offer: Offer) {
 export async function assessBullRoomCoverage(
   raw: unknown,
   reader?: BullCoverageReader | BullInstalledCoverageReader,
+  limits: Partial<BullCoverageLimits> = {},
 ) {
   const catalogue = bullCoverageCatalogue.parse(raw);
+  const budget = new CoverageBudget(limits);
   const rooms = [];
-  const publicDirectory = new Map<string, Promise<Offer[]>>();
-  const nativeDirectory = new Map<string, Promise<InstalledOffer[]>>();
+  const publicDirectory = new Map<string, Promise<PageScan<Offer>>>();
+  const nativeDirectory = new Map<string, Promise<PageScan<AvailableInstalledOffer>>>();
   function publicOffers(id: string, source: BullCoverageReader) {
     let found = publicDirectory.get(id);
     if (!found) {
       found = collectPages(
         (after) => source.page(id, after),
         (offer) => offer.card.room_id === id,
+        budget,
       );
       publicDirectory.set(id, found);
     }
@@ -197,6 +263,7 @@ export async function assessBullRoomCoverage(
           !!o.room_id &&
           digest.safeParse(o.enrollment_revision).success &&
           digest.safeParse(o.definition_hash).success,
+        budget,
       );
       nativeDirectory.set(target, found);
     }
@@ -220,8 +287,11 @@ export async function assessBullRoomCoverage(
       enrollment_revision?: string;
     }[] = [];
     let hasVisibleBinding: boolean | undefined;
+    let complete = true;
     if (reader && "discover" in reader) {
-      for (const offer of await installedOffers(blueprint.id, reader)) {
+      const scan = await installedOffers(blueprint.id, reader);
+      complete = scan.complete;
+      for (const offer of scan.offers) {
         if (
           offer.room_source === "materialized_blueprint" &&
           offer.definition_hash === blueprint.definition_hash
@@ -234,16 +304,31 @@ export async function assessBullRoomCoverage(
         }
       }
     } else if (reader) {
-      const bindings = new Set(
-        await reader.bindings(blueprint.id, blueprint.definition_hash),
-      );
-      hasVisibleBinding = bindings.size > 0;
-      for (const room_id of bindings)
-        for (const offer of await publicOffers(room_id, reader))
-          candidates.push({ room_id, offer });
+      if (!budget.take("maxBindingReads")) {
+        complete = false;
+      } else {
+        const bindings = await reader.bindings(blueprint.id, blueprint.definition_hash);
+        hasVisibleBinding = bindings.length > 0;
+        const seen = new Set<string>();
+        for (const room_id of bindings) {
+          if (!budget.take("maxBindings")) {
+            complete = false;
+            break;
+          }
+          if (seen.has(room_id)) continue;
+          seen.add(room_id);
+          const scan = await publicOffers(room_id, reader);
+          complete = complete && scan.complete;
+          for (const offer of scan.offers) candidates.push({ room_id, offer });
+        }
+      }
     }
     const qualified = [];
     for (const { room_id, offer, enrollment_revision } of candidates) {
+      if (!budget.take("maxSamples")) {
+        complete = false;
+        break;
+      }
       if (
         matchesSample(
           await reader!.acceptedQualification(
@@ -268,13 +353,15 @@ export async function assessBullRoomCoverage(
       ? "directory_not_checked"
       : withheld
         ? "operator_withheld"
-        : hasVisibleBinding === false
-          ? "no_visible_installation"
-          : !candidates.length
-            ? "no_available_offer"
-            : !qualified.length
-              ? "work_sample_unverified"
-              : "qualified_offer";
+        : !complete
+          ? "census_incomplete"
+          : hasVisibleBinding === false
+            ? "no_visible_installation"
+            : !candidates.length
+              ? "no_available_offer"
+              : !qualified.length
+                ? "work_sample_unverified"
+                : "qualified_offer";
     rooms.push({
       id: blueprint.id,
       definition_hash: blueprint.definition_hash,
@@ -295,21 +382,26 @@ export async function assessBullRoomCoverage(
         target?.status;
       if (!target) {
         const nativeId = native.get(edge.target)!;
-        const offers =
+        const scan =
           reader && "discover" in reader
-            ? (await installedOffers(edge.target, reader)).filter(
-                (o) =>
-                  o.room_source === "published_native_room" &&
-                  o.room_id === nativeId,
-              )
+            ? await installedOffers(edge.target, reader).then((result) => ({
+                ...result,
+                offers: result.offers.filter(
+                  (o) =>
+                    o.room_source === "published_native_room" &&
+                    o.room_id === nativeId,
+                ),
+              }))
             : reader
               ? await publicOffers(nativeId, reader)
-              : [];
+              : { offers: [], complete: true };
         recipientStatus = !reader
           ? "directory_not_checked"
-          : offers.length
-            ? "listed_native_offer"
-            : "no_available_offer";
+          : !scan.complete
+            ? "census_incomplete"
+            : scan.offers.length
+              ? "listed_native_offer"
+              : "no_available_offer";
       }
       directions.push({
         from: source.id,
@@ -321,5 +413,12 @@ export async function assessBullRoomCoverage(
       });
     }
   }
-  return { catalogue_hash: hash(catalogue), rooms, directions };
+  return {
+    catalogue_hash: hash(catalogue),
+    rooms,
+    directions,
+    ...(reader ? {
+      census: { complete: !budget.incomplete, limits: budget.limits, used: budget.used },
+    } : {}),
+  };
 }
