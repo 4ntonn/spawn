@@ -55,8 +55,10 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       const request = await prepareModelRequest(binding, identity.binding_hash, execution.callSite, model, context, options);
       requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
-      const result = v.parse(modelResultSchema,
-        await interruptible(native.executeModel(request), binding.deadline_ms, options?.signal));
+      const pin = binding.work_preference;
+      if (pin) requireCondition(typeof native.executePreferenceModel === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+      const pending = pin ? native.executePreferenceModel!(request, pin) : native.executeModel(request);
+      const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, options?.signal));
       requireCondition(result.request_key === request.request_key && result.wire_sha256 === request.wire_sha256,
         'NATIVE_ORIGINAL_MISMATCH');
       requireCondition(result.state === 'recorded', 'NATIVE_EFFECT_OUTCOME_UNKNOWN');

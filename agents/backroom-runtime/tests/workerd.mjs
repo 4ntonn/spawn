@@ -157,6 +157,30 @@ try {
     await post('/conflicting-dispatch', { ref: binding.binding_ref }, 409);
     await post('/read', { ref: binding.binding_ref, submissionId: 'sub_foreign' }, 409);
   });
+  await check('an accepted work preference reaches the user task and its grant is checked after restart', async () => {
+    const binding = await post('/configure-preference', { name: 'preference' });
+    const ref = binding.binding_ref;
+    references.add(ref);
+    const first = await send(ref);
+    assert.equal((await read(ref, first)).text, 'native conformance complete');
+    const before = await snapshot(ref);
+    assert.equal(before.gateway.length, 1);
+    const wire = JSON.parse(before.gateway[0].input.request.wire_text);
+    const users = wire.messages.filter(message => message.role === 'user');
+    assert.equal(users.length, 1);
+    assert.deepEqual(JSON.parse(users[0].content), {
+      task: binding.message, work_preference: { kind: 'preference', authority: 'context_only', text: 'Prefer a written handoff.' },
+    });
+    assert.ok(!JSON.stringify([wire.tools, ...wire.messages.filter(m => m.role !== 'user')]).includes('Prefer a written handoff.'));
+    await runtime.dispose();
+    runtime = start();
+    await runtime.ready;
+    assert.equal((await send(ref)).submissionId, first.submissionId);
+    await post('/revoke-preference', { ref });
+    await post('/send', { ref }, 409);
+    await post('/read', { ref, submissionId: first.submissionId }, 409);
+    assert.deepEqual((await snapshot(ref)).gateway, before.gateway);
+  });
   await check('lost admission acknowledgment across separate durable objects', async () => {
     const binding = await configure('lost_ack');
     await post('/send', { ref: binding.binding_ref }, 409);

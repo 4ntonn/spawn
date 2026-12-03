@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import { preferenceTaskMessage } from './work-preference.ts';
 import {
   bindingIdentity, parseBinding, receiptSchema, requireCondition,
   type NativeAuthority, type NativeDispatchReceipt,
@@ -51,11 +52,19 @@ export class NativeRuntimeBridge {
     assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
-    await this.native.prepareDispatch(intent);
+    const pin = binding.work_preference;
+    let message = binding.message;
+    if (pin) {
+      requireCondition(typeof this.native.preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+      const text = await this.native.preparePreferenceDispatch(intent, structuredClone(pin));
+      message = preferenceTaskMessage(binding.message, text, pin);
+    } else {
+      await this.native.prepareDispatch(intent);
+    }
     const receipt = v.parse(receiptSchema, await this.openConversation(intent.conversation_id).dispatch({
-      message: binding.message,
+      message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,
-        tool_version: binding.tool_version },
+        tool_version: binding.tool_version, ...(pin ? { work_preference: pin } : {}) },
       idempotencyKey: intent.delivery_key,
     }));
     await this.native.recordAdmission(intent, receipt);
@@ -68,11 +77,19 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'read'), bindingRef);
     const intent = await bindingIdentity(binding);
     // Work that was never admitted has no receipt to read, as in NativeResearchBridge.read.
-    const admission = await this.native.readAdmission(binding.binding_ref);
+    const pin = binding.work_preference;
+    if (pin) requireCondition(typeof this.native.readPreferenceAdmission === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+    const admission = pin ? await this.native.readPreferenceAdmission!(intent, pin) : await this.native.readAdmission(binding.binding_ref);
     requireCondition(admission !== null && admission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
     const receipt = v.parse(receiptSchema, admission);
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
-    return this.openConversation(intent.conversation_id).read(receipt.submissionId);
+    const output = await this.openConversation(intent.conversation_id).read(receipt.submissionId);
+    if (pin) {
+      const current = v.parse(receiptSchema, await this.native.readPreferenceAdmission!(intent, pin));
+      requireCondition(current.submissionId === receipt.submissionId && current.uid === receipt.uid &&
+        current.acceptedAt === receipt.acceptedAt, 'NATIVE_SUBMISSION_MISMATCH');
+    }
+    return output;
   }
 
   async abort(bindingRef: string): Promise<void> {
