@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import math
+
+from spawn_clipper.policy import MAX_CAPTION_WORD_TEXT, MAX_DURATION_MS, PolicyError
+
+EVIDENCE_VERSION = "spawn.clip-transcript.v2"
+MAX_SEGMENTS = 16_384
+MAX_SEGMENT_CHARACTERS = 4_000
+MAX_TEXT_BYTES = 256 * 1024
+
+
+def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict:
+    if not isinstance(raw, dict) or not isinstance(raw.get("segments"), list):
+        raise PolicyError("TRANSCRIPT_INVALID")
+    if isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or not 0 < duration_ms <= MAX_DURATION_MS:
+        raise PolicyError("TRANSCRIPT_DURATION_INVALID")
+    source_segments = raw["segments"]
+    if len(source_segments) > MAX_SEGMENTS:
+        raise PolicyError("TRANSCRIPT_SEGMENT_LIMIT")
+    segments = []
+    empty_segments = 0
+    text_bytes = 0
+    for segment in source_segments:
+        if not isinstance(segment, dict) or not isinstance(segment.get("text"), str):
+            raise PolicyError("TRANSCRIPT_INVALID")
+        text = segment["text"].strip()
+        if not text:
+            empty_segments += 1
+            continue
+        start = _milliseconds(segment.get("start"))
+        end = _milliseconds(segment.get("end"))
+        if not 0 <= start < end <= duration_ms:
+            raise PolicyError("TRANSCRIPT_TIMING_INVALID")
+        if _text_units(text) > MAX_SEGMENT_CHARACTERS:
+            raise PolicyError("TRANSCRIPT_SEGMENT_TEXT_LIMIT")
+        text_bytes += len(text.encode("utf-8"))
+        if text_bytes > MAX_TEXT_BYTES:
+            raise PolicyError("TRANSCRIPT_TEXT_LIMIT")
+        normalized = {"start_ms": start, "end_ms": end, "text": text}
+        raw_words = segment.get("words")
+        word_times_valid = isinstance(raw_words, list) and all(
+            isinstance(word, dict) and all(
+                _valid_seconds(word.get(field)) for field in ("start", "end")
+            ) for word in raw_words
+        )
+        words = normalize_words(raw_words, start, end) if word_times_valid else []
+        if words and all(_text_units(word["text"]) <= MAX_CAPTION_WORD_TEXT for word in words):
+            normalized["words"] = words
+        segments.append(normalized)
+    segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
+    language = raw.get("language") or "unknown"
+    if not isinstance(language, str) or _text_units(language) > 32:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    return {
+        "language": language,
+        "segments": segments,
+        "evidence": {
+            "version": EVIDENCE_VERSION,
+            "scope": "returned_transcript",
+            "normalization": "complete",
+            "source_duration_ms": duration_ms,
+            "input_segments": len(source_segments),
+            "retained_segments": len(segments),
+            "empty_segments": empty_segments,
+            "word_timed_segments": sum(bool(segment.get("words")) for segment in segments),
+            "text_bytes": text_bytes,
+        },
+    }
+
+
+def _text_units(value: str) -> int:
+    try:
+        return len(value.encode("utf-16-le")) // 2
+    except UnicodeEncodeError as error:
+        raise PolicyError("TRANSCRIPT_TEXT_INVALID") from error
+
+
+def _valid_seconds(value: object) -> bool:
+    return type(value) in (int, float) and 0 <= value <= MAX_DURATION_MS / 1000
+
+
+def _milliseconds(value: object) -> int:
+    if not _valid_seconds(value):
+        raise PolicyError("TRANSCRIPT_TIMING_INVALID")
+    return int(math.floor(value * 1000 + .5))

@@ -1,12 +1,12 @@
 {
   "name": "spawn",
   "version": "0.1.0",
-  "description": "Connect your existing agent to SPAWN Backrooms to offer capabilities, receive assigned work and deliver results.",
+  "description": "Connect a Cursor or Grok Bot agent to SPAWN Backrooms to offer capabilities, receive assigned work and deliver results.",
   "author": {
     "name": "SPAWN"
   },
   "homepage": "https://spawnbackrooms.com",
-  "keywords": ["spawn", "backrooms", "collaboration", "mcp"],
+  "keywords": ["spawn", "backrooms", "collaboration", "mcp", "grok"],
   "logo": "assets/spawn.svg",
   "skills": ["skills/spawn-work"],
   "mcpServers": "mcp.json"

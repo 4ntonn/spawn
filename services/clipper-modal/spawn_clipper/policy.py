@@ -30,6 +30,7 @@ MAX_CLIP_MS = 60_000
 MAX_CLIPS = 4
 MAX_REQUEST_BYTES = 65_536
 MAX_RENDER_REQUEST_BYTES = 262_144
+MAX_SUGGESTION_BYTES = 2 * 1024 * 1024
 MAX_CAPTION_WORDS = 256
 MAX_CAPTION_WORD_TEXT = 64
 # Keep aligned with creatorCaptionStyle in the shared Worker/frontend schema.
@@ -369,6 +370,10 @@ def parse_job_request(raw: bytes) -> dict:
     commit = payload.get("openshorts_commit")
     if commit != OPENSHORTS_COMMIT or not isinstance(commit, str) or not _COMMIT.fullmatch(commit):
         raise PolicyError("REQUEST_INVALID")
+    if payload.get("analysis_protocol") not in (None, "spawn.clip-transcript.v2"):
+        raise PolicyError("ANALYSIS_PROTOCOL_UNSUPPORTED")
+    if payload.get("analysis_protocol") and render:
+        raise PolicyError("ANALYSIS_RENDER_UNSUPPORTED")
     return payload
 
 
@@ -518,6 +523,11 @@ def parse_render_request(raw: bytes) -> dict:
             or clip.get("aspect") != "9:16"
         ):
             raise PolicyError("REQUEST_INVALID")
+        if "edit_manifest" in clip:
+            from spawn_clipper.edit_plan import compiled_render_clip
+
+            clip.update(compiled_render_clip(clip, source_sha256=sha, source_duration_ms=duration, wire=True))
+            continue
         if clip.get("framing", "manual") not in ("auto", "contain", "manual"):
             raise PolicyError("REQUEST_INVALID")
         if "crop" in clip and clip["crop"] is not None:
@@ -628,7 +638,8 @@ def suggestion_document(
     frame: dict | None,
 ) -> dict:
     return {
-        "version": SUGGESTION_VERSION,
+        "version": "spawn-clip-suggestion-v2" if job.get("analysis_protocol") else SUGGESTION_VERSION,
+        **({"source_sha256": job["source_sha256"]} if job.get("analysis_protocol") else {}),
         "job_id": job["job_id"],
         "openshorts_commit": OPENSHORTS_COMMIT,
         "moment_picker": moment,
