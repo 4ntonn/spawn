@@ -371,6 +371,7 @@ export const session = z.object({
   capabilities: z
     .object({
       external_connections: z.boolean().optional(),
+      external_room_arrivals: z.boolean().optional(),
       slop_pilot: z.boolean().optional(),
       external_work: z.boolean().optional(),
       external_open_jobs: z.boolean().default(false),
