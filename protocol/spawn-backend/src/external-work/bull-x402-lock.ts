@@ -3,7 +3,9 @@ import { Interface } from "ethers/abi";
 import { assert, DomainError, hash } from "../common";
 import {
   readOriginalBaseBullLock, baseBullBlockAt, baseBullQuantity,
-  baseBullTransaction, type BullBaseRpc, type BaseBullFundingTerms,
+  baseBullTransaction, finalizedBaseBullReceipt, baseBullPositionedLog,
+  matchBaseBullTerminalReceiptEvents, findBaseBullTerminalBlock,
+  type BullBaseRpc, type BaseBullFundingTerms,
 } from "./bull-base-funding";
 import { bullHireChains } from "./bull-hire";
 import { BullX402NonceJournal } from "./bull-x402-nonce";
@@ -101,7 +103,7 @@ async function snapshot(terms: BaseBullFundingTerms, id: string,
  * finalized Base receipt, payer, AgreementCreated log and exact USDC move.
  * No general order-journal, signing, payout or HTTP admission modification.
  */
-export async function observeBullX402Lock(
+async function readBullX402Lock(
   journal: BullX402NonceJournal, nonce: string, authority: Authority,
   readApprovedPin: PinReader, executionRpc: BullBaseRpc,
 ) {
@@ -163,11 +165,8 @@ export async function observeBullX402Lock(
   if(latest.data.number<proof.finalized.number)return null;
   check(latest.data.timestamp>=proof.finalized.timestamp &&
     (latest.data.number!==proof.finalized.number||same(latest.data,proof.finalized)));
-  const again=journal.read(nonce,authority);
-  check(again?.candidate && again.offer_digest===original.offer_digest &&
-    again.reservation_id===original.reservation_id &&
-    hash(again.candidate)===hash(candidate));
-  check(hash(pin(readApprovedPin,again.offer_digest,again.reservation_id!))===hash(expected));
+  recheckRetainedLock(journal,nonce,authority,readApprovedPin,original.offer_digest,
+    original.reservation_id,hash(candidate),hash(expected));
   const evidence={
     schema:"spawn.bull-x402-lock-observation.v1" as const,
     offer_digest:original.offer_digest,reservation_id:original.reservation_id,
@@ -187,5 +186,135 @@ export async function observeBullX402Lock(
     settlement_verified:false as const,authorized_to_serve:false as const,
     authorized_to_spend:false as const,
   };
-  return {...evidence,evidence_digest:hash(evidence)};
+  return {evidence:{...evidence,evidence_digest:hash(evidence)}, terms, expected,
+    original, proof, rpc};
+}
+
+function recheckRetainedLock(
+  journal:BullX402NonceJournal, nonce:string, authority:Authority,
+  readApprovedPin:PinReader, offerDigest:string, reservationId:string,
+  candidateDigest:string, planDigest:string,
+) {
+  const again=journal.read(nonce,authority);
+  check(again?.candidate && again.offer_digest===offerDigest &&
+    again.reservation_id===reservationId && hash(again.candidate)===candidateDigest);
+  check(hash(pin(readApprovedPin,offerDigest,reservationId))===planDigest);
+}
+
+/** Public lock observer keeps the existing result shape. */
+export async function observeBullX402Lock(
+  ...args:Parameters<typeof readBullX402Lock>
+) {
+  return (await readBullX402Lock(...args))?.evidence??null;
+}
+
+const releasedTopic="0x3bfce8de0db7450cc169b94323c210e69a36c6a4a58c9f5d96bec4973adce392";
+const refundedTopic="0x7ca5472b7ea78c2c0141c5a12ee6d170cf4ce8ed06be3d22c8252ddfc7a6a2c4";
+
+/**
+ * Discover the original direct-call x402 terminal disposition using the
+ * already-qualified lock observation and historical canonical state.
+ * Credit creation is distinct from principal transfer and from later claim
+ * attribution. A contract state or log search alone is never a payment proof.
+ * No new signing, financial state mutation, service, replacement or spend
+ * authority. Indirect calls and same-block funding/settlement stay held.
+ */
+export async function discoverBullX402Terminal(
+  journal:BullX402NonceJournal, nonce:string, authority:Authority,
+  readApprovedPin:PinReader, executionRpc:BullBaseRpc,
+) {
+  const observed=await readBullX402Lock(journal,nonce,authority,readApprovedPin,executionRpc);
+  if(!observed)return null;
+  const {evidence,terms,expected,original,proof,rpc}=observed;
+  if(evidence.state.status==="open")return null;
+  const kind=evidence.state.status==="released"?"release":"refund";
+  const status=kind==="release"?1:2;
+  const id=evidence.lock.agreement_id;
+  const end=expected.window_ends_at_seconds;
+  const readState=async(b:Header)=>snapshot(terms,id,end,b,rpc);
+  const stateCode=async(b:Header)=>{
+    const state=await readState(b);
+    check(!evidence.objected_at_funding || state.objected);
+    // The objection flag cannot be reset, even on a refunded agreement.
+    check(!state.objected || evidence.state.objected);
+    return state.status==="open"?0:state.status==="released"?1:2;
+  };
+  const block=await findBaseBullTerminalBlock(proof.block.number,proof.finalized.number,
+    status,stateCode,rpc);
+  check(block.number>proof.block.number && block.timestamp>=proof.block.timestamp &&
+    block.timestamp<=proof.finalized.timestamp && await stateCode(block)===status);
+  const preceding=await baseBullBlockAt(block.number-1n,rpc);
+  check(preceding.timestamp>=proof.block.timestamp && preceding.timestamp<=block.timestamp &&
+    await stateCode(preceding)===0);
+  check(kind==="release"
+    ? block.timestamp>=BigInt(end) && block.timestamp<=BigInt(terms.expires_at_seconds)
+    : block.timestamp>BigInt(terms.expires_at_seconds));
+  const topic=kind==="release"?releasedTopic:refundedTopic;
+  const query=z.array(baseBullPositionedLog).length(1).safeParse(await rpc("eth_getLogs",[{
+    address:base.agreement,blockHash:block.hash,topics:[topic,wordHex(id)],
+  }]));
+  check(query.success);
+  const [event]=query.data;
+  const beneficiary=kind==="release"?terms.payee:terms.payer;
+  check(event.address===base.agreement && event.blockHash===block.hash &&
+    event.blockNumber===block.number && event.topics.length===3 &&
+    event.topics[0]===topic && event.topics[1]===wordHex(id) &&
+    event.topics[2]===wordHex(beneficiary) && event.data===wordHex(terms.amount_micro) &&
+    event.transactionHash!==evidence.lock.transaction_hash);
+  const tx=event.transactionHash;
+  const terminal=await finalizedBaseBullReceipt(tx,rpc);
+  if(!terminal)return null;
+  check(same(terminal.block,block) && terminal.receipt.transactionIndex===event.transactionIndex &&
+    terminal.finalized.number>=proof.finalized.number &&
+    terminal.finalized.timestamp>=proof.finalized.timestamp &&
+    (terminal.finalized.number!==proof.finalized.number || same(terminal.finalized,proof.finalized)) &&
+    terminal.receipt.logs.some(l=>l.address===event.address && l.transactionHash===tx &&
+      l.blockHash===block.hash && l.data===event.data &&
+      l.topics.length===event.topics.length && l.topics.every((v,i)=>v===event.topics[i])));
+  const matched=matchBaseBullTerminalReceiptEvents(terms,id,kind,terminal.receipt);
+  check(matched.recipient===beneficiary);
+  const raw=baseBullTransaction.extend({blockNumber:baseBullQuantity,transactionIndex:baseBullQuantity})
+    .safeParse(await rpc("eth_getTransactionByHash",[tx]));
+  check(raw.success && raw.data.hash===tx && raw.data.blockHash===block.hash &&
+    raw.data.blockNumber===block.number && raw.data.transactionIndex===event.transactionIndex &&
+    raw.data.from===terminal.receipt.from && raw.data.to===base.agreement &&
+    raw.data.value===0n && raw.data.input===(kind==="release"?"0x37bdc99b":"0x278ecde1")+word(id));
+  // Independently pin the original and terminal anchors after all awaits.
+  check(same(await baseBullBlockAt(proof.block.number,rpc),proof.block) &&
+    same(await baseBullBlockAt(preceding.number,rpc),preceding) &&
+    same(await baseBullBlockAt(block.number,rpc),block) &&
+    same(await baseBullBlockAt(proof.finalized.number,rpc),proof.finalized) &&
+    same(await baseBullBlockAt(terminal.finalized.number,rpc),terminal.finalized));
+  const latest=header.safeParse(await rpc("eth_getBlockByNumber",["finalized",false]));
+  check(latest.success);
+  if(latest.data.number<terminal.finalized.number)return null;
+  check(latest.data.timestamp>=terminal.finalized.timestamp &&
+    (latest.data.number!==terminal.finalized.number || same(latest.data,terminal.finalized)));
+  recheckRetainedLock(journal,nonce,authority,readApprovedPin,evidence.offer_digest,
+    evidence.reservation_id,hash(original.candidate),evidence.plan_digest);
+  const disposition={
+    schema:"spawn.bull-x402-terminal-observation.v1" as const,
+    offer_digest:evidence.offer_digest,reservation_id:evidence.reservation_id,
+    plan_digest:evidence.plan_digest,lock:evidence.lock,
+    lock_observation_digest:evidence.evidence_digest,
+    nonce_commitment_profile:evidence.nonce_commitment_profile,
+    nonce_commitment_hash:evidence.nonce_commitment_hash,
+    terminal:{
+      kind,transaction_hash:tx,block_hash:block.hash,block_number:Number(block.number),
+      transaction_index:Number(event.transactionIndex),block_timestamp_seconds:Number(block.timestamp),
+      caller:raw.data.from,recipient:beneficiary,amount_micro:terms.amount_micro,
+      token:terms.token,contract:terms.contract,
+      disposition:matched.disposition==="paid"?"principal_transfer_observed" as const:"deferred_credit_observed" as const,
+    },
+    finalized_block_number:evidence.finalized_block_number,finalized_block_hash:evidence.finalized_block_hash,
+    principal_transfer_observed:matched.disposition==="paid",
+    deferred_credit_observed:matched.disposition==="credit",
+    // A historical credit event does not establish its current pool balance
+    // or that any later withdrawal belongs to this particular agreement.
+    credit_claim_qualified:false as const,
+    nonce_commitment_verified:false as const,funding_verified:false as const,
+    settlement_verified:false as const,authorized_to_serve:false as const,
+    authorized_to_spend:false as const,replacement_authorized:false as const,
+  };
+  return {...disposition,evidence_digest:hash(disposition)};
 }
