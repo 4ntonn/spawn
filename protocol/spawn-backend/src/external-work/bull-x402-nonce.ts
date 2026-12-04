@@ -168,6 +168,7 @@ export class BullX402NonceJournal {
       const old = this.saved(n);
       if (old) {
         check(old.offer_digest === h,"BULL_X402_ORIGINAL_OFFER_REQUIRED");
+        authorized(auth,old.offer,old.candidate);
         // Return history, not a fresh 402 response or authority to serve.
         return output(old,true);
       }
