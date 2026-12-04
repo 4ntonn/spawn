@@ -771,12 +771,17 @@ export class BullFundedOrderStore {
     rpc: BullBaseRpc,
   ) {
     const original = this.must(orderId);
-    const claimHash = evmHash.parse(tx);
-    const to = z
-      .string()
-      .regex(/^0x[0-9a-fA-F]{40}$/)
-      .toLowerCase()
-      .parse(destination);
+    // Hex case carries no meaning in either value. Normalize both the same
+    // way as the claim verifier does, and refuse malformed caller input with
+    // a typed error rather than a raw ZodError.
+    const claim = z
+      .object({
+        tx: z.string().regex(/^0x[0-9a-fA-F]{64}$/).toLowerCase(),
+        to: z.string().regex(/^0x[0-9a-fA-F]{40}$/).toLowerCase(),
+      })
+      .safeParse({ tx, to: destination });
+    assert(claim.success, "INVALID_EXTERNAL_REQUEST", 422);
+    const { tx: claimHash, to } = claim.data;
     const credit = original.deferred_credit;
     assert(credit, "BULL_DEFERRED_CREDIT_REQUIRED", 409);
     if (original.terminal) {
