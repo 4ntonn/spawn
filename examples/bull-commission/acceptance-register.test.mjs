@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 const observation=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
-const atlas=JSON.parse(readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url),'utf8'));
+const atlasBytes=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
+const atlas=JSON.parse(atlasBytes.toString('utf8'));
+const bytes=a=>Buffer.from(JSON.stringify(a),'utf8');
 const location=new URL('./acceptance-register.mjs',import.meta.url);
 test('exhaustive qualification register exists',()=>assert.ok(existsSync(location),'missing acceptance-register implementation'));
 if(existsSync(location)){
  const {buildAcceptanceRegister,enumerateAcceptanceRows,loadAcceptanceRegister}=await import(location);
- const build=(o=observation,a=atlas)=>buildAcceptanceRegister(o,a);
+ const build=(o=observation,a=atlasBytes)=>buildAcceptanceRegister(o,a);
  test('pins the actual atlas, full catalog, all network and recipe dimensions',()=>{
   const r=build();
   assert.equal(r.contexts.filter(c=>c.kind==='room').length,100);
@@ -15,6 +17,7 @@ if(existsSync(location)){
   assert.equal(r.contexts.filter(c=>c.kind==='peer_direction').length,101);
   assert.equal(r.contexts.length,526);
   assert.deepEqual(loadAcceptanceRegister().summary,r.summary);
+  console.log('BULL_ACCEPTANCE_SUMMARY '+JSON.stringify(r.summary));
   assert.equal(r.summary.api_methods,73);
   assert.equal(r.capabilities.filter(c=>c.kind==='api').length,438);
   assert.equal(r.capabilities.filter(c=>c.kind==='api'&&c.capability==='POST /defi-positions/plan').length,6);
@@ -80,9 +83,10 @@ if(existsSync(location)){
  });
  test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
   const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
-  assert.throws(()=>build(observation,changedRole),'same-count contributor substitution');
+  assert.throws(()=>build(observation,changedRole),/raw bytes required/);
+  assert.throws(()=>build(observation,bytes(changedRole)),/exact Git blob changed/,'same-count contributor substitution');
   const changedPeer=structuredClone(atlas);changedPeer.rooms[0].exchanges[0].target='CATGPT-00';
-  assert.throws(()=>build(observation,changedPeer),'same-count peer substitution');
+  assert.throws(()=>build(observation,bytes(changedPeer)),/exact Git blob changed/,'same-count peer substitution');
  });
  test('fails closed on registry/catalog/recipe, source, role or atlas drift',()=>{
   const mutate=(fn)=>{const o=structuredClone(observation);fn(o);assert.throws(()=>build(o));};
@@ -95,8 +99,8 @@ if(existsSync(location)){
   mutate(o=>o.trust.base.source_recorded=false);
   mutate(o=>o.openapi_observations.vesting='all');
   mutate(o=>o.openapi_operations.pop());
-  const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,a));
-  const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,b));
-  const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,c));
+  const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,bytes(a)));
+  const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,bytes(b)));
+  const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,bytes(c)));
  });
 }

@@ -225,8 +225,17 @@ function apiRows(n){
     ['/openapi.json'],{api_family:group});
  }));
 }
-export function buildAcceptanceRegister(observation,atlas){
- const catalog=validateObservation(observation),contexts=contextsFromAtlas(observation,atlas);
+export function buildAcceptanceRegister(observation,atlasBytes){
+ const catalog=validateObservation(observation);
+ // The exported builder must establish the exact content identity itself.
+ // Accept bytes only; parsed objects cannot prove a Git blob identity.
+ check(atlasBytes instanceof Uint8Array,'atlas raw bytes required');
+ check(/^[a-f0-9]{40}$/.test(observation.atlas?.blob)&&/^[a-f0-9]{40}$/.test(observation.atlas?.commit),'atlas pin metadata');
+ const raw=Buffer.from(atlasBytes);
+ const gitBlob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');
+ check(gitBlob===observation.atlas.blob,'atlas exact Git blob changed; refresh observation');
+ const atlas=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ const contexts=contextsFromAtlas(observation,atlas);
  const capabilities=[];
  const templateByKey=new Map(catalog.template_rows.map(r=>[r.chain+':'+r.operation,r]));
  for(const n of networks){
@@ -305,9 +314,7 @@ export function* enumerateAcceptanceRows(register,filters={}){
 export function loadAcceptanceRegister(){
  const o=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
  const raw=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
- const gitBlob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');
- check(gitBlob===o.atlas.blob,'atlas exact Git blob changed; refresh observation');
- return buildAcceptanceRegister(o,JSON.parse(raw.toString('utf8')));
+ return buildAcceptanceRegister(o,raw);
 }
 if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
  const register=loadAcceptanceRegister();
