@@ -83,9 +83,13 @@ describe("Circle original buyer challenge provenance", () => {
     challenges.bindProviderChallenge(subject, id, "approve", claimed.traceId, challengeId);
     restart();
     expect(challenges.status(subject, id, "approve").state).toBe("awaiting_result");
+    expect(challenges.authorizePresentation(subject, id, "approve", challengeId))
+      .toEqual({ requestId: req.request_id, challengeId });
     const signed = await payer.signTransaction(Transaction.from(req.unsigned_transaction));
     const result = challenges.retainResult(subject, id, "approve", challengeId, signed);
     expect(result.state).toBe("retained");
+    expect(() => challenges.authorizePresentation(subject, id, "approve", challengeId))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
     expect(JSON.stringify(result)).not.toContain(signed);
     expect(buyer.read(id, "approve")?.transaction_hash).toBeNull();
     restart();
@@ -172,6 +176,31 @@ describe("Circle original buyer challenge provenance", () => {
     expect(challenges.status(subject, id, "fund").transactionHash).toBe(Transaction.from(signed).hash);
     await expect(challenges.accept(subject, id, "fund", rpc)).resolves.toMatchObject({ transactionHash: Transaction.from(signed).hash });
     expect(orders.read(id)?.funding_tx).toBe(Transaction.from(signed).hash);
+  });
+
+  it.each(["reserve", "claim", "present"] as const)("denies stale %s after original funding is confirmed", async phase => {
+    prepare();
+    if (phase !== "reserve") challenges.reserve(subject, id, "approve");
+    if (phase === "present") {
+      const claimed = challenges.claimCreate(subject, id, "approve")!;
+      challenges.bindProviderChallenge(subject, id, "approve", claimed.traceId, challengeId);
+    }
+    prepare("fund");
+    const fundHash = await buyer.sign(id, "fund", {
+      ...authority, signOnly: req => payer.signTransaction(Transaction.from(req.unsigned_transaction)),
+    }, rpc);
+    const funded = await orders.confirmFunding(id, async () => ({
+      agreement_id: "7", transaction_hash: fundHash, block_hash: "0x" + "ab".repeat(32), block_number: 10,
+    }));
+    expect(funded.status).toBe("funded");
+    restart();
+    const execute = phase === "reserve" ? () => challenges.reserve(subject, id, "approve") :
+      phase === "claim" ? () => challenges.claimCreate(subject, id, "approve") :
+      () => challenges.authorizePresentation(subject, id, "approve", challengeId);
+    expect(execute).toThrow("BULL_WALLET_REQUEST_STALE");
+    if (phase !== "reserve") expect(challenges.status(subject, id, "approve").state)
+      .toBe(phase === "claim" ? "reserved" : "awaiting_result");
+    expect(buyer.read(id, "approve")?.transaction_hash).toBeNull();
   });
 
   it("denies corrupt pins after restart and does not create a challenge for an already signed original", async () => {

@@ -136,6 +136,7 @@ export class CircleBuyerChallengeJournal<Subject> {
       const saved = this.row(current.request.request_id);
       if (saved) return this.summary(this.match(subject, orderId, step));
       check(current.transaction_hash === null, "BULL_CIRCLE_ALREADY_SIGNED");
+      this.buyer.requireUnsignedSigningRequest(orderId, step, current.request.request_id);
       const pin: Pin = { request: current.request, scope: current.scope, traceId: crypto.randomUUID() };
       this.sql.exec("INSERT INTO bull_circle_buyer_challenges_v1(request_id,pin,pin_digest) VALUES(?,?,?)",
         current.request.request_id, JSON.stringify(pin), hash(pin));
@@ -149,6 +150,7 @@ export class CircleBuyerChallengeJournal<Subject> {
       const { current, row, pin } = this.match(subject, orderId, step);
       check(current.transaction_hash === null, "BULL_CIRCLE_ALREADY_SIGNED");
       if (row.claimed) return null;
+      this.buyer.requireUnsignedSigningRequest(orderId, step, row.request_id);
       this.sql.exec("UPDATE bull_circle_buyer_challenges_v1 SET claimed=1 WHERE request_id=?", row.request_id);
       return { requestId: row.request_id, traceId: pin.traceId,
         body: { walletId: pin.scope.walletId, rawTransaction: pin.request.unsigned_transaction } };
@@ -168,6 +170,18 @@ export class CircleBuyerChallengeJournal<Subject> {
       if (!row.challenge_id) this.sql.exec("UPDATE bull_circle_buyer_challenges_v1 SET challenge_id=? WHERE request_id=?",
         challengeId, row.request_id);
       return this.summary(this.row(row.request_id)!);
+    });
+  }
+  /** Status/bind are trusted-host operations, not user presentation authority.
+   * Check again immediately before the authenticated browser starts the original
+   * challenge. An already retained result is never a fresh signing request. */
+  authorizePresentation(subject: Subject, orderId: string, step: BullBuyerStep, challengeId: string) {
+    return this.atomic(() => {
+      const { row } = this.match(subject, orderId, step);
+      check(row.challenge_id !== null && row.challenge_id === challengeId && row.signed === null,
+        "BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+      this.buyer.requireUnsignedSigningRequest(orderId, step, row.request_id);
+      return { requestId: row.request_id, challengeId };
     });
   }
   /** Call from a separately authenticated result relay, not an unauthenticated

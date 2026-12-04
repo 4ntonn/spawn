@@ -274,6 +274,16 @@ export class BullBaseBuyerWalletJournal {
       return request;
     });
   }
+  /** Read-only lifecycle gate for trusted sign-only challenge hosts. Reuse the
+   * journal's exact order and quote fences; a retained request alone is not
+   * permission to initiate another signing action. */
+  requireUnsignedSigningRequest(orderId: string, step: BullBuyerStep, requestId: string) {
+    const { row, order, request } = this.must(orderId, step);
+    check(request.request_id === requestId, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+    check(row.tx_hash === null && row.signed === null, "BULL_WALLET_ALREADY_SIGNED");
+    this.current(order, request, null);
+  }
+
   async acceptSignature(
     orderId: string,
     step: BullBuyerStep,
