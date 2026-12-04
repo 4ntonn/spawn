@@ -560,6 +560,15 @@ it("accounts for every released blueprint, stage and direction without assuming 
   const report = await assessBullRoomCoverage(atlas);
   expect(report.rooms).toHaveLength(100);
   expect(atlas.rooms.flatMap((r) => r.stages)).toHaveLength(325);
+  expect(report.rooms.flatMap((r) => r.stages)).toHaveLength(325);
+  for (const room of report.rooms) {
+    const definition = atlas.rooms.find((r) => r.id === room.id)!;
+    expect(room.stages).toEqual(definition.stages.map((stage) => ({
+      ...stage,
+      status: "directory_not_checked",
+      qualification_samples: [],
+    })));
+  }
   expect(report.directions).toHaveLength(101);
   expect(
     report.directions.filter((r) => r.target_kind === "native"),
@@ -613,7 +622,16 @@ it("requires exact current publication and independent accepted sample through t
     (await assessBullRoomCoverage(atlas, reader)).rooms.find(
       (r) => r.id === blueprint.id,
     )!;
-  expect((await lookup()).status).toBe("qualified_offer");
+  const qualifiedRoom = await lookup();
+  expect(qualifiedRoom.status).toBe("qualified_offer");
+  expect(qualifiedRoom.stages).toEqual(blueprint.stages.map((stage) => ({
+    ...stage,
+    status: "qualified_offer",
+    qualification_samples: [{
+      ...qualifiedRoom.qualified[0],
+      receipt_hash: hash(stage.id),
+    }],
+  })));
   let withheldDuringReview = false;
   const withdrawn = await assessBullRoomCoverage(atlas, {
     ...reader,
@@ -627,12 +645,26 @@ it("requires exact current publication and independent accepted sample through t
     status: "operator_withheld",
     qualified: [],
   });
+  expect(withdrawn.rooms.find((r) => r.id === blueprint.id)?.stages).toEqual(
+    blueprint.stages.map((stage) => ({
+      ...stage,
+      status: "operator_withheld",
+      qualification_samples: [],
+    })),
+  );
   reopen();
+  expect((await lookup()).stages).toEqual(qualifiedRoom.stages);
   expect((await lookup()).qualified[0].service_revision).toBe(
     (await call(servicePath)).offers[0].service_revision,
   );
   sample.stages = sample.stages.filter((s) => s.evidence !== "video");
-  expect((await lookup()).status).toBe("work_sample_unverified");
+  const unverified = await lookup();
+  expect(unverified.status).toBe("work_sample_unverified");
+  expect(unverified.stages).toEqual(blueprint.stages.map((stage) => ({
+    ...stage,
+    status: "work_sample_unverified",
+    qualification_samples: [],
+  })));
   source!.provider.qualification_evidence_hash = hash(sample);
   await enroll(1);
   expect((await lookup()).status).toBe("work_sample_unverified");
@@ -645,7 +677,11 @@ it("requires exact current publication and independent accepted sample through t
   await enroll(2);
   expect((await lookup()).status).toBe("work_sample_unverified");
   source!.grant_expires_at_ms = now;
-  expect((await lookup()).status).toBe("no_available_offer");
+  const unavailable = await lookup();
+  expect(unavailable.status).toBe("no_available_offer");
+  expect(unavailable.stages.every((stage) =>
+    stage.status === "no_available_offer" && stage.qualification_samples.length === 0,
+  )).toBe(true);
   const other = (await assessBullRoomCoverage(atlas, reader)).rooms.find(
     (r) => r.id === "PORTAGE-79",
   )!;
@@ -748,13 +784,15 @@ it("reads hosted template discovery while binding each public card to its instal
     definition_hash: hash("native directory"),
   };
   const seen = new Set<string>();
-  const inspect = () =>
+  const inspect = (includeUnknownCapacity = false) =>
     assessBullRoomCoverage(atlas, {
       discover: async (target, after) => {
         seen.add(target);
         const offers =
           target === blueprint.id
-            ? [published]
+            ? includeUnknownCapacity
+              ? [published, { ...published, available_slots: null }]
+              : [published]
             : target === latch.id
               ? [native]
               : [];
@@ -779,6 +817,23 @@ it("reads hosted template discovery while binding each public card to its instal
     report.directions.find((d) => d.from === blueprint.id && d.to === latch.id)
       ?.recipient_status,
   ).toBe("listed_native_offer");
+  const qualifiedRoom = report.rooms.find((r) => r.id === blueprint.id)!;
+  expect(qualifiedRoom.stages).toEqual(blueprint.stages.map((stage) => ({
+    ...stage,
+    status: "qualified_offer",
+    qualification_samples: [{
+      ...qualifiedRoom.qualified[0],
+      receipt_hash: hash(stage),
+    }],
+  })));
+  const incompleteRoom = (await inspect(true)).rooms.find((r) => r.id === blueprint.id)!;
+  expect(incompleteRoom.status).toBe("census_incomplete");
+  expect(incompleteRoom.qualified).toEqual(qualifiedRoom.qualified);
+  expect(incompleteRoom.stages).toEqual(blueprint.stages.map((stage) => ({
+    ...stage,
+    status: "census_incomplete",
+    qualification_samples: [],
+  })));
   published.definition_hash = hash("changed blueprint");
   native.room_id = "room_differs_from_canonical_native_directory";
   report = await inspect();
