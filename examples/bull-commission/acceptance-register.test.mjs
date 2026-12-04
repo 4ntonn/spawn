@@ -78,6 +78,12 @@ if(existsSync(location)){
   assert.ok(rows.some(x=>x.context_kind==='peer_direction'&&x.target==='CLIPS-00'));
   assert.throws(()=>[...enumerateAcceptanceRows(r,{network:'imaginary'})]);
  });
+ test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
+  const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
+  assert.throws(()=>build(observation,changedRole),'same-count contributor substitution');
+  const changedPeer=structuredClone(atlas);changedPeer.rooms[0].exchanges[0].target='CATGPT-00';
+  assert.throws(()=>build(observation,changedPeer),'same-count peer substitution');
+ });
  test('fails closed on registry/catalog/recipe, source, role or atlas drift',()=>{
   const mutate=(fn)=>{const o=structuredClone(observation);fn(o);assert.throws(()=>build(o));};
   mutate(o=>o.registry_input.registry.supportedChains.find(c=>c.key==='near').deals=true);
