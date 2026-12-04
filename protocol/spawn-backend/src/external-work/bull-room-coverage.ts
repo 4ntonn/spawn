@@ -323,7 +323,16 @@ export async function assessBullRoomCoverage(
         }
       }
     }
-    const qualified = [];
+    const qualified: {
+      reference: {
+        room_id: string;
+        service_id: string;
+        service_revision: string;
+        enrollment_revision?: string;
+        qualification_evidence_hash: string;
+      };
+      stages: z.infer<typeof bullServiceQualification>["stages"];
+    }[] = [];
     for (const { room_id, offer, enrollment_revision } of candidates) {
       if (!budget.take("maxSamples")) {
         complete = false;
