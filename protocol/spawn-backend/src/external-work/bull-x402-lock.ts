@@ -5,7 +5,8 @@ import {
   readOriginalBaseBullLock, baseBullBlockAt, baseBullQuantity,
   baseBullTransaction, finalizedBaseBullReceipt, baseBullPositionedLog,
   matchBaseBullTerminalReceiptEvents, findBaseBullTerminalBlock,
-  type BullBaseRpc, type BaseBullFundingTerms,
+  verifyBaseBullExclusiveCreditClaim,
+  type BullBaseRpc, type BaseBullFundingTerms, type BaseBullCredit,
 } from "./bull-base-funding";
 import { bullHireChains } from "./bull-hire";
 import { BullX402NonceJournal } from "./bull-x402-nonce";
@@ -317,4 +318,59 @@ export async function discoverBullX402Terminal(
     authorized_to_spend:false as const,replacement_authorized:false as const,
   };
   return {...disposition,evidence_digest:hash(disposition)};
+}
+
+/** Original-specific retrospective claim attribution. A verified direct
+ * beneficiary call may name an alternate destination; it does not authorize
+ * SPAWN to sign or submit that call. Read-only and fail-closed for pooled
+ * competing credits, unavailable history and revoked host approval. */
+export async function verifyBullX402CreditClaim(
+  journal: BullX402NonceJournal, nonce: string, authority: Authority,
+  readApprovedPin: PinReader, claimHash: string, expectedDestination: string,
+  executionRpc: BullBaseRpc,
+) {
+  const rpc: BullBaseRpc = async(method,params) => {
+    try { return await executionRpc(method,params); }
+    catch { throw new DomainError("BULL_X402_LOCK_RPC_UNAVAILABLE",503,true); }
+  };
+  const original = await discoverBullX402Terminal(journal,nonce,authority,readApprovedPin,rpc);
+  if (!original || !original.deferred_credit_observed) return null;
+  const retained = journal.read(nonce,authority);
+  check(retained?.candidate && retained.offer_digest === original.offer_digest &&
+    retained.reservation_id === original.reservation_id);
+  const candidateDigest = hash(retained.candidate);
+  check(hash(pin(readApprovedPin,original.offer_digest,original.reservation_id)) === original.plan_digest);
+  const identity = (value: typeof original) => hash({
+    offer_digest: value.offer_digest, reservation_id: value.reservation_id,
+    plan_digest: value.plan_digest, lock: value.lock, terminal: value.terminal,
+  });
+  const expected = identity(original);
+  const credit = (value: typeof original): BaseBullCredit => {
+    const t = value.terminal;
+    check(t.kind === "release" || t.kind === "refund");
+    return {type:"credit",transaction_index:t.transaction_index,receipt:{
+      agreement_id:value.lock.agreement_id,transaction_hash:t.transaction_hash,
+      block_hash:t.block_hash,block_number:t.block_number,kind:t.kind,
+      recipient:t.recipient,amount_micro:t.amount_micro,token:t.token,contract:t.contract,
+    }};
+  };
+  const reobserve = async () => {
+    const next = await discoverBullX402Terminal(journal,nonce,authority,readApprovedPin,rpc);
+    if (!next) return null;
+    check(next.deferred_credit_observed && identity(next) === expected);
+    return credit(next);
+  };
+  const claim = await verifyBaseBullExclusiveCreditClaim(credit(original),claimHash,
+    expectedDestination,rpc,reobserve);
+  if (!claim) return null;
+  // Reobserve ran within the shared verifier, before its final canonical
+  // anchor checks. Recheck the original candidate and permission synchronously
+  // after the last RPC, not by opening another unpinned asynchronous interval.
+  recheckRetainedLock(journal,nonce,authority,readApprovedPin,original.offer_digest,
+    original.reservation_id,candidateDigest,original.plan_digest);
+  const {evidence_digest:_terminalDigest,...terminal} = original;
+  const result = {...terminal,schema:"spawn.bull-x402-credit-claim-observation.v1" as const,
+    terminal_observation_digest:original.evidence_digest,claim,
+    principal_transfer_observed:true as const,credit_claim_qualified:true as const};
+  return {...result,evidence_digest:hash(result)};
 }

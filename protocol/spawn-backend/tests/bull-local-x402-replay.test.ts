@@ -12,10 +12,10 @@ import { hash } from "../src/common";
 import { bullHireChains } from "../src/external-work/bull-hire";
 import { BullX402NonceJournal, type BullX402Offer } from "../src/external-work/bull-x402-nonce";
 import { bullX402ObservedCommitment } from "../src/external-work/bull-x402-commitment";
-import { observeBullX402Lock, discoverBullX402Terminal, type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
+import { observeBullX402Lock, discoverBullX402Terminal, verifyBullX402CreditClaim, type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
 import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 
-// Opt-in isolated execution only. Ordinary protocol suite has four explicit
+// Opt-in isolated execution only. Ordinary protocol suite has six explicit
 // skips; dedicated qualification workflow sets the three pinned local files.
 // There is deliberately no configurable remote RPC, fork, key, or broadcaster.
 const enabled = process.env.BULL_LOCAL_REPLAY === "1";
@@ -27,7 +27,7 @@ const createAbi = [
   "constructor(address treasury,address feeSigner,address escrow)",
   "function createAgreement(tuple(address payee,address asset,uint256 amount,uint64 expiry,bytes32 termsHash,tuple(uint8 kind,address target,bytes data,uint256 value)[] conditions) p,tuple(uint256 feeWei,uint64 expiry,bytes sig) q) payable returns(uint256)",
   "function release(uint256 id)", "function refund(uint256 id)",
-  "function object(uint256 id,uint256 index)",
+  "function object(uint256 id,uint256 index)", "function attest(uint256 id,uint256 index)",
   "function claimTo(address asset,address to)",
   "function owed(address asset,address owner) view returns(uint256)",
   "function nextId() view returns(uint256)", "function feeSigner() view returns(address)",
@@ -163,8 +163,8 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
     console.log("BULL_LOCAL_REPLAY_SOURCE "+JSON.stringify({chain_id:8453,network:"isolated_loopback_not_fork",creation_sha256:sha256(source.creationBytecode.recompiledBytecode),local_runtime_sha256:sha256(runtime),onchain_runtime_sha256:sha256(source.runtimeBytecode.onchainBytecode),compiler:"0.8.34+commit.80d5c536",local_immutables_only:true,synthetic_token:true,live_effects:false}));
   },60000);
   afterAll(()=>{provider?.destroy();processHandle?.kill("SIGTERM");});
-  it.each([["release",false],["release",true],["refund",false],["refund",true]] as const)
-  ("executes actual %s, deferred=%s, and reproduces original across restart",async(kind,deferred)=>{
+  it.each([["release",false,false],["release",true,false],["refund",false,false],["refund",true,false],["release",true,"unless"],["release",true,"attest"]] as const)
+  ("executes actual %s, deferred=%s, competing=%s and reproduces original across restart",async(kind,deferred,competing)=>{
     const dir=mkdtempSync(join(tmpdir(),"bull-local-x402-")),db=join(dir,"original.sqlite");
     let sql:TestSql|undefined;
     const initial=await latest();
@@ -265,13 +265,35 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
       expect(await token.balanceOf(base.agreement)).toBe(beforeEscrow+(deferred?amount:0n));
       expect(await agreement.owed(base.token,recipient)).toBe(deferred?amount:0n);
       let claimHash:string|null=null;
+      // Create a second independently funded agreement with the same pooled
+      // beneficiary. This is a real contract effect, not a fabricated log.
+      if(competing){
+        const now=await latest(), nextEnd=now+window, nextExpiry=nextEnd+172800;
+        const nextTerms=bullX402ObservedCommitment({payTo:payeeAddress,nonce:nonce+"_second",resource:request.requirements.extra.resource});
+        const nextConditions=competing==="attest"?[[1,arbiterAddress,"0x",0]]:[[5,arbiterAddress,"0x",nextEnd]];
+        const nextParams=[payeeAddress,base.token,amount,nextExpiry,nextTerms,nextConditions];
+        const nextQuoteExpiry=now+3600;
+        const nextConditionsHash=keccak256(coder.encode(["tuple(uint8 kind,address target,bytes data,uint256 value)[]"],[nextConditions]));
+        const nextQh=keccak256(coder.encode(["uint256","address","address","address","address","uint256","uint64","bytes32","bytes32","uint256","uint64"],
+          [8453n,base.agreement,payerAddress,payeeAddress,base.token,amount,nextExpiry,nextTerms,nextConditionsHash,fee,nextQuoteExpiry]));
+        await send(token.mint(payerAddress,amount));await send(token.approve(base.agreement,amount));
+        const second=await send(agreement.createAgreement(nextParams,[fee,nextQuoteExpiry,await feeSigner.signMessage(getBytes(nextQh))],{value:fee,gasLimit:2000000}));
+        const secondEvent=second.logs.filter((l:any)=>l.address.toLowerCase()===base.agreement).map((l:any)=>receiptInterface.parseLog(l)).find((e:any)=>e?.name==="AgreementCreated");
+        expect(secondEvent).toBeDefined();expect(String(secondEvent.args.id)).not.toBe(id);
+        if(competing==="attest")await send((agreement.connect(arbiter) as Contract).attest(secondEvent.args.id,0,{gasLimit:1000000}));
+        else await advance(nextEnd);
+        await send((agreement.connect(caller) as Contract).release(secondEvent.args.id,{gasLimit:1000000}));
+        await finalize();expect(await agreement.owed(base.token,recipient)).toBe(2n*amount);
+      }
       if(deferred){
         const beneficiary=kind==="release"?payee:payer;
         const beforeAlternate=await token.balanceOf(alternateAddress) as bigint;
         await expect((agreement.connect(caller) as Contract).claimTo.staticCall(base.token,alternateAddress)).rejects.toThrow();
         const claim=await send((agreement.connect(beneficiary) as Contract).claimTo(base.token,alternateAddress,{gasLimit:1000000}));
         claimHash=claim.hash;
-        expect(await token.balanceOf(alternateAddress)).toBe(beforeAlternate+amount);
+        // A mined but unfinalized claim is not yet a qualifying original.
+        expect(await verifyBullX402CreditClaim(journal,nonce,authority,()=>pin,claim.hash,alternateAddress,rpc)).toBeNull();
+        expect(await token.balanceOf(alternateAddress)).toBe(beforeAlternate+(competing?2n:1n)*amount);
         expect(await agreement.owed(base.token,recipient)).toBe(0n);
         expect(await token.balanceOf(base.agreement)).toBe(beforeEscrow);
         await expect((agreement.connect(beneficiary) as Contract).claimTo.staticCall(base.token,alternateAddress)).rejects.toThrow();
@@ -283,9 +305,38 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
       const recovered=await discoverBullX402Terminal(journal,nonce,authority,()=>pin,rpc);
       expect(recovered?.terminal).toEqual(observation?.terminal);
       expect(recovered?.credit_claim_qualified).toBe(false);
+      if(claimHash){
+        const verify=verifyBullX402CreditClaim;
+        const args=[journal,nonce,authority,()=>pin,claimHash,alternateAddress,rpc] as const;
+        const result=await verify(...args);
+        if(competing){expect(result).toBeNull();}
+        else{
+          expect(result).toMatchObject({offer_digest:issued.offer_digest,reservation_id:reservation.reservation_id,
+            lock:{agreement_id:id,transaction_hash:funded.hash},
+            claim:{transaction_hash:claimHash,recipient:alternateAddress,amount_micro:String(amount)},
+            credit_claim_qualified:true,settlement_verified:false,authorized_to_serve:false,authorized_to_spend:false,replacement_authorized:false});
+          if(!result)throw Error("missing exact original claim proof");
+          expect(result.claim.transaction_index).toBeTypeOf("number");
+          sql!.db.close();journal=open();
+          expect(await verify(journal,nonce,authority,()=>pin,claimHash,alternateAddress,rpc)).toMatchObject({claim:result.claim,credit_claim_qualified:true});
+          // Wrong destination cannot qualify even for the same real hash.
+          await expect(verify(journal,nonce,authority,()=>pin,claimHash,recipient,rpc)).rejects.toThrow();
+          expect(await verify(journal,nonce,authority,()=>pin,"0x"+"e".repeat(64),alternateAddress,rpc)).toBeNull();
+          let revoked=false;
+          const revocable={allows:()=>!revoked};
+          const revokeRpc:BullBaseRpc=async(method,params)=>{
+            const value=await rpc(method,params);
+            if(method==="eth_getTransactionByHash" && params[0]===claimHash)revoked=true;
+            return value;
+          };
+          await expect(verify(journal,nonce,revocable,()=>pin,claimHash,alternateAddress,revokeRpc)).rejects.toThrow();
+          expect(revoked).toBe(true);
+          expect(journal.read(nonce,authority)?.candidate?.funding_transaction_hash).toBe(funded.hash);
+        }
+      }
       expect(journal.read(nonce,authority)?.candidate?.funding_transaction_hash).toBe(funded.hash);
       expect(()=>journal.reserve({nonce,offer_digest:issued.offer_digest,candidate:{agreement_id:"9999",funding_transaction_hash:"0x"+"f".repeat(64)}},authority)).toThrow();
-      console.log("BULL_LOCAL_REPLAY_CASE "+JSON.stringify({kind,deferred,agreement_id:id,funding_tx:funded.hash,terminal_tx:terminal.hash,claim_tx:claimHash,principal_micro:String(amount),terminal_block:terminal.blockNumber,original_recovered:true,live_effects:false}));
+      console.log("BULL_LOCAL_REPLAY_CASE "+JSON.stringify({kind,deferred,competing,agreement_id:id,funding_tx:funded.hash,terminal_tx:terminal.hash,claim_tx:claimHash,principal_micro:String(amount),terminal_block:terminal.blockNumber,original_recovered:true,live_effects:false}));
     }finally{sql?.db.close();rmSync(dir,{recursive:true,force:true});}
   },120000);
 });
