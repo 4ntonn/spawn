@@ -95,8 +95,8 @@ test("stale lease, changed binding and lost reply never acknowledge a replacemen
   assert.equal(await runBullOriginalObservation(b.queue,b.source,async()=>{throw Error("must not observe");},()=>now),"binding_blocked");
   b.put("a","r"); now=80;
   await assert.rejects(runBullOriginalObservation(b.queue,b.source,async()=>{throw Error("lost reply");},()=>now),/lost reply/);
-  a=open(); now=129; assert.equal(await runBullOriginalObservation(a.queue,a.source,async()=>"checked",()=>now),"idle");
-  now=130; assert.equal(await runBullOriginalObservation(a.queue,a.source,async()=>"checked",()=>now),"checked");
+  a=open(); now=99; assert.equal(await runBullOriginalObservation(a.queue,a.source,async()=>"checked",()=>now),"idle");
+  now=100; assert.equal(await runBullOriginalObservation(a.queue,a.source,async()=>"checked",()=>now),"checked");
 }));
 
 test("throttle preserves wake and delays other rooms through restart", () => fixture(async open => {
@@ -106,6 +106,89 @@ test("throttle preserves wake and delays other rooms through restart", () => fix
   assert.equal(await runBullOriginalObservation(b.queue,b.source,async()=>"checked",()=>99),"idle");
   assert.equal(await runBullOriginalObservation(b.queue,b.source,async id=>{assert.equal(id,"b");return "checked";},()=>100),"checked");
   assert.equal(b.queue.stats(100).pending,1);
+}));
+
+for (const sameRoom of [true, false]) {
+  test(`ordinary verifier failures yield ${sameRoom ? "room" : "global"} admission while retaining the failed original`, () => fixture(async open => {
+    let a = open();
+    a.put("a", "r1"); a.put("b", sameRoom ? "r1" : "r2");
+    const originals = ["a", "b"].map(a.orders.read);
+    const seen = [], failure = new Error("original a provider unavailable");
+    for (let tick = 0; tick < 12; tick++) {
+      const now = tick * 50;
+      if (tick === 2) a = open();
+      a.sweep(now);
+      try {
+        await runBullOriginalObservation(a.queue, a.source, async id => {
+          seen.push(id);
+          if (id === "a") throw failure;
+          return "checked";
+        }, () => now);
+      } catch (error) {
+        assert.equal(error, failure, "preserve the original verifier failure");
+      }
+      assert.ok(a.queue.stats(now).pending <= (sameRoom ? 2 : 1));
+    }
+    assert.ok(seen.includes("b"), `observed ${seen.join(",")}; b starved`);
+    assert.ok(seen.filter(id => id === "a").length >= 2, "failed original lost its retry");
+    assert.deepEqual(["a", "b"].map(a.orders.read), originals);
+  }, { maxPending: sameRoom ? 2 : 1, maxPendingPerRoom: 1 }));
+
+  test(`expired verifier failures yield ${sameRoom ? "room" : "global"} admission`, () => fixture(async open => {
+    let a = open(), now = 0;
+    a.put("a", "r1"); a.put("b", sameRoom ? "r1" : "r2");
+    const originals = ["a", "b"].map(a.orders.read);
+    const seen = [], failure = new Error("verifier timed out after lease expiry");
+    for (let tick = 0; tick < 12; tick++) {
+      if (tick === 2) a = open();
+      a.sweep(now);
+      try {
+        await runBullOriginalObservation(a.queue, a.source, async id => {
+          seen.push(id);
+          if (id === "a") { now += 50; throw failure; }
+          return "checked";
+        }, () => now);
+      } catch (error) {
+        assert.equal(error, failure);
+      }
+      now += 10;
+    }
+    assert.ok(seen.includes("b"), `observed ${seen.join(",")}; b starved`);
+    assert.ok(seen.filter(id => id === "a").length >= 2, "expired original lost its retry");
+    assert.deepEqual(["a", "b"].map(a.orders.read), originals);
+  }, { maxPending: sameRoom ? 2 : 1, maxPendingPerRoom: 1 }));
+}
+
+test("a worker lost without a reply yields its expired slot to the reserved original after reopen", () => fixture(async open => {
+  let a = open(); a.put("a", "r"); a.put("b", "r"); a.sweep(0);
+  const lost = a.queue.claim(0);
+  assert.equal(lost.orderId, "a");
+  a = open();
+  const seen = [];
+  for (const now of [50, 60, 70, 80]) {
+    a.sweep(now);
+    await runBullOriginalObservation(a.queue, a.source, async id => { seen.push(id); return "checked"; }, () => now);
+  }
+  assert.equal(seen[0], "b", "the expired original must yield the reserved admission first");
+  assert.ok(seen.includes("a"), "the lost wake must remain recoverable");
+  assert.equal(a.queue.finish(lost, 80, { kind: "observed" }), false);
+  assert.equal(a.orders.read("a").terminal, null);
+}));
+
+test("late verifier failure cannot reset a newer lease for the same original", () => fixture(async open => {
+  const a = open(); a.put("a", "r"); a.sweep(0);
+  let now = 0, reject;
+  const failure = new Error("late failed observation");
+  const old = runBullOriginalObservation(a.queue, a.source, () => new Promise((_, r) => { reject = r; }), () => now);
+  now = 50;
+  const b = open(), next = b.queue.claim(now);
+  assert.equal(next.orderId, "a");
+  reject(failure);
+  await assert.rejects(old, error => error === failure);
+  assert.equal(b.queue.current(next, now), true);
+  assert.equal(b.queue.finish(next, now, { kind: "observed" }), true);
+  assert.equal(b.queue.stats(now).pending, 0);
+  assert.equal(b.queue.parkedStats(now).pending, 0);
 }));
 
 test("invalid source page rolls back both cursor and queue; exact recovery page survives retry", () => fixture(open => {

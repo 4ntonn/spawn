@@ -68,7 +68,12 @@ export async function runBullOriginalObservation(queue: BullObservationQueue, so
     if (result !== "checked" && result !== "retry") throw new Error("Unknown Bull observation result");
     return queue.finish(lease, now(), { kind: result === "checked" ? "observed" : "retry" }) ? result : "stale" as const;
   } catch (error) {
-    if (!(error instanceof BullProviderRateLimited)) throw error; // lease expiry preserves wake after worker/outage failure
+    if (!(error instanceof BullProviderRateLimited)) {
+      // Retain this wake and its retry delay while yielding reserved capacity.
+      // Exact lease fencing prevents a late failure from changing a newer attempt.
+      queue.finish(lease, now(), { kind: "retry" });
+      throw error;
+    }
     const at = now();
     return queue.finish(lease, at, { kind: "throttled", retryAfterMs: Math.max(0, error.retryAtMs - at) }) ? "throttled" as const : "stale" as const;
   }
