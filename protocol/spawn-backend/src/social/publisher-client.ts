@@ -289,7 +289,21 @@ export class PublisherClient {
           } catch {
             throw uncertainRequest();
           }
-          const data = await boundedJSON(response, controller.signal);
+          let data: unknown;
+          try {
+            data = await boundedJSON(response, controller.signal);
+          } catch (error) {
+            // A refusal is reported by its status. An edge or the container
+            // runtime answers 429, 502 or 503 with text, HTML or no body, and
+            // that body must not replace the status, Retry-After and category.
+            if (
+              response.status < 400 ||
+              !(error instanceof PublisherFailure) ||
+              error.code !== "PUBLISHER_INVALID_RESPONSE"
+            )
+              throw error;
+            data = undefined;
+          }
           if (!response.ok) {
             const error = (
               data as { error?: string | { code?: string; message?: string } }
