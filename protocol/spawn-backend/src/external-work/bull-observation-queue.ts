@@ -64,6 +64,10 @@ export class BullObservationQueue {
   private parked(orderId: string) {
     return this.one<Parked>("SELECT * FROM bull_obs_parked WHERE order_id=?", orderId);
   }
+  private park(row: Row, due: number) {
+    this.sql.exec("INSERT INTO bull_obs_parked(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", row.order_id, row.room_id, row.first_at, due);
+    this.sql.exec("DELETE FROM bull_obs_queue WHERE order_id=?", row.order_id);
+  }
   /** Coalesce hints, including durable parked wakes. Full queues require a later
    * rescan of the original journal. Callbacks cannot consume a reserved slot. */
   wake(orderId: string, roomId: string, now: number): "queued" | "coalesced" | "full" {
@@ -186,6 +190,15 @@ export class BullObservationQueue {
     return this.tx(() => {
       const gate = this.one<Gate>("SELECT next_at,sequence FROM bull_obs_gate WHERE id=1")!;
       if (gate.next_at > now || this.one("SELECT order_id FROM bull_obs_queue WHERE expires_at>? LIMIT 1", now)) return null;
+      // A worker may die without finishing, or return after its lease expired.
+      // Recover its wake before selecting another attempt so it cannot repeatedly
+      // reclaim capacity reserved for another original. Only this transaction
+      // changes expired scheduling state; stale workers still fail the exact fence.
+      for (const expired of Array.from(this.sql.exec<Row>("SELECT * FROM bull_obs_queue WHERE expires_at>0 AND expires_at<=?", now))) {
+        const global = this.globalPriority(), priority = this.roomPriority(expired.room_id);
+        if ((global && global.order_id !== expired.order_id) || (priority && priority.order_id !== expired.order_id))
+          this.park(expired, time(Math.max(expired.due_at, now + this.policy.retryMs)));
+      }
       const row = this.one<Row>(`SELECT q.* FROM bull_obs_queue q JOIN bull_obs_rooms r USING(room_id) WHERE q.due_at<=? AND q.expires_at<=? ORDER BY r.last_sequence,q.due_at,q.first_at,q.order_id LIMIT 1`, now, now);
       if (!row) return null;
       const generation = positive(gate.sequence + 1), expiresAt = time(now + this.policy.leaseMs);
@@ -211,8 +224,7 @@ export class BullObservationQueue {
           // An active row must yield even when a callback dirtied it or the
           // observation needs another attempt. Persist the exact follow-up before
           // freeing the slot; a callback cannot immediately promote this wake.
-          this.sql.exec("INSERT INTO bull_obs_parked(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", row.order_id, row.room_id, row.first_at, due);
-          this.sql.exec("DELETE FROM bull_obs_queue WHERE order_id=?", row.order_id);
+          this.park(row, due);
         } else {
           this.sql.exec("UPDATE bull_obs_queue SET due_at=?,expires_at=0,dirty=0 WHERE order_id=?", due, row.order_id);
         }
