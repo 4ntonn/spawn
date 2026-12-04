@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transaction } from "ethers/transaction";
-import { Wallet } from "ethers/wallet";
+import { HDNodeWallet, Wallet } from "ethers/wallet";
+import { Interface } from "ethers/abi";
 import { expect, vi } from "vitest";
 import { hash } from "../src/common";
 import { BullFundedOrderStore, type BullFundedTerms } from "../src/external-work/bull-funded-order";
@@ -13,7 +14,7 @@ import { BullBaseSettlementWalletJournal } from "../src/external-work/bull-base-
 import { BullBaseCreditWalletJournal } from "../src/external-work/bull-base-credit-wallet";
 import { BullBaseOrderRecoveryJournal, type BullBaseRecoverySlot } from "../src/external-work/bull-base-order-recovery";
 import type { BaseBullOriginalWalletEntry } from "../src/external-work/bull-base-original-revert";
-import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
+import { discoverBaseBullSettlement, type BullBaseRpc } from "../src/external-work/bull-base-funding";
 import { terms, quote } from "./bull-base-signed-fixtures";
 import { attestationFixture } from "./bull-base-attestation-fixture";
 import { deferredPayment } from "./bull-credit-rpc";
@@ -162,4 +163,62 @@ export function revertedOriginal(raw: string) {
   }
   return { receipt, block, mined, final, rpc,
     sources: (change?: Parameters<typeof rpc>[0]) => [{ id: "node-a", rpc: rpc(change) }, { id: "node-b", rpc: rpc(change) }] as const };
+}
+
+/** Replay the recorded third-party refund with only the historical funding hash
+ * transposed onto an offline signed buyer original. No chain call is made. */
+export async function permissionlessRefundFixture(f: ReturnType<typeof walletFixture>) {
+  const samples = JSON.parse(readFileSync(new URL("./fixtures/bull-permissionless-anvil.json", import.meta.url), "utf8")) as Array<{
+    terms: BullFundedTerms; kind: string; deferred: boolean; funding_tx: string; terminal_tx: string;
+    calls: [string, unknown[], unknown][];
+  }>;
+  const sample = samples.find(value => value.kind === "refund" && !value.deferred)!;
+  const terms = sample.terms, id = terms.order_id;
+  const payer = HDNodeWallet.fromPhrase("test test test test test test test test test test test junk");
+  expect(payer.address.toLowerCase()).toBe(terms.payer);
+  const sql = f.mounted.sql, tx = <T>(fn: () => T) => sql.transaction(fn);
+  let now = (terms.expires_at_seconds - 100) * 1000;
+  const orders = new BullFundedOrderStore(sql, tx, () => now);
+  const settlement = new BullBaseSettlementWalletJournal(sql, tx, () => now);
+  orders.reserve(terms, approvals(terms));
+  const abi = new Interface(["function approve(address,uint256)"]);
+  let funding = "";
+  for (const step of ["approve", "fund"] as const) {
+    const unsigned = Transaction.from({ type: 2, chainId: 8453, nonce: gas.nonce + (step === "fund" ? 1 : 0),
+      to: step === "approve" ? terms.token : terms.contract,
+      data: step === "approve" ? abi.encodeFunctionData("approve", [terms.contract, terms.amount_micro]) : "0x",
+      value: 0, gasLimit: 100000, maxFeePerGas: 1, maxPriorityFeePerGas: 0, accessList: [] });
+    const signed = Transaction.from(await payer.signTransaction(unsigned));
+    const body = { order_id: id, order_digest: hash(terms), step, sender: terms.payer,
+      unsigned_transaction: unsigned.unsignedSerialized, quote_expiry_seconds: terms.expires_at_seconds,
+      additional_fee_bound_wei: "100", max_gas_cost_wei: terms.max_gas_cost_wei };
+    const request = { ...body, request_id: hash(body) };
+    sql.exec("INSERT INTO bull_buyer_wallet_requests(order_id,step,sender,nonce,body,gas_bound,signed,tx_hash) VALUES(?,?,?,?,?,?,?,?)",
+      id, step, terms.payer, unsigned.nonce, JSON.stringify(request), "100100", signed.serialized, signed.hash);
+    if (step === "fund") {
+      funding = signed.hash!;
+      sql.exec("INSERT INTO bull_attestation_fee_coverage(order_id,funding_request_id) VALUES(?,?)", id, request.request_id);
+    }
+  }
+  const transpose = (value: unknown, from: string, to: string): unknown => typeof value === "string" ? value === from ? to : value
+    : Array.isArray(value) ? value.map(item => transpose(item, from, to))
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, transpose(item, from, to)])) : value;
+  const rpc: BullBaseRpc = async (method, params) => {
+    const original = transpose(params, funding, sample.funding_tx);
+    const found = sample.calls.find(([name, args]) => name === method && JSON.stringify(args) === JSON.stringify(original));
+    if (!found) throw Error("Unrecorded permissionless RPC " + method + " " + JSON.stringify(params));
+    return transpose(structuredClone(found[2]), sample.funding_tx, funding);
+  };
+  orders.bindFundingTransaction(id, funding);
+  const observed = await discoverBaseBullSettlement(terms, funding, rpc);
+  expect(observed?.observed.receipt.transaction_hash).toBe(sample.terminal_tx);
+  await orders.confirmFunding(id, async () => observed!.lock);
+  now = (terms.expires_at_seconds + 100) * 1000;
+  const mandate = { allows: () => true,
+    signOnly: (request: { unsigned_transaction: string }) => payer.signTransaction(Transaction.from(request.unsigned_transaction)),
+    submitWithinFeeBound: async () => { throw Error("No send in historical recovery"); } };
+  const request = settlement.prepare(id, "refund", { ...gas, nonce: gas.nonce + 2, gas_limit: "100000" }, "100", mandate);
+  const raw = await mandate.signOnly(request);
+  settlement.acceptSignature(id, raw, mandate);
+  return { id, orders, rpc, raw, terminal: sample.terminal_tx };
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hash } from "../src/common";
 import type { BullBaseOrderRecovery, BullBaseRecoverySlot } from "../src/external-work/bull-base-order-recovery";
-import { gas, id, revertedOriginal, walletFixture, word } from "./bull-base-order-recovery-fixture";
+import { id, permissionlessRefundFixture, revertedOriginal, walletFixture, word } from "./bull-base-order-recovery-fixture";
 
 const fixtures: ReturnType<typeof walletFixture>[] = [];
 function setup() { const f = walletFixture(); fixtures.push(f); return f; }
@@ -27,6 +27,8 @@ describe("durable exact-original Base recovery accounting", () => {
       const result = await f.mounted.recovery.observe(id, slot, rpc.sources());
       expect(selected(result, slot)).toMatchObject({ state: "finalized_revert",
         request_id: original.request.request_id, transaction_hash: original.transaction_hash,
+        nonce_consumed: true, execution_fee_wei: "30000",
+        inclusion: { block_hash: rpc.block.hash, block_number: "48", transaction_index: "0" },
         receipt_fee_lower_bound_wei: "30100", l1_fee_wei: "100", operator_fee_observed_wei: "25",
         observed_fee_total_wei: "30125", unresolved_fee_components: ["operator_exact_debit"] });
       expect(result).toMatchObject({ coverage: "retained_local_originals_only", history_complete: false,
@@ -179,5 +181,61 @@ describe("durable exact-original Base recovery accounting", () => {
     await expect(f.mounted.recovery.observe(id, "fund", rpc.sources())).rejects.toThrow("BULL_RECOVERY_EVIDENCE_CONFLICT");
     expect(f.mounted.orders.read(id)!.status).toBe("funded");
     expect([...f.mounted.sql.exec("SELECT * FROM bull_base_revert_observations_v1")]).toHaveLength(0);
+  });
+
+  it("keeps a separately reconciled permissionless payment visible beside the reverted local original", async () => {
+    const f = setup(), historical = await permissionlessRefundFixture(f);
+    const rpc = revertedOriginal(historical.raw);
+    const first = await f.mounted.recovery.observe(historical.id, "settlement", rpc.sources());
+    expect(first.disposition.terminal).toBeNull();
+    const paid = await historical.orders.reconcileBaseSettlement(historical.id, historical.rpc);
+    expect(paid.status).toBe("refunded");
+    expect(paid.observed_settlement?.receipt.transaction_hash).toBe(historical.terminal);
+    const result = f.reopen().recovery.read(historical.id)!;
+    expect(selected(result, "settlement").state).toBe("finalized_revert");
+    expect(result.disposition.status).toBe("refunded");
+    expect(result.disposition.terminal?.transaction_hash).toBe(historical.terminal);
+    expect(result.disposition.settlement_intent?.transaction_hash).not.toBe(historical.terminal);
+    expect(result.known_receipt_fee_lower_bound_wei).toBe("30100");
+    expect(result.exact_consumed_total_wei).toBeNull();
+    expect(result.replacement_authorized).toBe(false);
+  });
+
+  it("rejects a later same-hash positive receipt during readback", async () => {
+    const f = setup(); await f.buyerOriginal("fund");
+    const rpc = revertedOriginal(f.raw("fund"));
+    await f.mounted.recovery.observe(id, "fund", rpc.sources());
+    await f.mounted.orders.confirmFunding(id, async () => ({
+      transaction_hash: f.original("fund").transaction_hash!, block_hash: rpc.block.hash,
+      block_number: 48, agreement_id: "21",
+    }));
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_EVIDENCE_CONFLICT");
+    expect([...f.mounted.sql.exec("SELECT * FROM bull_base_revert_observations_v1")]).toHaveLength(1);
+  });
+
+  it("rejects duplicate original associations and detached retained history", async () => {
+    const f = setup(); await f.buyerOriginal("approve");
+    const rpc = revertedOriginal(f.raw("approve"));
+    await f.mounted.recovery.observe(id, "approve", rpc.sources());
+    const saved = [...f.mounted.sql.exec<{ evidence_digest: string; order_id: string; slot: string; request_id: string; transaction_hash: string; body: string }>(
+      "SELECT * FROM bull_base_revert_observations_v1")][0];
+    f.mounted.sql.exec("INSERT INTO bull_base_revert_observations_v1(evidence_digest,order_id,slot,request_id,transaction_hash,body) VALUES(?,?,?,?,?,?)",
+      hash("foreign-proof"), "different-order", "fund", saved.request_id, saved.transaction_hash, saved.body);
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
+    f.mounted.sql.exec("DELETE FROM bull_base_revert_observations_v1 WHERE order_id='different-order'");
+    f.mounted.sql.exec("DELETE FROM bull_buyer_wallet_requests WHERE order_id=?", id);
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_EVIDENCE_CORRUPT");
+  });
+
+  it("cannot hide retained evidence by moving its order lookup association", async () => {
+    const f = setup(); await f.buyerOriginal("approve");
+    const rpc = revertedOriginal(f.raw("approve"));
+    await f.mounted.recovery.observe(id, "approve", rpc.sources());
+    f.mounted.sql.exec("UPDATE bull_base_revert_observations_v1 SET order_id='misplaced-order'");
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
+    await expect(f.mounted.recovery.observe(id, "approve", rpc.sources()))
+      .rejects.toThrow("BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
+    expect([...f.mounted.sql.exec("SELECT * FROM bull_base_revert_observations_v1")]).toHaveLength(1);
+    expect(f.original("approve").transaction_hash).toBe(rpc.receipt.transactionHash);
   });
 });
