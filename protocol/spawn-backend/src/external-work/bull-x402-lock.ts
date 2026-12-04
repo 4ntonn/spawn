@@ -1,0 +1,180 @@
+import { z } from "zod";
+import { Interface } from "ethers/abi";
+import { assert, DomainError, hash } from "../common";
+import {
+  readOriginalBaseBullLock, baseBullBlockAt, baseBullQuantity,
+  baseBullTransaction, type BullBaseRpc, type BaseBullFundingTerms,
+} from "./bull-base-funding";
+import { bullHireChains } from "./bull-hire";
+import { BullX402NonceJournal } from "./bull-x402-nonce";
+
+// Verified Base v5 source:
+// https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=abi,sources
+// Kind.Unless = 5. Only target may object before value; attested[id][0]
+// means OBJECTED, not approved. Release requires time >= value, no
+// objection and time <= expiry; refund requires time > expiry.
+// The exact Bull nonce-to-termsHash encoder is NOT established. This module
+// checks a previously retained, independently approved *opaque hash pin*,
+// not the hash preimage or facilitator validity. Never grant service here.
+const base = bullHireChains.base;
+const creation = new Interface(["function createAgreement(tuple(address payee,address asset,uint256 amount,uint64 expiry,bytes32 termsHash,tuple(uint8 kind,address target,bytes data,uint256 value)[] conditions) p,tuple(uint256 feeWei,uint64 expiry,bytes sig) q) payable returns(uint256)"]);
+const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const evmHash = z.string().regex(/^0x[0-9a-f]{64}$/);
+const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const pinSchema = z.object({
+  offer_digest: digest, reservation_id: digest,
+  terms_hash: evmHash, window_ends_at_seconds: seconds,
+  agreement_expires_at_seconds: seconds,
+  minimum_remaining_window_seconds: seconds,
+  minimum_refund_delay_seconds: seconds,
+}).strict();
+export type BullX402ApprovedLockPin = z.input<typeof pinSchema>;
+type Authority = Parameters<BullX402NonceJournal["read"]>[1];
+type PinReader = (offerDigest: string, reservationId: string) => unknown;
+const header = z.object({ number: baseBullQuantity, hash: evmHash, timestamp: baseBullQuantity });
+const word = (value: string | number | bigint) => BigInt(value).toString(16).padStart(64,"0");
+const wordHex = (...values: (string | number | bigint)[]) => "0x"+values.map(word).join("");
+function check(ok: unknown): asserts ok {
+  assert(ok,"BULL_X402_LOCK_EVIDENCE_MISMATCH",409);
+}
+// Decode and compare the actual historical creation call, not merely its
+// selector. Fee value/quote chronology is observed, not approval or an
+// independently checked fee cap/signature/aggregate wallet fee budget.
+function matchCreation(input:string, value:bigint, terms:BaseBullFundingTerms,
+  end:number, blockTime:bigint) {
+  check(/^0x(?:[0-9a-f]{2})+$/.test(input) && input.length<=16386);
+  let decoded: unknown[];
+  try {
+    decoded=creation.decodeFunctionData("createAgreement",input).toArray(true);
+    check(creation.encodeFunctionData("createAgreement",decoded)===input);
+  } catch { check(false); }
+  const [params,quote]=decoded as [
+    [string,string,bigint,bigint,string,[bigint,string,string,bigint][]],
+    [bigint,bigint,string],
+  ];
+  const [payee,asset,amount,expiry,termsHash,conditions]=params;
+  check(payee.toLowerCase()===terms.payee && asset.toLowerCase()===terms.token &&
+    amount===BigInt(terms.amount_micro) && expiry===BigInt(terms.expires_at_seconds) &&
+    termsHash.toLowerCase()===terms.terms_hash && conditions.length===1);
+  const [kind,target,data,until]=conditions[0];
+  check(kind===5n && target.toLowerCase()===terms.arbiter && data==="0x" &&
+    until===BigInt(end) && value===quote[0] && quote[1]>=blockTime &&
+    /^0x[0-9a-fA-F]{130}$/.test(quote[2]));
+}
+function pin(read: PinReader, offer: string, reservation: string) {
+  const p = pinSchema.safeParse(read(offer,reservation));
+  check(p.success && p.data.offer_digest===offer && p.data.reservation_id===reservation);
+  return p.data;
+}
+type Header = z.infer<typeof header>;
+function same(a: Header,b: Header) {
+  return a.number===b.number && a.hash===b.hash && a.timestamp===b.timestamp;
+}
+async function snapshot(terms: BaseBullFundingTerms, id: string,
+  end: number, atBlock: Header, rpc: BullBaseRpc) {
+  const at={blockHash:atBlock.hash,requireCanonical:true};
+  const call=(data:string)=>rpc("eth_call",[{to:base.agreement,data},at]);
+  const [state,conditions,flag]=await Promise.all([
+    call("0xd5a7420d"+word(id)),
+    call("0x3c5da3e1"+word(id)),
+    call("0x1845a4af"+word(id)+word(0)),
+  ]);
+  const values=[terms.payer,terms.payee,terms.token,terms.amount_micro,terms.expires_at_seconds];
+  const variants=[1,2,3].map(status=>wordHex(...values,status,terms.terms_hash));
+  const position=typeof state==="string"?variants.indexOf(state.toLowerCase()):-1;
+  check(position>=0);
+  // Exact canonical ABI encoding of one Condition[] entry, empty bytes.
+  check(typeof conditions==="string" && conditions.toLowerCase()===
+    wordHex(32,1,32,5,terms.arbiter,128,end,0));
+  check(flag===wordHex(0)||flag===wordHex(1));
+  const objected=flag===wordHex(1);
+  if(position===1)check(!objected && atBlock.timestamp>=BigInt(end));
+  if(position===2)check(atBlock.timestamp>BigInt(terms.expires_at_seconds));
+  return {status:(["open","released","refunded"] as const)[position],objected};
+}
+
+/**
+ * Host-only archival observation from the retained candidate and a trusted
+ * durable plan resolver (not a client-supplied approval flag/hash). Read both
+ * again after awaited RPCs. Existing original-lock checks verify the actual
+ * finalized Base receipt, payer, AgreementCreated log and exact USDC move.
+ * No general order-journal, signing, payout or HTTP admission modification.
+ */
+export async function observeBullX402Lock(
+  journal: BullX402NonceJournal, nonce: string, authority: Authority,
+  readApprovedPin: PinReader, executionRpc: BullBaseRpc,
+) {
+  const original=journal.read(nonce,authority);
+  check(original?.candidate && original.reservation_id);
+  const expected=pin(readApprovedPin,original.offer_digest,original.reservation_id);
+  const {offer,candidate}=original;
+  const rq=offer.requirements;
+  const end=expected.window_ends_at_seconds,expiry=expected.agreement_expires_at_seconds;
+  check(expected.minimum_remaining_window_seconds<=rq.extra.windowSeconds &&
+    expiry>end && expiry-end>=expected.minimum_refund_delay_seconds);
+  // A transport error/absence cannot establish that no effect occurred.
+  const rpc: BullBaseRpc=async(method,params)=>{
+    try{return await executionRpc(method,params);}
+    catch{throw new DomainError("BULL_X402_LOCK_RPC_UNAVAILABLE",503,true);}
+  };
+  const terms:BaseBullFundingTerms={
+    chain:"base",contract:base.agreement,token:base.token,
+    payer:offer.payer,payee:rq.payTo,arbiter:rq.extra.arbiter,
+    amount_micro:rq.amount,terms_hash:expected.terms_hash,expires_at_seconds:expiry,
+  };
+  const proof=await readOriginalBaseBullLock(terms,candidate.funding_transaction_hash,rpc);
+  if(!proof)return null;
+  check(proof.lock.agreement_id===candidate.agreement_id &&
+    proof.block.timestamp>=BigInt(offer.issued_at_seconds) &&
+    proof.block.timestamp<BigInt(offer.expires_at_seconds) &&
+    BigInt(end)-proof.block.timestamp>=BigInt(expected.minimum_remaining_window_seconds) &&
+    BigInt(end)-proof.block.timestamp<=BigInt(rq.extra.maxWindowSeconds) &&
+    proof.finalized.timestamp>=proof.block.timestamp &&
+    proof.finalized.number>=proof.block.number &&
+    proof.finalized.number<=BigInt(Number.MAX_SAFE_INTEGER) &&
+    proof.finalized.timestamp<=BigInt(Number.MAX_SAFE_INTEGER));
+  // Cross-check exact direct transaction identity; no fabricated outer call.
+  const raw=baseBullTransaction.extend({
+    blockNumber:baseBullQuantity,transactionIndex:baseBullQuantity,
+  }).safeParse(await rpc("eth_getTransactionByHash",[candidate.funding_transaction_hash]));
+  check(raw.success && raw.data.hash===candidate.funding_transaction_hash &&
+    raw.data.blockHash===proof.block.hash && raw.data.blockNumber===proof.block.number &&
+    raw.data.transactionIndex===proof.fundingIndex &&
+    raw.data.from===offer.payer && raw.data.to===base.agreement &&
+    raw.data.input.startsWith("0x8952f925"));
+  matchCreation(raw.data.input,raw.data.value,terms,end,proof.block.timestamp);
+  const initial=await snapshot(terms,candidate.agreement_id,end,proof.block,rpc);
+  check(initial.status==="open");
+  const current=await snapshot(terms,candidate.agreement_id,end,proof.finalized,rpc);
+  check(!initial.objected||current.objected);
+  // Recheck anchors and finality after reading condition state. Preserve
+  // observations rather than treating current open/terminal state as payment.
+  check(same(await baseBullBlockAt(proof.block.number,rpc),proof.block) &&
+    same(await baseBullBlockAt(proof.finalized.number,rpc),proof.finalized));
+  const latest=header.safeParse(await rpc("eth_getBlockByNumber",["finalized",false]));
+  check(latest.success);
+  if(latest.data.number<proof.finalized.number)return null;
+  check(latest.data.timestamp>=proof.finalized.timestamp &&
+    (latest.data.number!==proof.finalized.number||same(latest.data,proof.finalized)));
+  const again=journal.read(nonce,authority);
+  check(again?.candidate && again.offer_digest===original.offer_digest &&
+    again.reservation_id===original.reservation_id &&
+    hash(again.candidate)===hash(candidate));
+  check(hash(pin(readApprovedPin,again.offer_digest,again.reservation_id!))===hash(expected));
+  const evidence={
+    schema:"spawn.bull-x402-lock-observation.v1" as const,
+    offer_digest:original.offer_digest,reservation_id:original.reservation_id,
+    plan_digest:hash(expected),lock:proof.lock,
+    funding_timestamp_seconds:Number(proof.block.timestamp),
+    window_ends_at_seconds:end,agreement_expires_at_seconds:expiry,
+    finalized_block_number:Number(proof.finalized.number),
+    finalized_block_hash:proof.finalized.hash,
+    finalized_timestamp_seconds:Number(proof.finalized.timestamp),
+    state:current,objected_at_funding:initial.objected,
+    principal_lock_observed:true as const,exact_approved_terms_hash_observed:true as const,
+    nonce_commitment_verified:false as const,funding_verified:false as const,
+    settlement_verified:false as const,authorized_to_serve:false as const,
+    authorized_to_spend:false as const,
+  };
+  return {...evidence,evidence_digest:hash(evidence)};
+}
