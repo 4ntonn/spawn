@@ -11,6 +11,9 @@ const exposures = [
   "unsubmitted", "effect_unknown", "locked", "deferred_credit",
   "released", "refunded", "unclassified",
 ] as const;
+const holdReasons = [
+  "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT", "BULL_CROSS_RAIL_LOCK_INDEX_INVALID",
+] as const;
 type State = typeof states[number];
 export type BullOperationalExposure = typeof exposures[number];
 
@@ -144,14 +147,23 @@ export function readBullOperationsSnapshot(
     const complete = ids.length <= maxOriginals;
     const totals = counters(), rooms = new Map<string | null, Counters>();
     const assets = new Map<string, Asset>();
+    const heldOriginals = {
+      count: 0, byReason: zero(holdReasons),
+      principalByAsset: null, capacityHeld: null, oldestUnresolvedAgeMs: null,
+    };
     let corruptOriginals = 0, missingRoom = 0;
     for (const item of ids.slice(0, maxOriginals)) {
       let order: BullOrder | null;
       try { order = journal.read(item.order_id); }
       catch (error) {
-        if (!(error instanceof DomainError) || error.code !== "BULL_ORDER_CORRUPT") throw error;
-        corruptOriginals++;
-        continue;
+        if (!(error instanceof DomainError)) throw error;
+        if (error.code === "BULL_ORDER_CORRUPT") { corruptOriginals++; continue; }
+        if (error.code === "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT" || error.code === "BULL_CROSS_RAIL_LOCK_INDEX_INVALID") {
+          heldOriginals.count++;
+          heldOriginals.byReason[error.code]++;
+          continue;
+        }
+        throw error;
       }
       const micro = order ? originalAmount(order, item.order_id, item.chain) : null;
       if (!order || micro === null) { corruptOriginals++; continue; }
@@ -175,6 +187,7 @@ export function readBullOperationsSnapshot(
       schema: "spawn.bull-operations.v1" as const,
       asOfMs: now,
       coverage: { complete, examined: Math.min(ids.length, maxOriginals), omittedAtLeast: complete ? 0 : 1, corruptOriginals, missingRoom },
+      heldOriginals,
       totals,
       rooms: Array.from(rooms, ([roomKey, values]) => ({ roomKey, ...values })),
       principalByAsset: Array.from(assets.values(), asset => ({
