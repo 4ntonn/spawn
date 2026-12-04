@@ -6,7 +6,7 @@ const atlas=JSON.parse(readFileSync(new URL('../../backrooms/catalogue/bull-atla
 const location=new URL('./acceptance-register.mjs',import.meta.url);
 test('exhaustive qualification register exists',()=>assert.ok(existsSync(location),'missing acceptance-register implementation'));
 if(existsSync(location)){
- const {buildAcceptanceRegister,enumerateAcceptanceRows}=await import(location);
+ const {buildAcceptanceRegister,enumerateAcceptanceRows,loadAcceptanceRegister}=await import(location);
  const build=(o=observation,a=atlas)=>buildAcceptanceRegister(o,a);
  test('pins the actual atlas, full catalog, all network and recipe dimensions',()=>{
   const r=build();
@@ -14,6 +14,10 @@ if(existsSync(location)){
   assert.equal(r.contexts.filter(c=>c.kind==='stage').length,325);
   assert.equal(r.contexts.filter(c=>c.kind==='peer_direction').length,101);
   assert.equal(r.contexts.length,526);
+  assert.deepEqual(loadAcceptanceRegister().summary,r.summary);
+  assert.equal(r.summary.api_methods,73);
+  assert.equal(r.capabilities.filter(c=>c.kind==='api').length,438);
+  assert.equal(r.capabilities.filter(c=>c.kind==='api'&&c.capability==='POST /defi-positions/plan').length,6);
   assert.equal(r.capabilities.filter(c=>c.kind==='block').length,144);
   assert.equal(r.capabilities.filter(c=>c.kind==='recipe').length,90);
   assert.equal(r.capabilities.filter(c=>c.kind==='block'&&c.capability==='arbiter_escrow'&&c.provider==='advertised').length,5);
@@ -84,6 +88,7 @@ if(existsSync(location)){
   mutate(o=>o.sources[0].sha256='fake');
   mutate(o=>o.trust.base.source_recorded=false);
   mutate(o=>o.openapi_observations.vesting='all');
+  mutate(o=>o.openapi_operations.pop());
   const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,a));
   const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,b));
   const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,c));
