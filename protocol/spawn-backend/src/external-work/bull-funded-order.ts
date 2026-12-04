@@ -21,6 +21,19 @@ import type { BullFeeQuote } from "./bull-base-signed";
 
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const evmHash = z.string().regex(/^0x[a-f0-9]{64}$/);
+
+/** Hex case carries no meaning in a caller-supplied transaction hash. Normalize
+ * it the same way confirmBaseCreditClaim does, and refuse malformed input with
+ * a typed error rather than a raw ZodError. */
+function checkedTxHash(value: string): string {
+  const parsed = z
+    .string()
+    .regex(/^0x[0-9a-fA-F]{64}$/)
+    .toLowerCase()
+    .safeParse(value);
+  assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
+  return parsed.data;
+}
 const uint = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
@@ -384,7 +397,7 @@ export class BullFundedOrderStore {
 
   /** Pin the signed transaction hash before any broadcast, including on a retry. */
   bindFundingTransaction(orderId: string, hashToBroadcast: string) {
-    const txHash = evmHash.parse(hashToBroadcast);
+    const txHash = checkedTxHash(hashToBroadcast);
     return this.change(orderId, (order) => {
       if (order.funding_tx === txHash) return;
       assert(
@@ -686,7 +699,7 @@ export class BullFundedOrderStore {
     kind: BullSettlementKind,
     hashToBroadcast: string,
   ) {
-    const txHash = evmHash.parse(hashToBroadcast);
+    const txHash = checkedTxHash(hashToBroadcast);
     return this.change(orderId, (order) => {
       if (order.settlement_intent) {
         assert(
