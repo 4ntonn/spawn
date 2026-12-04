@@ -46,6 +46,13 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
   if(row.chain==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:row.funding_tx,agreementId:row.agreement_id});
 }
 
+/** Presence is a necessary per-transaction guard, not the mount audit or
+ * proof of native singleton routing. Fresh paid admission must never use the
+ * standalone compatibility path when the opposite journal is absent. */
+export function requireBaseBullCrossRailSharedStorage(sql:SqlLike){
+  assert(exists(sql,orderTable)&&exists(sql,x402Table),"BULL_CROSS_RAIL_SHARED_STORAGE_REQUIRED",409);
+}
+
 /** Explicit offline mount audit. Run under quiesced writes in the intended
  * singleton SQL authority before activating BOTH rails. This is a full index
  * integrity scan (no caller data, no automatic backfill or cleanup). It returns
@@ -54,7 +61,7 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
  * single-database routing; a successful audit does not prove distributed
  * exclusion or permission to execute/serve. */
 export function requireBaseBullCrossRailMount(sql:SqlLike){
-  assert(exists(sql,orderTable)&&exists(sql,x402Table),"BULL_CROSS_RAIL_SHARED_STORAGE_REQUIRED",409);
+  requireBaseBullCrossRailSharedStorage(sql);
   // Scan indexed columns and body in SQL. CASE protects JSON operations on
   // malformed historical rows; NULL-safe IS NOT detects missing/moved pins.
   const bad=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE
