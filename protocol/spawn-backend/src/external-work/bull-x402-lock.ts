@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Interface } from "ethers/abi";
 import { assert, DomainError, hash } from "../common";
 import {
   readOriginalBaseBullLock, baseBullBlockAt, baseBullQuantity,
@@ -16,6 +17,7 @@ import { BullX402NonceJournal } from "./bull-x402-nonce";
 // checks a previously retained, independently approved *opaque hash pin*,
 // not the hash preimage or facilitator validity. Never grant service here.
 const base = bullHireChains.base;
+const creation = new Interface(["function createAgreement(tuple(address payee,address asset,uint256 amount,uint64 expiry,bytes32 termsHash,tuple(uint8 kind,address target,bytes data,uint256 value)[] conditions) p,tuple(uint256 feeWei,uint64 expiry,bytes sig) q) payable returns(uint256)"]);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const evmHash = z.string().regex(/^0x[0-9a-f]{64}$/);
 const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -34,6 +36,30 @@ const word = (value: string | number | bigint) => BigInt(value).toString(16).pad
 const wordHex = (...values: (string | number | bigint)[]) => "0x"+values.map(word).join("");
 function check(ok: unknown): asserts ok {
   assert(ok,"BULL_X402_LOCK_EVIDENCE_MISMATCH",409);
+}
+// Decode and compare the actual historical creation call, not merely its
+// selector. Fee value/quote chronology is observed, not approval or an
+// independently checked fee cap/signature/aggregate wallet fee budget.
+function matchCreation(input:string, value:bigint, terms:BaseBullFundingTerms,
+  end:number, blockTime:bigint) {
+  check(/^0x(?:[0-9a-f]{2})+$/.test(input) && input.length<=16386);
+  let decoded: unknown[];
+  try {
+    decoded=creation.decodeFunctionData("createAgreement",input).toArray(true);
+    check(creation.encodeFunctionData("createAgreement",decoded)===input);
+  } catch { check(false); }
+  const [params,quote]=decoded as [
+    [string,string,bigint,bigint,string,[bigint,string,string,bigint][]],
+    [bigint,bigint,string],
+  ];
+  const [payee,asset,amount,expiry,termsHash,conditions]=params;
+  check(payee.toLowerCase()===terms.payee && asset.toLowerCase()===terms.token &&
+    amount===BigInt(terms.amount_micro) && expiry===BigInt(terms.expires_at_seconds) &&
+    termsHash.toLowerCase()===terms.terms_hash && conditions.length===1);
+  const [kind,target,data,until]=conditions[0];
+  check(kind===5n && target.toLowerCase()===terms.arbiter && data==="0x" &&
+    until===BigInt(end) && value===quote[0] && quote[1]>=blockTime &&
+    /^0x[0-9a-fA-F]{130}$/.test(quote[2]));
 }
 function pin(read: PinReader, offer: string, reservation: string) {
   const p = pinSchema.safeParse(read(offer,reservation));
@@ -104,7 +130,9 @@ export async function observeBullX402Lock(
     BigInt(end)-proof.block.timestamp>=BigInt(expected.minimum_remaining_window_seconds) &&
     BigInt(end)-proof.block.timestamp<=BigInt(rq.extra.maxWindowSeconds) &&
     proof.finalized.timestamp>=proof.block.timestamp &&
-    proof.finalized.number>=proof.block.number);
+    proof.finalized.number>=proof.block.number &&
+    proof.finalized.number<=BigInt(Number.MAX_SAFE_INTEGER) &&
+    proof.finalized.timestamp<=BigInt(Number.MAX_SAFE_INTEGER));
   // Cross-check exact direct transaction identity; no fabricated outer call.
   const raw=baseBullTransaction.extend({
     blockNumber:baseBullQuantity,transactionIndex:baseBullQuantity,
@@ -114,6 +142,7 @@ export async function observeBullX402Lock(
     raw.data.transactionIndex===proof.fundingIndex &&
     raw.data.from===offer.payer && raw.data.to===base.agreement &&
     raw.data.input.startsWith("0x8952f925"));
+  matchCreation(raw.data.input,raw.data.value,terms,end,proof.block.timestamp);
   const initial=await snapshot(terms,candidate.agreement_id,end,proof.block,rpc);
   check(initial.status==="open");
   const current=await snapshot(terms,candidate.agreement_id,end,proof.finalized,rpc);

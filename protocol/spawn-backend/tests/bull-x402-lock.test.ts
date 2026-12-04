@@ -1,4 +1,5 @@
 import { describe,expect,it } from "vitest";
+import { Interface } from "ethers/abi";
 import { hash } from "../src/common";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
 import { observeBullX402Lock,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
@@ -12,6 +13,7 @@ import { TestSql } from "./sql";
 // SYNTHETIC, not evidence that this agreement was created on Base.
 const n="s3_x402_qualification_01", termsHash="0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5";
 const end=1796391981,expiry=1796564782,start=end-3600;
+const creation = new Interface(["function createAgreement(tuple(address payee,address asset,uint256 amount,uint64 expiry,bytes32 termsHash,tuple(uint8 kind,address target,bytes data,uint256 value)[] conditions) p,tuple(uint256 feeWei,uint64 expiry,bytes sig) q) payable returns(uint256)"]);
 const base=bullHireChains.base,addr=(s:string)=>"0x"+s.repeat(40),d=(s:string)=>"0x"+s.repeat(64);
 const payer=addr("1"),payee=addr("2"),arbiter=addr("3"),funding=d("a"),first=d("b"),final=d("c");
 const word=(x:string|number|bigint)=>BigInt(x).toString(16).padStart(64,"0");
@@ -48,9 +50,14 @@ function fixture(){
     transactionIndex:"0x0",from:payer,to:base.agreement,status:"0x1",
     logs:[log(base.token,[transfer,words(payer),words(base.agreement)],words(25000000)),
       log(base.agreement,[created,words(id),words(payer),words(payee)],words(base.token,25000000,expiry,termsHash))]};
+  const makeInput=(kind=5,amount=25000000,quoteTime=start+3600)=>creation.encodeFunctionData("createAgreement",[
+    [payee,base.token,amount,expiry,termsHash,[[kind,arbiter,"0x",end]]],
+    [123,quoteTime,"0x"+"11".repeat(65)],
+  ]);
   const raw={hash:funding,blockHash:first,blockNumber:b.number,transactionIndex:"0x0",
-    from:payer,to:base.agreement,value:"0x0",input:"0x8952f925"+"0".repeat(64)};
-  // Raw transaction is a synthetic identity fixture, not executable calldata.
+    from:payer,to:base.agreement,value:"0x7b",input:makeInput()};
+  // Canonical synthetic calldata/receipt; the placeholder fee signature has
+  // not been validated by executing the contract.
   const current={status:1,objected:false},initial={status:1,objected:false};
   const rpc:BullBaseRpc=async(method,p)=>{
     if(method==="eth_chainId")return "0x2105";
@@ -73,7 +80,7 @@ function fixture(){
   };
   const observe=(read: BullBaseRpc=rpc,authority=auth,resolve=()=>pin)=>
     observeBullX402Lock(journal,n,authority,resolve,read);
-  return {sql,journal,offer,pin,b,f,receipt,raw,initial,current,rpc,observe};
+  return {sql,journal,offer,pin,b,f,receipt,raw,makeInput,initial,current,rpc,observe};
 }
 describe("Bull x402 original lock and Unless condition observation",()=>{
   it("observes retained principal and exact opaque terms without qualifying nonce binding or delivery",async()=>{
@@ -106,7 +113,9 @@ describe("Bull x402 original lock and Unless condition observation",()=>{
   it.each(["wrong asset","wrong payer","wrong principal","wrong terms","wrong id","wrong chain","wrong condition",
     "wrong arbiter","wrong end","extra data","extra condition","invalid flag","short window","short refund",
     "early release","early refund","objected release","wrong state","late funding","changed transaction",
-    "wrong tx index","wrong tx selector","changed block"] as const)("holds %s evidence",async fault=>{
+    "wrong tx index","wrong tx selector","wrong tx amount","wrong tx condition",
+    "truncated calldata","trailing calldata","wrong fee value","expired quote","oversized finalized root",
+    "changed block"] as const)("holds %s evidence",async fault=>{
     const x=fixture();try{
       if(fault==="wrong asset")x.receipt.logs[0].address=addr("4");
       if(fault==="wrong payer")x.receipt.from=addr("4");
@@ -123,6 +132,13 @@ describe("Bull x402 original lock and Unless condition observation",()=>{
       if(fault==="changed transaction")x.raw.hash=d("f");
       if(fault==="wrong tx index")x.raw.transactionIndex="0x1";
       if(fault==="wrong tx selector")x.raw.input="0x37bdc99b";
+      if(fault==="wrong tx amount")x.raw.input=x.makeInput(5,1);
+      if(fault==="wrong tx condition")x.raw.input=x.makeInput(1);
+      if(fault==="truncated calldata")x.raw.input="0x8952f925";
+      if(fault==="trailing calldata")x.raw.input+="00";
+      if(fault==="wrong fee value")x.raw.value="0x7c";
+      if(fault==="expired quote")x.raw.input=x.makeInput(5,25000000,start+1);
+      if(fault==="oversized finalized root")x.f.number="0x20000000000000";
       let reads=0;
       const rpc:BullBaseRpc=async(m,p)=>{
         const v=await x.rpc(m,p);
