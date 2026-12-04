@@ -226,10 +226,10 @@ function terminalFixture(kind:"release"|"refund"="release",deferred=false){
     ?log(base.agreement,[owedTopic,words(base.token),words(recipient)],words(25000000))
     :log(base.token,[transfer,words(base.agreement),words(recipient)],words(25000000));
   const receipt={transactionHash:terminalTx,blockHash:terminalBlock.hash,
-    blockNumber:terminalBlock.number,transactionIndex:"0x0",from:caller,to:base.agreement,
+    blockNumber:terminalBlock.number,transactionIndex:"0x0",from:caller,to:base.agreement as string,
     status:"0x1",logs:[payout,structuredClone(event)]};
   const raw={hash:terminalTx,blockHash:terminalBlock.hash,blockNumber:terminalBlock.number,
-    transactionIndex:"0x0",from:caller,to:base.agreement,value:"0x0",
+    transactionIndex:"0x0",from:caller,to:base.agreement as string,value:"0x0",
     input:(kind==="release"?"0x37bdc99b":"0x278ecde1")+word(id)};
   const queryLogs=[event];
   const rpc:BullBaseRpc=async(method,p)=>{
