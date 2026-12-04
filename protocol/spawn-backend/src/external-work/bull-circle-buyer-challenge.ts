@@ -3,6 +3,7 @@ import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import type { BullBaseBuyerWalletJournal, BullBuyerWalletRequest } from "./bull-base-buyer-wallet";
 import type { BullBaseRpc } from "./bull-base-funding";
 import type { BullBuyerStep } from "./bull-base-signed";
+import { idSchema } from "./contracts";
 
 /** Resolved from the host's current authenticated session, enrolled Circle
  * user/wallet inventory and exact financial mandate. Never from a callback body.
@@ -42,7 +43,8 @@ const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}
 const address = (s: unknown): s is string => typeof s === "string" && /^0x[0-9a-f]{40}$/.test(s) && s !== "0x" + "0".repeat(40);
 function check(ok: unknown, code: string): asserts ok { assert(ok, code, 409); }
 function scopeShape(s: CircleBuyerScope | null): CircleBuyerScope {
-  check(s && [s.ownerId, s.installationId, s.hostId, s.mandateId, s.providerUserId].every(ref) &&
+  check(s && idSchema.safeParse(s.ownerId).success && idSchema.safeParse(s.installationId).success &&
+    [s.hostId, s.mandateId, s.providerUserId].every(ref) &&
     Number.isSafeInteger(s.epoch) && s.epoch >= 0 && uuid(s.walletId) && address(s.walletAddress) &&
     s.accountType === "EOA" && s.blockchain === "EVM", "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
   // Select only the documented nonsecret identity fields, never credentials.
@@ -53,7 +55,7 @@ function scopeShape(s: CircleBuyerScope | null): CircleBuyerScope {
 function unsigned(request: BullBuyerWalletRequest) {
   const { request_id, ...rest } = request;
   check(digest(request_id) && hash(rest) === request_id && digest(request.order_digest) &&
-    ref(request.order_id) && ["approve", "fund"].includes(request.step) && address(request.sender) &&
+    idSchema.safeParse(request.order_id).success && ["approve", "fund"].includes(request.step) && address(request.sender) &&
     Number.isSafeInteger(request.quote_expiry_seconds) && request.quote_expiry_seconds > 0 &&
     typeof request.unsigned_transaction === "string" && request.unsigned_transaction.length <= 4098,
     "BULL_CIRCLE_CHALLENGE_REQUEST_MISMATCH");

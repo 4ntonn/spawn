@@ -188,18 +188,22 @@ export class BaseBullSigningMandates<Subject> {
   /** Supply only to existing sign-only journal calls, never to submission.
    * The returned object has no signOnly or submitWithinFeeBound implementation. */
   signOnlyAuthority(subject: Subject, grantId: string) {
-    return Object.freeze({ allows: (request: Readonly<Request>) => {
-      try {
-        const retained = this.read(grantId);
-        if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.now()) return false;
-        const current = this.resolve(subject, grantId, request);
-        return this.atomic(() => {
-          const latest = this.read(grantId);
-          return latest !== null && latest.row.revoked_at_ms === null && latest.row.expires_at_ms > this.now() &&
-            latest.row.pin_digest === retained.row.pin_digest && hash(current) === hash(latest.pin);
-        });
-      } catch { return false; }
-    } });
+    return Object.freeze({ allows: (request: Readonly<Request>) => this.verifiedScope(subject, grantId, request) !== null });
+  }
+  /** Host-private current exact scope, sharing the retained-grant fence of allows.
+   * Not a submission permit; never cache across awaits. */
+  verifiedScope(subject: Subject, grantId: string, request: Readonly<Request>): Readonly<BaseBullSigningScope> | null {
+    try {
+      const retained = this.read(grantId);
+      if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.now()) return null;
+      const current = this.resolve(subject, grantId, request);
+      return this.atomic(() => {
+        const latest = this.read(grantId);
+        return latest !== null && latest.row.revoked_at_ms === null && latest.row.expires_at_ms > this.now() &&
+          latest.row.pin_digest === retained.row.pin_digest && hash(current) === hash(latest.pin)
+          ? Object.freeze({ ...latest.pin.scope }) : null;
+      });
+    } catch { return null; }
   }
   revoke(subject: Subject, grantId: string) {
     return this.atomic(() => {

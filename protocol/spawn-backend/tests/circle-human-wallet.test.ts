@@ -3,6 +3,14 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
+import {Wallet} from "ethers/wallet";
+import {Transaction} from "ethers/transaction";
+import {hash} from "../src/common";
+import {CircleHumanBullBuyer} from "../src/external-work/circle-human-bull-buyer";
+import {BaseBullSigningMandates,type BaseBullSigningScope} from "../src/external-work/bull-base-signing-mandate";
+import {BullFundedOrderStore} from "../src/external-work/bull-funded-order";
+import {BullBaseBuyerWalletJournal} from "../src/external-work/bull-base-buyer-wallet";
+import {terms,quote} from "./bull-base-signed-fixtures";
 import {CircleHumanWalletProvisioning,type CircleHumanWalletHost,type CircleHumanProfile} from "../src/external-work/circle-human-wallet";
 import {TestSql} from "./sql";
 const walletId="c4d1da72-111e-4d52-bdbf-2e74a2d803d5",setId="c4d1da72-111e-4d52-bdbf-2e74a2d803d6",challengeId="c4d1da72-111e-4d52-bdbf-2e74a2d803d7";
@@ -12,9 +20,9 @@ describe("human Circle original user and wallet provisioning",()=>{
   let dir:string,sql:TestSql,store:CircleHumanWalletProvisioning<string>,profile:CircleHumanProfile;
   let userId:string|null,refId:string|null,initBody:unknown,created:boolean,complete:boolean,active:boolean,
     account:string,sessionRef:string,approved:boolean,loseUser:boolean,loseInit:boolean,afterPost:(()=>void)|undefined,
-    mutateWallet:Record<string,unknown>,duplicate:boolean,challengePending:boolean;
+    mutateWallet:Record<string,unknown>,duplicate:boolean,challengePending:boolean,walletAddress:string;
   const calls:{method:string;path:string;body:unknown}[]=[];
-  const wallet=()=>({id:walletId,walletSetId:setId,address,blockchain:profile,userId,refId,
+  const wallet=()=>({id:walletId,walletSetId:setId,address:walletAddress,blockchain:profile,userId,refId,
     accountType:"EOA",custodyType:"ENDUSER",state:"LIVE",...mutateWallet});
   const fetch:CircleHumanWalletHost<string>["fetch"]=async(url,init)=>{
     expect(init.redirect).toBe("manual");expect(init.cache).toBe("no-store");expect(init.credentials).toBe("omit");
@@ -59,7 +67,7 @@ describe("human Circle original user and wallet provisioning",()=>{
   beforeEach(()=>{
     dir=mkdtempSync(join(tmpdir(),"circle-human-"));profile="EVM-TESTNET";userId=null;refId=null;initBody=undefined;
     created=false;complete=false;active=true;account="provider-app";sessionRef="session-1";approved=true;
-    loseUser=false;loseInit=false;afterPost=undefined;mutateWallet={};duplicate=false;challengePending=true;calls.length=0;open();
+    loseUser=false;loseInit=false;afterPost=undefined;mutateWallet={};duplicate=false;challengePending=true;walletAddress=address;calls.length=0;open();
   });
   afterEach(()=>{sql.db.close();rmSync(dir,{recursive:true,force:true});});
   it("reserves and reconciles the original EOA across restart and a clean authenticated session",async()=>{
@@ -195,5 +203,117 @@ describe("human Circle original user and wallet provisioning",()=>{
     const saved=host.fetch;host.fetch=async(url,init)=>url.includes("/wallets?")?new Response(null,{status:307,headers:{Location:"https://other.invalid"}}):saved(url,init);
     try{await expect(store.reconcile(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_PROVIDER_READ_UNAVAILABLE");}finally{host.fetch=saved;}
     expect(store.status(subject)?.address).toBeNull();
+  });
+
+  describe("composed human enrollment, exact mandate and Circle buyer",()=>{
+    const payer=new Wallet("0x"+"42".repeat(32));
+    const signChallenge="c4d1da72-111e-4d52-bdbf-2e74a2d803d9";
+    const gas={nonce:9007199254740000,gas_limit:"400000",max_fee_per_gas_wei:"1",max_priority_fee_per_gas_wei:"0"};
+    const now=(quote.expires_at_seconds-300)*1000;
+    let authoritySql:TestSql|undefined;
+    let savedFetch:typeof host.fetch|undefined;
+    async function compose(step:"approve"|"fund"="approve"){
+      profile="EVM";walletAddress=terms.payer;restart();
+      await store.start(subject);complete=true;await store.reconcile(subject);
+      const enrolled=await store.verifyBoundEnrollment(subject);
+      const atomic=<T>(fn:()=>T)=>sql.transaction(fn);
+      const orders=new BullFundedOrderStore(sql,atomic,()=>now);
+      orders.reserve(terms,{
+        buyer:{role:"buyer",owner_id:owner,installation_id:terms.buyer_installation,
+          wallet:terms.payer,order_digest:hash(terms),receipt_id:"buyer-approval"},
+        seller:{role:"seller",owner_id:"seller-owner",installation_id:terms.seller_installation,
+          wallet:terms.payee,order_digest:hash(terms),receipt_id:"seller-approval"},
+      });
+      const buyer=new BullBaseBuyerWalletJournal(sql,atomic,orders,()=>now);
+      // Synthetic fixture plan reservation only. The composition uses the actual
+      // independently retained mandate for every subsequent operation.
+      const request=buyer.prepare(terms.order_id,step,gas,quote,"2000",{allows:()=>true});
+      const originalScope:BaseBullSigningScope={grantId:"grant-1",ownerId:owner,installationId:terms.buyer_installation,
+        hostId:"host-1",epoch:1,requestId:request.request_id,orderDigest:request.order_digest,wallet:terms.payer,
+        enrollmentRef:enrolled.enrollmentRef,approvalRef:hash("explicit owner approval"),expiresAtMs:now+60000};
+      let scope=originalScope;
+      const authDb=new TestSql();authoritySql=authDb;
+      const mandates=new BaseBullSigningMandates(authDb,fn=>authDb.transaction(fn),orders,{
+        resolve:(s,g,r)=>s===subject&&g==="grant-1"&&r.request_id===request.request_id?scope:null,
+        canRevoke:s=>s===subject,
+      },()=>now,sql);
+      mandates.retain(subject,"grant-1",request);
+      let signPosts=0,afterWallet:undefined|(()=>void),afterSign:undefined|(()=>void);
+      const transport=host.fetch;savedFetch=transport;
+      host.fetch=async(url,init)=>{
+        if(url.endsWith("/user/sign/transaction")){
+          signPosts++;expect(init.method).toBe("POST");expect(JSON.parse(String(init.body))).toEqual({
+            walletId,rawTransaction:request.unsigned_transaction});
+          expect(new Headers(init.headers).get("X-User-Token")).toBe(session.userToken);
+          afterSign?.();return Response.json({data:{challengeId:signChallenge}});
+        }
+        const result=await transport(url,init);
+        if(url.endsWith("/wallets/"+walletId))afterWallet?.();
+        return result;
+      };
+      const flow=new CircleHumanBullBuyer(sql,atomic,buyer,store,mandates,()=>now);
+      return {flow,buyer,request,orders,mandates,signPosts:()=>signPosts,
+        changeScope:(s:Partial<BaseBullSigningScope>)=>{scope={...originalScope,...s}},
+        afterWallet:(fn:()=>void)=>{afterWallet=fn},afterSign:(fn:()=>void)=>{afterSign=fn}};
+    }
+    afterEach(()=>{if(savedFetch)host.fetch=savedFetch;savedFetch=undefined;authoritySql?.db.close();authoritySql=undefined;});
+    it("composes the original enrollment and mandate through create, SDK presentation, result relay and buyer acceptance",async()=>{
+      const f=await compose(),id=terms.order_id;
+      expect(await f.flow.create(subject,id,"approve","grant-1")).toMatchObject({state:"awaiting_result"});
+      expect(await f.flow.create(subject,id,"approve","grant-1")).toMatchObject({state:"awaiting_result"});
+      expect(f.signPosts()).toBe(1);
+      const presentation=await f.flow.presentation(subject,id,"approve","grant-1");
+      expect(presentation).toEqual({requestId:f.request.request_id,challengeId:signChallenge,...session,cacheControl:"no-store"});
+      expect(presentation).not.toHaveProperty("apiKey");
+      const raw=await payer.signTransaction(Transaction.from(f.request.unsigned_transaction));
+      const retained=await f.flow.retainResult(subject,id,"approve","grant-1",signChallenge,raw);
+      expect(retained).toMatchObject({state:"retained",transactionHash:Transaction.from(raw).hash});
+      expect(JSON.stringify(retained)).not.toContain(raw);
+      const rpc=vi.fn();
+      expect(await f.flow.accept(subject,id,"approve","grant-1",rpc)).toMatchObject({transactionHash:Transaction.from(raw).hash});
+      expect(rpc).not.toHaveBeenCalled();expect(f.buyer.read(id,"approve")?.transaction_hash).toBe(Transaction.from(raw).hash);
+      expect(f.orders.read(id)?.funding_tx).toBeNull();
+    });
+    it("rejects a missing/revoked grant before provider traffic and changed enrollment before a challenge",async()=>{
+      const f=await compose(),id=terms.order_id,count=calls.length;
+      await expect(f.flow.create(subject,id,"approve","other-grant")).rejects.toThrow("BULL_CIRCLE_COMPOSED_AUTHORITY_REQUIRED");
+      expect(calls).toHaveLength(count);
+      f.changeScope({enrollmentRef:hash("substituted enrollment")});
+      await expect(f.flow.create(subject,id,"approve","grant-1")).rejects.toThrow();
+      expect(f.signPosts()).toBe(0);
+      f.mandates.revoke(subject,"grant-1");
+      await expect(f.flow.create(subject,id,"approve","grant-1")).rejects.toThrow();
+      expect(f.signPosts()).toBe(0);
+    });
+    it("denies provider dispatch when the original grant is revoked during inventory reads",async()=>{
+      const f=await compose(),id=terms.order_id;
+      f.afterWallet(()=>f.mandates.revoke(subject,"grant-1"));
+      await expect(f.flow.create(subject,id,"approve","grant-1")).rejects.toThrow();
+      expect(f.signPosts()).toBe(0);
+      expect(f.buyer.read(id,"approve")?.transaction_hash).toBeNull();
+    });
+    it("retains an authenticated delayed challenge ID after revocation but denies presentation",async()=>{
+      const f=await compose(),id=terms.order_id;
+      f.afterSign(()=>f.mandates.revoke(subject,"grant-1"));
+      await expect(f.flow.create(subject,id,"approve","grant-1")).rejects.toThrow();
+      const row=sql.db.prepare("SELECT challenge_id,claimed FROM bull_circle_buyer_challenges_v1 WHERE request_id=?").get(f.request.request_id);
+      expect(row).toMatchObject({challenge_id:signChallenge,claimed:1});
+      await expect(f.flow.presentation(subject,id,"approve","grant-1")).rejects.toThrow();
+      expect(f.signPosts()).toBe(1);
+    });
+    it("does not retain funding when provider identity changes during allowance lookup",async()=>{
+      const f=await compose("fund"),id=terms.order_id;
+      await f.flow.create(subject,id,"fund","grant-1");
+      const raw=await payer.signTransaction(Transaction.from(f.request.unsigned_transaction));
+      await f.flow.retainResult(subject,id,"fund","grant-1",signChallenge,raw);
+      const rpc=async(method:string)=>{
+        if(method==="eth_chainId")return "0x2105";
+        if(method==="eth_call"){mutateWallet={state:"FROZEN"};return "0x"+BigInt(terms.amount_micro).toString(16).padStart(64,"0");}
+        throw Error("unexpected RPC");
+      };
+      await expect(f.flow.accept(subject,id,"fund","grant-1",rpc)).rejects.toThrow();
+      expect(f.orders.read(id)?.funding_tx).toBeNull();
+      expect(f.buyer.read(id,"fund")?.transaction_hash).toBeNull();
+    });
   });
 });
