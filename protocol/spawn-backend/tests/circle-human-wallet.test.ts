@@ -78,6 +78,30 @@ describe("human Circle original user and wallet provisioning",()=>{
     for(const secret of [apiKey,session.userToken,session.encryptionKey,sessionRef])expect(retained).not.toContain(secret);
     expect(posts("/v1/w3s/user/initialize")).toHaveLength(1);
   });
+  it("serializes concurrent initial setup across two connections to the same durable store",async()=>{
+    const second=new TestSql();second.db.close();second.db=new DatabaseSync(join(dir,"wallet.sqlite"));
+    const other=new CircleHumanWalletProvisioning(second,fn=>second.transaction(fn),host,profile);
+    let seen=0;let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+    const saved=host.fetch;
+    host.fetch=async(url,init)=>{
+      if(url.includes("/wallets?")&&init.method==="GET"){
+        if(++seen===2)release();
+        await gate;
+      }
+      return saved(url,init);
+    };
+    try{
+      // First let the user create complete; hold initialization at the shared inventory gate.
+      const first=store.start(subject);
+      for(let i=0;seen===0&&i<100;i++)await new Promise(resolve=>setTimeout(resolve,1));
+      expect(seen).toBe(1);
+      const results=await Promise.all([first,other.start(subject)]);
+      expect(results.some(x=>x.state==="awaiting_user")).toBe(true);
+      expect(posts("/v1/w3s/users")).toHaveLength(1);
+      expect(posts("/v1/w3s/user/initialize")).toHaveLength(1);
+      expect(other.status(subject)).toEqual(store.status(subject));
+    }finally{release();host.fetch=saved;second.db.close();}
+  });
   it("holds a lost user creation response and recovers only by the exact original GET",async()=>{
     loseUser=true;await expect(store.start(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_PROVIDER_OUTCOME_UNKNOWN");
     const original=posts("/v1/w3s/users")[0].body;
@@ -98,6 +122,35 @@ describe("human Circle original user and wallet provisioning",()=>{
     complete=true;restart();
     expect(await store.reconcile(subject)).toMatchObject({state:"bound",address});
     expect(posts("/v1/w3s/user/initialize")).toHaveLength(1);
+  });
+  it("only returns a host-private enrollment after fresh provider verification, never cached authority",async()=>{
+    await store.start(subject);
+    await expect(store.verifyBoundEnrollment(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
+    complete=true;await store.reconcile(subject);restart();
+    const enrollment=await store.verifyBoundEnrollment(subject);
+    expect(enrollment).toMatchObject({ownerId:owner,projectId:"project-1",providerAccountRef:account,
+      providerUserId:userId,walletId,walletSetId:setId,walletAddress:address,blockchain:"EVM-TESTNET",
+      accountType:"EOA",enrollmentRef:expect.stringMatching(/^sha256:/),spendingAuthorized:false});
+    expect(JSON.stringify(enrollment)).not.toContain(session.userToken);
+    expect(store.status(subject)).not.toHaveProperty("providerUserId");
+    expect(store.status(subject)).not.toHaveProperty("walletId");
+    complete=false;
+    await expect(store.reconcile(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
+    await expect(store.verifyBoundEnrollment(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
+    expect(store.status(subject)?.address).toBe(address); // last retained identity, not current authority
+    complete=true;created=false;
+    await expect(store.verifyBoundEnrollment(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
+  });
+  it("rejects enrollment disclosure after an authenticated account/session change during the exact wallet read",async()=>{
+    await store.start(subject);complete=true;await store.reconcile(subject);
+    const saved=host.fetch;
+    host.fetch=async(url,init)=>{
+      const result=await saved(url,init);
+      if(url.endsWith("/wallets/"+walletId))sessionRef="switched-during-read";
+      return result;
+    };
+    try{await expect(store.verifyBoundEnrollment(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED");}
+    finally{host.fetch=saved;}
   });
   it("requires current owner, same provider namespace, and explicit setup approval",async()=>{
     approved=false;await expect(store.start(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED");

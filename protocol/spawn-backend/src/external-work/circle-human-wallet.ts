@@ -118,6 +118,7 @@ export class CircleHumanWalletProvisioning<Subject> {
         r.user_ready?"user_ready" as const:r.user_claimed?"user_creation_held" as const:"reserved" as const,
       address:r.wallet_address,spendingAuthorized:false as const};
   }
+  /** Last retained receiving identity only; never current provider authority. */
   status(subject:Subject){
     const scope=this.scope(subject,"status"),saved=this.read(scope.ownerId);
     if(!saved)return null;
@@ -247,17 +248,24 @@ export class CircleHumanWalletProvisioning<Subject> {
    * or provider token is accepted. Read current provider inventory ourselves. */
   async reconcile(subject:Subject){
     const ctx=this.context(subject,"reconcile");
+    return this.summary(await this.reconcileOriginal(subject,ctx));
+  }
+  private async reconcileOriginal(subject:Subject,ctx:Context):Promise<Saved>{
     check(ctx.saved.row.init_claimed===1,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
     const user=await this.user(ctx);
-    this.fresh(subject,"reconcile",ctx);
-    if(user?.pinStatus!=="ENABLED")return this.summary(this.fresh(subject,"reconcile",ctx));
+    const afterUser=this.fresh(subject,"reconcile",ctx);
+    check(user,"CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
+    if(user.pinStatus!=="ENABLED"){
+      check(!afterUser.row.wallet_id,"CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
+      return afterUser;
+    }
     const session=await this.token(ctx);
     this.fresh(subject,"reconcile",ctx);
     const inventory=await this.inventory(ctx,session);
     const latest=this.fresh(subject,"reconcile",ctx);
     if(!inventory.length){
       check(!latest.row.wallet_id,"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
-      return this.summary(latest);
+      return latest;
     }
     const wallet=walletShape(inventory[0],latest.pin);
     const exact=walletShape(data(await this.call(ctx,"GET","/v1/w3s/wallets/"+wallet.walletId,undefined,session.userToken))?.wallet,latest.pin);
@@ -267,14 +275,32 @@ export class CircleHumanWalletProvisioning<Subject> {
       if(saved.row.wallet_id){
         check(saved.row.wallet_id===wallet.walletId&&saved.row.wallet_set_id===wallet.walletSetId&&
           saved.row.wallet_address===wallet.address,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
-        return this.summary(saved);
+        return saved;
       }
       check(!rows(this.sql,"SELECT 1 FROM circle_human_wallets_v1 WHERE (wallet_id=? OR (profile=? AND wallet_address=?)) AND request_id<>?",
         wallet.walletId,this.profile,wallet.address,saved.pin.requestId).length,"CIRCLE_HUMAN_WALLET_ALREADY_ASSIGNED");
       const evidence=hash({pinDigest:saved.row.pin_digest,...wallet});
       this.sql.exec("UPDATE circle_human_wallets_v1 SET wallet_id=?,wallet_set_id=?,wallet_address=?,wallet_evidence=? WHERE owner_id=? AND profile=?",
         wallet.walletId,wallet.walletSetId,wallet.address,evidence,saved.pin.ownerId,this.profile);
-      return this.summary(this.read(saved.pin.ownerId)!);
+      return this.read(saved.pin.ownerId)!;
+    });
+  }
+  /** Host-private enrollment readback for a separately authorized signer.
+   * Requires a previously bound wallet, freshly authenticated provider
+   * inventory, exact owner/session/provider namespace and retained identity.
+   * Never expose as a browser response or use as a financial mandate. */
+  async verifyBoundEnrollment(subject:Subject){
+    const ctx=this.context(subject,"reconcile");
+    check(ctx.saved.row.wallet_id,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
+    const verified=await this.reconcileOriginal(subject,ctx);
+    const latest=this.fresh(subject,"reconcile",ctx);
+    check(hash(verified)===hash(latest)&&latest.row.wallet_id&&latest.row.wallet_set_id&&
+      latest.row.wallet_address&&latest.row.wallet_evidence,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
+    return Object.freeze({
+      ownerId:latest.pin.ownerId,projectId:latest.pin.projectId,providerAccountRef:latest.pin.providerAccountRef,
+      providerUserId:latest.pin.userId,walletId:latest.row.wallet_id,walletSetId:latest.row.wallet_set_id,
+      walletAddress:latest.row.wallet_address,blockchain:latest.pin.profile,accountType:"EOA" as const,
+      enrollmentRef:latest.row.wallet_evidence,spendingAuthorized:false as const,
     });
   }
 }
