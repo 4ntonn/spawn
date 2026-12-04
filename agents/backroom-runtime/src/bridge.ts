@@ -53,6 +53,9 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
     const pin = binding.work_preference;
+    // Validate the conversation handle before any authority side-effect: a
+    // failed send must not leave a prepared intent with no dispatch behind.
+    const conversation = this.openConversation(intent.conversation_id);
     let message = binding.message;
     if (pin) {
       requireCondition(typeof this.native.preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
@@ -61,7 +64,7 @@ export class NativeRuntimeBridge {
     } else {
       await this.native.prepareDispatch(intent);
     }
-    const receipt = v.parse(receiptSchema, await this.openConversation(intent.conversation_id).dispatch({
+    const receipt = v.parse(receiptSchema, await conversation.dispatch({
       message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,
         tool_version: binding.tool_version, ...(pin ? { work_preference: pin } : {}) },
@@ -96,7 +99,11 @@ export class NativeRuntimeBridge {
     assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'abort'), bindingRef);
     const intent = await bindingIdentity(binding);
+    // Validate the conversation handle before stopping: a failed abort must
+    // not leave the authority believing the run stopped while the
+    // conversation was never aborted.
+    const conversation = this.openConversation(intent.conversation_id);
     await this.native.stop(binding.binding_ref);
-    await this.openConversation(intent.conversation_id).abort();
+    await conversation.abort();
   }
 }
