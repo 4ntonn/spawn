@@ -44,8 +44,9 @@ export class NativeResearchBridge {
     const intent = { selector: { ...binding.selector }, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
+    const conversation = this.openConversation(binding.conversation_id);
     await this.native.prepare(intent);
-    const receipt = v.parse(researchAdmissionSchema, await this.openConversation(binding.conversation_id).dispatch({
+    const receipt = v.parse(researchAdmissionSchema, await conversation.dispatch({
       message: binding.message, initialData: { binding_ref: binding.binding_ref,
         binding_hash: binding.binding_hash, system_instructions: binding.system_instructions },
       idempotencyKey: binding.delivery_key,
@@ -63,7 +64,8 @@ export class NativeResearchBridge {
   }
   async abort(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'abort');
+    const conversation = this.openConversation(binding.conversation_id);
     await this.native.stop({ ...binding.selector });
-    await this.openConversation(binding.conversation_id).abort();
+    await conversation.abort();
   }
 }
