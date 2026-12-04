@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { identifier } from "../compute-credit-contracts";
 import { assert, DomainError } from "../common";
-import { boundedBytes } from "./request-body";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 import { idSchema, type ExternalPrincipal } from "./contracts";
 import {
   BullServiceRegistry,
@@ -56,7 +56,7 @@ export async function routeBullServices(
   );
   const body = async () => {
     assert(
-      request.headers.get("content-type")?.split(";")[0] === "application/json",
+      isJsonMediaType(request.headers.get("content-type")),
       "JSON_REQUIRED",
       415,
     );
