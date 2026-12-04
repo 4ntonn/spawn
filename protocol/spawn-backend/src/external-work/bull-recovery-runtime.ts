@@ -1,4 +1,4 @@
-import type { SqlLike } from "../common";
+import { DomainError, type SqlLike } from "../common";
 import { BullObservationQueue } from "./bull-observation-queue.ts";
 import { BullOriginalRecoverySource, runBullOriginalObservation } from "./bull-original-recovery.ts";
 
@@ -50,7 +50,11 @@ export class BullRecoveryRuntime {
     sql.exec("INSERT OR IGNORE INTO bull_obs_runtime VALUES(1,0)");
   }
   private nextSweepAt() {
-    return Array.from(this.sql.exec<{ next_sweep_at: number }>("SELECT next_sweep_at FROM bull_obs_runtime WHERE id=1"))[0].next_sweep_at;
+    const row = Array.from(this.sql.exec<{ next_sweep_at: unknown }>("SELECT next_sweep_at FROM bull_obs_runtime WHERE id=1"))[0];
+    if (!row || typeof row.next_sweep_at !== "number" ||
+        !Number.isSafeInteger(row.next_sweep_at) || row.next_sweep_at < 0)
+      throw new DomainError("BULL_OBS_RUNTIME_CORRUPT", 500);
+    return row.next_sweep_at;
   }
   nextWakeAt(now: number) {
     ms(now);
