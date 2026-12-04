@@ -129,6 +129,15 @@ export function prepareBullHire(
     );
     return address.toLowerCase();
   });
+  // The pinned stablecoin and agreement deployment are not wallets. The Base
+  // signer already refuses them; an escrow naming one could never be settled.
+  assert(
+    parties.every(
+      (address) => address !== config.token && address !== config.agreement,
+    ),
+    "BULL_HIRE_INVALID_WALLET",
+    422,
+  );
   assert(
     new Set(parties).size === 3,
     "BULL_HIRE_DISTINCT_WALLETS_REQUIRED",
