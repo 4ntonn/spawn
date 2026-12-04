@@ -37,6 +37,8 @@ export async function routeAgentConversations(
   ports: {
     enabled: boolean;
     bullServices?: BullServicePorts;
+    /** Hosted callers must supply the singleton provider-egress transport. */
+    bullProviderFetch?: typeof fetch;
     store: AgentConversationStore;
     authorize(
       scope: "conversations:read" | "conversations:write",
@@ -273,8 +275,8 @@ export async function routeAgentConversations(
         );
       const plan = current();
       data = observation
-        ? await readBullHireObservation(plan, observation.agreement_id)
-        : await readBullHireQuote(plan);
+        ? await readBullHireObservation(plan, observation.agreement_id, ports.bullProviderFetch)
+        : await readBullHireQuote(plan, ports.bullProviderFetch);
       await fresh();
       assert(
         current().request.terms === plan.request.terms,

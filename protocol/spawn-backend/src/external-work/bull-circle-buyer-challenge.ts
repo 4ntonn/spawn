@@ -156,14 +156,19 @@ export class CircleBuyerChallengeJournal<Subject> {
         body: { walletId: pin.scope.walletId, rawTransaction: pin.request.unsigned_transaction } };
     });
   }
-  /** Invoke ONLY with the authenticated Circle response to the exact claimed
-   * server POST, correlated by the host to traceId. Never expose as a user route.
-   * On lost response without original provider evidence, do not call this or retry. */
-  bindProviderChallenge(subject: Subject, orderId: string, step: BullBuyerStep, traceId: string, challengeId: string) {
+  /** Trusted SERVER receipt recording, never a user route or signing permit.
+   * The host must authenticate the exact original POST response and correlate
+   * it to the request/trace returned by claimCreate. Do not require current
+   * signing authority here: a delayed response must survive expiry, revocation
+   * or intervening order state changes. Never call on a guessed/absent response. */
+  recordProviderChallenge(orderId: string, step: BullBuyerStep, requestId: string, traceId: string, challengeId: string) {
     return this.atomic(() => {
-      const { row, pin } = this.match(subject, orderId, step);
-      check(row.claimed === 1 && traceId === pin.traceId && uuid(challengeId),
+      check(digest(requestId) && uuid(traceId) && uuid(challengeId), "BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+      const saved = this.row(requestId);
+      check(saved && saved.row.claimed === 1 && saved.pin.request.order_id === orderId &&
+        saved.pin.request.step === step && saved.pin.traceId === traceId,
         "BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+      const { row } = saved;
       check(!row.challenge_id || row.challenge_id === challengeId, "BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
       check(!rows<Row>(this.sql, "SELECT request_id FROM bull_circle_buyer_challenges_v1 WHERE challenge_id=? AND request_id<>?",
         challengeId, row.request_id).length, "BULL_CIRCLE_CHALLENGE_REUSED");
@@ -172,7 +177,7 @@ export class CircleBuyerChallengeJournal<Subject> {
       return this.summary(this.row(row.request_id)!);
     });
   }
-  /** Status/bind are trusted-host operations, not user presentation authority.
+  /** Status/receipt recording are trusted-host operations, not user presentation authority.
    * Check again immediately before the authenticated browser starts the original
    * challenge. An already retained result is never a fresh signing request. */
   authorizePresentation(subject: Subject, orderId: string, step: BullBuyerStep, challengeId: string) {
