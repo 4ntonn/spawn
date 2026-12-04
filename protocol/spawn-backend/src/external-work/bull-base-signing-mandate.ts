@@ -2,6 +2,7 @@ import { Transaction } from "ethers/transaction";
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import type { BullOrder, BullFundedOrderStore } from "./bull-funded-order";
+import { idSchema } from "./contracts";
 import type { BullBuyerWalletRequest } from "./bull-base-buyer-wallet";
 import type { BullBaseAttestationRequest } from "./bull-base-attestation";
 import type { BullBaseSettlementRequest } from "./bull-base-settlement-signed";
@@ -13,7 +14,7 @@ const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/);
 const uint = z.string().regex(/^(0|[1-9]\d{0,77})$/).transform(v => BigInt(v)).refine(n => n < (1n << 256n));
 const scopeSchema = z.object({
-  grantId: id, ownerId: id, installationId: id, hostId: id, epoch: z.number().int().nonnegative().safe(),
+  grantId: id, ownerId: idSchema, installationId: idSchema, hostId: id, epoch: z.number().int().nonnegative().safe(),
   requestId: digest, orderDigest: digest, wallet: address, enrollmentRef: digest, approvalRef: digest,
   expiresAtMs: z.number().int().positive().safe(),
 });
@@ -29,7 +30,7 @@ export interface BaseBullSigningAuthority<Subject> {
 }
 const phaseSchema = z.enum(["approve", "fund", "attest", "release", "refund", "claim"]);
 const pinSchema = z.object({
-  scope: scopeSchema, orderId: id, role: z.enum(["buyer", "seller", "arbiter"]), phase: phaseSchema,
+  scope: scopeSchema, orderId: idSchema, role: z.enum(["buyer", "seller", "arbiter"]), phase: phaseSchema,
   principalMicro: z.string().regex(/^[1-9]\d{0,77}$/), asset: address,
   requestFeeWei: z.string().regex(/^(0|[1-9]\d{0,77})$/),
   orderFeeCeilingWei: z.string().regex(/^(0|[1-9]\d{0,77})$/),
@@ -109,13 +110,21 @@ function binding(order: BullOrder, request: Request, now: number) {
 }
 
 /** An exact-request sign-only mandate registry, not a wallet, signer, broadcaster,
- * fee-enforcing transport or new approval issuer. Use the same atomic SQLite
- * boundary as the wallet journals. The existing journals still validate the
+ * fee-enforcing transport or new approval issuer. Use an independently
+ * committed authority database: wallet rollback must never undo revocation.
+ * The host must serialize current authority checks and sign-only dispatch;
+ * distinct databases do not themselves establish a distributed ordering fence.
+ * The existing journals still validate the
  * exact calldata, lifecycle, nonce and cumulative reservations. */
 export class BaseBullSigningMandates<Subject> {
   constructor(private sql: SqlLike, private atomic: <T>(fn: () => T) => T,
     private orders: Pick<BullFundedOrderStore, "read">, private authority: BaseBullSigningAuthority<Subject>,
-    private now = Date.now) {
+    private now = Date.now, walletSql: SqlLike) {
+    check(sql !== walletSql &&
+      rows(sql, "SELECT name FROM sqlite_master WHERE type='table' AND name='bull_funded_orders'").length === 0 &&
+      rows(walletSql, "SELECT name FROM sqlite_master WHERE type='table' AND name='bull_funded_orders'").length === 1 &&
+      rows(walletSql, "SELECT name FROM sqlite_master WHERE type='table' AND name='bull_base_sign_only_mandates_v1'").length === 0,
+      "BULL_WALLET_INDEPENDENT_MANDATE_STORAGE_REQUIRED");
     sql.exec("CREATE TABLE IF NOT EXISTS bull_base_sign_only_mandates_v1 (grant_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, expires_at_ms INTEGER NOT NULL, pin TEXT NOT NULL, pin_digest TEXT NOT NULL, revoked_at_ms INTEGER)");
     sql.exec("CREATE INDEX IF NOT EXISTS bull_base_sign_only_request_v1 ON bull_base_sign_only_mandates_v1(request_id)");
   }
@@ -132,11 +141,14 @@ export class BaseBullSigningMandates<Subject> {
     } catch { throw new DomainError("BULL_WALLET_MANDATE_CORRUPT", 500); }
   }
   private resolve(subject: Subject, grantId: string, request: Request): Pin {
+    const initial = this.orders.read(request.order_id);
+    check(initial);
+    binding(initial, request, this.now());
+    const scope = scopeSchema.parse(this.authority.resolve(subject, grantId, Object.freeze({ ...request })));
     const order = this.orders.read(request.order_id);
-    check(order);
+    check(order && hash(order) === hash(initial));
     const now = this.now();
     const expected = binding(order, request, now);
-    const scope = scopeSchema.parse(this.authority.resolve(subject, grantId, Object.freeze({ ...request })));
     check(scope.grantId === grantId && scope.requestId === request.request_id && scope.orderDigest === order.order_digest &&
       scope.ownerId === expected.ownerId && scope.wallet === expected.wallet && scope.expiresAtMs > now &&
       (expected.installationId !== null ? scope.installationId === expected.installationId :
@@ -149,9 +161,11 @@ export class BaseBullSigningMandates<Subject> {
    * A newly approved grant ID for the SAME request may follow revocation/expiry.
    * This cannot replace the original journal request or nonce. */
   retain(subject: Subject, grantId: string, request: Request) {
-    return this.atomic(() => {
-      try {
-        const pin = this.resolve(subject, grantId, request);
+    try {
+      // Resolve outside any authority write transaction. Revocation performed
+      // by a trusted callback must commit even if this admission is denied.
+      const pin = this.resolve(subject, grantId, request);
+      return this.atomic(() => {
         const old = this.read(grantId);
         if (old) {
           check(old.row.revoked_at_ms === null && old.row.expires_at_ms > this.now() && hash(old.pin) === hash(pin));
@@ -165,21 +179,21 @@ export class BaseBullSigningMandates<Subject> {
         this.sql.exec("INSERT INTO bull_base_sign_only_mandates_v1(grant_id,request_id,expires_at_ms,pin,pin_digest) VALUES(?,?,?,?,?)",
           grantId, pin.scope.requestId, pin.scope.expiresAtMs, JSON.stringify(pin), hash(pin));
         return { grantId, requestId: pin.scope.requestId, state: "active" as const };
-      } catch (error) {
-        if (error instanceof DomainError) throw error;
-        throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
-      }
-    });
+      });
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+    }
   }
   /** Supply only to existing sign-only journal calls, never to submission.
    * The returned object has no signOnly or submitWithinFeeBound implementation. */
   signOnlyAuthority(subject: Subject, grantId: string) {
     return Object.freeze({ allows: (request: Readonly<Request>) => {
       try {
+        const retained = this.read(grantId);
+        if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.now()) return false;
+        const current = this.resolve(subject, grantId, request);
         return this.atomic(() => {
-          const retained = this.read(grantId);
-          if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.now()) return false;
-          const current = this.resolve(subject, grantId, request);
           const latest = this.read(grantId);
           return latest !== null && latest.row.revoked_at_ms === null && latest.row.expires_at_ms > this.now() &&
             latest.row.pin_digest === retained.row.pin_digest && hash(current) === hash(latest.pin);

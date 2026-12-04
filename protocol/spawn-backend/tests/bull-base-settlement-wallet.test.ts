@@ -148,9 +148,11 @@ describe("durable direct Base Bull settlement", () => {
       approvalRef:hash("refund-approval"),expiresAtMs:now+60000,
     };
     const atomic = <T>(fn: () => T) => sql.transaction(fn);
-    const grants = new BaseBullSigningMandates<string>(sql,atomic,orders,{
+    const authoritySql=new TestSql();
+    try {
+    const grants = new BaseBullSigningMandates<string>(authoritySql,fn=>authoritySql.transaction(fn),orders,{
       resolve:s => s==="buyer-owner" ? scope : null,canRevoke:s => s==="buyer-owner",
-    },()=>now);
+    },()=>now,sql);
     expect(() => grants.retain("seller-owner",scope.grantId,request)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
     grants.retain("buyer-owner",scope.grantId,request);
     const gate = grants.signOnlyAuthority("buyer-owner",scope.grantId);
@@ -160,6 +162,7 @@ describe("durable direct Base Bull settlement", () => {
     expect(seen.size).toBe(0);
     grants.revoke("buyer-owner",scope.grantId);
     expect(gate.allows(request)).toBe(false);
+    } finally { authoritySql.db.close(); }
   });
   it("blocks a new buyer reservation when another settlement owns that nonce", () => {
     sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",

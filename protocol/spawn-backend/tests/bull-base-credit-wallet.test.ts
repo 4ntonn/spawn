@@ -185,9 +185,11 @@ describe("deferred-credit sign-only wallet journal", () => {
       approvalRef:hash("claim-approval"),expiresAtMs:now+60000,
     };
     const atomic = <T>(fn: () => T) => sql.transaction(fn);
-    const grants = new BaseBullSigningMandates<string>(sql,atomic,orders,{
+    const authoritySql=new TestSql();
+    try {
+    const grants = new BaseBullSigningMandates<string>(authoritySql,fn=>authoritySql.transaction(fn),orders,{
       resolve:s => s==="buyer-owner" ? scope : null,canRevoke:s => s==="buyer-owner",
-    },()=>now);
+    },()=>now,sql);
     grants.retain("buyer-owner",scope.grantId,request);
     const gate = grants.signOnlyAuthority("buyer-owner",scope.grantId);
     expect(grants.signOnlyAuthority("seller-owner",scope.grantId).allows(request)).toBe(false);
@@ -198,6 +200,7 @@ describe("deferred-credit sign-only wallet journal", () => {
     expect(wallet).not.toHaveBeenCalled();
     expect(credit.read(id)?.transaction_hash).toBeNull();
     expect(orders.read(id)?.settlement_check).toBe("credit_unclaimed");
+    } finally { authoritySql.db.close(); }
   });
   it("maps malformed EIP-1559 RLP bytes returned by signOnly to BULL_CREDIT_SIGNATURE_MISMATCH", async () => {
     const f = await defer();

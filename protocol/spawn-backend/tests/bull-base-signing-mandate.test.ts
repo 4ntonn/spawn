@@ -21,24 +21,25 @@ function approvals(t: BullFundedTerms) {
   return { buyer: approve("buyer"), seller: approve("seller") };
 }
 describe("durable exact Base sign-only mandates", () => {
-  let directory: string, sql: TestSql, orders: BullFundedOrderStore, buyer: BullBaseBuyerWalletJournal,
+  let directory: string, sql: TestSql, authoritySql: TestSql, orders: BullFundedOrderStore, buyer: BullBaseBuyerWalletJournal,
     mandates: BaseBullSigningMandates<string>, now: number, active: boolean, scope: BaseBullSigningScope, request: BullBuyerWalletRequest;
   let duringResolve: (() => void) | undefined;
   const id = terms.order_id;
   function open() {
-    sql = new TestSql(); sql.db.close(); sql.db = new DatabaseSync(join(directory,"mandates.sqlite"));
+    sql = new TestSql(); sql.db.close(); sql.db = new DatabaseSync(join(directory,"wallet.sqlite"));
+    authoritySql = new TestSql(); authoritySql.db.close(); authoritySql.db = new DatabaseSync(join(directory,"authority.sqlite"));
     const atomic = <T>(fn: () => T) => sql.transaction(fn);
     orders = new BullFundedOrderStore(sql, atomic, () => now);
     buyer = new BullBaseBuyerWalletJournal(sql, atomic, orders, () => now);
-    mandates = new BaseBullSigningMandates(sql, atomic, orders, {
+    mandates = new BaseBullSigningMandates(authoritySql, fn=>authoritySql.transaction(fn), orders, {
       resolve: (s, grantId, r) => {
         duringResolve?.();
         return active && s === subject && grantId === scope.grantId && r.request_id === scope.requestId ? scope : null;
       },
       canRevoke: (s, saved) => s === subject && saved.ownerId === "buyer-owner",
-    }, () => now);
+    }, () => now, sql);
   }
-  function restart() { sql.db.close(); open(); }
+  function restart() { sql.db.close(); authoritySql.db.close(); open(); }
   function preview(step: "approve"|"fund", nonce = gas.nonce) {
     const body = { order_id: id, order_digest: hash(terms), step, sender: terms.payer,
       unsigned_transaction: prepareBaseBullBuyerTransaction(terms, step, {...gas, nonce}, quote, BULL_BASE_FEE_SIGNER, Math.floor(now/1000)),
@@ -52,7 +53,7 @@ describe("durable exact Base sign-only mandates", () => {
     scope = { grantId: "grant-1", ownerId: "buyer-owner", installationId: terms.buyer_installation, hostId: "host-1", epoch: 1,
       requestId: request.request_id, orderDigest: request.order_digest, wallet: terms.payer, enrollmentRef: hash("enrollment"), approvalRef: hash("explicit-review"), expiresAtMs: now+60000 };
   });
-  afterEach(() => { sql.db.close(); rmSync(directory,{recursive:true,force:true}); });
+  afterEach(() => { sql.db.close(); authoritySql.db.close(); rmSync(directory,{recursive:true,force:true}); });
 
   it("retains exact independently approved grant across restart and uses existing buyer journal", async () => {
     const grant = mandates.retain(subject, scope.grantId, request);
@@ -137,12 +138,47 @@ describe("durable exact Base sign-only mandates", () => {
     restart(); expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
   });
 
+  it("retains resolver-triggered revocation after the wallet journal rolls back a denied prepare", () => {
+    mandates.retain(subject,scope.grantId,request);
+    duringResolve = () => mandates.revoke(subject,scope.grantId);
+    expect(() => buyer.prepare(id,"approve",gas,quote,"2000",mandates.signOnlyAuthority(subject,scope.grantId)))
+      .toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    duringResolve=undefined;
+    expect(buyer.read(id,"approve")).toBeNull();
+    restart();
+    expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
+    expect(()=>mandates.retain(subject,scope.grantId,request)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
+  });
+
+  it("rejects a co-located authority database even behind a distinct SqlLike wrapper", () => {
+    const alias = { exec: sql.exec.bind(sql) };
+    expect(()=>new BaseBullSigningMandates(alias,fn=>sql.transaction(fn),orders,{
+      resolve:()=>scope,canRevoke:()=>true,
+    },()=>now,sql)).toThrow("BULL_WALLET_INDEPENDENT_MANDATE_STORAGE_REQUIRED");
+  });
+
+  it("accepts existing owner and installation ID formats", () => {
+    const original = orders.read(id)!;
+    const t = {...original.terms,buyer_installation:"-buyer_installation"};
+    const changed = {...original,terms:t,order_digest:hash(t),approvals:{...original.approvals,
+      buyer:{...original.approvals.buyer,owner_id:"_buyer_owner",installation_id:t.buyer_installation,order_digest:hash(t)}}};
+    const {request_id:_,...body}=request;
+    const adjusted={...body,order_digest:changed.order_digest};
+    const req={...adjusted,request_id:hash(adjusted)};
+    scope={...scope,ownerId:"_buyer_owner",installationId:t.buyer_installation,requestId:req.request_id,orderDigest:req.order_digest};
+    const registry=new BaseBullSigningMandates(authoritySql,fn=>authoritySql.transaction(fn),{read:()=>changed},{
+      resolve:()=>scope,canRevoke:()=>true,
+    },()=>now,sql);
+    registry.retain(subject,scope.grantId,req);
+    expect(registry.signOnlyAuthority(subject,scope.grantId).allows(req)).toBe(true);
+  });
+
   it("never treats a stale already-funded original or corrupt retained grant as active", async () => {
     mandates.retain(subject,scope.grantId,request);
     const fund = "0x"+"ab".repeat(32); orders.bindFundingTransaction(id,fund);
     await orders.confirmFunding(id,async()=>({agreement_id:"7",transaction_hash:fund,block_hash:"0x"+"cd".repeat(32),block_number:10}));
     expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
-    sql.exec("UPDATE bull_base_sign_only_mandates_v1 SET pin_digest='broken' WHERE grant_id=?",scope.grantId);
+    authoritySql.exec("UPDATE bull_base_sign_only_mandates_v1 SET pin_digest='broken' WHERE grant_id=?",scope.grantId);
     restart(); expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
     expect(() => mandates.revoke(subject,scope.grantId)).toThrow("BULL_WALLET_MANDATE_CORRUPT");
   });

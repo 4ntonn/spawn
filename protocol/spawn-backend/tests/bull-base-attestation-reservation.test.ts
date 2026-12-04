@@ -135,11 +135,12 @@ it("mounts separate arbiter attestation/release and seller credit mandates on th
   const atomic = <T>(fn: () => T) => x.sql.transaction(fn);
   const orders = new BullFundedOrderStore(x.sql, atomic, () => x.now * 1000);
   let scope: BaseBullSigningScope;
-  const grants = new BaseBullSigningMandates<string>(x.sql, atomic, orders, {
+  const authoritySql = new TestSql(); cleanup.push(()=>authoritySql.db.close());
+  const grants = new BaseBullSigningMandates<string>(authoritySql, fn=>authoritySql.transaction(fn), orders, {
     resolve: (subject, id, request) => subject === scope.ownerId && id === scope.grantId &&
       request.request_id === scope.requestId ? scope : null,
     canRevoke: (subject, retained) => subject === retained.ownerId,
-  }, () => x.now * 1000);
+  }, () => x.now * 1000, x.sql);
   const grant = (request: {request_id:string;order_digest:string;sender:string}, grantId: string, ownerId: string, installationId: string) => ({
     grantId, ownerId, installationId, hostId:"independent-host", epoch:1, requestId:request.request_id,
     orderDigest:request.order_digest, wallet:request.sender, enrollmentRef:hash("enroll:"+ownerId),
@@ -187,16 +188,22 @@ it("rejects a retained arbiter grant when the independently accepted review is s
     requestId:request.request_id,orderDigest:request.order_digest,wallet:x.terms.arbiter,enrollmentRef:hash("enroll"),
     approvalRef:hash("grant"),expiresAtMs:(x.now+60)*1000,
   };
-  const mandates = new BaseBullSigningMandates<string>(x.sql,atomic,orders,{
-    resolve:() => scope,canRevoke:() => true,
-  },()=>x.now*1000);
+  const authoritySql = new TestSql(); cleanup.push(()=>authoritySql.db.close());
+  let duringResolve: (()=>void)|undefined;
+  const mandates = new BaseBullSigningMandates<string>(authoritySql,fn=>authoritySql.transaction(fn),orders,{
+    resolve:() => { duringResolve?.(); return scope; },canRevoke:() => true,
+  },()=>x.now*1000,x.sql);
   mandates.retain("reviewer",scope.grantId,request);
   const delivery = {...x.order.delivery!,revision:2,receipt_id:"delivery-2"};
-  orders.recordDelivery(x.id,delivery);
-  orders.recordReview(x.id,{...x.order.review!,delivery,receipt_id:"review-2"});
+  duringResolve=()=>{
+    orders.recordDelivery(x.id,delivery);
+    orders.recordReview(x.id,{...x.order.review!,delivery,receipt_id:"review-2"});
+    duringResolve=undefined;
+  };
   const signed = await x.arbiter.signTransaction(Transaction.from(request.unsigned_transaction));
   const gate = mandates.signOnlyAuthority("reviewer",scope.grantId);
   expect(gate.allows(request)).toBe(false);
+  expect(orders.read(x.id)?.review?.receipt_id).toBe("review-2");
   expect(() => x.attest.acceptSignature(x.id,signed,gate)).toThrow("BULL_WALLET_MANDATE_REQUIRED");
   expect(x.attest.read(x.id)?.transaction_hash).toBeNull();
 });
