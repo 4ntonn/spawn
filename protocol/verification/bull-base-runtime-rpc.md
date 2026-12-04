@@ -6,6 +6,8 @@ Offline regression command (no network):
 
     node --test protocol/verification/bull-base-runtime-rpc.node.test.mjs
 
+The repository's Node 24 `npm run check` also runs this suite through `npm run test:bull-runtime-rpc`. It exercises the actual CLI in separate processes with the retained fixture, changed or missing fixtures, and a failing provider. The tests replace only the external RPC transport and assert that invalid fixtures cause zero dispatches, failures print no endpoint/provider details, and a successful report remains non-authoritative. The finalized regression case uses a valid RPC quantity so it reaches the actual regression guard.
+
 Only when read-only RPC use is authorized, configure BULL_BASE_RPC_A and BULL_BASE_RPC_B in the operator environment (never commit their values), then run:
 
     node protocol/verification/bull-base-runtime-rpc.mjs
@@ -14,4 +16,4 @@ The tool uses only eth_chainId, eth_getBlockByNumber and eth_getCode. It chooses
 
 Matching replies do NOT independently establish separate administrative control, canonical consensus, execution semantics, pooled-credit provenance, or fee bounds. Operators must separately document provider administration, retention, chain finality, the original signed request and all transaction-specific evidence required by the existing journal. The report is an observation only, with independent_administration unverified and submission_authorized false. No production route consumes this report. The injected transport and expectedRuntime parameter are for offline regression tests; do not treat caller-controlled inputs as authority.
 
-Local fixture tests were executed with Node 22.16.0; repository Node 24 checks and independent review remain separate. No live RPC requests were executed, no credentials or balances were accessed, and no deployment or expenditure was performed.
+Offline tests do not qualify live RPC administration or deployed execution. Record exact-head package checks and independent review separately from any authorized live observation.

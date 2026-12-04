@@ -1,5 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { observeRuntime } from './bull-base-runtime-rpc.mjs';
 
 const endpoints = ['https://a.example/rpc', 'https://b.example/rpc'];
@@ -23,6 +29,50 @@ function fixture(change = () => undefined) {
   return { calls, fetchImpl };
 }
 const run = f => observeRuntime({endpoints, expectedRuntime:code, fetchImpl:f.fetchImpl});
+const exec = promisify(execFile);
+
+// Run the real CLI with its real fixture and replace only external RPC transport.
+// A temporary copy lets a corrupted/missing fixture exercise the actual file boundary.
+async function cli(t, {fixtureState = 'retained', transport = 'match'} = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'bull-runtime-cli-'));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const verification = join(dir, 'verification');
+  const fixtures = join(dir, 'spawn-backend/tests/fixtures');
+  await mkdir(verification, {recursive:true});
+  await mkdir(fixtures, {recursive:true});
+  const script = join(verification, 'bull-base-runtime-rpc.mjs');
+  await copyFile(new URL('./bull-base-runtime-rpc.mjs', import.meta.url), script);
+  if (fixtureState !== 'missing') {
+    const raw = await readFile(new URL('../spawn-backend/tests/fixtures/bull-v5-base-layout-sourcify.json', import.meta.url));
+    await writeFile(join(fixtures, 'bull-v5-base-layout-sourcify.json'), fixtureState === 'changed' ? Buffer.concat([raw, Buffer.from('\n')]) : raw);
+  }
+  const callsPath = join(dir, 'calls.jsonl');
+  await writeFile(callsPath, '');
+  const preload = join(dir, 'transport.mjs');
+  await writeFile(preload, `
+    import {appendFileSync, readFileSync} from 'node:fs';
+    globalThis.fetch = async (url, init) => {
+      const req = JSON.parse(init.body);
+      appendFileSync(new URL('./calls.jsonl', import.meta.url), JSON.stringify(req)+'\\n');
+      if (${JSON.stringify(transport)} === 'error') throw new Error(String(url)+' PROVIDER_SECRET');
+      let result;
+      if (req.method === 'eth_chainId') result = '0x2105';
+      else if (req.method === 'eth_getBlockByNumber') result = {number:'0x10',hash:'0x'+'11'.repeat(32)};
+      else if (req.method === 'eth_getCode') result = JSON.parse(readFileSync(new URL('./spawn-backend/tests/fixtures/bull-v5-base-layout-sourcify.json', import.meta.url))).onchainBytecode;
+      else throw new Error('Unexpected RPC method');
+      return new Response(JSON.stringify({jsonrpc:'2.0',id:req.id,result}));
+    };
+  `);
+  let outcome;
+  try {
+    outcome = {code:0, ...await exec(process.execPath, ['--import', pathToFileURL(preload).href, script], {
+      cwd:tmpdir(), timeout:5000,
+      env:{BULL_BASE_RPC_A:'https://a.example/SECRET_A', BULL_BASE_RPC_B:'https://b.example/?key=SECRET_B'},
+    })};
+  } catch (error) { outcome = error; }
+  const calls = (await readFile(callsPath, 'utf8')).trim().split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  return {...outcome, calls};
+}
 
 test('uses the common finalized anchor, exact code and canonical hash; never authorizes submission', async () => {
   const f = fixture();
@@ -47,7 +97,47 @@ test('different anchor or runtime fails closed', async () => {
 });
 test('canonical recheck and finalized regression cannot be accepted', async () => {
   await assert.rejects(run(fixture(({side,count,req})=>side==='b'&&req.method==='eth_getBlockByNumber'&&req.params[0]==='0x10'&&count===3?header('0x10',other):undefined)), /ANCHOR_CHANGED/);
-  await assert.rejects(run(fixture(({side,count,req})=>side==='b'&&req.method==='eth_getBlockByNumber'&&req.params[0]==='finalized'&&count===2?header('0x0f'):undefined)), /INVALID_HEADER|FINALITY_REGRESSED/);
+  await assert.rejects(run(fixture(({side,count,req})=>side==='b'&&req.method==='eth_getBlockByNumber'&&req.params[0]==='finalized'&&count===2?header('0xf'):undefined)), /FINALITY_REGRESSED/);
+  await assert.rejects(run(fixture(({side,count,req})=>side==='a'&&req.method==='eth_getBlockByNumber'&&req.params[0]==='finalized'&&count===2?header('0x12',hash):undefined)), /FINALITY_REGRESSED/);
+});
+
+test('CLI loads the pinned runtime independent of cwd and emits only non-authoritative evidence', async t => {
+  const result = await cli(t);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.fixture_blob, '0293518444ec282a2a77b364375da1773245ac41');
+  assert.equal(report.chain_id, 8453);
+  assert.equal(report.contract, '0x6d2497add067d06490b6d9ed2a1f80710b4ec404');
+  assert.equal(report.runtime_bytes, 22902);
+  assert.equal(report.runtime_sha256, '00e9195303797aa9fc0837d0f5f9660db5e7f65ec3f1c6156f7acf6fbdcff9dc');
+  assert.equal(report.submission_authorized, false);
+  assert.equal(report.independent_administration, 'unverified');
+  assert.ok(Number.isFinite(Date.parse(report.observed_at)));
+  assert.doesNotMatch(result.stdout, /SECRET|example/);
+  assert.equal(result.calls.length, 12);
+  const codeCalls = result.calls.filter(call=>call.method==='eth_getCode');
+  assert.equal(codeCalls.length, 2);
+  for (const call of codeCalls) assert.deepEqual(call.params, ['0x6d2497add067d06490b6d9ed2a1f80710b4ec404', {blockHash:hash,requireCanonical:true}]);
+});
+
+for (const fixtureState of ['changed', 'missing']) {
+  test(`CLI holds a ${fixtureState} fixture before any RPC`, async t => {
+    const result = await cli(t, {fixtureState});
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'BULL_BASE_RUNTIME_OBSERVATION_HELD\n');
+    assert.deepEqual(result.calls, []);
+  });
+}
+
+test('CLI redacts endpoint and provider exception details without emitting a report', async t => {
+  const result = await cli(t, {transport:'error'});
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'BULL_BASE_RUNTIME_OBSERVATION_HELD\n');
+  assert.equal(result.calls.length, 2);
+  assert.ok(result.calls.every(call=>call.method==='eth_chainId'));
 });
 test('error response, wrong response id and oversized body are rejected without leaking response text', async () => {
   for (const response of [new Response('secret', {status:429}),new Response(JSON.stringify({jsonrpc:'2.0',id:999,result:'secret'})),new Response(JSON.stringify({jsonrpc:'2.0',id:1,error:{code:-32601,message:'secret'}})),new Response('s'.repeat(131073))]) {
