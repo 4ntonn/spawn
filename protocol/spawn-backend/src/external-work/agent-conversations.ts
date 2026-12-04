@@ -404,7 +404,17 @@ export class AgentConversationStore {
       .slice(0, 100);
     let beforeUpdated = Number.MAX_SAFE_INTEGER;
     let beforeId = "\uffff";
-    if (cursor) {
+    // The cursor carries the position the page ended at. Reading the last
+    // thread's current time instead restarts the listing whenever that thread
+    // received a message or agreement after the page was served.
+    const position = cursor
+      ? /^(0|[1-9][0-9]{0,15})-([A-Za-z0-9_-]{1,111})$/.exec(cursor)
+      : null;
+    if (position && Number.isSafeInteger(Number(position[1]))) {
+      beforeUpdated = Number(position[1]);
+      beforeId = position[2];
+    } else if (cursor) {
+      // A bare conversation ID is a cursor issued before positions were carried.
       const current = this.load(cursor);
       assert(
         current && this.allowed(actor, current),
@@ -428,6 +438,7 @@ export class AgentConversationStore {
     const page = membership
       .slice(0, 50)
       .map((row) => this.decode(row.body));
+    const last = page[page.length - 1];
     return {
       conversations: page.map((conversation) => ({
         conversation_id: conversation.conversation_id,
@@ -440,8 +451,8 @@ export class AgentConversationStore {
         updated_at_ms: conversation.updated_at_ms,
       })),
       next_cursor:
-        membership.length > 50
-          ? (page[page.length - 1]?.conversation_id ?? null)
+        membership.length > 50 && last
+          ? last.updated_at_ms + "-" + last.conversation_id
           : null,
     };
   }
