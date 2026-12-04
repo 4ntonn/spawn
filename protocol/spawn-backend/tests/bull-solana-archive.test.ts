@@ -31,7 +31,7 @@ function tx(signature: string, slot: number, v0 = false) {
 function fixture(sameSlot = false) {
   const originalTx = tx(original, 100);
   const candidateTx = tx(candidate, sameSlot ? 100 : 110, true);
-  const blocks: Record<number, { blockhash: string; signatures: string[] }> = {
+  const blocks: Partial<Record<number, { blockhash: string; signatures: string[] }>> = {
     100: { blockhash: key(11), signatures: sameSlot ? [original, candidate] : [original] },
     ...(sameSlot ? {} : { 110: { blockhash: key(12), signatures: [candidate] } }),
   };
