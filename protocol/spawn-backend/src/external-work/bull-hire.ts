@@ -207,7 +207,7 @@ export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) 
   } catch (error) {
     if (error instanceof BullProviderRateLimited)
       throw new DomainError("BULL_PROVIDER_RATE_LIMITED", 429, true, "Bull provider rate limited", {
-        retryable: true, details: { retry_at_ms: error.retryAtMs },
+        retryable: true, details: { retry_at_ms: error.retryAtMs, ...(error.reason ? { reason: error.reason } : {}) },
       });
     throw new DomainError("BULL_HIRE_PLANNER_UNAVAILABLE", 502, true);
   }

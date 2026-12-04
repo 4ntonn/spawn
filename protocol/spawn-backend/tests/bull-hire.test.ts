@@ -182,6 +182,29 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(b.store.read(buyer, b.input.conversation_id).draft).toEqual(b.conversation.draft);
   });
+  it("uses a trusted room-bound planner transport and rejects revocation during resolution", async () => {
+    const a = fixture(), sql = new TestSql();
+    const gate = new BullProviderRateGate(sql, (fn) => sql.transaction(fn), { maxWaitingRooms: 10, demandTtlMs: 600000, claimWindowMs: 5000 });
+    const send = vi.fn(async (url: string, init?: RequestInit) => Response.json(provider(url, init)));
+    try {
+      let now = 0;
+      a.ports.bullPlannerFetch = async (principal, original) => {
+        expect(principal.installation_id).toBe(buyer.installation_id);
+        expect(original.draftId).toBe(a.input.draft_id);
+        expect(original.terms).toBe(prepareBullHire(a.conversation, buyer.installation_id, a.input).request.terms);
+        return bullProviderFetch(gate, () => now, send as typeof fetch, "canonical-room");
+      };
+      expect((await a.route())?.status).toBe(200);
+      await expect(a.route()).rejects.toMatchObject({ code: "BULL_PROVIDER_RATE_LIMITED", envelope: { details: { retry_at_ms: 120001, reason: "cooldown" } } });
+      now = 120001;
+      a.ports.bullPlannerFetch = async () => {
+        a.ports.authorize = async () => ({ ...a.principal, grant_epoch: a.principal.grant_epoch + 1 });
+        return bullProviderFetch(gate, () => now, send as typeof fetch, "canonical-room");
+      };
+      await expect(a.route()).rejects.toMatchObject({ code: "CONVERSATION_INSTALLATION_CHANGED" });
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally { sql.db.close(); }
+  });
   it("requires disclosure opt-in, initiator, two current agreements and the pinned unfunded draft", async () => {
     const f = fixture(),
       outbound = vi.fn();

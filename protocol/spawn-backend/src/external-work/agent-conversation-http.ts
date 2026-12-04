@@ -39,6 +39,11 @@ export async function routeAgentConversations(
     bullServices?: BullServicePorts;
     /** Hosted callers must supply the singleton provider-egress transport. */
     bullProviderFetch?: typeof fetch;
+    /** Resolve a room-bound transport using the current authenticated principal and
+     * retained original draft. This resolver must not perform provider requests. */
+    bullPlannerFetch?(principal: ExternalPrincipal, original: Readonly<{
+      conversationId: string; draftId: string; terms: string;
+    }>): Promise<typeof fetch>;
     store: AgentConversationStore;
     authorize(
       scope: "conversations:read" | "conversations:write",
@@ -274,9 +279,20 @@ export async function routeAgentConversations(
           input,
         );
       const plan = current();
-      data = observation
-        ? await readBullHireObservation(plan, observation.agreement_id, ports.bullProviderFetch)
-        : await readBullHireQuote(plan, ports.bullProviderFetch);
+      if (observation) {
+        data = await readBullHireObservation(plan, observation.agreement_id, ports.bullProviderFetch);
+      } else {
+        const transport = ports.bullPlannerFetch
+          ? await ports.bullPlannerFetch(await fresh(), {
+              conversationId: id, draftId: input.draft_id, terms: plan.request.terms,
+            })
+          : ports.bullProviderFetch;
+        // Resolving the canonical room may be asynchronous. Recheck both authority
+        // and the exact original before allowing any unsigned provider request.
+        await fresh();
+        assert(current().request.terms === plan.request.terms, "CONVERSATION_TRANSCRIPT_CHANGED", 409);
+        data = await readBullHireQuote(plan, transport);
+      }
       await fresh();
       assert(
         current().request.terms === plan.request.terms,
