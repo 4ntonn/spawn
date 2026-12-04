@@ -1,0 +1,167 @@
+import { describe,expect,it } from "vitest";
+import { hash } from "../src/common";
+import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
+import { observeBullX402Lock,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
+import { bullHireChains } from "../src/external-work/bull-hire";
+import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
+import { TestSql } from "./sql";
+
+// Retained read-only /api/x402/prepare probe (2026-12-04), synthetic participants.
+// Public unsigned plan returned the hash and absolute times below. No wallet
+// signature or transaction was sent. RPC receipt/state in this test is
+// SYNTHETIC, not evidence that this agreement was created on Base.
+const n="s3_x402_qualification_01", termsHash="0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5";
+const end=1796391981,expiry=1796564782,start=end-3600;
+const base=bullHireChains.base,addr=(s:string)=>"0x"+s.repeat(40),d=(s:string)=>"0x"+s.repeat(64);
+const payer=addr("1"),payee=addr("2"),arbiter=addr("3"),funding=d("a"),first=d("b"),final=d("c");
+const word=(x:string|number|bigint)=>BigInt(x).toString(16).padStart(64,"0");
+const words=(...xs:(string|number|bigint)[])=>"0x"+xs.map(word).join("");
+const quantity=(n:number)=>"0x"+n.toString(16);
+const id="17";
+const auth={allows:()=>true};
+const created="0x2fb6abb752f03c515bec9dcf9ac7f931bb63cdf1d23d2b1db65811034e38c7d0";
+const transfer="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+function fixture(){
+  const sql=new TestSql(),journal=new BullX402NonceJournal(sql,f=>sql.transaction(f),()=>(start+1)*1000);
+  const offer:BullX402Offer={
+    request_id:"x402",buyer_installation:"buyer",seller_installation:"seller",payer,
+    service_revision:hash("service"),request_digest:hash("request"),
+    issued_at_seconds:start,expires_at_seconds:start+3600,
+    requirements:{scheme:"bull-agreement",network:"eip155:8453",asset:base.token,
+      amount:"25000000",payTo:payee,maxTimeoutSeconds:3600,extra:{nonce:n,arbiter,
+        windowSeconds:3600,maxWindowSeconds:86400,resource:"sha256:"+"a".repeat(64)}},
+  };
+  const issued=journal.issue(offer,auth);
+  const candidate=journal.reserve({nonce:n,offer_digest:issued.offer_digest,
+    candidate:{agreement_id:id,funding_transaction_hash:funding}},auth);
+  const pin:BullX402ApprovedLockPin={
+    offer_digest:issued.offer_digest,reservation_id:candidate.reservation_id!,
+    terms_hash:termsHash,window_ends_at_seconds:end,agreement_expires_at_seconds:expiry,
+    minimum_remaining_window_seconds:3500,minimum_refund_delay_seconds:172800,
+  };
+  const b={hash:first,number:"0x64",timestamp:quantity(start+20),transactions:[funding]};
+  const f={hash:final,number:"0x6e",timestamp:quantity(start+40),transactions:[]};
+  const log=(address:string,topics:string[],data:string)=>({
+    address,topics,data,transactionHash:funding,blockHash:first,removed:false,
+  });
+  const receipt={transactionHash:funding,blockHash:first,blockNumber:b.number,
+    transactionIndex:"0x0",from:payer,to:base.agreement,status:"0x1",
+    logs:[log(base.token,[transfer,words(payer),words(base.agreement)],words(25000000)),
+      log(base.agreement,[created,words(id),words(payer),words(payee)],words(base.token,25000000,expiry,termsHash))]};
+  const raw={hash:funding,blockHash:first,blockNumber:b.number,transactionIndex:"0x0",
+    from:payer,to:base.agreement,value:"0x0",input:"0x8952f925"+"0".repeat(64)};
+  // Raw transaction is a synthetic identity fixture, not executable calldata.
+  const current={status:1,objected:false},initial={status:1,objected:false};
+  const rpc:BullBaseRpc=async(method,p)=>{
+    if(method==="eth_chainId")return "0x2105";
+    if(method==="eth_getTransactionReceipt"){expect(p).toEqual([funding]);return structuredClone(receipt);}
+    if(method==="eth_getTransactionByHash"){expect(p).toEqual([funding]);return structuredClone(raw);}
+    if(method==="eth_getBlockByNumber"){
+      if(p[0]===b.number)return structuredClone(b);
+      if(p[0]==="finalized"||p[0]===f.number)return structuredClone(f);
+    }
+    if(method==="eth_call"){
+      const call=p[0] as {to:string;data:string},anchor=p[1] as {blockHash:string;requireCanonical:boolean};
+      expect(call.to).toBe(base.agreement);expect(anchor.requireCanonical).toBe(true);
+      expect([first,final]).toContain(anchor.blockHash);
+      const s=anchor.blockHash===first?initial:current;
+      if(call.data==="0xd5a7420d"+word(id))return words(payer,payee,base.token,25000000,expiry,s.status,termsHash);
+      if(call.data==="0x3c5da3e1"+word(id))return words(32,1,32,5,arbiter,128,end,0);
+      if(call.data==="0x1845a4af"+word(id)+word(0))return words(s.objected?1:0);
+    }
+    throw Error("unexpected "+method+" "+JSON.stringify(p));
+  };
+  const observe=(read: BullBaseRpc=rpc,authority=auth,resolve=()=>pin)=>
+    observeBullX402Lock(journal,n,authority,resolve,read);
+  return {sql,journal,offer,pin,b,f,receipt,raw,initial,current,rpc,observe};
+}
+describe("Bull x402 original lock and Unless condition observation",()=>{
+  it("observes retained principal and exact opaque terms without qualifying nonce binding or delivery",async()=>{
+    const x=fixture();try{
+      const seen=await x.observe();
+      expect(seen).toMatchObject({lock:{agreement_id:id,transaction_hash:funding,block_hash:first},
+        state:{status:"open",objected:false},principal_lock_observed:true,exact_approved_terms_hash_observed:true,
+        nonce_commitment_verified:false,funding_verified:false,settlement_verified:false,
+        authorized_to_serve:false,authorized_to_spend:false});
+      expect(await x.observe()).toEqual(seen);
+      expect(seen?.evidence_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    }finally{x.sql.db.close();}
+  });
+  it("preserves objection as objection, not approval",async()=>{
+    const x=fixture();try{
+      x.current.objected=true;
+      expect((await x.observe())?.state).toEqual({status:"open",objected:true});
+      x.initial.objected=true;x.current.objected=false;
+      await expect(x.observe()).rejects.toThrow();
+    }finally{x.sql.db.close();}
+  });
+  it.each(["released","refunded"] as const)("observes %s state without treating it as terminal transfer proof",async status=>{
+    const x=fixture();try{
+      x.current.status=status==="released"?2:3;
+      x.f.timestamp=quantity(status==="released"?end:expiry+1);
+      if(status==="refunded")x.current.objected=true;
+      expect(await x.observe()).toMatchObject({state:{status},settlement_verified:false,authorized_to_serve:false});
+    }finally{x.sql.db.close();}
+  });
+  it.each(["wrong asset","wrong payer","wrong principal","wrong terms","wrong id","wrong chain","wrong condition",
+    "wrong arbiter","wrong end","extra data","extra condition","invalid flag","short window","short refund",
+    "early release","early refund","objected release","wrong state","late funding","changed transaction",
+    "wrong tx index","wrong tx selector","changed block"] as const)("holds %s evidence",async fault=>{
+    const x=fixture();try{
+      if(fault==="wrong asset")x.receipt.logs[0].address=addr("4");
+      if(fault==="wrong payer")x.receipt.from=addr("4");
+      if(fault==="wrong principal")x.receipt.logs[0].data=words(1);
+      if(fault==="wrong terms")x.pin.terms_hash=d("f");
+      if(fault==="wrong id")x.receipt.logs[1].topics[1]=words(18);
+      if(fault==="short window")x.pin.minimum_remaining_window_seconds=3600;
+      if(fault==="short refund")x.pin.minimum_refund_delay_seconds=172802;
+      if(fault==="early release")x.current.status=2;
+      if(fault==="early refund")x.current.status=3;
+      if(fault==="objected release"){x.f.timestamp=quantity(end);x.current.status=2;x.current.objected=true;}
+      if(fault==="wrong state")x.current.status=0;
+      if(fault==="late funding")x.b.timestamp=quantity(start+3600);
+      if(fault==="changed transaction")x.raw.hash=d("f");
+      if(fault==="wrong tx index")x.raw.transactionIndex="0x1";
+      if(fault==="wrong tx selector")x.raw.input="0x37bdc99b";
+      let reads=0;
+      const rpc:BullBaseRpc=async(m,p)=>{
+        const v=await x.rpc(m,p);
+        if(m==="eth_chainId"&&fault==="wrong chain")return "0x1";
+        if(m==="eth_getBlockByNumber"&&p[0]===x.b.number&&fault==="changed block"&&++reads>1)
+          return {...x.b,hash:d("f")};
+        if(m==="eth_call"){
+          const {data}=p[0] as {data:string};
+          if(data.startsWith("0x3c5da3e1")){
+            if(fault==="wrong condition")return words(32,1,32,1,arbiter,128,end,0);
+            if(fault==="wrong arbiter")return words(32,1,32,5,payer,128,end,0);
+            if(fault==="wrong end")return words(32,1,32,5,arbiter,128,end-1,0);
+            if(fault==="extra data")return words(32,1,32,5,arbiter,128,end,1,0);
+            if(fault==="extra condition")return words(32,2,32,5,arbiter,128,end,0);
+          }
+          if(fault==="invalid flag"&&data.startsWith("0x1845a4af"))return words(2);
+        }
+        return v;
+      };
+      await expect(x.observe(rpc)).rejects.toThrow();
+    }finally{x.sql.db.close();}
+  });
+  it("does not treat pruned or unfinalized receipts and RPC outages as no effect",async()=>{
+    const x=fixture();try{
+      expect(await x.observe(async(m,p)=>m==="eth_getTransactionReceipt"?null:x.rpc(m,p))).toBeNull();
+      expect(await x.observe(async(m,p)=>m==="eth_getBlockByNumber"&&p[0]==="finalized"?{...x.f,number:"0x63"}:x.rpc(m,p))).toBeNull();
+      await expect(x.observe(async()=>{throw Error("archive unavailable");})).rejects.toMatchObject({code:"BULL_X402_LOCK_RPC_UNAVAILABLE",retryable:true});
+      expect(x.journal.read(n,auth)?.candidate?.funding_transaction_hash).toBe(funding);
+    }finally{x.sql.db.close();}
+  });
+  it("rechecks host permission and exact approved pin after asynchronous observations",async()=>{
+    const x=fixture();try{
+      let allowed=true;
+      const authority={allows:()=>allowed};
+      await expect(x.observe(async(m,p)=>{if(m==="eth_call")allowed=false;return x.rpc(m,p);},authority)).rejects.toThrow("BULL_X402_HOST_AUTHORITY_REQUIRED");
+      let changed=false;
+      await expect(x.observe(async(m,p)=>{if(m==="eth_call")changed=true;return x.rpc(m,p);},auth,
+        ()=>changed?{...x.pin,minimum_remaining_window_seconds:3499}:x.pin)).rejects.toThrow();
+      await expect(x.observe(x.rpc,auth,()=>({...x.pin,reservation_id:hash("wrong")}))).rejects.toThrow();
+    }finally{x.sql.db.close();}
+  });
+});
