@@ -133,6 +133,21 @@ describe("Bull Base x402 durable nonce fence (no funding proof)",()=>{
       expect(()=>f.journal.read(n,denied)).toThrow();
     }finally{f.sql.db.close();}
   });
+  it("reauthorizes retained candidates on every readback path, including issue replay",()=>{
+    const f=fixture();try{
+      const input=offer(), issued=f.journal.issue(input,auth);
+      const held=f.journal.reserve(reservation(issued.offer_digest),auth);
+      const seen: (string|null)[]=[];
+      const candidateRevoked={allows: (_offer:unknown,c:typeof candidate|null)=>{
+        seen.push(c?.agreement_id??null);return c===null;
+      }};
+      expect(()=>f.journal.read(n,candidateRevoked)).toThrow("BULL_X402_HOST_AUTHORITY_REQUIRED");
+      expect(()=>f.journal.reserve(reservation(issued.offer_digest),candidateRevoked)).toThrow("BULL_X402_HOST_AUTHORITY_REQUIRED");
+      expect(()=>f.journal.issue(input,candidateRevoked)).toThrow("BULL_X402_HOST_AUTHORITY_REQUIRED");
+      expect(seen).toContain("1");
+      expect(f.journal.read(n,auth)).toEqual({...held,replay:true});
+    }finally{f.sql.db.close();}
+  });
   it("rejects mutable, unknown or corrupt retained identity without rebinding",()=>{
     const f=fixture();try{
       const o=f.journal.issue(offer(),auth);
