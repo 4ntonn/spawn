@@ -40,6 +40,7 @@ const tokenAbi = [
   "function mint(address to,uint256 amount)", "function setBlocked(address to,bool value)",
   "function approve(address spender,uint256 amount) returns(bool)",
   "function balanceOf(address owner) view returns(uint256)", "function decimals() view returns(uint8)",
+  "function allowance(address owner,address spender) view returns(uint256)",
 ];
 const mockToken = `// SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.34;
@@ -199,10 +200,36 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
       const id=String(events[0].args.id);
       expect(await token.balanceOf(payerAddress)).toBe(beforePayer-amount);
       expect(await token.balanceOf(base.agreement)).toBe(beforeEscrow+amount);
-      // Original fee quote is single-use, and its signed parameters cannot be substituted.
+      // Keep both negative calls economically executable. The original transfer
+      // consumed its allowance; replenishing amount+1 removes balance and
+      // allowance failure as alternative explanations for rejection.
+      await send(token.mint(payerAddress,amount+1n));
+      await send(token.approve(base.agreement,amount+1n));
+      expect(await token.balanceOf(payerAddress)).toBeGreaterThanOrEqual(amount+1n);
+      expect(await token.allowance(payerAddress,base.agreement)).toBe(amount+1n);
+      // Different signed quote expiry gives a fresh, unused quote over the
+      // identical parameters. A successful static call proves the rest of
+      // the creation path is executable and does not consume this quote.
+      const freshQuoteExpiry=quoteExpiry+1;
+      const freshQh=keccak256(coder.encode(["uint256","address","address","address","address","uint256","uint64","bytes32","bytes32","uint256","uint64"],
+        [8453n,base.agreement,payerAddress,payeeAddress,base.token,amount,expiry,terms,conditionsHash,fee,freshQuoteExpiry]));
+      expect(freshQh).not.toBe(qh);
+      const freshQuote=[fee,freshQuoteExpiry,await feeSigner.signMessage(getBytes(freshQh))];
+      const nextId=await agreement.nextId();
+      expect(await agreement.createAgreement.staticCall(params,freshQuote,{value:fee})).toBe(nextId);
+      // Replay must fail even though allowance and principal are sufficient.
       await expect(agreement.createAgreement.staticCall(params,quote,{value:fee})).rejects.toThrow();
+      // Substitution uses the unused quote, not the already-consumed one.
       const changed=[...params];changed[2]=amount+1n;
-      await expect(agreement.createAgreement.staticCall(changed,quote,{value:fee})).rejects.toThrow();
+      await expect(agreement.createAgreement.staticCall(changed,freshQuote,{value:fee})).rejects.toThrow();
+      // A separately signed positive control for the changed amount excludes
+      // amount-specific token/contract constraints as the cause of rejection.
+      const changedQh=keccak256(coder.encode(["uint256","address","address","address","address","uint256","uint64","bytes32","bytes32","uint256","uint64"],
+        [8453n,base.agreement,payerAddress,payeeAddress,base.token,amount+1n,expiry,terms,conditionsHash,fee,freshQuoteExpiry]));
+      expect(await agreement.createAgreement.staticCall(changed,[fee,freshQuoteExpiry,await feeSigner.signMessage(getBytes(changedQh))],{value:fee})).toBe(nextId);
+      expect(await agreement.createAgreement.staticCall(params,freshQuote,{value:fee})).toBe(nextId);
+      expect(await agreement.nextId()).toBe(nextId);
+      expect(await token.balanceOf(base.agreement)).toBe(beforeEscrow+amount);
       const reservation=journal.reserve({nonce,offer_digest:issued.offer_digest,candidate:{agreement_id:id,funding_transaction_hash:funded.hash}},authority);
       const pin:BullX402ApprovedLockPin={offer_digest:issued.offer_digest,reservation_id:reservation.reservation_id!,terms_hash:terms,
         window_ends_at_seconds:end,agreement_expires_at_seconds:expiry,minimum_remaining_window_seconds:6000,minimum_refund_delay_seconds:172800};
