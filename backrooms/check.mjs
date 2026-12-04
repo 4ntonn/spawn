@@ -12,6 +12,8 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// JSON text is UTF-8 (RFC 8259). A lossy decode would turn invalid bytes into U+FFFD and pass them.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 export const ROLES_BY_KIND = {
   coding: ["builder", "reviewer"],
@@ -185,7 +187,7 @@ export function checkTemplate(template, where, status) {
 
 async function json(path) {
   try {
-    return JSON.parse(await readFile(path, "utf8"));
+    return JSON.parse(utf8.decode(await readFile(path)));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
