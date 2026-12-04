@@ -18,7 +18,7 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new Error('Bull quote check requires a valid clock');
   }
-    const quoteExpiry = quote.quoteExpiresAt;
+  const quoteExpiry = quote.quoteExpiresAt;
   if (!Number.isSafeInteger(quoteExpiry) || quoteExpiry <= Math.floor(now / 1_000)) {
     throw new Error('Bull quote is missing its expiry or has expired');
   }
