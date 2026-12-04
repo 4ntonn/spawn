@@ -608,4 +608,56 @@ describe("Base buyer mandate and original wallet requests", () => {
     );
     expect(journal.read(id, "fund")).toBeNull();
   });
+
+  it("rejects plausible but corrupted buyer rows before authority, RPC, signing or submission after restart", async () => {
+    const request = journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    const original = await journal.sign(id, "approve", mandate, rpc);
+    const signed = await testPayer.signTransaction(Transaction.from(request.unsigned_transaction));
+    const different = await testPayer.signTransaction({
+      ...Transaction.from(request.unsigned_transaction).toJSON(), nonce: gas.nonce + 1,
+    });
+    const validBound = (BigInt(gas.gas_limit) * BigInt(gas.max_fee_per_gas_wei) + 2000n).toString();
+    const corrupt = expect.objectContaining({ code: "BULL_WALLET_REQUEST_CORRUPT", status: 500 });
+    const cases = [
+      [JSON.stringify({ ...request, additional_fee_bound_wei: "0" }), validBound, signed, original, gas.nonce],
+      [JSON.stringify(request), "0", signed, original, gas.nonce],
+      [JSON.stringify(request), validBound, different, original, gas.nonce],
+      [JSON.stringify(request), validBound, signed, null, gas.nonce],
+      [JSON.stringify(request), validBound, signed, original, gas.nonce + 1],
+    ] as const;
+    for (const values of cases) {
+      sql.db.prepare("UPDATE bull_buyer_wallet_requests SET body=?,gas_bound=?,signed=?,tx_hash=?,nonce=? WHERE order_id=? AND step='approve'").run(...values, id);
+      sql.db.close();
+      open();
+      const authority = vi.fn(() => true);
+      const wallet = { allows: authority, signOnly: vi.fn(mandate.signOnly), submitWithinFeeBound: vi.fn(mandate.submitWithinFeeBound) };
+      const offlineRpc = vi.fn(rpc);
+      expect(() => journal.read(id, "approve")).toThrow(corrupt);
+      await expect(journal.sign(id, "approve", wallet, offlineRpc)).rejects.toThrow(corrupt);
+      await expect(journal.submit(id, "approve", wallet, offlineRpc)).rejects.toThrow(corrupt);
+      expect(authority).not.toHaveBeenCalled();
+      expect(wallet.signOnly).not.toHaveBeenCalled();
+      expect(wallet.submitWithinFeeBound).not.toHaveBeenCalled();
+      expect(offlineRpc).not.toHaveBeenCalled();
+      // Reopen on the next iteration with a statement tied to the current database.
+      sql.db.prepare("UPDATE bull_buyer_wallet_requests SET body=?,gas_bound=?,signed=?,tx_hash=?,nonce=? WHERE order_id=? AND step='approve'")
+        .run(JSON.stringify(request), validBound, signed, original, gas.nonce, id);
+    }
+  });
+
+  it("rechecks the retained fee reservation after the final asynchronous simulation", async () => {
+    journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    await journal.sign(id, "approve", mandate, rpc);
+    const submit = vi.fn(mandate.submitWithinFeeBound);
+    const corruptAfterSimulation: typeof rpc = async (method, args) => {
+      const result = await rpc(method, args);
+      if (method === "eth_call" && !(args[0] as { data: string }).data.startsWith("0xdd62ed3e")) {
+        sql.db.prepare("UPDATE bull_buyer_wallet_requests SET gas_bound='0' WHERE order_id=? AND step='approve'").run(id);
+      }
+      return result;
+    };
+    await expect(journal.submit(id, "approve", { ...mandate, submitWithinFeeBound: submit }, corruptAfterSimulation))
+      .rejects.toThrow(expect.objectContaining({ code: "BULL_WALLET_REQUEST_CORRUPT", status: 500 }));
+    expect(submit).not.toHaveBeenCalled();
+  });
 });

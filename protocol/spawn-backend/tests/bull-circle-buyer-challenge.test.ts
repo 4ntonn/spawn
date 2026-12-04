@@ -66,7 +66,7 @@ describe("Circle original buyer challenge provenance", () => {
     const req = prepare(step);
     const reservation = challenges.reserve(subject, id, step);
     const claimed = challenges.claimCreate(subject, id, step)!;
-    challenges.bindProviderChallenge(subject, id, step, claimed.traceId, challenge);
+    challenges.recordProviderChallenge(id, step, claimed.requestId, claimed.traceId, challenge);
     return { req, reservation, claimed };
   }
 
@@ -81,7 +81,7 @@ describe("Circle original buyer challenge provenance", () => {
     restart();
     expect(challenges.claimCreate(subject, id, "approve")).toBeNull();
     expect(challenges.status(subject, id, "approve").state).toBe("awaiting_provider");
-    challenges.bindProviderChallenge(subject, id, "approve", claimed.traceId, challengeId);
+    challenges.recordProviderChallenge(id, "approve", claimed.requestId, claimed.traceId, challengeId);
     restart();
     expect(challenges.status(subject, id, "approve").state).toBe("awaiting_result");
     expect(challenges.authorizePresentation(subject, id, "approve", challengeId))
@@ -106,17 +106,17 @@ describe("Circle original buyer challenge provenance", () => {
   it("holds a lost provider reply and denies a second challenge or use of an unclaimed ID", async () => {
     prepare();
     const reservation = challenges.reserve(subject, id, "approve");
-    expect(() => challenges.bindProviderChallenge(subject, id, "approve", reservation.traceId, challengeId))
+    expect(() => challenges.recordProviderChallenge(id, "approve", reservation.requestId, reservation.traceId, challengeId))
       .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
     challenges.claimCreate(subject, id, "approve");
     restart();
     expect(challenges.claimCreate(subject, id, "approve")).toBeNull();
     const noRpc = vi.fn();
     await expect(challenges.accept(subject, id, "approve", noRpc)).rejects.toThrow("BULL_CIRCLE_ORIGINAL_SIGNATURE_PENDING");
-    expect(() => challenges.bindProviderChallenge(subject, id, "approve", otherChallenge, challengeId))
+    expect(() => challenges.recordProviderChallenge(id, "approve", reservation.requestId, otherChallenge, challengeId))
       .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
-    challenges.bindProviderChallenge(subject, id, "approve", reservation.traceId, challengeId);
-    expect(() => challenges.bindProviderChallenge(subject, id, "approve", reservation.traceId, otherChallenge))
+    challenges.recordProviderChallenge(id, "approve", reservation.requestId, reservation.traceId, challengeId);
+    expect(() => challenges.recordProviderChallenge(id, "approve", reservation.requestId, reservation.traceId, otherChallenge))
       .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
     expect(noRpc).not.toHaveBeenCalled();
   });
@@ -137,7 +137,7 @@ describe("Circle original buyer challenge provenance", () => {
     prepare("fund");
     challenges.reserve(subject, id, "fund");
     const claim = challenges.claimCreate(subject, id, "fund")!;
-    expect(() => challenges.bindProviderChallenge(subject, id, "fund", claim.traceId, challengeId))
+    expect(() => challenges.recordProviderChallenge(id, "fund", claim.requestId, claim.traceId, challengeId))
       .toThrow("BULL_CIRCLE_CHALLENGE_REUSED");
     expect(challenges.status(subject, id, "fund").state).toBe("awaiting_provider");
   });
@@ -184,7 +184,7 @@ describe("Circle original buyer challenge provenance", () => {
     if (phase !== "reserve") challenges.reserve(subject, id, "approve");
     if (phase === "present") {
       const claimed = challenges.claimCreate(subject, id, "approve")!;
-      challenges.bindProviderChallenge(subject, id, "approve", claimed.traceId, challengeId);
+      challenges.recordProviderChallenge(id, "approve", claimed.requestId, claimed.traceId, challengeId);
     }
     prepare("fund");
     const fundHash = await buyer.sign(id, "fund", {
@@ -202,6 +202,43 @@ describe("Circle original buyer challenge provenance", () => {
     if (phase !== "reserve") expect(challenges.status(subject, id, "approve").state)
       .toBe(phase === "claim" ? "reserved" : "awaiting_result");
     expect(buyer.read(id, "approve")?.transaction_hash).toBeNull();
+  });
+
+
+  it.each(["expiry", "revocation", "funded"] as const)("retains the exact delayed provider receipt after %s without new signing authority", async change => {
+    const req = prepare();
+    challenges.reserve(subject, id, "approve");
+    const claim = challenges.claimCreate(subject, id, "approve")!;
+    if (change === "expiry") now = quote.expires_at_seconds * 1000;
+    else if (change === "revocation") active = false;
+    else {
+      prepare("fund");
+      const fundHash = await buyer.sign(id, "fund", {
+        ...authority, signOnly: request => payer.signTransaction(Transaction.from(request.unsigned_transaction)),
+      }, rpc);
+      await orders.confirmFunding(id, async () => ({
+        agreement_id: "7", transaction_hash: fundHash, block_hash: "0x" + "ab".repeat(32), block_number: 10,
+      }));
+    }
+    restart();
+    expect(() => challenges.recordProviderChallenge("other-order", "approve", claim.requestId, claim.traceId, challengeId))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+    expect(() => challenges.recordProviderChallenge(id, "fund", claim.requestId, claim.traceId, challengeId))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+    expect(() => challenges.recordProviderChallenge(id, "approve", hash("different request"), claim.traceId, challengeId))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+    expect(() => challenges.recordProviderChallenge(id, "approve", claim.requestId, otherChallenge, challengeId))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+    const retained = challenges.recordProviderChallenge(id, "approve", claim.requestId, claim.traceId, challengeId);
+    expect(retained).toMatchObject({requestId:req.request_id, challengeId, state:"awaiting_result", transactionHash:null});
+    restart();
+    expect(challenges.recordProviderChallenge(id, "approve", claim.requestId, claim.traceId, challengeId)).toEqual(retained);
+    expect(() => challenges.recordProviderChallenge(id, "approve", claim.requestId, claim.traceId, otherChallenge))
+      .toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+    expect(() => challenges.authorizePresentation(subject, id, "approve", challengeId))
+      .toThrow(change === "expiry" ? "BULL_CIRCLE_CHALLENGE_EXPIRED" : change === "revocation" ?
+        "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED" : "BULL_WALLET_REQUEST_STALE");
+    expect(buyer.read(id,"approve")?.transaction_hash).toBeNull();
   });
 
   it("denies corrupt pins after restart and does not create a challenge for an already signed original", async () => {
@@ -333,6 +370,26 @@ describe("Circle original buyer challenge provenance", () => {
     await expect(recovered.create(subject, id, "approve")).resolves.toMatchObject({ state: "awaiting_provider" });
     expect(host.fetch).toHaveBeenCalledTimes(2);
     await expect(recovered.presentation(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+  });
+
+  it.each(["expiry", "revocation"] as const)("records an authenticated POST response after %s, but denies caller status/presentation", async change => {
+    const req = prepare();
+    const { host, adapter } = providerHost(async (_url, init) => {
+      if (init.method === "GET") return providerWallet();
+      if (change === "expiry") now = quote.expires_at_seconds * 1000;
+      else active = false;
+      return Response.json({ data: { challengeId } });
+    });
+    await expect(adapter.create(subject, id, "approve")).rejects.toThrow(
+      change === "expiry" ? "BULL_CIRCLE_CHALLENGE_EXPIRED" : "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+    restart();
+    const retained = sql.db.prepare("SELECT challenge_id,claimed FROM bull_circle_buyer_challenges_v1 WHERE request_id=?").get(req.request_id);
+    expect(retained).toMatchObject({challenge_id:challengeId,claimed:1});
+    const recovered = new CircleBuyerSignOnlyProvider(challenges, host);
+    await expect(recovered.presentation(subject, id, "approve")).rejects.toThrow();
+    await expect(recovered.create(subject, id, "approve")).rejects.toThrow();
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    expect(buyer.read(id,"approve")?.transaction_hash).toBeNull();
   });
 
   it("bounds a never-resolving provider POST without retry even if transport ignores abort", async () => {

@@ -636,6 +636,29 @@ it.each([
       }),
     ).rejects.toThrow("BULL_PEER_RETURN_DENIED");
     canRead = true;
+    // The adapter may return a fresh snapshot or reuse a cached object.
+    // Neither can change the selected reviewed payment while bytes are read.
+    for (const shared of [false, true]) {
+      const original = child.read(id)!;
+      let reads = 0;
+      const readChanged: typeof readOrder = async () => {
+        reads++;
+        return shared ? original : reads === 1 ? original : {
+          ...original,
+          review: { ...original.review!, receipt_id: "different-review" },
+        };
+      };
+      await expect(receive(id, readChanged, async () => {
+        if (shared) original.review!.receipt_id = "different-review";
+        return selected();
+      })).rejects.toThrow("BULL_PEER_ORIGINAL_REQUIRED");
+      expect(reads).toBe(2);
+      expect(parentSql.db.prepare("SELECT applied,artifact,receipt FROM stage").get()).toEqual({
+        applied: 0, artifact: null, receipt: null,
+      });
+      expect(parentSql.db.prepare("SELECT receipt FROM bull_peer_commissions").get()).toEqual({ receipt: null });
+      expect(parentSql.db.prepare("SELECT disposition FROM holds").get()).toEqual({ disposition: "held" });
+    }
     parentSql.exec("UPDATE stage SET revision=4");
     await expect(receive(id, readOrder, selected)).rejects.toThrow(
       "BULL_PEER_STAGE_CHANGED",

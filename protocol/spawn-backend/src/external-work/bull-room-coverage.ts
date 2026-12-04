@@ -205,9 +205,9 @@ async function collectPages<T extends Offer | InstalledOffer>(
   }
 }
 
-function matchesSample(raw: unknown, blueprint: Room, offer: Offer) {
+function matchedSample(raw: unknown, blueprint: Room, offer: Offer) {
   const parsed = bullServiceQualification.safeParse(raw);
-  if (!parsed.success) return false;
+  if (!parsed.success) return null;
   const record = parsed.data;
   if (
     hash(record) !== offer.qualification_evidence_hash ||
@@ -216,7 +216,7 @@ function matchesSample(raw: unknown, blueprint: Room, offer: Offer) {
     record.reviewer_id !== offer.reviewer_id ||
     record.stages.length !== blueprint.stages.length
   )
-    return false;
+    return null;
   const byStage = new Map(record.stages.map((s) => [s.id, s]));
   return blueprint.stages.every((expected) => {
     const seen = byStage.get(expected.id);
@@ -224,7 +224,7 @@ function matchesSample(raw: unknown, blueprint: Room, offer: Offer) {
       seen?.contributor === expected.contributor &&
       seen.evidence === expected.evidence
     );
-  });
+  }) ? record : null;
 }
 
 export async function assessBullRoomCoverage(
@@ -323,27 +323,36 @@ export async function assessBullRoomCoverage(
         }
       }
     }
-    const qualified = [];
+    const qualified: {
+      reference: {
+        room_id: string;
+        service_id: string;
+        service_revision: string;
+        enrollment_revision?: string;
+        qualification_evidence_hash: string;
+      };
+      stages: z.infer<typeof bullServiceQualification>["stages"];
+    }[] = [];
     for (const { room_id, offer, enrollment_revision } of candidates) {
       if (!budget.take("maxSamples")) {
         complete = false;
         break;
       }
-      if (
-        matchesSample(
-          await reader!.acceptedQualification(
-            offer.qualification_evidence_hash,
-          ),
-          blueprint,
-          offer,
-        )
-      )
+      const sample = matchedSample(
+        await reader!.acceptedQualification(offer.qualification_evidence_hash),
+        blueprint,
+        offer,
+      );
+      if (sample)
         qualified.push({
-          room_id,
-          service_id: offer.card.service_id,
-          service_revision: offer.service_revision,
-          ...(enrollment_revision ? { enrollment_revision } : {}),
-          qualification_evidence_hash: offer.qualification_evidence_hash,
+          reference: {
+            room_id,
+            service_id: offer.card.service_id,
+            service_revision: offer.service_revision,
+            ...(enrollment_revision ? { enrollment_revision } : {}),
+            qualification_evidence_hash: offer.qualification_evidence_hash,
+          },
+          stages: sample.stages,
         });
     }
     const withheld = reader?.operatorWithheld
@@ -367,7 +376,19 @@ export async function assessBullRoomCoverage(
       definition_hash: blueprint.definition_hash,
       assistance,
       status,
-      qualified: withheld ? [] : qualified,
+      qualified: withheld ? [] : qualified.map(({ reference }) => reference),
+      stages: blueprint.stages.map((stage) => ({
+        ...stage,
+        status,
+        qualification_samples: status === "qualified_offer"
+          ? qualified.flatMap(({ reference, stages }) =>
+              stages.filter((seen) => seen.id === stage.id).map((seen) => ({
+                ...reference,
+                receipt_hash: seen.receipt_hash,
+              })),
+            )
+          : [],
+      })),
     });
   }
   const byRoom = new Map(rooms.map((item) => [item.id, item]));

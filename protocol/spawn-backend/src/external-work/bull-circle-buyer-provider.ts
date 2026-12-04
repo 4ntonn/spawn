@@ -126,7 +126,9 @@ export class CircleBuyerSignOnlyProvider<Subject> {
       claim.traceId, JSON.stringify(claim.body));
     const challengeId = object(response.data)?.challengeId;
     assert(uuid(challengeId), "BULL_CIRCLE_CHALLENGE_CREATE_UNCERTAIN", 503);
-    return publicResult(this.journal.bindProviderChallenge(subject, orderId, step, claim.traceId, challengeId));
+    // Retain the authenticated response even if caller authority expired during I/O.
+    this.journal.recordProviderChallenge(orderId, step, claim.requestId, claim.traceId, challengeId);
+    return publicResult(this.journal.status(subject, orderId, step));
   }
 
   /** Explicit presentation is separate from creation and never creates another
