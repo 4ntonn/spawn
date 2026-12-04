@@ -1,8 +1,7 @@
 import bs58 from "bs58";
 import { describe, expect, it } from "vitest";
 import { hash } from "../src/common";
-import * as archive from "../src/external-work/bull-solana-archive";
-import type { BullSolanaArchiveRpc } from "../src/external-work/bull-solana-archive";
+import { observeBullSolanaDeployment, type BullSolanaArchiveRpc } from "../src/external-work/bull-solana-archive";
 import { bullHireChains } from "../src/external-work/bull-hire";
 
 // Synthetic account snapshots; not actual deployment bytes or asset evidence.
@@ -15,7 +14,7 @@ const spl="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const genesis="5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
 const key=(n:number)=>bs58.encode(new Uint8Array(32).fill(n));
 function encode(b:Buffer){return [b.toString("base64"),"base64"];}
-function fixture(root=120,immutable=false){
+function fixture(root=120,immutable=false,catchUp=true){
   const programBytes=Buffer.alloc(36);programBytes.writeUInt32LE(2);programBytes.set(bs58.decode(programData),4);
   const data=Buffer.alloc(45+128);data.writeUInt32LE(3);data.writeBigUInt64LE(100n,4);
   data[12]=immutable?0:1;data.set(bs58.decode(key(7)),13); // ignored when None
@@ -26,14 +25,19 @@ function fixture(root=120,immutable=false){
   const account=(owner:string,executable:boolean,b:Buffer)=>({owner,executable,lamports:2039280,space:b.length,data:encode(b)});
   const values=[account(loader,true,programBytes),account(loader,false,data),account(spl,false,mintBytes)];
   const requests:[string,readonly unknown[]][]=[];
+  let rootReads=0;
   const blocks:Record<number,string>={100:key(10),120:key(11),121:key(12),122:key(13)};
   const rpc:BullSolanaArchiveRpc=async(method,params)=>{
     requests.push([method,params]);
     if(method==="getGenesisHash")return genesis;
-    if(method==="getSlot"){expect(params).toEqual([{commitment:"finalized"}]);return root;}
+    if(method==="getSlot"){expect(params).toEqual([{commitment:"finalized"}]);
+      // Two account snapshots at the respective roots, followed by the
+      // canonical cross-source anchor check once both roots have caught up.
+      return ++rootReads>4&&catchUp?122:root;
+    }
     if(method==="getMultipleAccounts"){
       expect(params[0]).toEqual([program,programData,mint]);
-      expect(params[1]).toMatchObject({commitment:"finalized",encoding:"base64"});
+      expect(params[1]).toMatchObject({commitment:"finalized",encoding:"base64",minContextSlot:root});
       return {context:{slot:root},value:structuredClone(values)};
     }
     if(method==="getBlock"){
@@ -45,14 +49,13 @@ function fixture(root=120,immutable=false){
   return {rpc,requests,values,blocks,programBytes,data,mintBytes};
 }
 async function observe(a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc,replay?:unknown){
-  const fn=Reflect.get(archive,"observeBullSolanaDeployment");
-  expect(fn).toBeTypeOf("function");
-  return await fn(a,b,replay);
+  return await observeBullSolanaDeployment(a,b,replay);
 }
 describe("Bull Solana loader and mint deployment fingerprint",()=>{
   it.each([false,true])("checks raw loader accounts and SPL mint, immutable=%s",async immutable=>{
     const a=fixture(120,immutable),b=fixture(121,immutable);
     const seen=await observe(a.rpc,b.rpc);
+    if(!seen)throw Error("expected a fully anchored snapshot");
     expect(seen).toMatchObject({kind:"solana_deployment_observation",chain:"solana",genesis_hash:genesis,
       deployment:{program,programdata:programData,loader,last_deployed_slot:100,upgrade_authority:immutable?null:key(7),program_allocation_bytes:128},
       mint:{address:mint,token_program:spl,decimals:6,initialized:true,mint_authority:key(8),freeze_authority:key(9)},
@@ -125,6 +128,10 @@ describe("Bull Solana loader and mint deployment fingerprint",()=>{
     b.mintBytes.writeBigUInt64LE(25000001n,36);b.values[2].data=encode(b.mintBytes);
     expect(await observe(a.rpc,b.rpc)).toMatchObject({asset_qualified:false,mint:{decimals:6},matching_archive_observations:true});
   });
+  it("holds when a reader remains behind the other reader’s finalized context",async()=>{
+    const a=fixture(120,false,false),b=fixture(121);
+    expect(await observe(a.rpc,b.rpc)).toBeNull();
+  });
   it("rejects a same-function second observation before RPC",async()=>{
     const a=fixture();
     await expect(observe(a.rpc,a.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH"});
@@ -142,9 +149,10 @@ describe("Bull Solana loader and mint deployment fingerprint",()=>{
   it("rechecks retained deployment fingerprint, not just the address",async()=>{
     const a=fixture(),b=fixture();
     const first=await observe(a.rpc,b.rpc);
+    if(!first)throw Error("expected original fingerprint");
     const retained={fingerprint_digest:first.fingerprint_digest,last_deployed_slot:100};
     const recovered=await observe(fixture(121).rpc,fixture(122).rpc,retained);
-    expect(recovered.fingerprint_digest).toBe(first.fingerprint_digest);
+    expect(recovered?.fingerprint_digest).toBe(first.fingerprint_digest);
     await expect(observe(fixture().rpc,fixture().rpc,{...retained,fingerprint_digest:hash("different deployment")}))
       .rejects.toMatchObject({code:"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH"});
   });
