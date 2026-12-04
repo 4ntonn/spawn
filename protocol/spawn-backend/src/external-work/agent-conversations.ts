@@ -288,7 +288,10 @@ export class AgentConversationStore {
     const input = conversationOpenSchema.parse(raw);
     if (input.message) clean(input.message);
     return this.tx(() => {
-      const target = this.target(actor, input.target, resolve);
+      // An exact retry returns the thread its key already opened, like
+      // send() does, before the peer's current status is consulted. A peer
+      // that went inactive or left the directory after the original open
+      // must not turn a lost response into a refusal.
       const legacyDigest = hash({ target: input.target });
       const digest = hash({
         target: input.target,
@@ -316,6 +319,7 @@ export class AgentConversationStore {
         }
         return view(priorConversation);
       }
+      const target = this.target(actor, input.target, resolve);
       const pairKey = this.pairKey(actor, target);
       const existing = rows<{ id: string }>(
         this.sql,
