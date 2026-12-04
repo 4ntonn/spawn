@@ -1,0 +1,46 @@
+name: Bull isolated local qualification
+on:
+  pull_request:
+    paths:
+      - 'protocol/spawn-backend/tests/bull-local-x402-replay.test.ts'
+      - '.github/workflows/bull-local-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  x402-local:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+      - name: Fetch hash-pinned local qualification tools and verified public artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/bull-local-qualification"
+          mkdir -p "$dir"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 120 'https://registry.npmjs.org/@foundry-rs/anvil-linux-amd64/-/anvil-linux-amd64-1.7.1.tgz' -o "$dir/anvil.tgz"
+          test "$(openssl dgst -sha512 -binary "$dir/anvil.tgz" | openssl base64 -A)" = '+XmShybEaxfCrr0OUUZwYEy2OnYZt5pHH9TzBtLv3+VrK0O/ANuNSVEahqNhKHlgX7GRJ59383ofNhxkRWIYTg=='
+          tar -xzf "$dir/anvil.tgz" -C "$dir" package/bin/anvil
+          chmod +x "$dir/package/bin/anvil"
+          curl --proto '=https' --fail --silent --show-error --location --max-time 120 'https://raw.githubusercontent.com/ethereum/solc-bin/gh-pages/linux-amd64/solc-linux-amd64-v0.8.34+commit.80d5c536' -o "$dir/solc"
+          echo "d40adc6f9fdbb22a97d32a02fa05688bf2ee7886affc48c9851b0afd4a726b39  $dir/solc" | sha256sum -c -
+          chmod +x "$dir/solc"
+          "$dir/package/bin/anvil" --version
+          "$dir/solc" --version
+          curl --proto '=https' --fail --silent --show-error --location --max-time 30 --max-filesize 2097152 'https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=creationBytecode,runtimeBytecode,abi,compilation' -o "$dir/agreement.json"
+          printf 'BULL_ANVIL_BIN=%s\nBULL_SOLC_BIN=%s\nBULL_AGREEMENT_SOURCE=%s\n' "$dir/package/bin/anvil" "$dir/solc" "$dir/agreement.json" >> "$GITHUB_ENV"
+      - run: npm ci --ignore-scripts
+        working-directory: protocol
+      - run: npm audit --omit=dev
+        working-directory: protocol
+      - name: Execute actual local contract, original verification and recovery
+        working-directory: protocol
+        env:
+          BULL_LOCAL_REPLAY: "1"
+        run: npx --no-install vitest run spawn-backend/tests/bull-local-x402-replay.test.ts

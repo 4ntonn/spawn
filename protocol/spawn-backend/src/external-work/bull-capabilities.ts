@@ -80,7 +80,11 @@ async function loadCatalog(read: typeof fetch) {
         signal: AbortSignal.timeout(10_000),
       }),
     );
-    if (!response.ok) throw new Error("Bull registry unavailable");
+    if (!response.ok) {
+      // Release the refused reply's connection; its body is never read.
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Bull registry unavailable");
+    }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   }

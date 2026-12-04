@@ -140,7 +140,12 @@ async function main() {
       if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
       ids.add(manifest.id);
     }
-    for (const entry of await readdir(dir, { withFileTypes: true }))
+    const entries = await readdir(dir, { withFileTypes: true });
+    const previews = entries.filter(
+      (entry) => entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name),
+    );
+    if (previews.length > 1) errors.push(`${at}: v1 mods contain only one preview image`);
+    for (const entry of entries)
       if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
         errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);
   }
