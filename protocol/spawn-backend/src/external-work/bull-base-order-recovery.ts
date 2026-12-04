@@ -6,13 +6,14 @@ import { BullBaseBuyerWalletJournal } from "./bull-base-buyer-wallet";
 import { BullBaseAttestationWalletJournal } from "./bull-base-attestation-reservation";
 import { BullBaseSettlementWalletJournal } from "./bull-base-settlement-wallet";
 import { BullBaseCreditWalletJournal } from "./bull-base-credit-wallet";
-import { observeBaseBullOriginalRevert, type BaseBullOriginalWalletEntry,
-  type BaseBullRevertSource } from "./bull-base-original-revert";
+import { observeBaseBullOriginalExecution, type BaseBullOriginalWalletEntry,
+  type BaseBullReceiptSource } from "./bull-base-original-execution";
 
 export type BullBaseRecoverySlot = "approve" | "fund" | "attest" | "settlement" | "claim";
 export interface BullBaseRecoveryOriginal {
   slot: BullBaseRecoverySlot;
-  state: "not_recorded" | "unsigned" | "unresolved" | "finalized_revert";
+  /** finalized_success means EVM execution only; disposition carries verified business effects. */
+  state: "not_recorded" | "unsigned" | "unresolved" | "finalized_revert" | "finalized_success";
   request_id: string | null;
   transaction_hash: string | null;
   sender: string | null;
@@ -51,7 +52,7 @@ const digest = z.string().regex(/^0x[0-9a-f]{64}$/);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/);
 const uint = z.string().regex(/^(0|[1-9]\d{0,77})$/).refine(value => BigInt(value) < (1n << 256n));
 const sourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
-const witnessSchema = z.object({
+const revertWitnessSchema = z.object({
   schema: z.literal("spawn.bull-base-original-revert-witness.v1"),
   scope: z.literal("exact_transaction_call_reverted"), chain_id: z.literal(8453),
   order_id: z.string().min(1).max(160), order_digest: ref, request_id: ref,
@@ -66,10 +67,20 @@ const witnessSchema = z.object({
   observed_fee_bound_exceeded: z.boolean(), nonce_consumed: z.literal(true),
   reservation_disposition: z.literal("retain"), replacement_authorized: z.literal(false), evidence_digest: ref,
 }).strict();
-type Witness = z.infer<typeof witnessSchema>;
-type ObservationRow = { evidence_digest: string; order_id: string; slot: BullBaseRecoverySlot;
+const successWitnessSchema = revertWitnessSchema.extend({
+  schema: z.literal("spawn.bull-base-original-success-witness.v1"),
+  scope: z.literal("exact_transaction_call_succeeded"),
+});
+const stores = {
+  revert: { table: "bull_base_revert_observations_v1", schema: revertWitnessSchema },
+  success: { table: "bull_base_success_observations_v1", schema: successWitnessSchema },
+} as const;
+type Outcome = keyof typeof stores;
+type Witness = z.infer<typeof revertWitnessSchema> | z.infer<typeof successWitnessSchema>;
+type ObservationRow = { outcome: Outcome; evidence_digest: string; order_id: string; slot: BullBaseRecoverySlot;
   request_id: string; transaction_hash: string; body: string };
-type Original = BaseBullOriginalWalletEntry & { receipt?: { transaction_hash: string } | null };
+type PositiveReceipt = { transaction_hash: string; block_hash: string; block_number: number };
+type Original = BaseBullOriginalWalletEntry & { receipt?: (PositiveReceipt & { transaction_index: number }) | null };
 type Pinned = { original: Original; transaction: Transaction; bound: bigint };
 function check(ok: unknown, code: string, status = 409): asserts ok { assert(ok, code, status); }
 function identity(order: BullOrder) {
@@ -83,8 +94,11 @@ function fees(execution: string, l1: string | null, operator: string | null, bou
   return { lower: lower.toString(), total: l1 !== null && operator !== null ? (lower + BigInt(operator)).toString() : null,
     exceeded: lower + BigInt(operator ?? "0") > bound || BigInt(l1 ?? "0") + BigInt(operator ?? "0") > BigInt(additional) };
 }
+function outcome(value: Witness): Outcome {
+  return value.schema === "spawn.bull-base-original-revert-witness.v1" ? "revert" : "success";
+}
 function receiptCore(value: Witness) {
-  return hash({ block_hash: value.block_hash, block_number: value.block_number, transaction_index: value.transaction_index,
+  return hash({ outcome: outcome(value), block_hash: value.block_hash, block_number: value.block_number, transaction_index: value.transaction_index,
     gas_used: value.gas_used, effective_gas_price_wei: value.effective_gas_price_wei, execution_fee_wei: value.execution_fee_wei });
 }
 function refine(old: string | null, next: string | null) {
@@ -106,12 +120,20 @@ export class BullBaseOrderRecoveryJournal {
     this.attest = new BullBaseAttestationWalletJournal(sql, tx);
     this.settlement = new BullBaseSettlementWalletJournal(sql, tx);
     this.credit = new BullBaseCreditWalletJournal(sql, tx);
-    sql.exec(`CREATE TABLE IF NOT EXISTS bull_base_revert_observations_v1(
-      evidence_digest TEXT PRIMARY KEY, order_id TEXT NOT NULL, slot TEXT NOT NULL,
-      request_id TEXT NOT NULL, transaction_hash TEXT NOT NULL, body TEXT NOT NULL)`);
-    sql.exec("CREATE INDEX IF NOT EXISTS bull_base_revert_observations_order ON bull_base_revert_observations_v1(order_id,slot)");
-    sql.exec("CREATE INDEX IF NOT EXISTS bull_base_revert_observations_original ON bull_base_revert_observations_v1(transaction_hash,request_id)");
-    sql.exec("CREATE INDEX IF NOT EXISTS bull_base_revert_observations_request ON bull_base_revert_observations_v1(request_id)");
+    for (const { table } of Object.values(stores)) {
+      sql.exec(`CREATE TABLE IF NOT EXISTS ${table}(
+        evidence_digest TEXT PRIMARY KEY, order_id TEXT NOT NULL, slot TEXT NOT NULL,
+        request_id TEXT NOT NULL, transaction_hash TEXT NOT NULL, body TEXT NOT NULL)`);
+      const prefix = table.slice(0, -3);
+      sql.exec(`CREATE INDEX IF NOT EXISTS ${prefix}_order ON ${table}(order_id,slot)`);
+      sql.exec(`CREATE INDEX IF NOT EXISTS ${prefix}_original ON ${table}(transaction_hash,request_id)`);
+      sql.exec(`CREATE INDEX IF NOT EXISTS ${prefix}_request ON ${table}(request_id)`);
+    }
+  }
+  private observations(where: string, ...args: unknown[]): ObservationRow[] {
+    return (Object.entries(stores) as [Outcome, (typeof stores)[Outcome]][]).flatMap(([outcome, { table }]) =>
+      rows<ObservationRow>(this.sql, `SELECT '${outcome}' AS outcome,evidence_digest,order_id,slot,request_id,transaction_hash,body
+        FROM ${table} WHERE ${where}`, ...args));
   }
   private pin(order: BullOrder, slot: BullBaseRecoverySlot, original: Original | null): Pinned | null {
     if (!original) return null;
@@ -149,7 +171,7 @@ export class BullBaseOrderRecoveryJournal {
   private snapshot(id: string) {
     const order = this.orders.read(id);
     if (!order) {
-      check(!rows(this.sql, "SELECT 1 FROM bull_base_revert_observations_v1 WHERE order_id=? LIMIT 1", id).length,
+      check(!this.observations("order_id=? LIMIT 1", id).length,
         "BULL_RECOVERY_ORIGINAL_CHANGED");
       return null;
     }
@@ -174,16 +196,33 @@ export class BullBaseOrderRecoveryJournal {
     check(bound <= BigInt(order.terms.max_gas_cost_wei), "BULL_AGGREGATE_GAS_LIMIT");
     return { order, pins };
   }
-  private positiveConflict(order: BullOrder, pins: Record<BullBaseRecoverySlot, Pinned | null>, txHash: string) {
-    const positive = [order.lock?.transaction_hash, order.terminal?.transaction_hash,
-      order.deferred_credit?.receipt.transaction_hash, order.observed_settlement?.receipt.transaction_hash,
-      pins.attest?.original.receipt?.transaction_hash];
-    check(!positive.includes(txHash) && !rows(this.sql,
-      "SELECT 1 FROM bull_order_credit_claims WHERE claim_tx=?", txHash).length, "BULL_RECOVERY_EVIDENCE_CONFLICT");
+  private positiveEvidence(order: BullOrder, pins: Record<BullBaseRecoverySlot, Pinned | null>, witness: Witness) {
+    const attest = pins.attest?.original.receipt;
+    const positive: { receipt: PositiveReceipt | null | undefined; indexed?: true; index?: unknown }[] = [
+      { receipt: order.lock }, { receipt: order.terminal },
+      { receipt: order.deferred_credit?.receipt, indexed: true, index: order.deferred_credit?.transaction_index },
+      { receipt: order.observed_settlement?.receipt, indexed: true, index: order.observed_settlement?.transaction_index },
+      { receipt: attest, indexed: true, index: attest?.transaction_index },
+    ];
+    for (const { receipt, indexed, index } of positive) {
+      if (!receipt || receipt.transaction_hash !== witness.transaction_hash) continue;
+      check(outcome(witness) === "success", "BULL_RECOVERY_EVIDENCE_CONFLICT");
+      check(digest.safeParse(receipt.block_hash).success && typeof receipt.block_number === "number" &&
+        Number.isSafeInteger(receipt.block_number) && receipt.block_number >= 0 &&
+        (!indexed || typeof index === "number" && Number.isSafeInteger(index) && index >= 0),
+        "BULL_RECOVERY_EVIDENCE_CORRUPT", 500);
+      check(receipt.block_hash === witness.block_hash && String(receipt.block_number) === witness.block_number &&
+        (!indexed || String(index) === witness.transaction_index), "BULL_RECOVERY_EVIDENCE_CONFLICT");
+    }
+    // This index records ownership, not block inclusion. Only a retained terminal
+    // receipt above can supply the claim's positive inclusion fields.
+    const claims = rows<{ order_id: string }>(this.sql, "SELECT order_id FROM bull_order_credit_claims WHERE claim_tx=?", witness.transaction_hash);
+    check(claims.every(claim => claim.order_id === order.terms.order_id), "BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
+    check(!claims.length || outcome(witness) === "success", "BULL_RECOVERY_EVIDENCE_CONFLICT");
   }
   private decode(row: ObservationRow, pin: Pinned): Witness {
     try {
-      const w = witnessSchema.parse(JSON.parse(row.body)), { evidence_digest, ...body } = w;
+      const w = stores[row.outcome].schema.parse(JSON.parse(row.body)), { evidence_digest, ...body } = w;
       const r = pin.original.request, tx = pin.transaction;
       const observed = fees(w.execution_fee_wei, w.l1_fee_wei, w.operator_fee_observed_wei, pin.bound, r.additional_fee_bound_wei);
       check(slots.includes(row.slot) && evidence_digest === row.evidence_digest && hash(body) === evidence_digest &&
@@ -204,19 +243,16 @@ export class BullBaseOrderRecoveryJournal {
     const { order, pins } = snapshot;
     const ids = slots.map(slot => pins[slot]?.original.request.request_id ?? null);
     const hashes = slots.map(slot => pins[slot]?.original.transaction_hash ?? null);
-    const evidence = rows<ObservationRow>(this.sql,
-      `SELECT evidence_digest,order_id,slot,request_id,transaction_hash,body FROM bull_base_revert_observations_v1
-       WHERE order_id=? OR request_id IN (?,?,?,?,?) OR transaction_hash IN (?,?,?,?,?) ORDER BY evidence_digest`,
-      order.terms.order_id, ...ids, ...hashes);
+    const evidence = this.observations("order_id=? OR request_id IN (?,?,?,?,?) OR transaction_hash IN (?,?,?,?,?)",
+      order.terms.order_id, ...ids, ...hashes).sort((a, b) => a.evidence_digest.localeCompare(b.evidence_digest));
     const bySlot = new Map<BullBaseRecoverySlot, Witness[]>();
     for (const row of evidence) {
       check(row.order_id === order.terms.order_id, "BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
       const pin = pins[row.slot];
       check(pin, "BULL_RECOVERY_EVIDENCE_CORRUPT", 500);
       const witness = this.decode(row, pin);
-      this.positiveConflict(order, pins, witness.transaction_hash);
-      const peers = rows<{ order_id: string; slot: string; request_id: string }>(this.sql,
-        "SELECT order_id,slot,request_id FROM bull_base_revert_observations_v1 WHERE transaction_hash=?", witness.transaction_hash);
+      this.positiveEvidence(order, pins, witness);
+      const peers = this.observations("transaction_hash=?", witness.transaction_hash);
       check(peers.every(peer => peer.order_id === row.order_id && peer.slot === row.slot && peer.request_id === row.request_id),
         "BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
       bySlot.set(row.slot, [...(bySlot.get(row.slot) ?? []), witness]);
@@ -230,7 +266,8 @@ export class BullBaseOrderRecoveryJournal {
         l1 = refine(l1, w.l1_fee_wei); operator = refine(operator, w.operator_fee_observed_wei);
       }
       const observed = first ? fees(first.execution_fee_wei, l1, operator, pin!.bound, pin!.original.request.additional_fee_bound_wei) : null;
-      return { slot, state: !pin ? "not_recorded" : !pin.original.transaction_hash ? "unsigned" : first ? "finalized_revert" : "unresolved",
+      return { slot, state: !pin ? "not_recorded" : !pin.original.transaction_hash ? "unsigned" : !first ? "unresolved"
+        : outcome(first) === "revert" ? "finalized_revert" : "finalized_success",
         request_id: pin?.original.request.request_id ?? null, transaction_hash: pin?.original.transaction_hash ?? null,
         sender: pin?.original.request.sender ?? null, nonce: pin?.transaction.nonce ?? null,
         nonce_consumed: first ? true : null,
@@ -258,7 +295,7 @@ export class BullBaseOrderRecoveryJournal {
     return this.tx(() => { const current = this.snapshot(orderId); return current ? this.project(current) : null; });
   }
   async observe(orderId: string, slot: BullBaseRecoverySlot,
-    sources: readonly [BaseBullRevertSource, BaseBullRevertSource]): Promise<BullBaseOrderRecovery> {
+    sources: readonly [BaseBullReceiptSource, BaseBullReceiptSource]): Promise<BullBaseOrderRecovery> {
     check(slots.includes(slot), "BULL_RECOVERY_SLOT_REQUIRED");
     const before = this.tx(() => {
       const snapshot = this.snapshot(orderId);
@@ -266,20 +303,20 @@ export class BullBaseOrderRecoveryJournal {
       this.project(snapshot);
       const original = snapshot.pins[slot]?.original;
       check(original?.transaction_hash, "BULL_RECOVERY_SIGNED_ORIGINAL_REQUIRED");
-      this.positiveConflict(snapshot.order, snapshot.pins, original.transaction_hash);
       return { original, identity: identity(snapshot.order) };
     });
-    const witness = await observeBaseBullOriginalRevert(before.original, sources);
+    const observation = await observeBaseBullOriginalExecution(before.original, sources);
     return this.tx(() => {
       const current = this.snapshot(orderId), original = current?.pins[slot]?.original;
       check(current && original && identity(current.order) === before.identity &&
         originalIdentity(original) === originalIdentity(before.original), "BULL_RECOVERY_ORIGINAL_CHANGED");
-      if (witness) {
-        this.positiveConflict(current.order, current.pins, witness.transaction_hash);
-        this.sql.exec(`INSERT OR IGNORE INTO bull_base_revert_observations_v1(evidence_digest,order_id,slot,request_id,transaction_hash,body)
+      if (observation) {
+        const { witness, outcome } = observation, { table } = stores[outcome];
+        this.positiveEvidence(current.order, current.pins, witness);
+        this.sql.exec(`INSERT OR IGNORE INTO ${table}(evidence_digest,order_id,slot,request_id,transaction_hash,body)
           VALUES(?,?,?,?,?,?)`, witness.evidence_digest, orderId, slot, witness.request_id, witness.transaction_hash, JSON.stringify(witness));
         const saved = rows<ObservationRow>(this.sql,
-          "SELECT evidence_digest,order_id,slot,request_id,transaction_hash,body FROM bull_base_revert_observations_v1 WHERE evidence_digest=?",
+          `SELECT '${outcome}' AS outcome,evidence_digest,order_id,slot,request_id,transaction_hash,body FROM ${table} WHERE evidence_digest=?`,
           witness.evidence_digest)[0];
         check(saved && saved.order_id === orderId && saved.slot === slot && saved.request_id === witness.request_id &&
           saved.transaction_hash === witness.transaction_hash, "BULL_RECOVERY_ORIGINAL_ASSOCIATION_CONFLICT");
