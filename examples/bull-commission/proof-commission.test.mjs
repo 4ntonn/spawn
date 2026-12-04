@@ -11,6 +11,9 @@ import { proofCriterion, bullProofStatement, prepareBullProof, replayBullProof, 
 import { PROFILE, policyDigest } from '../../protocol/verification/execution/handoff.mjs';
 import { OPENVM_PROFILE } from '../../protocol/verification/execution/verify.mjs';
 import { canonicalJson } from '../../protocol/spawn-backend/src/core/research-exchange.mjs';
+import { OfflineWorkspace } from '../../protocol/spawn-backend/src/core/offline-workbench.mjs';
+import { ResearchStageEvidence } from '../../protocol/verification/execution/stage-evidence.mjs';
+import { BullProofReviews } from '../../protocol/verification/execution/bull-proof-review.mjs';
 
 const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const root = new URL('../../protocol/spawn-backend/', import.meta.url);
@@ -153,6 +156,67 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
     assert.notDeepEqual(second.expectedJournal.subarray(0,32), prepared.expectedJournal.subarray(0,32));
     // A properly bound but incorrect computation cannot pass direct replay.
     await assert.rejects(replayBullProof(another), /direct replay disagrees/);
+  });
+  await t.test('the workbench review gate requires a real retained independent receipt, not direct replay', async () => {
+    const subject = Object.freeze({});
+    const authority = { research: (_, s) => s === subject, conversation: () => false, researchObservation: () => false };
+    const receiver = new OfflineWorkspace(join(dir, 'reviewer.sqlite'), work.delivery.target, authority, { now: () => 1000 });
+    const provider = new OfflineWorkspace(join(dir, 'provider.sqlite'), work.delivery.source, authority, { now: () => 1000 });
+    try {
+      const realJournal = new BullFundedOrderStore(receiver.store.sql, fn => receiver.store.atomic(fn), () => now);
+      // Import the exact synthetic funded-order fixture from the real journal;
+      // the dependent review transaction operates against this actual SQLite store.
+      const retainedOrder = store().read(id);
+      receiver.store.sql.exec(
+        'INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,terminal_tx,body) VALUES(?,?,?,?,?,?)',
+        id, 'base', retainedOrder.funding_tx, retainedOrder.lock.agreement_id, null, JSON.stringify(retainedOrder));
+      const deliver = (envelope, target, ack = true) => {
+        receiver.research.transport.append(envelope, subject);
+        const lease = receiver.research.claim(subject);
+        const received = target.research.transport.receive(lease.packet, subject);
+        if (ack) receiver.research.transport.acknowledge(received, subject);
+        return lease;
+      };
+      const message = (sequence, messageId, replyTo, from, to, payload) => ({
+        ...work.delivery, sequence, message_id: messageId, original_key: messageId, reply_to: replyTo,
+        source: from, target: to, payload, payload_sha256: hash(canonicalJson(payload)),
+        disclosure: { ...work.delivery.disclosure, recipient: to,
+          purpose: payload.kind === 'request' ? 'research' : 'verification' },
+      });
+      deliver(message(1, 'start-1', null, work.delivery.target, work.delivery.source, {
+        kind:'request',purpose:'research',question_sha256:hash('fixture'),input:null,capability:null,
+        parent_thread:null,budget:{mode:'external_self',payer_ref:'fixture',cap_micro_usd:null,authorization_ref:null}
+      }), provider);
+      deliver(message(2, work.delivery.reply_to, 'start-1', work.delivery.source, work.delivery.target,
+        {kind:'accept',reason:'accepted'}), receiver);
+      const lease = deliver(work.delivery, receiver, false);
+      const evidence = new ResearchStageEvidence(receiver, (action, s, ctx) => {
+        if (s !== subject || ctx.stage !== request.stage_id) return null;
+        if (action === 'read') return true;
+        return {stage:request.stage_id,fence:'epoch-1',input,artifact,rule:'spawn.check.count-lf.v1',
+          ...(action === 'evaluate' ? {requirement:'direct_replay'} : {profile:PROFILE,verifier:'/bin/true'})};
+      });
+      let permitted = true;
+      const review = { decision:'accept', order_digest:retainedOrder.order_digest, arbiter:retainedOrder.terms.arbiter,
+        owner_id:'independent-owner',delivery:retainedOrder.delivery,receipt_id:'review-proof' };
+      const resolveReview = s => s === subject && permitted ? {
+        authority_fence:'owner-grant-1',delivery_id:lease.packet.delivery_id,
+        request,criteria,receiverProfile:PROFILE,input,artifact,review,
+      } : null;
+      const gate = new BullProofReviews(receiver, realJournal, evidence, resolveReview);
+      assert.throws(() => new BullProofReviews(receiver, store(), evidence, resolveReview), /BULL_ORDER_SQL_AUTHORITY_MISMATCH/);
+      await assert.rejects(gate.accept({}, id), /BULL_PROOF_REVIEW_AUTHORITY_REQUIRED/);
+      await assert.rejects(gate.accept(subject, id), /BULL_PROOF_RETAINED_RECEIPT_REQUIRED/);
+      const direct = await evidence.evaluate(subject, lease, request.stage_id);
+      assert.equal(direct.verification.verdict, 'direct_replay_matched');
+      assert.equal(evidence.read(subject, lease.packet.delivery_id, request.stage_id), null);
+      await assert.rejects(gate.accept(subject, id), /BULL_PROOF_RETAINED_RECEIPT_REQUIRED/);
+      permitted = false;
+      await assert.rejects(gate.accept(subject, id), /BULL_PROOF_REVIEW_AUTHORITY_REQUIRED/);
+      assert.equal(realJournal.read(id).review, null);
+      assert.equal(realJournal.read(id).status, 'delivered');
+      assert.equal(Array.from(receiver.store.sql.exec('SELECT * FROM bull_proof_review_binding_v1')).length, 0);
+    } finally { receiver.close(); provider.close(); }
   });
   await t.test('does not promote a replay, missing proof or unapproved local verifier', async () => {
     const historicalProof = readFileSync(new URL('count-lf.receipt', fixture));
