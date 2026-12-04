@@ -323,6 +323,10 @@ test('the delivery sweep refuses a packet stored under another delivery id',t=>{
   // queued, so every later sweep handed the same packet out again.
   assert.throws(()=>m.transport.next('dispatch:'+key(M)),/RESEARCH_OUTBOX_BINDING/);
   for(const d of [d1,d2,d3]){assert.equal(row(d.delivery_id).state,'queued');assert.equal(row(d.delivery_id).attempts,0);}
+  // The binding check sits before the dispatch gate, as on the id-keyed path: a worker denied
+  // for this room gets the same refusal, not a quiet empty sweep, and nothing is leased.
+  assert.throws(()=>m.transport.next('dispatch:'+key(A)),/RESEARCH_OUTBOX_BINDING/);
+  for(const d of [d1,d2,d3]){assert.equal(row(d.delivery_id).state,'queued');assert.equal(row(d.delivery_id).attempts,0);}
   // Once the damaged rows are not pending, an intact row still leases through the sweep,
   // and the lease is recorded on the row that was inspected.
   m.db.prepare("UPDATE research_outbox_v1 SET state='blocked' WHERE ns=? AND id IN (?,?)").run(ns,d1.delivery_id,d2.delivery_id);
