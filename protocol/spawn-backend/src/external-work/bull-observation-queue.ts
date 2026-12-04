@@ -4,6 +4,8 @@ type Policy = { spacingMs: number; leaseMs: number; retryMs: number; maxPending:
 export type BullObservationLease = { orderId: string; roomId: string; generation: number; expiresAt: number };
 type Row = { order_id: string; room_id: string; first_at: number; due_at: number; generation: number; expires_at: number; dirty: number };
 type Gate = { next_at: number; sequence: number };
+type Priority = { order_id: string; room_id: string };
+type Parked = Priority & { first_at: number; due_at: number };
 export type BullRecoveryEntry =
   | { orderId: string; disposition: "eligible"; roomId: string }
   | { orderId: string; disposition: "inactive" | "terminal" | "unbound" | "corrupt" };
@@ -41,11 +43,29 @@ export class BullObservationQueue {
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_obs_scan (id INTEGER PRIMARY KEY CHECK(id=1), after_id TEXT)`);
     sql.exec(`INSERT OR IGNORE INTO bull_obs_scan VALUES(1,NULL)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_obs_deferred (room_id TEXT PRIMARY KEY, order_id TEXT UNIQUE NOT NULL)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_obs_global_priority (id INTEGER PRIMARY KEY CHECK(id=1), order_id TEXT NOT NULL, room_id TEXT NOT NULL)`);
+    // Only previously admitted wakes are parked. This is durable scheduling metadata,
+    // not a second admission, original order, or financial liability.
+    sql.exec(`CREATE TABLE IF NOT EXISTS bull_obs_parked (order_id TEXT PRIMARY KEY, room_id TEXT NOT NULL, first_at INTEGER NOT NULL, due_at INTEGER NOT NULL)`);
   }
   private one<T>(query: string, ...args: unknown[]): T | undefined {
     return Array.from(this.sql.exec<T>(query, ...args))[0];
   }
-  /** Coalesce hints; a hint during a lease requests another read. Full queues require a later rescan of the original journal. */
+  private globalPriority() {
+    return this.one<Priority>("SELECT order_id,room_id FROM bull_obs_global_priority WHERE id=1");
+  }
+  private roomPriority(roomId: string) {
+    return this.one<Priority>("SELECT order_id,room_id FROM bull_obs_deferred WHERE room_id=?", roomId);
+  }
+  private clearPriority(orderId: string) {
+    this.sql.exec("DELETE FROM bull_obs_global_priority WHERE order_id=?", orderId);
+    this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", orderId);
+  }
+  private parked(orderId: string) {
+    return this.one<Parked>("SELECT * FROM bull_obs_parked WHERE order_id=?", orderId);
+  }
+  /** Coalesce hints, including durable parked wakes. Full queues require a later
+   * rescan of the original journal. Callbacks cannot consume a reserved slot. */
   wake(orderId: string, roomId: string, now: number): "queued" | "coalesced" | "full" {
     time(now);
     if (!orderId || !roomId) throw new Error("Missing canonical Bull order or room");
@@ -60,24 +80,28 @@ export class BullObservationQueue {
       if (dirty && row.expires_at > now) this.sql.exec("UPDATE bull_obs_queue SET dirty=1 WHERE order_id=?", orderId);
       return "coalesced";
     }
-    // A repeated callback must not consume a room slot ahead of the original
-    // already deferred by a canonical sweep. It remains recoverable by rescan.
-    if (dirty) {
-      const priority = this.one<{ order_id: string }>("SELECT order_id FROM bull_obs_deferred WHERE room_id=?", roomId);
-      if (priority && priority.order_id !== orderId) return "room_full";
-    }
-    const count = this.one<{ n: number }>("SELECT count(*) n FROM bull_obs_queue")!.n;
+    const parked = this.parked(orderId);
+    if (parked && parked.room_id !== roomId) throw new Error("Bull observation room mismatch");
+    // A parked wake is already durable. Only the canonical sweep may promote it.
+    if (dirty && parked) return "coalesced";
+    const global = this.globalPriority();
+    if (global?.order_id === orderId && global.room_id !== roomId) throw new Error("Bull observation room mismatch");
+    if (dirty && global) return "global_full";
+    const priority = this.roomPriority(roomId);
+    if (dirty && priority && priority.order_id !== orderId) return "room_full";
     const roomCount = this.one<{ n: number }>("SELECT count(*) n FROM bull_obs_queue WHERE room_id=?", roomId)!.n;
-    if (count >= this.policy.maxPending) return "global_full";
     if (roomCount >= this.policy.maxPendingPerRoom) return "room_full";
+    const count = this.one<{ n: number }>("SELECT count(*) n FROM bull_obs_queue")!.n;
+    if (count >= this.policy.maxPending) return "global_full";
     this.sql.exec("INSERT OR IGNORE INTO bull_obs_rooms VALUES(?,0)", roomId);
-    this.sql.exec("INSERT INTO bull_obs_queue(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", orderId, roomId, now, now);
+    this.sql.exec("INSERT INTO bull_obs_queue(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", orderId, roomId, parked?.first_at ?? now, parked?.due_at ?? now);
+    this.sql.exec("DELETE FROM bull_obs_parked WHERE order_id=?", orderId);
     return "queued";
   }
   /** A trusted, synchronous source pages retained originals in strictly increasing ASCII ID order.
-   * Cursor and queue writes share a transaction. A full global queue cannot skip the blocked
-   * original; the first per-room-full original gets priority over previously polled
-   * originals in that room next pass, without blocking other rooms.
+   * Cursor, reservations and queue writes share a transaction. The first globally
+   * blocked original reserves admission ahead of fresh callbacks. Room-full originals
+   * reserve their room, not the entire queue. Parked wakes keep their age and retry deadline.
    * Periodic scans coalesce without marking a live lease dirty (only actual hints do that). */
   sweep(readPage: (after: string | null, limit: number) => BullRecoveryEntry[], now: number, limit: number) {
     time(now);
@@ -95,31 +119,58 @@ export class BullObservationQueue {
       }
       const report = { examined: 0, queued: 0, coalesced: 0, inactive: 0, terminal: 0, unbound: 0, corrupt: 0, roomFull: 0, deferred: 0, globalFull: false, wrapped: false };
       for (const row of page) {
+        let global = this.globalPriority();
+        // A retained original is not normally deleted. If a complete ordered page
+        // has passed it, remove only the obsolete scheduling reservation.
+        if (global && row.orderId > global.order_id) {
+          this.clearPriority(global.order_id);
+          global = undefined;
+        }
         if (row.disposition === "eligible") {
-          const priorRoom = this.one<{ room_id: string }>("SELECT room_id FROM bull_obs_deferred WHERE order_id=?", row.orderId);
-          if (priorRoom && priorRoom.room_id !== row.roomId) throw new Error("Bull observation room mismatch");
-          const priority = this.one<{ order_id: string }>("SELECT order_id FROM bull_obs_deferred WHERE room_id=?", row.roomId);
-          if (priority && priority.order_id !== row.orderId) {
+          const priorRoom = this.one<Priority>("SELECT order_id,room_id FROM bull_obs_deferred WHERE order_id=?", row.orderId);
+          const parked = this.parked(row.orderId);
+          if ((priorRoom && priorRoom.room_id !== row.roomId) ||
+              (global?.order_id === row.orderId && global.room_id !== row.roomId) ||
+              (parked && parked.room_id !== row.roomId)) throw new Error("Bull observation room mismatch");
+          const priority = this.roomPriority(row.roomId);
+          if ((global && global.order_id !== row.orderId) ||
+              (priority && priority.order_id !== row.orderId) ||
+              (parked && parked.due_at > now)) {
+            // A newly inserted earlier ID must not steal the reserved slot.
+            // A parked backoff does not consume active queue capacity.
+            if (global?.order_id === row.orderId) this.sql.exec("DELETE FROM bull_obs_global_priority WHERE id=1");
             report.deferred++;
           } else {
             const result = this.enqueue(row.orderId, row.roomId, now, false);
-            if (result === "global_full") { report.globalFull = true; break; }
+            if (result === "global_full") {
+              this.sql.exec("INSERT OR IGNORE INTO bull_obs_global_priority VALUES(1,?,?)", row.orderId, row.roomId);
+              report.globalFull = true;
+              break;
+            }
             if (result === "room_full") {
+              this.sql.exec("DELETE FROM bull_obs_global_priority WHERE order_id=?", row.orderId);
               this.sql.exec("INSERT OR IGNORE INTO bull_obs_deferred(room_id,order_id) VALUES(?,?)", row.roomId, row.orderId);
               report.roomFull++;
             } else {
-              this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", row.orderId);
+              this.clearPriority(row.orderId);
               report[result]++;
             }
           }
         } else {
-          this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", row.orderId);
+          this.clearPriority(row.orderId);
+          if (row.disposition === "terminal") this.sql.exec("DELETE FROM bull_obs_parked WHERE order_id=?", row.orderId);
           report[row.disposition]++;
         }
         report.examined++;
         after = row.orderId;
       }
-      if (!report.globalFull && page.length < limit) { after = null; report.wrapped = true; }
+      if (!report.globalFull && page.length < limit) {
+        // End of a complete scan: a missing original cannot permanently reserve
+        // capacity. Its financial disposition is not inferred from its absence.
+        this.sql.exec("DELETE FROM bull_obs_global_priority WHERE id=1");
+        after = null;
+        report.wrapped = true;
+      }
       this.sql.exec("UPDATE bull_obs_scan SET after_id=? WHERE id=1", after);
       return report;
     });
@@ -155,12 +206,27 @@ export class BullObservationQueue {
       } else {
         const due = time(now + (outcome.kind === "observed" ? 0 : outcome.kind === "retry" ? this.policy.retryMs : Math.max(this.policy.retryMs, time(outcome.retryAfterMs))));
         if (outcome.kind === "throttled") this.sql.exec("UPDATE bull_obs_gate SET next_at=max(next_at,?) WHERE id=1", due);
-        this.sql.exec("UPDATE bull_obs_queue SET due_at=?,expires_at=0,dirty=0 WHERE order_id=?", due, row.order_id);
+        const global = this.globalPriority(), priority = this.roomPriority(row.room_id);
+        if ((global && global.order_id !== row.order_id) || (priority && priority.order_id !== row.order_id)) {
+          // An active row must yield even when a callback dirtied it or the
+          // observation needs another attempt. Persist the exact follow-up before
+          // freeing the slot; a callback cannot immediately promote this wake.
+          this.sql.exec("INSERT INTO bull_obs_parked(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", row.order_id, row.room_id, row.first_at, due);
+          this.sql.exec("DELETE FROM bull_obs_queue WHERE order_id=?", row.order_id);
+        } else {
+          this.sql.exec("UPDATE bull_obs_queue SET due_at=?,expires_at=0,dirty=0 WHERE order_id=?", due, row.order_id);
+        }
       }
       return true;
     });
   }
-  /** Queue telemetry only; monetary liability and held seller capacity remain in the original order journal. */
+  /** Parked follow-ups remain outstanding but are not active queue admissions. */
+  parkedStats(now: number) {
+    time(now);
+    const rooms = Array.from(this.sql.exec<{ room_id: string; pending: number; first_at: number }>("SELECT room_id,count(*) pending,min(first_at) first_at FROM bull_obs_parked GROUP BY room_id ORDER BY room_id"));
+    return { pending: rooms.reduce((n, r) => n + r.pending, 0), oldestWakeAgeMs: rooms.reduce((n, r) => Math.max(n, now - r.first_at), 0), rooms: rooms.map(r => ({ roomId: r.room_id, pending: r.pending, oldestWakeAgeMs: Math.max(0, now - r.first_at) })) };
+  }
+  /** Active queue telemetry only; monetary liability and held seller capacity remain in the original order journal. */
   stats(now: number) {
     time(now);
     const rooms = Array.from(this.sql.exec<{ room_id: string; pending: number; first_at: number }>("SELECT room_id,count(*) pending,min(first_at) first_at FROM bull_obs_queue GROUP BY room_id ORDER BY room_id"));

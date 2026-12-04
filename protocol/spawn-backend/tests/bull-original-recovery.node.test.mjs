@@ -152,3 +152,116 @@ test("a known corrupt original is counted and retained; unrelated infrastructure
   assert.throws(()=>a.queue.sweep(()=>{throw Error("storage down");},0,2),/storage down/);
   assert.equal(a.queue.sweep(source.page.bind(source),0,2).queued,1);
 }));
+
+test("globally blocked original gets a freed slot despite repeat hints before every sweep", () => fixture(async open => {
+  let a=open(); a.put("a","r1"); a.put("b","r2"); a.put("c","r3");
+  assert.equal(a.sweep(0).globalFull,true);
+  const seen=[];
+  for(let tick=0;tick<12;tick++) {
+    const now=tick*10;
+    if(tick===2) a=open();
+    const lease=a.queue.claim(now);
+    if(lease) {
+      seen.push(lease.orderId);
+      assert.equal(a.queue.finish(lease,now+1,{kind:"observed"}),true);
+      a.queue.wake(lease.orderId,lease.roomId,now+1);
+    }
+    a.sweep(now+2);
+  }
+  assert.ok(seen.includes("c"),`observed ${seen.join(",")}; c starved`);
+}, {maxPending:2,maxPendingPerRoom:1}));
+
+test("dirty successful leases yield to a deferred original in the same room and retain their follow-up", () => fixture(async open => {
+  let a=open(); a.put("a","r"); a.put("b","r");
+  assert.equal(a.sweep(0).roomFull,1);
+  const seen=[];
+  for(let tick=0;tick<12;tick++) {
+    const now=tick*10;
+    if(tick===2) a=open();
+    const lease=a.queue.claim(now);
+    if(lease) {
+      seen.push(lease.orderId);
+      a.queue.wake(lease.orderId,lease.roomId,now+1);
+      assert.equal(a.queue.finish(lease,now+2,{kind:"observed"}),true);
+    }
+    a.sweep(now+3);
+  }
+  assert.ok(seen.includes("b"),`observed ${seen.join(",")}; b starved`);
+  assert.ok(seen.filter(id=>id==="a").length>=2,"a's follow-up lost");
+}, {maxPending:2,maxPendingPerRoom:1}));
+
+test("parked dirty wake survives reopen, keeps original age, and cannot steal the deferred slot", () => fixture(async open => {
+  let a=open(); a.put("a","r"); a.put("b","r");
+  a.sweep(0);
+  const lease=a.queue.claim(0);
+  a.queue.wake("a","r",1);
+  assert.equal(a.queue.finish(lease,2,{kind:"observed"}),true);
+  assert.equal(a.queue.stats(2).pending,0);
+  a=open();
+  assert.deepEqual(a.queue.parkedStats(10),{pending:1,oldestWakeAgeMs:10,rooms:[{roomId:"r",pending:1,oldestWakeAgeMs:10}]});
+  assert.equal(a.queue.wake("a","r",10),"coalesced");
+  assert.equal(a.queue.stats(10).pending,0);
+  a.sweep(10);
+  const b=a.queue.claim(10);
+  assert.equal(b.orderId,"b");
+  assert.equal(a.queue.finish(b,11,{kind:"observed"}),true);
+  a.sweep(20);
+  assert.equal(a.queue.stats(20).oldestWakeAgeMs,20);
+  assert.equal(a.queue.parkedStats(20).pending,0);
+  const next=a.queue.claim(20);
+  assert.equal(next.orderId,"a");
+  assert.notEqual(next.generation,lease.generation);
+  assert.equal(a.queue.finish(lease,21,{kind:"observed"}),false);
+}));
+
+test("retrying original yields globally reserved capacity without losing backoff", () => fixture(async open => {
+  let a=open();a.put("a","r1");a.put("b","r2");
+  assert.equal(a.sweep(0).globalFull,true);
+  const original=a.queue.claim(0);
+  assert.equal(a.queue.finish(original,1,{kind:"retry"}),true);
+  a=open();
+  assert.equal(a.queue.parkedStats(10).pending,1);
+  assert.equal(a.queue.wake("a","r1",10),"coalesced");
+  a.sweep(10);
+  const b=a.queue.claim(10);assert.equal(b.orderId,"b");
+  a.queue.finish(b,11,{kind:"observed"});
+  a.sweep(20);
+  assert.equal(a.queue.parkedStats(20).pending,1);
+  const again=a.queue.claim(20);
+  if(again){assert.equal(again.orderId,"b");a.queue.finish(again,21,{kind:"observed"});}
+  a.sweep(30);
+  assert.equal(a.queue.claim(30).orderId,"a");
+  assert.equal(a.queue.stats(30).oldestWakeAgeMs,30);
+}, {maxPending:1,maxPendingPerRoom:1}));
+
+test("new earlier original and repeated hints cannot bypass persisted global reservation", () => fixture(async open => {
+  let a=open(); a.put("a","r1");a.put("c","r3");
+  assert.equal(a.sweep(0).globalFull,true);
+  a=open();a.put("b","r2");
+  const old=a.queue.claim(0);a.queue.finish(old,1,{kind:"observed"});
+  assert.equal(a.queue.wake("b","r2",1),"full");
+  a.sweep(2);
+  assert.equal(a.queue.claim(10).orderId,"c");
+}, {maxPending:1,maxPendingPerRoom:1}));
+
+test("100-room sustained hints and bounded scans serve all unresolved originals without exceeding active capacity", () => fixture(async open => {
+  let a=open();
+  for(let i=0;i<5;i++) a.put("busy-"+i,"busy");
+  for(let i=0;i<99;i++) a.put("other-"+String(i).padStart(2,"0"),"room-"+i);
+  const seen=new Set();
+  for(let tick=0;tick<1500&&seen.size<104;tick++) {
+    if(tick===50||tick===100) a=open();
+    const now=tick*10;
+    a.sweep(now,25);
+    const lease=a.queue.claim(now);
+    if(lease){
+      seen.add(lease.orderId);
+      a.queue.wake(lease.orderId,lease.roomId,now+1);
+      assert.equal(a.queue.finish(lease,now+2,{kind:tick%7===0?"retry":"observed"}),true);
+      a.queue.wake(lease.orderId,lease.roomId,now+3);
+    }
+    assert.ok(a.queue.stats(now+3).pending<=8);
+    assert.ok(a.queue.parkedStats(now+3).pending<=104);
+  }
+  assert.equal(seen.size,104,`unseen: ${104-seen.size}`);
+}, {maxPending:8,maxPendingPerRoom:1}));
