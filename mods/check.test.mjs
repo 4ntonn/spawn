@@ -170,6 +170,27 @@ test("CLI rejects a subdirectory named preview.png inside a mod folder", () => {
   }
 });
 
+// mods/README.md allows "an optional preview image" (singular). A folder with
+// both preview.png and preview.webp passes the per-entry allowlist today, so
+// the catalogue would have to guess which preview the author meant.
+test("CLI rejects a mod folder with both preview.png and preview.webp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-previews-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(modDir, "preview.png"), "png");
+    writeFileSync(join(modDir, "preview.webp"), "webp");
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /only one preview image/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI does not report bogus undefined folder or duplicate-id errors when id is missing", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
   try {
