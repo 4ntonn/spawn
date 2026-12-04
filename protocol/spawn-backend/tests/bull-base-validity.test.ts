@@ -1,4 +1,6 @@
 import { Interface,keccak256 } from "ethers";
+import { readFileSync } from "node:fs";
+import {baseBullV5LayoutEvidence,baseBullV5PoolLayoutAuthority,BULL_BASE_V5_LAYOUT_REF} from "../src/external-work/bull-base-v5-layout";
 import { Transaction } from "ethers/transaction";
 import { Wallet } from "ethers/wallet";
 import { describe,expect,it,vi } from "vitest";
@@ -158,5 +160,52 @@ describe("pooled-credit conditional candidate",()=>{
     }
     f.f.history.push(f.f.claimed);
     await expect(observeBaseBullPoolGuard(f.order,f.request,{verify:()=>f.layout},f.rpc)).resolves.toBeNull();
+  });
+});
+
+describe("retained Base v5 compiler layout and exact runtime match",()=>{
+  it("reconstructs the deployed bytecode from the compiler output and documented substitutions",async()=>{
+    const fixture=JSON.parse(readFileSync(new URL("./fixtures/bull-v5-base-layout-sourcify.json",import.meta.url),"utf8"));
+    const e=baseBullV5LayoutEvidence();
+    expect(fixture.evidence).toEqual(e);
+    expect(hash(e)).toBe(BULL_BASE_V5_LAYOUT_REF);
+    expect(fixture.storage).toMatchObject({slot:"7",offset:0,label:"owed",contract:"BullAgreement.sol:BullAgreement"});
+    expect(fixture.outerType).toMatchObject({key:"t_address",encoding:"mapping",value:"t_mapping(t_address,t_uint256)"});
+    expect(fixture.innerType).toMatchObject({key:"t_address",value:"t_uint256",encoding:"mapping"});
+    expect(keccak256(fixture.onchainBytecode)).toBe(e.runtimeCodeHash);
+    expect(keccak256(fixture.recompiledBytecode)).toBe(e.recompiledCodeHash);
+    expect((fixture.onchainBytecode.length-2)/2).toBe(e.runtimeBytes);
+    let restored=fixture.recompiledBytecode.slice(2),previousEnd=0;
+    for(const t of fixture.transformations){
+      const start=t.offset*2,value=t.value.slice(2),end=start+value.length;
+      expect(start).toBeGreaterThanOrEqual(previousEnd);expect(end).toBeLessThanOrEqual(restored.length);
+      if(t.reason==="immutable"){
+        expect(fixture.immutableReferences[t.id]).toContainEqual({start:t.offset,length:value.length/2});
+      }else{
+        expect(t.reason).toBe("cborAuxdata");expect(fixture.cborAuxdata[t.id].offset).toBe(t.offset);
+        expect(restored.slice(start,end)).toBe(fixture.cborAuxdata[t.id].value.slice(2).toLowerCase());
+      }
+      restored=restored.slice(0,start)+value+restored.slice(end);previousEnd=end;
+    }
+    expect("0x"+restored).toBe(fixture.onchainBytecode);
+  });
+  it("uses the pinned deployment and slot 7 through the actual existing pool verifier",async()=>{
+    const f=await creditFixture();
+    const profile=baseBullV5PoolLayoutAuthority();
+    const fixture=JSON.parse(readFileSync(new URL("./fixtures/bull-v5-base-layout-sourcify.json",import.meta.url),"utf8"));
+    const expected=profile.verify(f.order,f.request);
+    expect(expected).toMatchObject({contract:terms.contract,owedMappingRoot:"0x7",layoutRef:BULL_BASE_V5_LAYOUT_REF,
+      runtimeCodeHash:baseBullV5LayoutEvidence().runtimeCodeHash});
+    // Read-only synthetic RPC with exact retained deployed runtime bytes.
+    const pinnedRpc=async(method:string,args:readonly unknown[])=>{
+      if(method==="eth_getCode"&&args[0]===terms.contract)return fixture.onchainBytecode;
+      return f.rpc(method,args);
+    };
+    const observed=await observeBaseBullPoolGuard(f.order,f.request,profile,pinnedRpc);
+    expect(observed).toMatchObject({runtime_code_hash:expected!.runtimeCodeHash,storage_slot:f.slot,layout_ref:BULL_BASE_V5_LAYOUT_REF});
+    expect(prepareBaseBullValidityCandidate(f.entry,f.raw,window,observed!).submission_authorized).toBe(false);
+    await expect(observeBaseBullPoolGuard(f.order,f.request,profile,f.rpc)).rejects.toThrow("BULL_BASE_POOL_GUARD_MISMATCH");
+    expect(profile.verify({...f.order,terms:{...f.order.terms,chain_id:1}} as unknown as BullOrder,f.request)).toBeNull();
+    expect(profile.verify(f.order,{...f.request,amount_micro:"1"})).toBeNull();
   });
 });
