@@ -158,12 +158,15 @@ export class ResearchThreadTransport {
   next(subject,id=null) {
     require(id===null||validDigest(id),'RESEARCH_NOT_AUTHORIZED');
     return this.#atomic(()=>{
-      const select="SELECT packet,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND state IN ('queued','leased') AND due<=?";
+      const select="SELECT id,packet,attempts,max_attempts FROM research_outbox_v1 WHERE ns=? AND state IN ('queued','leased') AND due<=?";
       const pending=Array.from(id===null?this.#sql.exec(select+' ORDER BY thread,seq',this.#ns,this.#clock()):
         this.#sql.exec(select+' AND id=?',this.#ns,this.#clock(),id));
       for(const r of pending){
         const p=this.#stored(r.packet);
-        if(id!==null)require(p.delivery_id===id,'RESEARCH_OUTBOX_BINDING');
+        // Bind every inspected row, not only the id-keyed lookup: the lease below is keyed by
+        // the packet's own id, so a packet filed under another delivery id was returned as
+        // leased while a different row was leased and this one stayed queued for the next sweep.
+        require(p.delivery_id===r.id,'RESEARCH_OUTBOX_BINDING');
         // A denied worker cannot mutate another room's pending records.
         if(this.#authorize('dispatch',subject,p)!==true) continue;
         if(p.previous_delivery_id!==null){

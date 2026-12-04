@@ -307,6 +307,29 @@ test('outbox id-keyed methods refuse a packet stored under another delivery id',
   assert.equal(m.transport.next('dispatch:'+key(M),d3.delivery_id).delivery_id,d3.delivery_id);
 });
 
+test('the delivery sweep refuses a packet stored under another delivery id',t=>{
+  const h=harness(t), m=room(h,M), a=room(h,A);
+  const d1=m.transport.append(request(M,A,'root'),actor(M));
+  const d2=m.transport.append(request(M,A,'root2'),actor(M));
+  const d3=m.transport.append(request(M,A,'root3'),actor(M));
+  const ns=JSON.stringify([M.project_ref,M.room_ref]);
+  const p1=m.db.prepare('SELECT packet FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,d1.delivery_id).packet;
+  const p2=m.db.prepare('SELECT packet FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,d2.delivery_id).packet;
+  m.db.prepare('UPDATE research_outbox_v1 SET packet=? WHERE ns=? AND id=?').run(p2,ns,d1.delivery_id);
+  m.db.prepare('UPDATE research_outbox_v1 SET packet=? WHERE ns=? AND id=?').run(p1,ns,d2.delivery_id);
+  const row=id=>m.db.prepare('SELECT state,attempts FROM research_outbox_v1 WHERE ns=? AND id=?').get(ns,id);
+  // Without an id the sweep returned the packet filed under d1 as leased. The lease
+  // landed on the row carrying that packet's own id, and the inspected row stayed
+  // queued, so every later sweep handed the same packet out again.
+  assert.throws(()=>m.transport.next('dispatch:'+key(M)),/RESEARCH_OUTBOX_BINDING/);
+  for(const d of [d1,d2,d3]){assert.equal(row(d.delivery_id).state,'queued');assert.equal(row(d.delivery_id).attempts,0);}
+  // Once the damaged rows are not pending, an intact row still leases through the sweep,
+  // and the lease is recorded on the row that was inspected.
+  m.db.prepare("UPDATE research_outbox_v1 SET state='blocked' WHERE ns=? AND id IN (?,?)").run(ns,d1.delivery_id,d2.delivery_id);
+  assert.equal(m.transport.next('dispatch:'+key(M)).delivery_id,d3.delivery_id);
+  assert.equal(row(d3.delivery_id).state,'leased');assert.equal(row(d3.delivery_id).attempts,1);
+});
+
 test('acknowledge refuses a packet stored under another delivery id', t => {
   const h = harness(t), m = room(h, M), a = room(h, A);
   const d1 = m.transport.append(request(M, A, 'root'), actor(M));
