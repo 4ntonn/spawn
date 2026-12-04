@@ -3,6 +3,13 @@ import type { BullFundedOrderStore, BullOrder } from "./bull-funded-order";
 import { BullObservationQueue, type BullRecoveryEntry } from "./bull-observation-queue.ts";
 import { BullProviderRateLimited } from "./bull-provider-rate.ts";
 
+function isRecoveryRowError(error: unknown): boolean {
+  return error instanceof Error && "code" in error &&
+    (error.code === "BULL_ORDER_CORRUPT" ||
+     error.code === "BULL_CROSS_RAIL_LOCK_INDEX_INVALID" ||
+     error.code === "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT");
+}
+
 /** Existing order journal is authoritative. The host resolves the immutable room
  * binding from retained service/peer admission, never from a watcher payload.
  * A missing binding is operator-visible and never replaced with a guessed room. */
@@ -20,7 +27,7 @@ export class BullOriginalRecoverySource {
     try {
       order = this.orders.read(orderId);
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "BULL_ORDER_CORRUPT")
+      if (isRecoveryRowError(error))
         return { orderId, disposition: "corrupt" };
       throw error; // infrastructure failures must roll back the page, not skip it
     }
@@ -51,7 +58,7 @@ export class BullOriginalRecoverySource {
     let order: BullOrder | null;
     try { order = this.orders.read(found[0].order_id); }
     catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "BULL_ORDER_CORRUPT")
+      if (isRecoveryRowError(error))
         return { orderId: found[0].order_id, disposition: "corrupt" };
       throw error;
     }
