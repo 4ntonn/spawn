@@ -262,7 +262,9 @@ export class BullPeerCommissions {
   }
 
   bind(rawRequest: PeerCommissionRequest, terms: BullFundedTerms) {
-    const request = peerCommissionRequest.parse(rawRequest);
+    const parsed = peerCommissionRequest.safeParse(rawRequest);
+    assert(parsed.success, "BULL_PEER_COMMISSION_INVALID", 422);
+    const request = parsed.data;
     assert(
       (request.buyer.project_id !== request.provider.project_id ||
         request.buyer.room_id !== request.provider.room_id) &&
