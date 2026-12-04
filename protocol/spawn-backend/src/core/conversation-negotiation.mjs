@@ -63,6 +63,8 @@ function parseProposal(p) {
   check(proposed_micro_usdc === null || (typeof proposed_micro_usdc === 'string' && MICRO_USDC.test(proposed_micro_usdc)));
   const proposed_micro_usdg = Object.hasOwn(p, 'proposed_micro_usdg') ? p.proposed_micro_usdg : null;
   check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
+  // One commercial currency per draft, as the hosted conversation store refines.
+  check(proposed_micro_usdc === null || proposed_micro_usdg === null);
   return {title: text(p.title, 100), summary: text(p.summary, 2000), deliverable: text(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
 }
 /** The participation-terms digest an invitee must present to `join`. */
