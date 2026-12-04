@@ -13,7 +13,7 @@ const post = { method: "POST", body: "{}" };
 function fixture(run) {
   const dir = mkdtempSync(join(tmpdir(), "bull-rate-"));
   const connections = [];
-  function open() {
+  function open(plannerPolicy) {
     const db = new DatabaseSync(join(dir, "gate.db"));
     connections.push(db);
     const sql = { exec: (q, ...p) => db.prepare(q).all(...p) };
@@ -22,7 +22,7 @@ function fixture(run) {
       try { const result = fn(); db.exec("COMMIT"); return result; }
       catch (e) { db.exec("ROLLBACK"); throw e; }
     };
-    return { gate: new BullProviderRateGate(sql, tx), queue: new BullObservationQueue(sql, tx, { spacingMs: 30_001, leaseMs: 1000, retryMs: 1000, maxPending: 300, maxPendingPerRoom: 100 }) };
+    return { gate: new BullProviderRateGate(sql, tx, plannerPolicy), queue: new BullObservationQueue(sql, tx, { spacingMs: 30_001, leaseMs: 1000, retryMs: 1000, maxPending: 300, maxPendingPerRoom: 100 }) };
   }
   return Promise.resolve().then(() => run(open)).finally(() => { connections.forEach(db => db.close()); rmSync(dir, { recursive: true, force: true }); });
 }
@@ -122,4 +122,84 @@ test("100-room deterministic provider outage, 429, duplicate wakes and restart r
   assert.equal(calls,201);
   for (let i=1;i<requests.length;i++) assert.ok(requests[i]-requests[i-1]>=30001);
   assert.ok(requests[25]-requests[24]>=90000);
+}));
+
+const fairPolicy = { maxWaitingRooms: 120, demandTtlMs: 20_000_000, claimWindowMs: 5_000 };
+const denied = (reason, until) => e => e instanceof BullProviderRateLimited && e.reason === reason && e.retryAtMs === until;
+
+test("100 room demands get FIFO turns under continuous noisy room retries and a reopen", () => fixture(async open => {
+  let now = 0, gate = open(fairPolicy).gate;
+  const dispatched = [];
+  const call = room => bullProviderFetch(gate, () => now, async () => {
+    dispatched.push(room); return Response.json({quote:true});
+  }, room)(template, post);
+  await call("busy");
+  for (let i=0;i<99;i++) await assert.rejects(call("room-"+i),denied("cooldown",120001));
+  await assert.rejects(call("busy"),denied("cooldown",120001));
+  assert.equal(gate.plannerStats(now).waitingRooms,100);
+  for(let i=0;i<99;i++){
+    now += 120001;
+    if(i===40) gate=open().gate;
+    await assert.rejects(call("busy"),denied("wait_turn",now+5000));
+    await call("room-"+i);
+    await assert.rejects(call("room-"+i),e=>e instanceof BullProviderRateLimited);
+  }
+  now += 120001; await call("busy");
+  assert.deepEqual(dispatched,["busy",...Array.from({length:99},(_,i)=>"room-"+i),"busy"]);
+}));
+
+test("persisted fair mode cannot be bypassed by unscoped or differently configured connections", () => fixture(async open => {
+  const gate=open(fairPolicy).gate;
+  assert.throws(()=>open({...fairPolicy,maxWaitingRooms:2}),/policy mismatch/);
+  const reopened=open().gate;
+  let calls=0;
+  const send=async()=>{calls++;return Response.json({quote:true});};
+  await assert.rejects(bullProviderFetch(reopened,()=>0,send)(template,post),/canonical room/);
+  await bullProviderFetch(reopened,()=>0,send,"project:room")(template,post);
+  await bullProviderFetch(gate,()=>0,send)(agreement+"/7?chain=base");
+  assert.equal(calls,2);
+}));
+
+test("unresponsive head expires only its turn, late Retry-After resets the opportunity window", () => fixture(async open => {
+  let now=0, gate=open(fairPolicy).gate, calls=0;
+  const call=room=>bullProviderFetch(gate,()=>now,async()=>{calls++;return Response.json({});},room)(template,post);
+  await call("first");
+  await assert.rejects(call("absent"),denied("cooldown",120001));
+  await assert.rejects(call("next"),denied("cooldown",120001));
+  now=120001; await assert.rejects(call("next"),denied("wait_turn",125001));
+  assert.throws(()=>gate.throttle("planner",now+1,"60"),e=>e.retryAtMs===180002);
+  now=125001; gate=open().gate;
+  await assert.rejects(call("next"),denied("cooldown",180002));
+  now=180002; await assert.rejects(call("next"),denied("wait_turn",185002));
+  now=185001; await assert.rejects(call("next"),denied("wait_turn",185002));
+  now=185002; await call("next");
+  assert.equal(calls,2);
+}));
+
+test("bounded waiting rooms and expired demand are explicit; same-room duplicates do not grow demand", () => fixture(async open => {
+  let now=0, gate=open({maxWaitingRooms:2,demandTtlMs:300000,claimWindowMs:5000}).gate;
+  const call=room=>bullProviderFetch(gate,()=>now,async()=>Response.json({}),room)(template,post);
+  await call("first");
+  for(let i=0;i<10;i++) await assert.rejects(call("a"),denied("cooldown",120001));
+  await assert.rejects(call("b"),denied("cooldown",120001));
+  await assert.rejects(call("c"),denied("queue_full",120001));
+  assert.equal(gate.plannerStats(now).waitingRooms,2);
+  now=300000;
+  assert.equal(gate.plannerStats(now).waitingRooms,0);
+  gate=open().gate;
+  await call("c");
+  assert.equal(gate.plannerStats(now).waitingRooms,0);
+}));
+
+test("a room denied for rate retains demand even though transport reply is an error", () => fixture(async open => {
+  let now=0, gate=open(fairPolicy).gate;
+  const send=async()=>{throw Error("lost reply");};
+  const call=room=>bullProviderFetch(gate,()=>now,send,room)(template,post);
+  await assert.rejects(call("a"),/lost reply/);
+  await assert.rejects(call("b"),denied("cooldown",120001));
+  gate=open().gate;
+  now=120001;
+  await assert.rejects(call("a"),denied("wait_turn",125001));
+  await assert.rejects(call("b"),/lost reply/);
+  assert.equal(gate.plannerStats(now).waitingRooms,1);
 }));
