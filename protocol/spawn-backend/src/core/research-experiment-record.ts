@@ -38,7 +38,9 @@ function bounded(value: unknown): void {
 
 export function validateResearchPreregistration(value: unknown): ResearchPreregistration {
   bounded(value);
-  const plan = researchPreregistration.parse(value);
+  const parsed = researchPreregistration.safeParse(value);
+  assert(parsed.success, "RESEARCH_PREREGISTRATION_INVALID", 422);
+  const plan = parsed.data;
   for (const [kind, values] of [
     ["MODEL", plan.models.map((item) => item.id)],
     ["TOOL", plan.tools.map((item) => item.id)],
@@ -112,7 +114,9 @@ export function validateResearchExperimentRecord(
   options: ResearchRecordValidationOptions = {},
 ): ResearchExperimentRecord {
   bounded(value);
-  const record = researchExperimentRecord.parse(value);
+  const parsed = researchExperimentRecord.safeParse(value);
+  assert(parsed.success, "RESEARCH_RECORD_INVALID", 422);
+  const record = parsed.data;
   const plan = validateResearchPreregistration(record.preregistration);
   assert(record.preregistration_sha256 === hash(plan), "RESEARCH_PREREGISTRATION_CHANGED", 422);
   if (options.expectedPreregistrationHash !== undefined)
