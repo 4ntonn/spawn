@@ -522,13 +522,15 @@ async function verifyBaseBullCreditClaimEvidence(
   const owner = credit.recipient;
   const rawInput = await rpc("eth_getTransactionByHash", [tx]);
   const input = claimTransaction.parse(rawInput);
+  let poolAnchors: Awaited<ReturnType<typeof hasExclusiveClaimPool>> = null;
   if (exclusive) {
     const positioned = claimTransaction.extend({ blockNumber: quantity, transactionIndex: quantity }).parse(rawInput);
     requireMatch(positioned.blockNumber === block.number && positioned.transactionIndex === receipt.transactionIndex);
     // Check the actual pool before interpreting an aggregate claim as one
     // original's transfer. A competing credit is a hold, not an error that
     // permits a replacement or an allocation by equal amounts.
-    if (!(await hasExclusiveClaimPool(original, proof, rpc))) return null;
+    poolAnchors = await hasExclusiveClaimPool(original, proof, rpc);
+    if (!poolAnchors) return null;
   }
   const asset = word(credit.token);
   requireMatch(
@@ -601,8 +603,13 @@ async function verifyBaseBullCreditClaimEvidence(
     requireMatch(again && hash(again) === hash(original));
     const current = headerSchema.parse(await rpc("eth_getBlockByNumber", ["finalized", false]));
     if (current.number < proof.finalized.number) return null;
-    requireMatch(current.timestamp >= proof.finalized.timestamp &&
-      (current.number !== proof.finalized.number || current.hash === proof.finalized.hash) &&
+    requireMatch(poolAnchors && current.number <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      proof.finalized.number <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      current.timestamp >= proof.finalized.timestamp &&
+      (current.number !== proof.finalized.number ||
+        (current.hash === proof.finalized.hash && current.timestamp === proof.finalized.timestamp)) &&
+      (await blockAt(poolAnchors.preceding.number, rpc)).hash === poolAnchors.preceding.hash &&
+      (await blockAt(poolAnchors.originalBlock.number, rpc)).hash === poolAnchors.originalBlock.hash &&
       (await blockAt(proof.finalized.number, rpc)).hash === proof.finalized.hash &&
       (await blockAt(block.number, rpc)).hash === block.hash);
   }
@@ -612,6 +619,11 @@ async function verifyBaseBullCreditClaimEvidence(
     transaction_hash: tx,
     block_hash: block.hash,
     block_number: Number(block.number),
+    ...(exclusive ? {
+      transaction_index: Number(receipt.transactionIndex),
+      finalized_block_number: Number(proof.finalized.number),
+      finalized_block_hash: proof.finalized.hash,
+    } : {}),
   };
 }
 
@@ -640,7 +652,7 @@ async function boundedClaimHistory(topics: string[], first: bigint, last: bigint
 
 async function hasExclusiveClaimPool(original: BaseBullCredit, proof: FinalizedBullReceipt, rpc: BullBaseRpc) {
   const credit = original.receipt, first = BigInt(credit.block_number), last = proof.block.number;
-  if (first <= 0n || last <= first || last - first + 1n > creditHistoryMaxBlocks) return false;
+  if (first <= 0n || last <= first || last - first + 1n > creditHistoryMaxBlocks) return null;
   const preceding = await blockAt(first - 1n, rpc), originalBlock = await blockAt(first, rpc);
   requireMatch(originalBlock.hash === credit.block_hash && preceding.timestamp <= originalBlock.timestamp &&
     originalBlock.timestamp <= proof.block.timestamp);
@@ -651,10 +663,10 @@ async function hasExclusiveClaimPool(original: BaseBullCredit, proof: FinalizedB
     return BigInt(raw);
   };
   if (await read(preceding) !== 0n || await read(originalBlock) !== BigInt(credit.amount_micro) ||
-    await read(proof.block) !== 0n) return false;
+    await read(proof.block) !== 0n) return null;
   const asset = "0x" + word(credit.token), owner = "0x" + word(credit.recipient);
   const credits = await boundedClaimHistory([owed, asset, owner], first, last, rpc);
-  if (!credits || credits.length !== 1) return false;
+  if (!credits || credits.length !== 1) return null;
   const [event] = credits;
   requireMatch(event.topics.length === 3 && event.transactionHash === credit.transaction_hash &&
     event.blockHash === credit.block_hash && event.blockNumber === first &&
@@ -663,7 +675,7 @@ async function hasExclusiveClaimPool(original: BaseBullCredit, proof: FinalizedB
   requireMatch((await blockAt(preceding.number, rpc)).hash === preceding.hash &&
     (await blockAt(originalBlock.number, rpc)).hash === originalBlock.hash &&
     (await blockAt(last, rpc)).hash === proof.block.hash);
-  return true;
+  return { preceding, originalBlock };
 }
 
 /** Capture the latest block only after the exact accepted revision is durable.
