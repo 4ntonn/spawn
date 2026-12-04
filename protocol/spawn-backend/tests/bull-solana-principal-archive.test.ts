@@ -41,7 +41,7 @@ function fixture(closed=false,sameSlot=false){
     return {slot:funding||sameSlot?100:110,version:funding?"legacy":0,transaction:{
       signatures:[funding?original:terminal],message:{
         accountKeys:staticKeys,recentBlockhash:key(7),header:{numRequiredSignatures:1,numReadonlySignedAccounts:0,numReadonlyUnsignedAccounts:4},
-        instructions:[{programIdIndex:at(program),accounts:[at(agreement),at(from),at(to),at(owner),at(mint),at(token)],data:"3"}],
+        instructions:[{programIdIndex:at(program),accounts:[...new Set([at(agreement),at(from),at(to),at(owner),at(mint),at(token),at(payer)])],data:"3"}],
         ...(funding?{}:{addressTableLookups:[{accountKey:key(8),writableIndexes:[0,1],readonlyIndexes:[]}]}),
       }},
       meta:{err:null,loadedAddresses:{writable:loaded,readonly:[]},preTokenBalances:pre,postTokenBalances:post,
@@ -49,7 +49,7 @@ function fixture(closed=false,sameSlot=false){
     };
   }
   const funding=transaction(true),later=transaction(false);
-  const blocks:Record<number,{blockhash:string;signatures:string[]}>={
+  const blocks:Partial<Record<number,{blockhash:string;signatures:string[]}>>={
     100:{blockhash:key(9),signatures:sameSlot?[original,terminal]:[original]},
     ...(sameSlot?{}:{110:{blockhash:key(10),signatures:[terminal]}}),
   };
