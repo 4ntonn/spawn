@@ -1,0 +1,64 @@
+{
+  "schema_version": "spawn.bull-pilot-package.v1",
+  "evidence_kind": "readiness",
+  "source": {
+    "repository": null,
+    "commit": null,
+    "tree": null,
+    "build_evidence": null
+  },
+  "journeys": [
+    {
+      "direction": "external_buyer",
+      "original_order_ref": null,
+      "service": {
+        "service_id": null,
+        "revision": null,
+        "listing_evidence": null,
+        "verifier_evidence": null,
+        "qualification_evidence": null
+      },
+      "terms_evidence": null,
+      "selected_input_evidence": null,
+      "participants": {
+        "buyer": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null },
+        "provider": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null },
+        "arbiter": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null }
+      },
+      "independence_evidence": null,
+      "venue": { "principal_custodian": "unknown", "bull_role": "unresolved", "related_original_order_ref": null, "decision_evidence": null },
+      "consent_evidence": [],
+      "records": []
+    },
+    {
+      "direction": "reverse_hire",
+      "original_order_ref": null,
+      "service": {
+        "service_id": null,
+        "revision": null,
+        "listing_evidence": null,
+        "verifier_evidence": null,
+        "qualification_evidence": null
+      },
+      "terms_evidence": null,
+      "selected_input_evidence": null,
+      "participants": {
+        "buyer": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null },
+        "provider": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null },
+        "arbiter": { "operator_ref": null, "identity_evidence": null, "installation_evidence": null }
+      },
+      "independence_evidence": null,
+      "venue": { "principal_custodian": "unknown", "bull_role": "unresolved", "related_original_order_ref": null, "decision_evidence": null },
+      "consent_evidence": [],
+      "records": []
+    }
+  ],
+  "evidence": {},
+  "disclosure": {
+    "selected_evidence": [],
+    "proposed_publication_target": null,
+    "proposed_claims_evidence": null,
+    "partner": { "operator_ref": null, "identity_evidence": null },
+    "consent_evidence": []
+  }
+}
