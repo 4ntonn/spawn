@@ -106,6 +106,7 @@ export class BullObservationQueue {
    * Cursor, reservations and queue writes share a transaction. The first globally
    * blocked original reserves admission ahead of fresh callbacks. Room-full originals
    * reserve their room, not the entire queue. Parked wakes keep their age and retry deadline.
+   * A room reservation whose original the ordered scan has passed without reading is removed.
    * Periodic scans coalesce without marking a live lease dirty (only actual hints do that). */
   sweep(readPage: (after: string | null, limit: number) => BullRecoveryEntry[], now: number, limit: number) {
     time(now);
@@ -113,6 +114,7 @@ export class BullObservationQueue {
     if (limit > 256) throw new RangeError("Bull recovery page too large");
     return this.tx(() => {
       let after = this.one<{ after_id: string | null }>("SELECT after_id FROM bull_obs_scan WHERE id=1")!.after_id;
+      const start = after, examined = new Set<string>();
       const page = readPage(after, limit);
       if (page.length > limit) throw new Error("Bull recovery page exceeds limit");
       let previous = after;
@@ -166,9 +168,21 @@ export class BullObservationQueue {
           report[row.disposition]++;
         }
         report.examined++;
+        examined.add(row.orderId);
         after = row.orderId;
       }
-      if (!report.globalFull && page.length < limit) {
+      const complete = !report.globalFull && page.length < limit;
+      if (complete || after !== start) {
+        // The page lists every retained ID in the range it covered. A room
+        // reservation inside that range that was not read belongs to a missing
+        // original; like the global one, it must not hold its room forever.
+        const reserved = Array.from(complete
+          ? this.sql.exec<{ order_id: string }>("SELECT order_id FROM bull_obs_deferred WHERE order_id>?", start ?? "")
+          : this.sql.exec<{ order_id: string }>("SELECT order_id FROM bull_obs_deferred WHERE order_id>? AND order_id<=?", start ?? "", after));
+        for (const { order_id } of reserved)
+          if (!examined.has(order_id)) this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", order_id);
+      }
+      if (complete) {
         // End of a complete scan: a missing original cannot permanently reserve
         // capacity. Its financial disposition is not inferred from its absence.
         this.sql.exec("DELETE FROM bull_obs_global_priority WHERE id=1");
