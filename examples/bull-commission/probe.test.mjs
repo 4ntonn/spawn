@@ -36,3 +36,9 @@ test('rejects substituted quote metadata, steps and payer', () => {
 test('rejects an expired quote at the exact deadline', () => {
   assert.throws(() => summarizeFixtureQuote(plan, response, response.quoteExpiresAt * 1000), /expired/);
 });
+
+test('rejects a malformed clock instead of treating the quote as unexpired', () => {
+  for (const badNow of [NaN, null, -1, 'x', -Infinity, 1.5]) {
+    assert.throws(() => summarizeFixtureQuote(plan, response, badNow), /valid clock/);
+  }
+});
