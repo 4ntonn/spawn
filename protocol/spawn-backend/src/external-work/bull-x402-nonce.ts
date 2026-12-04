@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
+import {requireBaseBullCrossRailExclusive} from "./bull-cross-rail-lock";
 
 // Host-side, durable x402 service nonce fence. This is not a wallet nonce,
 // general funded-order ledger, HTTP handler, or a facilitator verifier.
@@ -169,6 +170,7 @@ export class BullX402NonceJournal {
       if (old) {
         check(old.offer_digest === h,"BULL_X402_ORIGINAL_OFFER_REQUIRED");
         authorized(auth,old.offer,old.candidate);
+        if(old.candidate)requireBaseBullCrossRailExclusive(this.sql,"x402",{fundingTx:old.candidate.funding_transaction_hash,agreementId:old.candidate.agreement_id});
         // Return history, not a fresh 402 response or authority to serve.
         return output(old,true);
       }
@@ -188,6 +190,7 @@ export class BullX402NonceJournal {
       const old = this.saved(n);
       check(old && old.offer_digest === h,"BULL_X402_ORIGINAL_OFFER_REQUIRED");
       authorized(auth,old.offer,candidate);
+      requireBaseBullCrossRailExclusive(this.sql,"x402",{fundingTx:candidate.funding_transaction_hash,agreementId:candidate.agreement_id});
       if (old.candidate) {
         check(old.reservation_id === reservationHash(h,candidate),"BULL_X402_ORIGINAL_CANDIDATE_REQUIRED");
         return output(old,true);
@@ -214,6 +217,7 @@ export class BullX402NonceJournal {
       const old = this.saved(parse(nonce,value));
       if (!old) return null;
       authorized(auth,old.offer,old.candidate);
+      if(old.candidate)requireBaseBullCrossRailExclusive(this.sql,"x402",{fundingTx:old.candidate.funding_transaction_hash,agreementId:old.candidate.agreement_id});
       return output(old,true);
     });
   }
