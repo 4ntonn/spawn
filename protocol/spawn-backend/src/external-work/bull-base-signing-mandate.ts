@@ -176,9 +176,14 @@ export class BaseBullSigningMandates<Subject> {
   signOnlyAuthority(subject: Subject, grantId: string) {
     return Object.freeze({ allows: (request: Readonly<Request>) => {
       try {
-        const retained = this.read(grantId);
-        return retained !== null && retained.row.revoked_at_ms === null && retained.row.expires_at_ms > this.now() &&
-          hash(this.resolve(subject, grantId, request)) === hash(retained.pin);
+        return this.atomic(() => {
+          const retained = this.read(grantId);
+          if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.now()) return false;
+          const current = this.resolve(subject, grantId, request);
+          const latest = this.read(grantId);
+          return latest !== null && latest.row.revoked_at_ms === null && latest.row.expires_at_ms > this.now() &&
+            latest.row.pin_digest === retained.row.pin_digest && hash(current) === hash(latest.pin);
+        });
       } catch { return false; }
     } });
   }

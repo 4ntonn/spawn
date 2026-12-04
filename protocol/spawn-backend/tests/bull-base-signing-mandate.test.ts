@@ -23,6 +23,7 @@ function approvals(t: BullFundedTerms) {
 describe("durable exact Base sign-only mandates", () => {
   let directory: string, sql: TestSql, orders: BullFundedOrderStore, buyer: BullBaseBuyerWalletJournal,
     mandates: BaseBullSigningMandates<string>, now: number, active: boolean, scope: BaseBullSigningScope, request: BullBuyerWalletRequest;
+  let duringResolve: (() => void) | undefined;
   const id = terms.order_id;
   function open() {
     sql = new TestSql(); sql.db.close(); sql.db = new DatabaseSync(join(directory,"mandates.sqlite"));
@@ -30,7 +31,10 @@ describe("durable exact Base sign-only mandates", () => {
     orders = new BullFundedOrderStore(sql, atomic, () => now);
     buyer = new BullBaseBuyerWalletJournal(sql, atomic, orders, () => now);
     mandates = new BaseBullSigningMandates(sql, atomic, orders, {
-      resolve: (s, grantId, r) => active && s === subject && grantId === scope.grantId && r.request_id === scope.requestId ? scope : null,
+      resolve: (s, grantId, r) => {
+        duringResolve?.();
+        return active && s === subject && grantId === scope.grantId && r.request_id === scope.requestId ? scope : null;
+      },
       canRevoke: (s, saved) => s === subject && saved.ownerId === "buyer-owner",
     }, () => now);
   }
@@ -42,7 +46,7 @@ describe("durable exact Base sign-only mandates", () => {
     return { ...body, request_id: hash(body) };
   }
   beforeEach(() => {
-    now = (quote.expires_at_seconds - 300)*1000; active = true;
+    now = (quote.expires_at_seconds - 300)*1000; active = true; duringResolve = undefined;
     directory = mkdtempSync(join(tmpdir(),"bull-sign-mandate-")); open(); orders.reserve(terms, approvals(terms));
     request = preview("approve");
     scope = { grantId: "grant-1", ownerId: "buyer-owner", installationId: terms.buyer_installation, hostId: "host-1", epoch: 1,
@@ -123,6 +127,14 @@ describe("durable exact Base sign-only mandates", () => {
     expect(() => mandates.retain(subject,scope.grantId,request)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
     scope={...scope,grantId:"grant-new",approvalRef:hash("new approval")};
     expect(mandates.retain(subject,scope.grantId,request).state).toBe("active");
+  });
+
+  it("rechecks the persisted grant when a trusted resolver synchronously revokes during authorization", () => {
+    mandates.retain(subject,scope.grantId,request);
+    duringResolve = () => mandates.revoke(subject,scope.grantId);
+    expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
+    duringResolve = undefined;
+    restart(); expect(mandates.signOnlyAuthority(subject,scope.grantId).allows(request)).toBe(false);
   });
 
   it("never treats a stale already-funded original or corrupt retained grant as active", async () => {

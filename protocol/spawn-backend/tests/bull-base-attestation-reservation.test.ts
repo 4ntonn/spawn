@@ -10,6 +10,10 @@ import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import { BullBaseSettlementWalletJournal } from "../src/external-work/bull-base-settlement-wallet";
 import { attestationFixture, attestationGas as gas } from "./bull-base-attestation-fixture";
 import { TestSql } from "./sql";
+import { BaseBullSigningMandates, type BaseBullSigningScope } from "../src/external-work/bull-base-signing-mandate";
+import { BullBaseCreditWalletJournal } from "../src/external-work/bull-base-credit-wallet";
+import { deferredPayment } from "./bull-credit-rpc";
+import { hash } from "../src/common";
 
 const payer = new Wallet("0x" + "42".repeat(32));
 const allow = { allows: () => true };
@@ -124,4 +128,75 @@ it("maps malformed EIP-1559 RLP bytes in acceptSignature to BULL_ATTESTATION_SIG
   const x = await mounted();
   await x.attest.prepare(x.id, gas, "5", allow, x.rpc);
   expect(() => x.attest.acceptSignature(x.id, "0x02ff", allow)).toThrow("BULL_ATTESTATION_SIGNATURE_MISMATCH");
+});
+
+it("mounts separate arbiter attestation/release and seller credit mandates on the original journals", async () => {
+  const x = await mounted();
+  const atomic = <T>(fn: () => T) => x.sql.transaction(fn);
+  const orders = new BullFundedOrderStore(x.sql, atomic, () => x.now * 1000);
+  let scope: BaseBullSigningScope;
+  const grants = new BaseBullSigningMandates<string>(x.sql, atomic, orders, {
+    resolve: (subject, id, request) => subject === scope.ownerId && id === scope.grantId &&
+      request.request_id === scope.requestId ? scope : null,
+    canRevoke: (subject, retained) => subject === retained.ownerId,
+  }, () => x.now * 1000);
+  const grant = (request: {request_id:string;order_digest:string;sender:string}, grantId: string, ownerId: string, installationId: string) => ({
+    grantId, ownerId, installationId, hostId:"independent-host", epoch:1, requestId:request.request_id,
+    orderDigest:request.order_digest, wallet:request.sender, enrollmentRef:hash("enroll:"+ownerId),
+    approvalRef:hash("approval:"+grantId), expiresAtMs:(x.now+60)*1000,
+  });
+  const attest = await x.attest.prepare(x.id, gas, "100", allow, x.rpc);
+  scope = grant(attest,"attest-grant","buyer",x.terms.buyer_installation);
+  expect(() => grants.retain("buyer",scope.grantId,attest)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
+  scope = grant(attest,"attest-grant","reviewer","reviewer-installation");
+  grants.retain("reviewer",scope.grantId,attest);
+  const signed = await x.arbiter.signTransaction(Transaction.from(attest.unsigned_transaction));
+  const hashAttest = x.attest.acceptSignature(x.id,signed,grants.signOnlyAuthority("reviewer",scope.grantId));
+  x.mine(hashAttest); expect((await x.attest.confirm(x.id,x.rpc))?.transaction_hash).toBe(hashAttest);
+  const release = x.settle.prepare(x.id,"release",txGas,"200",terminal);
+  expect(grants.signOnlyAuthority("reviewer",scope.grantId).allows(release)).toBe(false);
+  scope = grant(release,"release-grant","reviewer","reviewer-installation");
+  grants.retain("reviewer",scope.grantId,release);
+  const releaseHash = await x.settle.sign(x.id,{...terminal,...grants.signOnlyAuthority("reviewer",scope.grantId),
+    signOnly: req => x.arbiter.signTransaction(Transaction.from(req.unsigned_transaction))});
+  expect(orders.read(x.id)?.settlement_intent?.transaction_hash).toBe(releaseHash);
+  const deferred = deferredPayment(orders.read(x.id)!,"release",x.terms.payee);
+  await orders.confirmBaseSettlement(x.id,deferred.rpc);
+  expect(orders.read(x.id)?.settlement_check).toBe("credit_unclaimed");
+  const credit = new BullBaseCreditWalletJournal(x.sql,atomic,() => x.now*1000);
+  const claimGas = {...gas,nonce:9007199254740000};
+  const unsignedOnly = {...allow,signOnly:async()=>{throw Error("no seller key in this fixture");}};
+  const claim = credit.prepare(x.id,claimGas,"300",unsignedOnly);
+  scope = grant(claim,"claim-grant","buyer",x.terms.buyer_installation);
+  expect(() => grants.retain("buyer",scope.grantId,claim)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
+  scope = grant(claim,"claim-grant","seller",x.terms.seller_installation);
+  grants.retain("seller",scope.grantId,claim);
+  expect(credit.prepare(x.id,claimGas,"300",{...unsignedOnly,...grants.signOnlyAuthority("seller",scope.grantId)})).toEqual(claim);
+  expect(grants.signOnlyAuthority("reviewer",scope.grantId).allows(claim)).toBe(false);
+  expect(credit.read(x.id)?.transaction_hash).toBeNull();
+  expect(orders.read(x.id)?.terminal).toBeNull();
+});
+
+it("rejects a retained arbiter grant when the independently accepted review is superseded", async () => {
+  const x = await mounted();
+  const atomic = <T>(fn: () => T) => x.sql.transaction(fn);
+  const orders = new BullFundedOrderStore(x.sql,atomic,() => x.now*1000);
+  const request = await x.attest.prepare(x.id,gas,"100",allow,x.rpc);
+  const scope: BaseBullSigningScope = {
+    grantId:"review-grant", ownerId:"reviewer", installationId:"reviewer-installation", hostId:"review-host", epoch:1,
+    requestId:request.request_id,orderDigest:request.order_digest,wallet:x.terms.arbiter,enrollmentRef:hash("enroll"),
+    approvalRef:hash("grant"),expiresAtMs:(x.now+60)*1000,
+  };
+  const mandates = new BaseBullSigningMandates<string>(x.sql,atomic,orders,{
+    resolve:() => scope,canRevoke:() => true,
+  },()=>x.now*1000);
+  mandates.retain("reviewer",scope.grantId,request);
+  const delivery = {...x.order.delivery!,revision:2,receipt_id:"delivery-2"};
+  orders.recordDelivery(x.id,delivery);
+  orders.recordReview(x.id,{...x.order.review!,delivery,receipt_id:"review-2"});
+  const signed = await x.arbiter.signTransaction(Transaction.from(request.unsigned_transaction));
+  const gate = mandates.signOnlyAuthority("reviewer",scope.grantId);
+  expect(gate.allows(request)).toBe(false);
+  expect(() => x.attest.acceptSignature(x.id,signed,gate)).toThrow("BULL_WALLET_MANDATE_REQUIRED");
+  expect(x.attest.read(x.id)?.transaction_hash).toBeNull();
 });
