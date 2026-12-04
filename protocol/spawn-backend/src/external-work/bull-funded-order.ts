@@ -34,7 +34,13 @@ function checkedTxHash(value: string): string {
   assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
   return parsed.data;
 }
-const uint = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+// 78 decimal digits reach past 2**256. The Base signer encodes every one of
+// these as a uint256, so a larger value can be approved but never signed.
+const UINT = /^(0|[1-9][0-9]{0,77})$/;
+const uint = z
+  .string()
+  .regex(UINT)
+  .refine((value) => !UINT.test(value) || BigInt(value) < 1n << 256n);
 const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 export const bullFundingInput = bullHireInput.extend({
