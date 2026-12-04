@@ -341,11 +341,16 @@ function sameTerminalReceipt(a: FinalizedBullReceipt["receipt"], b: FinalizedBul
     a.from === b.from && a.to === b.to && a.status === b.status &&
     JSON.stringify(logs(a)) === JSON.stringify(logs(b));
 }
-async function observeSettlementFromProof(
-  terms: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
-  tx: string, proof: FinalizedBullReceipt, rpc: BullBaseRpc,
+/** Pure event matching shared by the Attest and Unless readers. This does
+ * not establish canonicality, contract state, chronology or any authority.
+ * Call only with the result of an independently checked canonical receipt. */
+export function matchBaseBullTerminalReceiptEvents(
+  expected: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
+  receipt: FinalizedBullReceipt["receipt"],
 ) {
-  const { receipt, block, finalized } = proof;
+  const terms = checkedTerms(expected);
+  requireMatch(/^[1-9]\d{0,77}$/.test(agreementId) && BigInt(agreementId) < 1n << 256n);
+  requireMatch(kind === "release" || kind === "refund");
   const recipient = kind === "release" ? terms.payee : terms.payer;
   const terminalTopic = kind === "release" ? released : refunded;
   const recipientTopic = "0x" + word(recipient);
@@ -388,6 +393,15 @@ async function observeSettlementFromProof(
         payments[0].data === amountData,
     );
   }
+  return { recipient, disposition: credits.length ? "credit" as const : "paid" as const };
+}
+
+async function observeSettlementFromProof(
+  terms: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
+  tx: string, proof: FinalizedBullReceipt, rpc: BullBaseRpc,
+) {
+  const { receipt, block, finalized } = proof;
+  const { recipient, disposition } = matchBaseBullTerminalReceiptEvents(terms, agreementId, kind, receipt);
   await verifyAgreementState(
     terms,
     word(agreementId),
@@ -406,7 +420,7 @@ async function observeSettlementFromProof(
     token: terms.token,
     contract: terms.contract,
   };
-  return credits.length
+  return disposition === "credit"
     ? {
         type: "credit" as const,
         receipt: evidence,
@@ -584,6 +598,27 @@ async function blockAt(number: bigint, rpc: BullBaseRpc) {
   return block;
 }
 
+/** Locate a candidate transition block in monotonic verified agreement state.
+ * 0=open, 1=released, 2=refunded. This is search only, not settlement proof.
+ * Callers still verify the canonical block, condition and exact receipt. */
+export async function findBaseBullTerminalBlock(
+  first: bigint, last: bigint, status: number,
+  statusAt: (block: Awaited<ReturnType<typeof blockAt>>) => Promise<number>,
+  rpc: BullBaseRpc,
+) {
+  requireMatch(first >= 0n && first <= last && last <= BigInt(Number.MAX_SAFE_INTEGER) &&
+    (status === 1 || status === 2));
+  let start = first, end = last;
+  while (start < end) {
+    const middle = (start + end) / 2n;
+    const state = await statusAt(await blockAt(middle, rpc));
+    requireMatch(state === 0 || state === status);
+    if (state === 0) start = middle + 1n;
+    else end = middle;
+  }
+  return blockAt(start, rpc);
+}
+
 /** Search monotonic v5 state by block, then query logs for exactly one block.
  * The execution node needs historical state for the original funding interval. */
 export async function discoverBaseBullSettlement(
@@ -646,16 +681,9 @@ async function discoverSettlement(
   };
   const status = await statusAt(finalized.hash);
   if (!status) return null;
-  let start = original.block.number,
-    end = finalized.number;
-  while (start < end) {
-    const middle = (start + end) / 2n;
-    const state = await statusAt((await blockAt(middle, rpc)).hash);
-    requireMatch(state === 0 || state === status);
-    if (state === 0) start = middle + 1n;
-    else end = middle;
-  }
-  const block = await blockAt(start, rpc);
+  const block = await findBaseBullTerminalBlock(original.block.number, finalized.number,
+    status, b => statusAt(b.hash), rpc);
+  const start = block.number;
   const kind = status === 1 ? "release" : "refund";
   requireMatch(
     kind === "release"
