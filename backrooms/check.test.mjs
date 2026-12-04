@@ -245,6 +245,35 @@ test("a malformed proposal JSON is reported as a validation error", () => {
   }
 });
 
+test("a proposal file that is not valid UTF-8 is reported as a validation error", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-utf8-"));
+  try {
+    mkdirSync(join(dir, "proposals"));
+    const template = JSON.parse(readFileSync(join(here, "examples", "spool-21.json"), "utf8"));
+    const [before, after] = JSON.stringify({ ...template, description: "A cafMARKER room with an accent." }).split("MARKER");
+    const file = join(dir, "proposals", "spool-21.json");
+    // A Windows-1252 editor writes "é" as the single byte 0xE9, which is not UTF-8.
+    // Read as UTF-8 it became U+FFFD, and the proposal passed with that text.
+    writeFileSync(file, Buffer.concat([Buffer.from(before), Buffer.from([0xe9]), Buffer.from(after)]));
+    const bad = spawnSync(process.execPath, [join(here, "check.mjs"), file], {
+      encoding: "utf8",
+    });
+    assert.equal(bad.status, 1, bad.stdout);
+    assert.match(bad.stderr, /spool-21\.json: not valid JSON/);
+    assert.doesNotMatch(bad.stdout, /are valid/);
+
+    // The same sentence written as UTF-8, with a character outside the BMP, still passes.
+    writeFileSync(file, JSON.stringify({ ...template, description: "A café room with an accent \u{1F3A4}." }));
+    const good = spawnSync(process.execPath, [join(here, "check.mjs"), file], {
+      encoding: "utf8",
+    });
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /1 proposal file\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a malformed catalogue is reported as a validation error", () => {
   const result = runCheckerWithCatalogueText("{not valid json");
   assert.equal(result.status, 1, result.stdout);
