@@ -7,15 +7,16 @@ import {
 } from "./bull-base-funding";
 import { bullHireChains } from "./bull-hire";
 import { BullX402NonceJournal } from "./bull-x402-nonce";
+import { bullX402ObservedCommitment, BULL_X402_OBSERVED_COMMITMENT_PROFILE } from "./bull-x402-commitment";
 
 // Verified Base v5 source:
 // https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=abi,sources
 // Kind.Unless = 5. Only target may object before value; attested[id][0]
 // means OBJECTED, not approved. Release requires time >= value, no
 // objection and time <= expiry; refund requires time > expiry.
-// The exact Bull nonce-to-termsHash encoder is NOT established. This module
-// checks a previously retained, independently approved *opaque hash pin*,
-// not the hash preimage or facilitator validity. Never grant service here.
+// The nonce hash must match the locally reproduced prepare-vector profile
+// AND the independently approved retained pin. This is empirical evidence,
+// not an authenticated upstream implementation or permission to serve.
 const base = bullHireChains.base;
 const creation = new Interface(["function createAgreement(tuple(address payee,address asset,uint256 amount,uint64 expiry,bytes32 termsHash,tuple(uint8 kind,address target,bytes data,uint256 value)[] conditions) p,tuple(uint256 feeWei,uint64 expiry,bytes sig) q) payable returns(uint256)"]);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
@@ -109,6 +110,12 @@ export async function observeBullX402Lock(
   const expected=pin(readApprovedPin,original.offer_digest,original.reservation_id);
   const {offer,candidate}=original;
   const rq=offer.requirements;
+  const commitment=bullX402ObservedCommitment({
+    payTo:rq.payTo,nonce:rq.extra.nonce,resource:rq.extra.resource,
+  });
+  // Do not let even a self-consistent substituted pin/receipt bypass the
+  // original offer. No RPC should be necessary to reject a changed commitment.
+  check(expected.terms_hash===commitment);
   const end=expected.window_ends_at_seconds,expiry=expected.agreement_expires_at_seconds;
   check(expected.minimum_remaining_window_seconds<=rq.extra.windowSeconds &&
     expiry>end && expiry-end>=expected.minimum_refund_delay_seconds);
@@ -120,7 +127,7 @@ export async function observeBullX402Lock(
   const terms:BaseBullFundingTerms={
     chain:"base",contract:base.agreement,token:base.token,
     payer:offer.payer,payee:rq.payTo,arbiter:rq.extra.arbiter,
-    amount_micro:rq.amount,terms_hash:expected.terms_hash,expires_at_seconds:expiry,
+    amount_micro:rq.amount,terms_hash:commitment,expires_at_seconds:expiry,
   };
   const proof=await readOriginalBaseBullLock(terms,candidate.funding_transaction_hash,rpc);
   if(!proof)return null;
@@ -172,6 +179,10 @@ export async function observeBullX402Lock(
     finalized_timestamp_seconds:Number(proof.finalized.timestamp),
     state:current,objected_at_funding:initial.objected,
     principal_lock_observed:true as const,exact_approved_terms_hash_observed:true as const,
+    nonce_commitment_profile:BULL_X402_OBSERVED_COMMITMENT_PROFILE,
+    nonce_commitment_hash:commitment,
+    nonce_commitment_matches_observed_profile:true as const,
+    // Upstream implementation/source and real funded replay are separate.
     nonce_commitment_verified:false as const,funding_verified:false as const,
     settlement_verified:false as const,authorized_to_serve:false as const,
     authorized_to_spend:false as const,
