@@ -1,7 +1,6 @@
 import bs58 from "bs58";
 import { describe, expect, it } from "vitest";
-import * as archive from "../src/external-work/bull-solana-archive";
-import type { BullSolanaArchiveRpc } from "../src/external-work/bull-solana-archive";
+import { readBullSolanaHistoricalPrincipalPair, type BullSolanaArchiveRpc, type BullSolanaPrincipalPins } from "../src/external-work/bull-solana-archive";
 import { bullHireChains } from "../src/external-work/bull-hire";
 
 // All transactions and archival endpoints below are synthetic. The tests
@@ -62,10 +61,8 @@ function fixture(closed=false,sameSlot=false){
   };
   return {funding,later,blocks,rpc};
 }
-async function read(p:unknown,a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc){
-  const fn=Reflect.get(archive,"readBullSolanaHistoricalPrincipalPair");
-  expect(fn).toBeTypeOf("function");
-  return await fn(p,a,b);
+async function read(p:BullSolanaPrincipalPins,a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc){
+  return await readBullSolanaHistoricalPrincipalPair(p,a,b);
 }
 describe("Bull Solana archived principal movement candidates",()=>{
   it.each([[false,false],[true,false],[true,true]] as const)("reconstructs exact original and later SPL movements, closed=%s sameSlot=%s",async(closed,sameSlot)=>{
