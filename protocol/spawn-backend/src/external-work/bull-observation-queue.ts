@@ -232,6 +232,20 @@ export class BullObservationQueue {
       return true;
     });
   }
+  /** Earliest useful dispatch or crashed-lease recovery, including shared
+   * spacing and the single live lease. The host also schedules canonical sweeps
+   * for parked or missed hints even when this returns null. */
+  nextWakeAt(now: number): number | null {
+    time(now);
+    return this.tx(() => {
+      const gate = this.one<Gate>("SELECT next_at,sequence FROM bull_obs_gate WHERE id=1")!;
+      const pending = this.one<{ ready_at: number | null; lease_until: number | null }>(
+        "SELECT min(max(due_at,expires_at)) ready_at,max(expires_at) lease_until FROM bull_obs_queue"
+      )!;
+      if (pending.ready_at === null) return null;
+      return Math.max(now, gate.next_at, pending.ready_at, pending.lease_until ?? 0);
+    });
+  }
   /** Parked follow-ups remain outstanding but are not active queue admissions. */
   parkedStats(now: number) {
     time(now);
