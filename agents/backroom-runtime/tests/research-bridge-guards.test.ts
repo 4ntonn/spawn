@@ -72,12 +72,13 @@ test('NativeResearchBridge constructor rejects invalid authority or conversation
 
 test('NativeResearchBridge send, read, and abort fail closed when conversation factory returns an incomplete handle', async () => {
   const binding = await makeValidBinding();
+  const sideEffects: string[] = [];
   const authority = {
     resolve: async () => binding,
-    prepare: async () => {},
+    prepare: async () => { sideEffects.push('prepare'); },
     admitted: async () => {},
     admission: async () => ({ uid: 'uid_1', submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
-    stop: async () => {},
+    stop: async () => { sideEffects.push('stop'); },
   } as unknown as NativeResearchAuthority;
 
   for (const badHandle of [null, undefined, {}, { dispatch: async () => ({}) }]) {
@@ -86,4 +87,5 @@ test('NativeResearchBridge send, read, and abort fail closed when conversation f
     await assert.rejects(bridge.read(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
     await assert.rejects(bridge.abort(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
   }
+  assert.deepEqual(sideEffects, []);
 });
