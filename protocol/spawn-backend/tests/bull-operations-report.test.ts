@@ -114,3 +114,19 @@ it("propagates infrastructure and authority failure rather than reporting a succ
     expect(f.journal.read("a")?.status).toBe("funded");
   } finally {f.sql.db.close();}
 });
+
+it("downgrades locked and deferred exposure when the lock is not the exact original funding transaction",()=>{
+  const f=fixture();
+  try {
+    f.put("a","funded",{facts:fact("locked","r",true,1),fields:{lock:{agreement_id:"a",transaction_hash:"tx-other"}}});
+    f.put("b","settlement_intent",{facts:fact("deferred_credit","r",true,2),fields:{lock:{agreement_id:"b",transaction_hash:"tx-other"},deferred_credit:{receipt:{}},settlement_check:"credit_unclaimed"}});
+    f.put("c","settlement_intent",{facts:fact("deferred_credit","r",true,3),fields:{funding_tx:null,deferred_credit:{receipt:{}},settlement_check:"credit_unclaimed"}});
+    f.put("d","funded",{facts:fact("locked","r",true,4)});
+    f.put("e","settlement_intent",{facts:fact("deferred_credit","r",true,5),fields:{deferred_credit:{receipt:{}},settlement_check:"credit_unclaimed"}});
+    const r=f.view();
+    expect(r.totals).toMatchObject({inconsistentFacts:3,unresolvedOriginals:5,heldCapacity:5});
+    expect(r.totals.byExposure).toMatchObject({unclassified:3,locked:1,deferred_credit:1});
+    expect(r.principalByAsset[0].exposureMicro).toMatchObject({unclassified:"75000000",locked:"25000000",deferred_credit:"25000000"});
+    expect(r.principalByAsset[0].recordedMicro).toMatchObject({funded:"50000000",settlement_intent:"75000000"});
+  } finally {f.sql.db.close();}
+});

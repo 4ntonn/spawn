@@ -75,16 +75,18 @@ function originalAmount(order: BullOrder, id: string, chain: string) {
 /** Sanity checks only: the host must independently establish exposure using
  * its existing verifier. These tests cannot upgrade unclassified evidence. */
 function compatible(order: BullOrder, exposure: BullOperationalExposure) {
+  const originalLock = typeof order.funding_tx === "string" && order.funding_tx.length > 0 &&
+    !!order.lock && order.lock.transaction_hash === order.funding_tx &&
+    typeof order.lock.agreement_id === "string" && order.lock.agreement_id.length > 0;
   switch (exposure) {
     case "unclassified": return true;
     case "unsubmitted": return order.status === "funding_intent" && !order.funding_tx && !order.lock && !order.terminal && !order.deferred_credit;
     case "effect_unknown": return !!order.funding_tx && !(order.terminal && order.settlement_check === "confirmed");
-    case "locked": return !!order.funding_tx && !!order.lock && !order.terminal && !order.deferred_credit;
-    case "deferred_credit": return !!order.lock && !!order.deferred_credit && !order.terminal && order.settlement_check === "credit_unclaimed";
+    case "locked": return originalLock && !order.terminal && !order.deferred_credit;
+    case "deferred_credit": return originalLock && !!order.deferred_credit && !order.terminal && order.settlement_check === "credit_unclaimed";
     case "released":
     case "refunded":
-      return order.settlement_check === "confirmed" && !!order.lock && !!order.terminal &&
-        order.lock.transaction_hash === order.funding_tx &&
+      return order.settlement_check === "confirmed" && originalLock && !!order.lock && !!order.terminal &&
         order.terminal.agreement_id === order.lock.agreement_id &&
         order.terminal.kind === (exposure === "released" ? "release" : "refund") &&
         (exposure === "released" ? order.status === "released" || order.status === "released_unreviewed" : order.status === "refunded");
