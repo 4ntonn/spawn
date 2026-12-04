@@ -83,15 +83,27 @@ function fixture(){
   return {sql,journal,offer,pin,b,f,receipt,raw,makeInput,initial,current,rpc,observe};
 }
 describe("Bull x402 original lock and Unless condition observation",()=>{
-  it("observes retained principal and exact opaque terms without qualifying nonce binding or delivery",async()=>{
+  it("observes retained principal and reproduces the observed nonce profile without qualifying delivery",async()=>{
     const x=fixture();try{
       const seen=await x.observe();
       expect(seen).toMatchObject({lock:{agreement_id:id,transaction_hash:funding,block_hash:first},
         state:{status:"open",objected:false},principal_lock_observed:true,exact_approved_terms_hash_observed:true,
+        nonce_commitment_profile:"bull-x402-prepare-observed-2026-12-04",
+        nonce_commitment_hash:termsHash,nonce_commitment_matches_observed_profile:true,
         nonce_commitment_verified:false,funding_verified:false,settlement_verified:false,
         authorized_to_serve:false,authorized_to_spend:false});
       expect(await x.observe()).toEqual(seen);
       expect(seen?.evidence_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    }finally{x.sql.db.close();}
+  });
+  it("rejects a wrong opaque hash before any RPC, despite a trusted resolver",async()=>{
+    const x=fixture();try{
+      x.pin.terms_hash=d("f");
+      let calls=0;
+      await expect(x.observe(async()=>{calls++;throw Error("RPC must not be read");}))
+        .rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH"});
+      expect(calls).toBe(0);
+      expect(x.journal.read(n,auth)?.candidate?.funding_transaction_hash).toBe(funding);
     }finally{x.sql.db.close();}
   });
   it("preserves objection as objection, not approval",async()=>{
