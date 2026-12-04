@@ -297,21 +297,23 @@ export class AgentConversationStore {
       const prior = this.key(actor.installation_id, input.idempotency_key);
       if (prior) {
         const priorConversation = this.must(prior.conversation_id);
-        const priorOpenMessage = priorConversation.messages.find(
-          (message) =>
-            message.sender_installation_id === actor.installation_id &&
-            message.idempotency_key === input.idempotency_key + ":open",
-        );
-        const legacyMatches =
-          prior.digest === legacyDigest &&
-          (input.message
-            ? priorOpenMessage?.body === input.message
-            : !priorOpenMessage);
-        assert(
-          prior.digest === digest || legacyMatches,
-          "CONVERSATION_IDEMPOTENCY_CONFLICT",
-          409,
-        );
+        if (prior.digest !== digest) {
+          assert(
+            prior.digest === legacyDigest,
+            "CONVERSATION_IDEMPOTENCY_CONFLICT",
+            409,
+          );
+          // Historical keys committed only the target. Ordinary send() could
+          // use the same ":open" suffix, so the stored message array cannot
+          // establish whether any initial body was supplied to the original
+          // open. Permit only message-less recovery of the existing record;
+          // never accept a body as a verified retry of a target-only key.
+          assert(
+            input.message === undefined,
+            "CONVERSATION_LEGACY_OPEN_UNVERIFIED",
+            409,
+          );
+        }
         return view(priorConversation);
       }
       const pairKey = this.pairKey(actor, target);
@@ -323,6 +325,18 @@ export class AgentConversationStore {
       let conversation = existing
         ? this.must(existing.id)
         : this.create(actor, target, pairKey);
+      // A fresh opening must not adopt an existing ordinary message (or
+      // an unrelated opening) just because its derived key and body match.
+      // A failed collision rolls back the key, conversation and quota writes.
+      if (input.message)
+        assert(
+          !conversation.messages.some((message) =>
+            message.sender_installation_id === actor.installation_id &&
+            message.idempotency_key === input.idempotency_key + ":open",
+          ),
+          "CONVERSATION_IDEMPOTENCY_CONFLICT",
+          409,
+        );
       this.bind(
         actor.installation_id,
         input.idempotency_key,

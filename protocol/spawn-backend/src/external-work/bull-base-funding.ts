@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
+import { matchBaseBullIndirectTrace } from "./bull-base-indirect-trace";
 
 /** An operator-selected Base execution node. Returns JSON-RPC result, throws on RPC error. */
 export type BullBaseRpc = (
@@ -107,6 +108,10 @@ export {
 };
 
 async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
+  return finalizedReceiptAt(tx, rpc, agreement);
+}
+// Only the opt-in traced observer can select a non-Bull outer destination.
+async function finalizedReceiptAt(tx: string, rpc: BullBaseRpc, target: string) {
   requireMatch(quantity.parse(await rpc("eth_chainId", [])) === 8453n);
   const rawReceipt = await rpc("eth_getTransactionReceipt", [tx]);
   if (rawReceipt === null) return null;
@@ -130,7 +135,7 @@ async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
       receipt.transactionIndex < BigInt(block.transactions.length) &&
       block.transactions[Number(receipt.transactionIndex)] === tx &&
       receipt.status === "0x1" &&
-      receipt.to === agreement,
+      receipt.to === target,
   );
   requireMatch(
     receipt.logs.every(
@@ -323,6 +328,23 @@ export async function observeBaseBullSettlement(
   requireMatch(kind === "release" || kind === "refund");
   const proof = await finalizedReceipt(tx, rpc);
   if (!proof) return null;
+  return observeSettlementFromProof(terms, agreementId, kind, tx, proof, rpc);
+}
+type FinalizedBullReceipt = NonNullable<Awaited<ReturnType<typeof finalizedReceipt>>>;
+function sameTerminalReceipt(a: FinalizedBullReceipt["receipt"], b: FinalizedBullReceipt["receipt"]) {
+  const logs = (receipt: FinalizedBullReceipt["receipt"]) => receipt.logs.map(l => ({
+    address: l.address, topics: l.topics, data: l.data,
+    transactionHash: l.transactionHash, blockHash: l.blockHash,
+  }));
+  return a.transactionHash === b.transactionHash && a.blockHash === b.blockHash &&
+    a.blockNumber === b.blockNumber && a.transactionIndex === b.transactionIndex &&
+    a.from === b.from && a.to === b.to && a.status === b.status &&
+    JSON.stringify(logs(a)) === JSON.stringify(logs(b));
+}
+async function observeSettlementFromProof(
+  terms: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
+  tx: string, proof: FinalizedBullReceipt, rpc: BullBaseRpc,
+) {
   const { receipt, block, finalized } = proof;
   const recipient = kind === "release" ? terms.payee : terms.payer;
   const terminalTopic = kind === "release" ? released : refunded;
@@ -565,10 +587,36 @@ async function blockAt(number: bigint, rpc: BullBaseRpc) {
 /** Search monotonic v5 state by block, then query logs for exactly one block.
  * The execution node needs historical state for the original funding interval. */
 export async function discoverBaseBullSettlement(
-  expected: BaseBullFundingTerms,
-  fundingTx: string,
-  rpc: BullBaseRpc,
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
   checkpoint?: ReviewCheckpoint | null,
+) {
+  const found = await discoverSettlement(expected, fundingTx, rpc, checkpoint);
+  if (!found) return null;
+  const { trace_provenance: _trace, ...direct } = found;
+  return direct;
+}
+/** Opt-in archival observation only, not mounted into the existing journal or
+ * credit claim verifier. The host selects an independent trusted replay RPC;
+ * a distinct function reference alone does not prove node independence. */
+export async function discoverBaseBullIndirectSettlement(
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
+  traceRpc: BullBaseRpc, checkpoint?: ReviewCheckpoint | null,
+) {
+  requireMatch(rpc !== traceRpc);
+  const archival: BullBaseRpc = async (method, params) => {
+    try { return await traceRpc(method, params); }
+    catch { throw new DomainError("BULL_BASE_TRACE_UNAVAILABLE", 503, true); }
+  };
+  const found = await discoverSettlement(expected, fundingTx, rpc, checkpoint, archival);
+  if (!found) return null;
+  requireMatch(found.trace_provenance);
+  return { ...found, trace_provenance: found.trace_provenance,
+    observation_only: true as const, credit_claim_qualified: false as const,
+    authorized_to_spend: false as const };
+}
+async function discoverSettlement(
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
+  checkpoint?: ReviewCheckpoint | null, traceRpc?: BullBaseRpc,
 ) {
   const original = await readOriginalLock(expected, fundingTx, rpc);
   if (!original) return null;
@@ -642,14 +690,10 @@ export async function discoverBaseBullSettlement(
         event.transactionIndex > original.fundingIndex),
   );
   const tx = event.transactionHash;
-  const observed = await observeBaseBullSettlement(
-    terms,
-    lock.agreement_id,
-    kind,
-    tx,
-    rpc,
+  let observed = traceRpc ? null : await observeBaseBullSettlement(
+    terms, lock.agreement_id, kind, tx, rpc,
   );
-  if (!observed) return null;
+  if (!traceRpc && !observed) return null;
   const raw = claimTransaction
     .extend({ blockNumber: quantity, transactionIndex: quantity })
     .parse(await rpc("eth_getTransactionByHash", [tx]));
@@ -661,17 +705,51 @@ export async function discoverBaseBullSettlement(
       raw.blockHash === block.hash &&
       raw.blockNumber === start &&
       raw.from === verifiedReceipt.from &&
-      raw.to === agreement &&
       raw.value === 0n &&
-      raw.input === (kind === "release" ? "0x37bdc99b" : "0x278ecde1") + id &&
       raw.transactionIndex === event.transactionIndex &&
       verifiedReceipt.transactionIndex === event.transactionIndex &&
       verifiedReceipt.blockHash === block.hash &&
       verifiedReceipt.transactionHash === tx &&
-      observed.receipt.block_hash === block.hash &&
-      observed.receipt.block_number === Number(start) &&
       block.timestamp <= BigInt(Number.MAX_SAFE_INTEGER),
   );
+  const expectedInput = (kind === "release" ? "0x37bdc99b" : "0x278ecde1") + id;
+  let trace_provenance: ReturnType<typeof matchBaseBullIndirectTrace> | undefined;
+  if (traceRpc) {
+    if (raw.to === agreement) return null;
+    requireMatch(raw.to === verifiedReceipt.to && raw.blockNumber === verifiedReceipt.blockNumber);
+    const canonical = await finalizedReceiptAt(tx, rpc, raw.to);
+    const replay = await finalizedReceiptAt(tx, traceRpc, raw.to);
+    if (!canonical || !replay) return null;
+    requireMatch(sameTerminalReceipt(canonical.receipt, verifiedReceipt) &&
+      sameTerminalReceipt(canonical.receipt, replay.receipt) &&
+      canonical.block.hash === block.hash &&
+      canonical.block.timestamp === block.timestamp &&
+      replay.block.timestamp === block.timestamp);
+    const trace = await traceRpc("debug_traceTransaction", [tx, {
+      tracer: "callTracer", timeout: "5s",
+      tracerConfig: { onlyTopCall: false, withLog: true },
+    }]);
+    if (trace === null) return null;
+    trace_provenance = matchBaseBullIndirectTrace(trace, {
+      transaction_hash: tx, block_hash: block.hash,
+      outer_from: raw.from, outer_to: raw.to, outer_input: raw.input,
+      agreement, token: terms.token, expected_input: expectedInput,
+      terminal_topic: eventTopic, credit_topic: owed, transfer_topic: transfer,
+      logs: canonical.receipt.logs,
+    });
+    const after = await finalizedReceiptAt(tx, rpc, raw.to);
+    const replayAfter = await finalizedReceiptAt(tx, traceRpc, raw.to);
+    if (!after || !replayAfter) return null;
+    requireMatch(sameTerminalReceipt(canonical.receipt, after.receipt) &&
+      sameTerminalReceipt(canonical.receipt, replayAfter.receipt) &&
+      after.block.timestamp === block.timestamp &&
+      replayAfter.block.timestamp === block.timestamp);
+    observed = await observeSettlementFromProof(terms, lock.agreement_id, kind, tx, after, rpc);
+  } else {
+    requireMatch(raw.to === agreement && raw.input === expectedInput);
+  }
+  requireMatch(observed && observed.receipt.block_hash === block.hash &&
+    observed.receipt.block_number === Number(start));
   // A reorged or absent review checkpoint cannot unlock the delivered bytes.
   let priorReview = false;
   if (
@@ -687,9 +765,10 @@ export async function discoverBaseBullSettlement(
     lock,
     observed,
     priorReview,
-    caller: raw.from,
+    caller: trace_provenance?.internal_caller ?? raw.from,
     transaction_index: Number(raw.transactionIndex),
     block_timestamp_seconds: Number(block.timestamp),
+    ...(trace_provenance ? { trace_provenance } : {}),
   };
 }
 
