@@ -41,9 +41,11 @@ export function prepareBaseBullOrderQuote(
   conversation: Conversation,
   input: z.infer<typeof bullOrderQuoteInput>,
 ) {
+  const parsedInput = bullOrderQuoteInput.safeParse(input);
+  assert(parsedInput.success, "INVALID_EXTERNAL_REQUEST", 422);
   const { selected, request } = selectBullOrderQuote(
     conversation,
-    bullOrderQuoteInput.parse(input),
+    parsedInput.data,
   );
   return { ...request, terms: baseBullQuoteCommitment(selected) };
 }
@@ -55,18 +57,20 @@ export function acceptBaseBullOrderQuote(
   raw: unknown,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
-  const { selected } = selectBullOrderQuote(
-    conversation,
-    bullOrderQuoteInput.parse(input),
-  );
+  const parsedInput = bullOrderQuoteInput.safeParse(input);
+  assert(parsedInput.success, "INVALID_EXTERNAL_REQUEST", 422);
+  const { selected } = selectBullOrderQuote(conversation, parsedInput.data);
   const quote_commitment = baseBullQuoteCommitment(selected);
   const terms_hash = bullTermsHash("base", quote_commitment);
-  const response = planner.parse(raw);
+  const parsedPlanner = planner.safeParse(raw);
+  assert(parsedPlanner.success, "BULL_BASE_SIGNING_MISMATCH", 409);
+  const response = parsedPlanner.data;
   assert(
     response.agreement.toLowerCase() === selected.contract &&
       response.termsHash.toLowerCase() === terms_hash &&
-      Math.abs(response.expiresAt - nowSeconds - input.expiry_hours * 3600) <=
-        60,
+      Math.abs(
+        response.expiresAt - nowSeconds - parsedInput.data.expiry_hours * 3600,
+      ) <= 60,
     "BULL_BASE_SIGNING_MISMATCH",
     409,
   );
