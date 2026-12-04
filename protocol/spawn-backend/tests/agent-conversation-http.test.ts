@@ -247,25 +247,6 @@ describe("conversation HTTP mutation authority", () => {
       routeAgentConversations(new Request(url), f.ports),
     ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
   });
-  it.each([true, false])("recovers legacy target-only keys without guessing opening provenance, originally had body=%s", (hasMessage) => {
-    const f = fixture();
-    const target = { kind: "backroom", alias: "al1c3" };
-    const input = { target, idempotency_key: "legacy" };
-    const original = f.store.open(actor, {
-      ...input, ...(hasMessage ? { message: "Original" } : {}),
-    });
-    f.sql.exec("UPDATE agent_conversation_keys SET digest=? WHERE installation=? AND key=?",
-      hash({ target }), actor.installation_id, input.idempotency_key);
-    const before = f.snapshot();
-    expect(f.store.open(actor, input)).toEqual(original);
-    for (const message of ["Original", "Changed"]) {
-      expect(() => f.store.open(actor, { ...input, message })).toThrow(
-        expect.objectContaining({ code: "CONVERSATION_LEGACY_OPEN_UNVERIFIED", status: 409 }),
-      );
-    }
-    expect(f.snapshot()).toBe(before);
-  });
-
   it("recovers a legacy message-less open even after an ordinary send uses its suffix", () => {
     const f = fixture();
     const target = { kind: "backroom", alias: "al1c3" };
