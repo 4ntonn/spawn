@@ -5,6 +5,7 @@ import { routeAgentConversations } from "../src/external-work/agent-conversation
 import { bullHireInput, prepareBullHire } from "../src/external-work/bull-hire";
 import type { ExternalPrincipal } from "../src/external-work/contracts";
 import { TestSql } from "./sql";
+import { BullProviderRateGate, bullProviderFetch } from "../src/external-work/bull-provider-rate";
 
 const buyer = { installation_id: "buyer", bot_name: "Buyer", room_ids: [] };
 const seller = { installation_id: "seller", bot_name: "Seller", room_ids: [] };
@@ -72,7 +73,7 @@ function fixture(
     room_ids: [],
     job_ids: [],
   } as ExternalPrincipal;
-  const ports = {
+  const ports: Parameters<typeof routeAgentConversations>[1] = {
     store,
     enabled: true,
     authorize: async () => principal,
@@ -169,6 +170,17 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
     expect(f.store.read(buyer, f.input.conversation_id).draft).toEqual(
       f.conversation.draft,
     );
+  });
+  it("shares a durable host provider gate across authenticated planning calls", async () => {
+    const a = fixture(), b = fixture(), sql = new TestSql();
+    const gate = new BullProviderRateGate(sql, (fn) => sql.transaction(fn));
+    const send = vi.fn(async (url: string, init?: RequestInit) => Response.json(provider(url, init)));
+    a.ports.bullProviderFetch = bullProviderFetch(gate, () => 100, send as typeof fetch);
+    b.ports.bullProviderFetch = bullProviderFetch(gate, () => 100, send as typeof fetch);
+    expect((await a.route())?.status).toBe(200);
+    await expect(b.route()).rejects.toMatchObject({ code: "BULL_PROVIDER_RATE_LIMITED", status: 429, envelope: { details: { retry_at_ms: 120101 } } });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(b.store.read(buyer, b.input.conversation_id).draft).toEqual(b.conversation.draft);
   });
   it("requires disclosure opt-in, initiator, two current agreements and the pinned unfunded draft", async () => {
     const f = fixture(),
