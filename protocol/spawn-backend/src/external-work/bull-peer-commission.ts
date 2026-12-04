@@ -602,6 +602,7 @@ export class BullPeerCommissions {
       "BULL_PEER_RETURN_PENDING",
       409,
     );
+    const originalObservation = hash(order);
     const result: PeerReturn = {
       outcome: "returned",
       child_order_id: childOrderId,
@@ -638,15 +639,14 @@ export class BullPeerCommissions {
       "BULL_PEER_ARTIFACT_MISMATCH",
       409,
     );
-    if (policy) {
-      result.artifact_media = videoEvidence(bytes);
-      // A second observation must still select exactly the reviewed paid revision.
-      const current = await readChild(childOrderId);
-      assert(
-        current && hash(current) === hash(order),
-        "BULL_PEER_ORIGINAL_REQUIRED", 409,
-      );
-    }
+    if (policy) result.artifact_media = videoEvidence(bytes);
+    // Compare to the pre-read observation for every artifact, even when a
+    // host reuses a mutable snapshot rather than returning a fresh object.
+    const current = await readChild(childOrderId);
+    assert(
+      current && hash(current) === originalObservation,
+      "BULL_PEER_ORIGINAL_REQUIRED", 409,
+    );
     return this.commitOutcome(link, result, () =>
       this.parent.apply(request, result, bytes),
     );
