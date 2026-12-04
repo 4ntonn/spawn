@@ -69,13 +69,16 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
   const store = () => new BullFundedOrderStore(sql, fn => sql.transaction(fn), () => now);
   async function original(key, output) {
     const conversations = new AgentConversationStore(sql, fn => sql.transaction(fn), () => now);
-    const opened = conversations.open(buyer, {
-      idempotency_key: key, target: { kind: 'installation', installation_id: 'seller' }, message: 'Count LF',
-    }, { participant: { ...seller, active: true, can_read: true, can_write: true } });
+    const conversationId = sql.transaction(() => conversations.openServiceHire(
+      buyer, 'hire-' + key, { ...seller, active: true, can_read: true, can_write: true },
+    ));
+    const opened = conversations.send(buyer, {
+      conversation_id: conversationId, idempotency_key: 'message-' + key, body: 'Count LF',
+    });
     const ids = { conversation_id: opened.conversation_id, transcript_hash: opened.transcript_hash };
     conversations.agree(buyer, ids);
     conversations.agree(seller, ids);
-    const agreed = conversations.draft(buyer, { ...ids, idempotency_key: key,
+    const agreed = conversations.draft(buyer, { ...ids, idempotency_key: 'draft-' + key,
       proposal: { title: 'Computational commission', summary: 'Public selected bytes', deliverable: 'Four byte LF count',
         acceptance_criteria: criteria, proposed_micro_usdc: '25000000' },
     });
