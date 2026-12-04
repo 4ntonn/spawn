@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert z.read('index.html')==z.read('source-export.html')==exported.read_bytes()
         assert b'type="module"' not in z.read('index.html') and b'src="play.mjs"' not in z.read('index.html')
         for name,digest in report['file_sha256'].items():assert hashlib.sha256(z.read(name)).hexdigest()==digest,name
-        assert report['source_export_bytes']<=4720 # 4700 + 20 for the step() seconds type guard
+        assert report['source_export_bytes']<=4700
         assert json.loads(z.read('art-receipt.json'))['synthetic'] is True
         assert {'source/layout.mjs','source/game.mjs','source/play.mjs','source/index.html'}<=set(z.namelist())
     art_source=(root/'fixture-art.json').read_text();art=json.loads(art_source);source=exported.read_text()
