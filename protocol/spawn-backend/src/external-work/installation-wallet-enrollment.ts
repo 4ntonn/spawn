@@ -96,6 +96,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
           (!requested || sameWallet(original, requested)), "WALLET_ENROLLMENT_CONFLICT");
         return original;
       }
+      // The intent id is the registry-wide idempotency key, not one per slot:
+      // reusing it for another network, installation or epoch is a conflict.
+      check(!one(this.store.sql, "SELECT 1 FROM agent_wallet_enrollments_v1 WHERE intentId=?", intentId),
+        "WALLET_ENROLLMENT_CONFLICT");
       const dedicated = one<Installation & Wallet>(this.store.sql,
         "SELECT * FROM agent_wallet_assignments_v1 WHERE installationId=? AND network=?", installationId, network);
       if (dedicated) check(requested && sameWallet(dedicated, requested) && dedicated.ownerId === owner.ownerId &&
