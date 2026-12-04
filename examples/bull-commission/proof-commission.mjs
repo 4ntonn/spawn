@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { canonicalJson, verifyEnvelope } from '../../protocol/spawn-backend/src/core/research-exchange.mjs';
 import { prepare, PROFILE, RULE, policyDigest } from '../../protocol/verification/execution/handoff.mjs';
 import { OPENVM_PROFILE, verifyDeliveryBytes } from '../../protocol/verification/execution/verify.mjs';
@@ -11,21 +12,30 @@ const idPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
 const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const snapshot = value => JSON.parse(canonicalJson(value));
 const check = (ok, code) => { if (!ok) throw Error(code); };
+const validId = value => typeof value === 'string' && idPattern.test(value);
+const validDigest = value => typeof value === 'string' && digestPattern.test(value);
+function proofPolicy(profile) {
+  check([PROFILE, OPENVM_PROFILE].includes(profile), 'BULL_PROOF_PROFILE_UNSUPPORTED');
+  const path = profile === PROFILE ? 'profile.json' : 'openvm/profile.json';
+  const policy = JSON.parse(readFileSync(new URL('../../protocol/verification/execution/' + path, import.meta.url), 'utf8'));
+  check(policy.profile === profile, 'BULL_PROOF_PROFILE_UNSUPPORTED');
+  return policy;
+}
 
 // The existing bilateral proposal commits its criteria array; the peer digest
 // already commits the selected input, stage, buyer and provider. No new signed
 // fields or generic payment/approval authority are introduced by this example.
 export function proofCriterion(request, profile) {
-  check([PROFILE, OPENVM_PROFILE].includes(profile), 'BULL_PROOF_PROFILE_UNSUPPORTED');
+  const policy = proofPolicy(profile);
   const peer = snapshot(request);
-  check(idPattern.test(peer.stage_id) && Number.isSafeInteger(peer.stage_revision) &&
+  check(validId(peer.stage_id) && Number.isSafeInteger(peer.stage_revision) &&
     peer.stage_revision > 0 && peer.selected_input?.classification === 'public' &&
-    digestPattern.test(peer.selected_input.content_hash) &&
+    validDigest(peer.selected_input.content_hash) &&
     Number.isSafeInteger(peer.selected_input.revision) && peer.selected_input.revision > 0 &&
     !peer.selected_output_policy, 'BULL_PROOF_INPUT_UNSUPPORTED');
   return prefix + canonicalJson({
     schema: 'spawn.bull-proof-criterion.v1', profile, rule: RULE,
-    checker_policy_sha256: policyDigest, output_schema: 'uint32le',
+    checker_policy_sha256: policyDigest, profile_policy_sha256: hash(policy), output_schema: 'uint32le',
     peer_request_digest: hash(peer), stage: peer.stage_id, stage_revision: peer.stage_revision,
     input_sha256: peer.selected_input.content_hash, input_revision: peer.selected_input.revision,
   });
@@ -40,15 +50,15 @@ function bindingFor(order, peer, criteria, receiverProfile) {
     terms.buyer_installation === peer.buyer?.installation_id &&
     terms.seller_installation === peer.provider?.installation_id &&
     terms.service_revision === peer.service_revision &&
-    idPattern.test(terms.order_id) && order.job_id === terms.order_id &&
+    validId(terms.order_id) && order.job_id === terms.order_id &&
     selected && Number.isSafeInteger(selected.revision) && selected.revision > 0 &&
-    digestPattern.test(selected.artifact_hash) && idPattern.test(selected.receipt_id),
+    validDigest(selected.artifact_hash) && validId(selected.receipt_id),
     'BULL_PROOF_ORIGINAL_MISMATCH');
   const { buyer, seller } = order.approvals ?? {};
   check(buyer?.role === 'buyer' && seller?.role === 'seller' &&
     buyer.order_digest === order.order_digest && seller.order_digest === order.order_digest &&
     buyer.installation_id === terms.buyer_installation && seller.installation_id === terms.seller_installation &&
-    idPattern.test(buyer.owner_id) && idPattern.test(seller.owner_id) && buyer.owner_id !== seller.owner_id,
+    validId(buyer.owner_id) && validId(seller.owner_id) && buyer.owner_id !== seller.owner_id,
     'BULL_PROOF_APPROVAL_MISMATCH');
   check(Array.isArray(criteria) && criteria.length > 0 && criteria.length <= 16 &&
     criteria.every(x => typeof x === 'string' && x.length > 0 && x.length <= 4096) &&
@@ -60,6 +70,7 @@ function bindingFor(order, peer, criteria, receiverProfile) {
     schema: 'spawn.bull-proof-delivery.v1', order_id: terms.order_id,
     order_digest: order.order_digest, peer_request_digest: terms.peer_request_digest,
     criteria_digest: terms.criteria_digest, profile: receiverProfile, rule: RULE,
+    profile_policy_sha256: hash(proofPolicy(receiverProfile)),
     stage: peer.stage_id, stage_revision: peer.stage_revision,
     input_sha256: peer.selected_input.content_hash, input_revision: peer.selected_input.revision,
     artifact_sha256: selected.artifact_hash, artifact_revision: selected.revision,
@@ -123,8 +134,12 @@ export async function verifyBullProof(work, receipt, localVerifier) {
     typeof localVerifier === 'string' && localVerifier.length > 0, 'BULL_PROOF_RECEIPT_REQUIRED');
   const proof = Buffer.from(receipt);
   const { binding, args, envelope_sha256 } = await inspect(work);
+  const policy = proofPolicy(binding.profile);
+  check(hash(policy) === binding.profile_policy_sha256, 'BULL_PROOF_POLICY_MISMATCH');
   const verified = await verifyDeliveryBytes(binding.profile, { ...args, receipt: proof, localVerifier });
-  check(verified.verdict === 'execution_verified' && verified.envelope_sha256 === envelope_sha256 &&
+  check(hash(proofPolicy(binding.profile)) === binding.profile_policy_sha256 &&
+    (binding.profile === PROFILE ? verified.image_id === policy.image_id : verified.exe_commit === policy.exeCommit) &&
+    verified.verdict === 'execution_verified' && verified.envelope_sha256 === envelope_sha256 &&
     verified.profile === binding.profile && verified.stage === binding.stage &&
     verified.rule === binding.rule && verified.receipt_sha256 === digest(proof), 'BULL_PROOF_VERDICT_MISMATCH');
   return { ...binding, envelope_sha256, receipt_sha256: verified.receipt_sha256, verdict: 'execution_verified' };

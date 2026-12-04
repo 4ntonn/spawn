@@ -112,6 +112,9 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
   assert.equal(replay.stage, request.stage_id);
   assert.equal(replay.stage_revision, request.stage_revision);
   assert.equal(replay.artifact_sha256, digest(artifact));
+  const profile = JSON.parse(readFileSync(new URL('../../protocol/verification/execution/profile.json', import.meta.url), 'utf8'));
+  assert.equal(replay.profile_policy_sha256, hash(profile));
+  assert.ok(criteria[1].includes(hash(profile)));
   assert.equal(store().read(id).review, null);
   assert.equal(store().read(id).terminal, null);
   assert.equal(store().read(id).status, 'delivered');
