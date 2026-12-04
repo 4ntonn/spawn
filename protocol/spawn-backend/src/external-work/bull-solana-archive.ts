@@ -1,6 +1,7 @@
 import bs58 from "bs58";
+import { sha256 } from "@noble/hashes/sha2.js";
 import { z } from "zod";
-import { assert, DomainError } from "../common";
+import { assert, DomainError, hash } from "../common";
 import { bullHireChains } from "./bull-hire";
 
 /**
@@ -231,4 +232,201 @@ export async function listBullSolanaHistoryPage(
     next_before: rows.at(-1)?.signature ?? null,
     history_complete: false as const, authorized_to_spend: false as const,
   };
+}
+
+
+// The upgradeable-loader programdata address is derived from the sole seed
+// bs58.decode(program) with the loader as program ID (canonical bump 246).
+// Pin this one deployment rather than accept an operator/request-selected
+// pointer or introduce another general PDA implementation.
+// https://solana.com/developers/docs/core/programs/program-deployment
+// https://solana.com/developers/docs/core/pda/pda-derivation
+// Loader-v3 Program/ProgramData metadata lengths: 36/45 bytes.
+// https://github.com/solana-labs/solana/blob/master/sdk/program/src/bpf_loader_upgradeable.rs
+const deploymentLoader="BPFLoaderUpgradeab1e11111111111111111111111";
+const deploymentProgramData="9XfVqLDDatjBESgfbT4jakaQZYU8gXgEBhp6rxZ5JdUN";
+const deploymentTokenProgram="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const deploymentMint=bullHireChains.solana.token;
+const maxAccountBytes=10*1024*1024;
+const deploymentDigest=z.string().regex(/^sha256:[a-f0-9]{64}$/);
+const deploymentReplay=z.object({
+  fingerprint_digest:deploymentDigest,last_deployed_slot:slot,
+}).strict();
+const deploymentAccount=z.object({
+  owner:key,executable:z.boolean(),lamports:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  space:slot.nullish(),
+  data:z.tuple([z.string().max(4*Math.ceil(maxAccountBytes/3)),z.literal("base64")]),
+});
+const deploymentBatch=z.object({
+  context:z.object({slot}),value:z.array(deploymentAccount.nullable()).length(3),
+});
+const deploymentBlock=z.object({blockhash:key});
+type DeploymentAccount=z.infer<typeof deploymentAccount>;
+function deploymentCheck(ok:unknown):asserts ok{
+  assert(ok,"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH",409);
+}
+function deploymentParse<S extends z.ZodType>(schema:S,value:unknown):z.infer<S>{
+  const p=schema.safeParse(value);deploymentCheck(p.success);return p.data;
+}
+async function deploymentRead(rpc:BullSolanaArchiveRpc,method:string,params:readonly unknown[]){
+  try{return await rpc(method,params);}
+  catch{throw new DomainError("BULL_SOLANA_DEPLOYMENT_UNAVAILABLE",503,true);}
+}
+async function deploymentRoot(rpc:BullSolanaArchiveRpc){
+  return deploymentParse(slot,await deploymentRead(rpc,"getSlot",[finalized]));
+}
+async function deploymentAnchor(rpc:BullSolanaArchiveRpc,at:number){
+  const value=await deploymentRead(rpc,"getBlock",[at,{
+    ...finalized,transactionDetails:"none",rewards:false,
+  }]);
+  return value===null?null:deploymentParse(deploymentBlock,value).blockhash;
+}
+function accountBytes(account:DeploymentAccount,expectedSize?:number){
+  const encoded=account.data[0];
+  deploymentCheck(encoded.length>0 && encoded.length%4===0 &&
+    (expectedSize===undefined||encoded.length===4*Math.ceil(expectedSize/3)));
+  let raw:string;
+  try{raw=atob(encoded);}catch{throw new DomainError("BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH",409);}
+  // Reject permissive decoder normalization, whitespace and noncanonical padding.
+  deploymentCheck(btoa(raw)===encoded&&raw.length<=maxAccountBytes&&
+    (account.space==null||account.space===raw.length)&&
+    (expectedSize===undefined||raw.length===expectedSize));
+  return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+function rawSha256(bytes:Uint8Array){
+  return "sha256:"+Array.from(sha256(bytes),v=>v.toString(16).padStart(2,"0")).join("");
+}
+function view(bytes:Uint8Array){
+  return new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+}
+function decodeDeploymentAccounts(programAccount:DeploymentAccount,dataAccount:DeploymentAccount,mintAccount:DeploymentAccount,contextSlot:number){
+  deploymentCheck(programAccount.owner===deploymentLoader&&programAccount.executable&&
+    dataAccount.owner===deploymentLoader&&!dataAccount.executable&&
+    mintAccount.owner===deploymentTokenProgram&&!mintAccount.executable);
+  const programBytes=accountBytes(programAccount,36);
+  deploymentCheck(view(programBytes).getUint32(0,true)===2&&
+    bs58.encode(programBytes.subarray(4,36))===deploymentProgramData);
+  const data=accountBytes(dataAccount);
+  deploymentCheck(data.length>=45+64&&view(data).getUint32(0,true)===3);
+  const deploySlot=view(data).getBigUint64(4,true),option=data[12];
+  // A deployment/upgrade is effective in the next slot. A same-slot view
+  // cannot qualify a usable current version. This is not historical replay.
+  deploymentCheck(deploySlot<BigInt(contextSlot)&&deploySlot<=BigInt(Number.MAX_SAFE_INTEGER)&&
+    (option===0||option===1));
+  const allocation=data.subarray(45);
+  // Identify a 64-bit little-endian ELF-shaped allocation only. The hash
+  // includes all allocation padding; no loader validation or verified build
+  // is inferred merely from ELF magic or a bytecode fingerprint.
+  deploymentCheck(allocation[0]===0x7f&&allocation[1]===0x45&&allocation[2]===0x4c&&
+    allocation[3]===0x46&&allocation[4]===2&&allocation[5]===1&&allocation[6]===1);
+  const mintBytes=accountBytes(mintAccount,82),mintView=view(mintBytes);
+  const mintAuthorityTag=mintView.getUint32(0,true),freezeTag=mintView.getUint32(46,true);
+  deploymentCheck((mintAuthorityTag===0||mintAuthorityTag===1)&&
+    (freezeTag===0||freezeTag===1)&&mintBytes[44]===6&&mintBytes[45]===1);
+  return {
+    deployment:{
+      program,programdata:deploymentProgramData,loader:deploymentLoader,
+      last_deployed_slot:Number(deploySlot),
+      upgrade_authority:option===1?bs58.encode(data.subarray(13,45)):null,
+      program_account_sha256:rawSha256(programBytes),
+      programdata_account_sha256:rawSha256(data),
+      program_allocation_bytes:allocation.length,
+      program_allocation_sha256:rawSha256(allocation),
+    },
+    mint:{
+      address:deploymentMint,token_program:deploymentTokenProgram,decimals:6 as const,initialized:true as const,
+      mint_authority:mintAuthorityTag===1?bs58.encode(mintBytes.subarray(4,36)):null,
+      freeze_authority:freezeTag===1?bs58.encode(mintBytes.subarray(50,82)):null,
+      // Supply and rent are mutable observations, not deployment identity.
+      // No supply, attestation or commercial asset qualification is asserted.
+    },
+  };
+}
+async function readDeploymentSnapshot(rpc:BullSolanaArchiveRpc,minimumContextSlot=0){
+  deploymentCheck(await deploymentRead(rpc,"getGenesisHash",[])===mainnetGenesis);
+  const root=await deploymentRoot(rpc);
+  deploymentCheck(root>=minimumContextSlot);
+  // Atomic RPC batch binds Program, ProgramData and mint to the SAME bank
+  // context. minContextSlot is a floor, NOT a historical-slot query.
+  const raw=await deploymentRead(rpc,"getMultipleAccounts",[
+    [program,deploymentProgramData,deploymentMint],
+    {...finalized,encoding:"base64",minContextSlot:root},
+  ]);
+  if(raw===null)return null;
+  const batch=deploymentParse(deploymentBatch,raw),contextSlot=batch.context.slot;
+  deploymentCheck(contextSlot>=root);
+  const [programAccount,dataAccount,mintAccount]=batch.value;
+  if(!programAccount||!dataAccount||!mintAccount)return null;
+  const decoded=decodeDeploymentAccounts(programAccount,dataAccount,mintAccount,contextSlot);
+  const deploymentHash=await deploymentAnchor(rpc,decoded.deployment.last_deployed_slot);
+  const contextHash=await deploymentAnchor(rpc,contextSlot);
+  if(deploymentHash===null||contextHash===null)return null;
+  deploymentCheck(await deploymentRoot(rpc)>=contextSlot);
+  return {
+    fingerprint:{
+      chain:"solana" as const,genesis_hash:mainnetGenesis,
+      deployment:{...decoded.deployment,last_deployed_block_hash:deploymentHash},mint:decoded.mint,
+    },
+    context_slot:contextSlot,context_block_hash:contextHash,
+  };
+}
+type DeploymentSnapshot=NonNullable<Awaited<ReturnType<typeof readDeploymentSnapshot>>>;
+
+/** Read-only CURRENT loader-v3 program and pinned legacy SPL mint evidence.
+ * Host chooses bounded trusted sources; matching functions or responses
+ * alone do not authenticate independent administration. No source/IDL/ELF
+ * semantic verification or historical program lifetime is inferred. Current
+ * account RPC cannot prove which program version executed a past transaction.
+ * No sign, dispatch, admission, replacement or settlement authority.
+ */
+export async function observeBullSolanaDeployment(
+  primary:BullSolanaArchiveRpc,secondary:BullSolanaArchiveRpc,retained?:unknown,
+){
+  deploymentCheck(primary!==secondary);
+  const pin=retained===undefined?null:deploymentParse(deploymentReplay,retained);
+  const first=await readDeploymentSnapshot(primary);
+  if(!first)return null;
+  const second=await readDeploymentSnapshot(secondary);
+  if(!second)return null;
+  const fingerprintDigest=hash(first.fingerprint);
+  deploymentCheck(hash(second.fingerprint)===fingerprintDigest&&
+    (!pin||(pin.fingerprint_digest===fingerprintDigest&&
+      pin.last_deployed_slot===first.fingerprint.deployment.last_deployed_slot)));
+  const observations:DeploymentSnapshot[]=[];
+  for(const [rpc,old] of [[primary,first],[secondary,second]] as const){
+    const current=await readDeploymentSnapshot(rpc,old.context_slot);
+    if(!current)return null;
+    deploymentCheck(hash(current.fingerprint)===fingerprintDigest&&
+      (current.context_slot!==old.context_slot||current.context_block_hash===old.context_block_hash));
+    observations.push(current);
+  }
+  // Cross-check both readers' original and repeated block identities. A
+  // pruned canonical block or a lagging root remains unknown, not no effect.
+  const anchors=new Map<number,string>();
+  const retainAnchor=(at:number,value:string)=>{
+    const prior=anchors.get(at);deploymentCheck(prior===undefined||prior===value);anchors.set(at,value);
+  };
+  retainAnchor(first.fingerprint.deployment.last_deployed_slot,
+    first.fingerprint.deployment.last_deployed_block_hash);
+  for(const seen of [first,second,...observations])retainAnchor(seen.context_slot,seen.context_block_hash);
+  for(const rpc of [primary,secondary]){
+    const root=await deploymentRoot(rpc);
+    if(root<Math.max(...anchors.keys()))return null;
+    for(const [at,expected] of anchors){
+      const actual=await deploymentAnchor(rpc,at);
+      if(actual===null)return null;
+      deploymentCheck(actual===expected);
+    }
+    deploymentCheck(await deploymentRoot(rpc)>=root);
+  }
+  const evidence={
+    kind:"solana_deployment_observation" as const,...first.fingerprint,
+    fingerprint_digest:fingerprintDigest,
+    observations:observations.map(o=>({context_slot:o.context_slot,context_block_hash:o.context_block_hash})),
+    matching_archive_observations:true as const,independent_rpc_administration_verified:false as const,
+    program_semantics_verified:false as const,historical_program_version_verified:false as const,
+    asset_qualified:false as const,funding_verified:false as const,settlement_verified:false as const,
+    authorized_to_spend:false as const,authorized_to_serve:false as const,replacement_authorized:false as const,
+  };
+  return {...evidence,evidence_digest:hash(evidence)};
 }
