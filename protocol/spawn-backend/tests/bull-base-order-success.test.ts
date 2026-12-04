@@ -224,6 +224,17 @@ describe("successful exact-original receipt fee accounting", () => {
     expect(f.reopen().recovery.read(id)).toEqual(value);
   });
 
+  it.each(["malformed", "noncanonical", "nonobject"] as const)("does not skip %s positive receipt evidence", async kind => {
+    const { f, rpc } = await positive("fund");
+    const value = await f.mounted.recovery.observe(id, "fund", rpc.sources());
+    expect(selected(value, "fund").state).toBe("finalized_success");
+    const order = f.mounted.orders.read(id)!;
+    const transaction_hash = kind === "malformed" ? "invalid-hash" : "0x" + order.lock!.transaction_hash.slice(2).toUpperCase();
+    f.mounted.sql.exec("UPDATE bull_funded_orders SET body=? WHERE order_id=?",
+      JSON.stringify({ ...order, lock: kind === "nonobject" ? 0 : { ...order.lock!, transaction_hash } }), id);
+    expect(() => f.reopen().recovery.read(id)).toThrow("BULL_RECOVERY_EVIDENCE_CORRUPT");
+  });
+
   it("checks every same-hash positive inclusion instead of accepting the first match", async () => {
     const { f, rpc } = await positive("settlement");
     const value = await f.mounted.recovery.observe(id, "settlement", rpc.sources());

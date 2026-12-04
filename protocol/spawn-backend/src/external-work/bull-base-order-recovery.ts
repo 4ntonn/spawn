@@ -205,7 +205,10 @@ export class BullBaseOrderRecoveryJournal {
       { receipt: attest, indexed: true, index: attest?.transaction_index },
     ];
     for (const { receipt, indexed, index } of positive) {
-      if (!receipt || receipt.transaction_hash !== witness.transaction_hash) continue;
+      if (receipt === null || receipt === undefined) continue;
+      check(typeof receipt === "object" && !Array.isArray(receipt) && digest.safeParse(receipt.transaction_hash).success,
+        "BULL_RECOVERY_EVIDENCE_CORRUPT", 500);
+      if (receipt.transaction_hash !== witness.transaction_hash) continue;
       check(outcome(witness) === "success", "BULL_RECOVERY_EVIDENCE_CONFLICT");
       check(digest.safeParse(receipt.block_hash).success && typeof receipt.block_number === "number" &&
         Number.isSafeInteger(receipt.block_number) && receipt.block_number >= 0 &&
