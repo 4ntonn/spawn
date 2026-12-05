@@ -118,6 +118,17 @@ class RunnerInputValidationTest(unittest.TestCase):
         dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
         self.assertEqual(len(dialogues), 1)
         self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[0])
+        # The karaoke (word-timed) path must apply the same logic: a word
+        # in the final milliseconds was dropped entirely because both
+        # endpoints rounded to 1.00, emitting no Dialogue event at all.
+        ass = runner._ass(
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Karaoke", dialogues[0])
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
