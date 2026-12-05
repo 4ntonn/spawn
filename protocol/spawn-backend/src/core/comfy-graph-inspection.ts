@@ -74,7 +74,7 @@ function parseGraphJson(text: string): Json {
         } catch {
           return invalid();
         }
-        if (value.length > 16_384)
+        if (Array.from(value).length > 16_384)
           throw new InspectionError(
             "STRING_LIMIT",
             "A JSON string exceeds the 16,384-character inspection limit.",
@@ -115,7 +115,7 @@ function parseGraphJson(text: string): Json {
         whitespace();
         if (text[offset] !== '"') return invalid();
         const key = string();
-        if (key.length > 160)
+        if (Array.from(key).length > 160)
           throw new InspectionError(
             "KEY_LIMIT",
             "A JSON key exceeds the 160-character inspection limit.",
@@ -292,7 +292,7 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
         (item.override_display_id !== undefined &&
           (typeof item.override_display_id !== "string" ||
             !item.override_display_id.trim() ||
-            item.override_display_id.length > 160))
+            Array.from(item.override_display_id).length > 160))
       )
         issue({
           severity: "error",
