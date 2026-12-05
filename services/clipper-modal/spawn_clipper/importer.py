@@ -122,8 +122,7 @@ def _public_dns_guard():
 
             def guarded(host, port, family=0, type=0, proto=0, flags=0):
                 infos = saved(host, port, family, type, proto, flags)
-                if host:
-                    assert_public_addresses([info[4][0] for info in infos])
+                assert_public_addresses([info[4][0] for info in infos])
                 return infos
 
             socket.getaddrinfo = guarded
