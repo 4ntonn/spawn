@@ -2,7 +2,7 @@ import { describe,expect,it } from "vitest";
 import { Interface } from "ethers/abi";
 import { hash } from "../src/common";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
-import * as observers from "../src/external-work/bull-x402-lock";
+import { reconcileBullX402Disposition } from "../src/external-work/bull-x402-lock";
 import { observeBullX402Lock,discoverBullX402Terminal,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
 import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import { activeBullSharedSlots,indexOpenBullOrders } from "../src/external-work/bull-provider-capacity";
@@ -170,9 +170,7 @@ function setup(kind:"release"|"refund"="release",deferred=false){
   const slots=()=>activeBullSharedSlots(x.sql,"seller");
   const retained=()=>x.sql.db.prepare("SELECT * FROM bull_x402_nonce_journal ORDER BY nonce").all();
   function reconcile(j=journal(),a=x.rpc,b:BullBaseRpc=async(m,p)=>x.rpc(m,p),resolve=()=>x.pin):Promise<any>{
-    const fn=Reflect.get(observers,"reconcileBullX402Disposition") as (...args:any[])=>Promise<any>;
-    expect(fn).toBeTypeOf("function");
-    return fn(j,n,authority,resolve,a,b);
+    return reconcileBullX402Disposition(j,n,authority,resolve,a,b);
   }
   return {...x,journal,authority,qualification,slots,retained,reconcile,setNow:(v:number)=>now=v,
     revoke:()=>{allowed=false;},deny:()=>{qualified=false;}};

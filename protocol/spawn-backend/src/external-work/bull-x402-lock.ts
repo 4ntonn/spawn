@@ -9,7 +9,8 @@ import {
   type BullBaseRpc, type BaseBullFundingTerms, type BaseBullCredit,
 } from "./bull-base-funding";
 import { bullHireChains } from "./bull-hire";
-import { BullX402NonceJournal } from "./bull-x402-nonce";
+import type { BullX402NonceJournal, BullX402DispositionAuthority, BullX402DispositionClaimPin } from "./bull-x402-nonce";
+import { dispositionClaimPinSchema, parse as parseRetained } from "./bull-x402-retained";
 import { bullX402ObservedCommitment, BULL_X402_OBSERVED_COMMITMENT_PROFILE } from "./bull-x402-commitment";
 
 // Verified Base v5 source:
@@ -373,4 +374,62 @@ export async function verifyBullX402CreditClaim(
     terminal_observation_digest:original.evidence_digest,claim,
     principal_transfer_observed:true as const,credit_claim_qualified:true as const};
   return {...result,evidence_digest:hash(result)};
+}
+
+
+/** Observe both host-selected sources using the existing condition-specific
+ * terminal and exclusive credit verifiers. Compare immutable original
+ * transaction identities (not moving finalized heads); then recheck the
+ * approved pin and trusted host disposition at the journal commit boundary.
+ * Distinct functions are not proof of independent administration. No
+ * live signer, fee/dispatch authority or replacement is introduced here.
+ */
+export async function reconcileBullX402Disposition(
+  journal:BullX402NonceJournal,nonce:string,authority:BullX402DispositionAuthority,
+  readApprovedPin:PinReader,primary:BullBaseRpc,secondary:BullBaseRpc,
+  claim: BullX402DispositionClaimPin|null=null,
+){
+  const mismatch=(ok:unknown)=>assert(ok,"BULL_X402_DISPOSITION_EVIDENCE_MISMATCH",409);
+  mismatch(primary!==secondary);
+  const requested=claim===null?null:parseRetained(dispositionClaimPinSchema,claim);
+  const read=async(rpc:BullBaseRpc)=>{
+    if(requested){
+      const observed=await verifyBullX402CreditClaim(journal,nonce,authority,readApprovedPin,
+        requested.transaction_hash,requested.recipient,rpc);
+      if(!observed)return null;
+      const c=observed.claim;
+      return {
+        stable:{offer_digest:observed.offer_digest,reservation_id:observed.reservation_id,plan_digest:observed.plan_digest,
+          lock:observed.lock,terminal:observed.terminal,claim:{
+            agreement_id:c.agreement_id,kind:c.kind,transaction_hash:c.transaction_hash,block_hash:c.block_hash,
+            block_number:c.block_number,transaction_index:c.transaction_index,
+            recipient:c.recipient,amount_micro:c.amount_micro,token:c.token,contract:c.contract}},
+        evidence_digest:observed.evidence_digest,
+      };
+    }
+    const observed=await discoverBullX402Terminal(journal,nonce,authority,readApprovedPin,rpc);
+    if(!observed||!observed.principal_transfer_observed||observed.deferred_credit_observed)return null;
+    return {stable:{offer_digest:observed.offer_digest,reservation_id:observed.reservation_id,plan_digest:observed.plan_digest,
+      lock:observed.lock,terminal:observed.terminal,claim:null},evidence_digest:observed.evidence_digest};
+  };
+  return journal.retainDisposition(nonce,{
+    allows:(offer,candidate)=>authority.allows(offer,candidate),
+    qualifyDisposition:(original,proof)=>{
+      check(hash(pin(readApprovedPin,original.offer_digest,original.reservation_id))===proof.plan_digest);
+      const qualified=authority.qualifyDisposition(original,proof);
+      check(hash(pin(readApprovedPin,original.offer_digest,original.reservation_id))===proof.plan_digest);
+      return qualified;
+    },
+  },async()=>{
+    const first=await read(primary);if(!first)return null;
+    const second=await read(secondary);if(!second)return null;
+    mismatch(hash(first.stable)===hash(second.stable));
+    // Recheck both observations after the initial pair. Only their immutable
+    // effect identity must stay equal; finalized tips may legitimately advance.
+    const againA=await read(primary);if(!againA)return null;
+    const againB=await read(secondary);if(!againB)return null;
+    mismatch(hash(againA.stable)===hash(first.stable)&&hash(againB.stable)===hash(first.stable));
+    return {schema:"spawn.bull-x402-terminal-proof.v1",...first.stable,
+      source_evidence_digests:[againA.evidence_digest,againB.evidence_digest]};
+  },requested);
 }
