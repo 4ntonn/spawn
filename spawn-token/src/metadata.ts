@@ -20,9 +20,9 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
   const host = rawHost.endsWith('.') ? rawHost.slice(0, -1) : rawHost;
   requireCondition(url.protocol === 'https:' && /^https:\/\/[^/\\]/i.test(value) && !value.includes('\\') && !url.username && !url.password && !authority.includes('@')
     && !url.hash && !url.search && !value.includes('?') && !value.includes('#')
-    // WHATWG parsing percent-encodes space/<> etc and keeps malformed percent escapes,
+    // WHATWG parsing percent-encodes space/<> and non-ASCII, and keeps malformed percent escapes,
     // so the stored string would not be the checked URL. Require the raw form well-formed.
-    && !/[\s<>"`{}|^[\]]/.test(value) && !/%(?![0-9A-Fa-f]{2})/.test(value)
+    && !/[^\u0000-\u007F]/.test(value) && !/[\s<>"`{}|^[\]]/.test(value) && !/%(?![0-9A-Fa-f]{2})/.test(value)
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
