@@ -48,7 +48,7 @@ test('only the locally reviewed, separately accepted candidate and its exact sel
   assert.ok(!JSON.stringify(pin).includes(text));
   for (const mismatch of [
     { operationId: view.operationId, selectionId: 'second-record-same-text', revisionBindingDigest: hash('different record revision') },
-    { objectSha256: hash('changed text') }, { manifestSha256: hash('different release') }, { purpose: 'evaluate' },
+    { objectSha256: hash('changed text') }, { text: 'Changed text.' }, { manifestSha256: hash('different release') }, { purpose: 'evaluate' },
     { mediaType: 'application/json' }, { recipient: { ...view.recipient, ownerId: 'other' } },
     { recipient: { ...view.recipient, projectId: 'other' } },
   ]) assert.throws(() => build({ ...view, ...mismatch }), /WORK_PREFERENCE_NOT_ACCEPTED/);
