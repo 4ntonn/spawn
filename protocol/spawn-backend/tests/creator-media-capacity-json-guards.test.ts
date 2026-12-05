@@ -92,7 +92,7 @@ describe("creator-media-capacity corrupt structure and duplicate-key guards", ()
     }
   });
 
-  it("does not undercount quota when stored JSON contains duplicate keys in creator_clips or creator_clip_suggestions", () => {
+  it("fails closed with CREATOR_MEDIA_STORAGE_CORRUPT when stored JSON contains duplicate keys in either order", () => {
     const { db, sql } = makeDb();
     try {
       db.exec(
@@ -102,21 +102,44 @@ describe("creator-media-capacity corrupt structure and duplicate-key guards", ()
         "CREATE TABLE creator_clip_suggestions(owner TEXT NOT NULL, project TEXT NOT NULL, body TEXT NOT NULL)",
       );
 
-      // SQLite json_extract reads the first key (0) whereas JS JSON.parse reads the last key (500_000_000).
-      db.prepare("INSERT INTO creator_clips VALUES(?,?,?)").run(
-        "o1",
-        "p1",
+      for (const badClip of [
         '{"clip":{"output":{"bytes":0,"bytes":500000000}}}',
-      );
-      expect(creatorMediaUsage(sql, "o1", "p1").clip_bytes).toBe(500_000_000);
+        '{"clip":{"output":{"bytes":500000000,"bytes":0}}}',
+        '{"clip":{"output":{"bytes":500000000,"\\u0062ytes":0}}}',
+        '{"clip":{},"clip":{"output":{"bytes":1}}}',
+      ]) {
+        db.exec("DELETE FROM creator_clips");
+        db.prepare("INSERT INTO creator_clips VALUES(?,?,?)").run(
+          "o1",
+          "p1",
+          badClip,
+        );
+        expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+          expect.objectContaining({
+            code: "CREATOR_MEDIA_STORAGE_CORRUPT",
+            status: 500,
+          }),
+        );
+      }
 
       db.exec("DELETE FROM creator_clips");
-      db.prepare("INSERT INTO creator_clip_suggestions VALUES(?,?,?)").run(
-        "o1",
-        "p1",
+      for (const badSuggestion of [
         '{"rendered_bytes":0,"rendered_bytes":123456}',
-      );
-      expect(creatorMediaUsage(sql, "o1", "p1").used_bytes).toBe(123_456);
+        '{"rendered_bytes":500000000,"rendered_bytes":0}',
+      ]) {
+        db.exec("DELETE FROM creator_clip_suggestions");
+        db.prepare("INSERT INTO creator_clip_suggestions VALUES(?,?,?)").run(
+          "o1",
+          "p1",
+          badSuggestion,
+        );
+        expect(() => creatorMediaUsage(sql, "o1", "p1")).toThrow(
+          expect.objectContaining({
+            code: "CREATOR_MEDIA_STORAGE_CORRUPT",
+            status: 500,
+          }),
+        );
+      }
     } finally {
       db.close();
     }

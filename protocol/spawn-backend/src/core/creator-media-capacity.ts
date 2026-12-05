@@ -4,6 +4,89 @@ export const CREATOR_MEDIA_STORAGE_BYTES = 1024 * 1024 * 1024;
 export const CREATOR_ANALYSIS_RECORD_BYTES = 32 * 1024 * 1024;
 export const CREATOR_ANALYSIS_PENDING_BYTES = 2 * 1024 * 1024;
 
+function assertNoDuplicateObjectKeys(raw: string, code: string): void {
+  const stack: Array<
+    | { kind: "object"; keys: Set<string>; expectKey: boolean }
+    | { kind: "array" }
+  > = [];
+  let i = 0;
+  const n = raw.length;
+  const skipWs = () => {
+    while (i < n) {
+      const c = raw.charCodeAt(i);
+      if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) i++;
+      else break;
+    }
+  };
+  const readString = (): string => {
+    const start = i++;
+    while (i < n) {
+      const c = raw.charCodeAt(i++);
+      if (c === 0x5c) i++; // skip escaped character
+      else if (c === 0x22) return JSON.parse(raw.slice(start, i)) as string;
+    }
+    throw new DomainError(code, 500);
+  };
+  while (i < n) {
+    skipWs();
+    if (i >= n) break;
+    const ch = raw[i];
+    const top = stack[stack.length - 1];
+    if (top?.kind === "object" && top.expectKey) {
+      if (ch === "}") {
+        stack.pop();
+        i++;
+        const parent = stack[stack.length - 1];
+        if (parent?.kind === "object") parent.expectKey = true;
+        continue;
+      }
+      if (ch === ",") {
+        i++;
+        continue;
+      }
+      const key = readString();
+      if (top.keys.has(key)) throw new DomainError(code, 500);
+      top.keys.add(key);
+      skipWs();
+      if (raw[i] === ":") i++;
+      top.expectKey = false;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ kind: "object", keys: new Set(), expectKey: true });
+      i++;
+    } else if (ch === "[") {
+      stack.push({ kind: "array" });
+      i++;
+    } else if (ch === "}" || ch === "]") {
+      stack.pop();
+      i++;
+      const parent = stack[stack.length - 1];
+      if (parent?.kind === "object") parent.expectKey = true;
+    } else if (ch === ",") {
+      i++;
+      if (top?.kind === "object") top.expectKey = true;
+    } else if (ch === '"') {
+      readString();
+      if (top?.kind === "object") top.expectKey = true;
+    } else {
+      while (
+        i < n &&
+        raw[i] !== "," &&
+        raw[i] !== "}" &&
+        raw[i] !== "]" &&
+        raw[i] !== " " &&
+        raw[i] !== "\t" &&
+        raw[i] !== "\n" &&
+        raw[i] !== "\r"
+      ) {
+        i++;
+      }
+      if (top?.kind === "object") top.expectKey = true;
+    }
+  }
+}
+
 function parseRecord(raw: unknown, code: string): Record<string, unknown> {
   assert(typeof raw === "string", code, 500);
   let parsed: unknown;
@@ -17,6 +100,7 @@ function parseRecord(raw: unknown, code: string): Record<string, unknown> {
     code,
     500,
   );
+  assertNoDuplicateObjectKeys(raw, code);
   return parsed as Record<string, unknown>;
 }
 
