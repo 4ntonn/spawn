@@ -45,6 +45,12 @@ const TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   spawn_draft_conversation_proposal: [WRITE],
 };
 
+// GET /conversations/targets and /conversations/bull-capabilities are other
+// routes. Stored conversation ids never take these names.
+const conversationId = idSchema.refine(
+  (id) => id !== "targets" && id !== "bull-capabilities",
+);
+
 export function registerConversationTools<Result>(
   registerTool: ConversationToolRegistrar<Result>,
   call: (path: string, method?: string, body?: unknown) => Promise<Result>,
@@ -205,7 +211,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Read one conversation this installation can access, including messages the participants wrote. Does not read private room briefs, quotes, or other installations' rooms.",
-      inputSchema: z.object({ conversation_id: idSchema }).strict(),
+      inputSchema: z.object({ conversation_id: conversationId }).strict(),
       annotations: read,
     },
     ({ conversation_id }) => call("/conversations/" + conversation_id),
