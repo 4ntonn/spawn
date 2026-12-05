@@ -157,4 +157,39 @@ describe("readBullCapabilities cache isolation and duplicate registry guards", (
       status: 502,
     });
   });
+
+  it("rejects duplicate x402 kinds sharing the same scheme and network", async () => {
+    const dupX402 = {
+      kinds: [
+        {
+          x402Version: 1,
+          scheme: "exact",
+          network: "eip155:8453",
+          extra: {
+            assetSymbol: "USDC",
+            asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            assetDecimals: 6,
+            maxWindowSeconds: 86400,
+          },
+        },
+        {
+          x402Version: 1,
+          scheme: "exact",
+          network: "eip155:8453",
+          extra: {
+            assetSymbol: "FAKE",
+            asset: "0x0000000000000000000000000000000000000001",
+            assetDecimals: 18,
+            maxWindowSeconds: 86400,
+          },
+        },
+      ],
+    };
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/x402/supported": dupX402 }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
 });

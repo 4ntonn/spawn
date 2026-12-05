@@ -164,6 +164,15 @@ async function loadCatalog(read: typeof fetch) {
     }),
   );
 
+  const seenX402Kinds = new Set<string>();
+  for (const kind of x402.kinds) {
+    const key = `${kind.scheme}\u0000${kind.network}`;
+    if (seenX402Kinds.has(key)) {
+      throw new Error("Duplicate x402 kind for scheme and network");
+    }
+    seenX402Kinds.add(key);
+  }
+
   return {
     schema_version: "spawn.bull_capabilities.v1",
     observed_at: new Date().toISOString(),
