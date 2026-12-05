@@ -4,7 +4,8 @@ export const CREATOR_MEDIA_STORAGE_BYTES = 1024 * 1024 * 1024;
 export const CREATOR_ANALYSIS_RECORD_BYTES = 32 * 1024 * 1024;
 export const CREATOR_ANALYSIS_PENDING_BYTES = 2 * 1024 * 1024;
 
-function parseRecord(raw: string, code: string): Record<string, unknown> {
+function parseRecord(raw: unknown, code: string): Record<string, unknown> {
+  assert(typeof raw === "string", code, 500);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -30,18 +31,23 @@ function addNonNegativeBytes(total: number, value: unknown): number {
   return next;
 }
 
-function addOptionalJsonBytes(total: number, jsonType: unknown, value: unknown): number {
-  if (jsonType === null || jsonType === "null") return total;
-  assert(jsonType === "integer", "CREATOR_MEDIA_STORAGE_CORRUPT", 500);
-  return addNonNegativeBytes(total, value);
-}
-
-function assertValidJsonObjectRow(row: { ok: unknown; root: unknown }) {
+function optionalObject(
+  parent: Record<string, unknown>,
+  key: string,
+): Record<string, unknown> | null {
+  const value = parent[key];
+  if (value === undefined || value === null) return null;
   assert(
-    row.ok === 1 && row.root === "object",
+    typeof value === "object" && !Array.isArray(value),
     "CREATOR_MEDIA_STORAGE_CORRUPT",
     500,
   );
+  return value as Record<string, unknown>;
+}
+
+function addOptionalBytes(total: number, value: unknown): number {
+  if (value === undefined || value === null) return total;
+  return addNonNegativeBytes(total, value);
 }
 
 export function creatorMediaUsage(
@@ -57,25 +63,39 @@ export function creatorMediaUsage(
   );
   let source_bytes = 0, clip_bytes = 0, analysis_audio_bytes = 0, pending_cleanup_bytes = 0;
   if (tables.has("creator_sources")) {
-    for (const row of rows<{ body: string; body_hash: string }>(sql, "SELECT body,body_hash FROM creator_sources WHERE owner=? AND project=?", owner, project)) {
+    for (const row of rows<{ body: unknown; body_hash: string }>(sql, "SELECT body,body_hash FROM creator_sources WHERE owner=? AND project=?", owner, project)) {
       const record = parseRecord(row.body, "CREATOR_SOURCE_RECORD_CORRUPT");
       assert(hash(record) === row.body_hash, "CREATOR_SOURCE_RECORD_CORRUPT", 500);
-      const source = record.source as { descriptor?: { bytes?: unknown } } | undefined;
-      const retirement = record.retirement as { state?: unknown } | undefined;
-      const bytes = source?.descriptor?.bytes;
-      const state = retirement?.state;
+      const source = optionalObject(record, "source");
+      const descriptor = source ? optionalObject(source, "descriptor") : null;
+      const bytes = descriptor?.bytes;
+      let state: string | undefined;
+      if (record.retirement !== undefined) {
+        assert(
+          record.retirement !== null &&
+            typeof record.retirement === "object" &&
+            !Array.isArray(record.retirement),
+          "CREATOR_MEDIA_STORAGE_CORRUPT",
+          500,
+        );
+        const rawState = (record.retirement as { state?: unknown }).state;
+        assert(
+          typeof rawState === "string" &&
+            ["pending", "deleting", "failed", "removed"].includes(rawState),
+          "CREATOR_MEDIA_STORAGE_CORRUPT",
+          500,
+        );
+        state = rawState;
+      }
       assert(
         typeof bytes === "number" &&
           Number.isSafeInteger(bytes) &&
-          bytes > 0 &&
-          (state === undefined ||
-            (typeof state === "string" &&
-              ["pending", "deleting", "failed", "removed"].includes(state))),
+          bytes > 0,
         "CREATOR_MEDIA_STORAGE_CORRUPT",
         500,
       );
       if (state !== "removed") source_bytes = addNonNegativeBytes(source_bytes, bytes);
-      if (typeof state === "string" && ["pending", "deleting", "failed"].includes(state))
+      if (state !== undefined && ["pending", "deleting", "failed"].includes(state))
         pending_cleanup_bytes = addNonNegativeBytes(pending_cleanup_bytes, bytes);
     }
   }
@@ -94,56 +114,50 @@ export function creatorMediaUsage(
     }
   }
   if (tables.has("creator_clips")) {
-    for (const row of rows<{ ok: unknown; root: unknown; t: unknown; bytes: unknown }>(
+    for (const row of rows<{ body: unknown }>(
       sql,
-      "SELECT json_valid(body) AS ok, CASE WHEN json_valid(body) THEN json_type(body) END AS root, CASE WHEN json_valid(body) THEN json_type(body,'$.clip.output.bytes') END AS t, CASE WHEN json_valid(body) THEN json_extract(body,'$.clip.output.bytes') END AS bytes FROM creator_clips WHERE owner=? AND project=?",
+      "SELECT body FROM creator_clips WHERE owner=? AND project=?",
       owner,
       project,
     )) {
-      assertValidJsonObjectRow(row);
-      clip_bytes = addOptionalJsonBytes(clip_bytes, row.t, row.bytes);
+      const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
+      const clip = optionalObject(record, "clip");
+      const output = clip ? optionalObject(clip, "output") : null;
+      clip_bytes = addOptionalBytes(clip_bytes, output?.bytes);
     }
   }
   if (tables.has("creator_analyses")) {
-    for (const row of rows<{ ok: unknown; root: unknown; t: unknown; bytes: unknown }>(
+    for (const row of rows<{ body: unknown }>(
       sql,
-      "SELECT json_valid(body) AS ok, CASE WHEN json_valid(body) THEN json_type(body) END AS root, CASE WHEN json_valid(body) THEN json_type(body,'$.analysis.audio.bytes') END AS t, CASE WHEN json_valid(body) THEN json_extract(body,'$.analysis.audio.bytes') END AS bytes FROM creator_analyses WHERE owner=? AND project=?",
+      "SELECT body FROM creator_analyses WHERE owner=? AND project=?",
       owner,
       project,
     )) {
-      assertValidJsonObjectRow(row);
-      analysis_audio_bytes = addOptionalJsonBytes(
+      const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
+      const analysis = optionalObject(record, "analysis");
+      const audio = analysis ? optionalObject(analysis, "audio") : null;
+      analysis_audio_bytes = addOptionalBytes(
         analysis_audio_bytes,
-        row.t,
-        row.bytes,
+        audio?.bytes,
       );
     }
   }
   let suggestion_bytes = 0;
   if (tables.has("creator_clip_suggestions")) {
-    for (const row of rows<{
-      ok: unknown;
-      root: unknown;
-      rt: unknown;
-      rendered: unknown;
-      at: unknown;
-      audio: unknown;
-    }>(
+    for (const row of rows<{ body: unknown }>(
       sql,
-      "SELECT json_valid(body) AS ok, CASE WHEN json_valid(body) THEN json_type(body) END AS root, CASE WHEN json_valid(body) THEN json_type(body,'$.rendered_bytes') END AS rt, CASE WHEN json_valid(body) THEN json_extract(body,'$.rendered_bytes') END AS rendered, CASE WHEN json_valid(body) THEN json_type(body,'$.audio_reserved_bytes') END AS at, CASE WHEN json_valid(body) THEN json_extract(body,'$.audio_reserved_bytes') END AS audio FROM creator_clip_suggestions WHERE owner=? AND project=?",
+      "SELECT body FROM creator_clip_suggestions WHERE owner=? AND project=?",
       owner,
       project,
     )) {
-      assertValidJsonObjectRow(row);
-      suggestion_bytes = addOptionalJsonBytes(
+      const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
+      suggestion_bytes = addOptionalBytes(
         suggestion_bytes,
-        row.rt,
-        row.rendered,
+        record.rendered_bytes,
       );
-      analysis_audio_bytes = addOptionalJsonBytes(
+      analysis_audio_bytes = addOptionalBytes(
         analysis_audio_bytes,
-        row.at,
-        row.audio,
+        record.audio_reserved_bytes,
       );
     }
   }
