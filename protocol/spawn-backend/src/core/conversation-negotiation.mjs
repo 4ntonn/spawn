@@ -126,7 +126,7 @@ export class ConversationNegotiation {
     const row = one(this.sql, 'SELECT body FROM conversation_threads_v1 WHERE id=?', id);
     if (!row) return null;
     const t = parseRow(row.body);
-    check(plain(t) && t.id === id && ['invited', 'active', 'closed'].includes(t.state) && isCount(t.seq) && isDigest(t.transcript_hash) && isDigest(t.terms_sha256) && Array.isArray(t.parties) && t.parties.length === 2, 'CONVERSATION_CORRUPT');
+    check(plain(t) && t.id === id && ['invited', 'active', 'closed'].includes(t.state) && isCount(t.seq) && isDigest(t.transcript_hash) && isDigest(t.terms_sha256) && Array.isArray(t.parties) && t.parties.length === 2 && principal(t.parties[0]) && principal(t.parties[1]) && principalKey(t.parties[0]) !== principalKey(t.parties[1]), 'CONVERSATION_CORRUPT');
     return t;
   }
   member(conversationId, who) {
@@ -150,6 +150,7 @@ export class ConversationNegotiation {
   participant(conversationId, who, statuses = ['joined']) {
     const t = this.thread(conversationId), m = t && this.member(t.id, who);
     if (!t || !m || !statuses.includes(m.status)) fail('CONVERSATION_NOT_AUTHORIZED');
+    check(t.parties.some(p => principalKey(p) === principalKey(who)), 'CONVERSATION_CORRUPT');
     return {t, m};
   }
   /** Exact original: same caller and key must carry the same request bytes. */
@@ -160,11 +161,14 @@ export class ConversationNegotiation {
     const row = one(this.sql, 'SELECT request_sha256,response FROM conversation_originals_v1 WHERE id=?', id);
     if (!row) return {id, digest, prior: null};
     check(row.request_sha256 === digest, 'CONVERSATION_ORIGINAL_CONFLICT');
-    return {id, digest, prior: parseRow(row.response)};
+    const prior = parseRow(row.response);
+    check(plain(prior), 'CONVERSATION_CORRUPT');
+    return {id, digest, prior};
   }
   remember(o, response) { this.sql.exec('INSERT INTO conversation_originals_v1 VALUES(?,?,?)', o.id, o.digest, canonicalJson(response)); return response; }
   summary(t, who) {
     const m = this.member(t.id, who), counterpart = t.parties.find(p => principalKey(p) !== principalKey(who));
+    check(m && t.parties.some(p => principalKey(p) === principalKey(who)) && counterpart, 'CONVERSATION_CORRUPT');
     const base = {conversation_id: t.id, state: t.state, membership: m.status, counterpart, terms: t.terms, terms_sha256: t.terms_sha256};
     return m.status === 'joined' ? {...base, transcript_hash: t.transcript_hash, messages: t.seq} : base;
   }
