@@ -676,6 +676,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
 
 def _ass_literal(text: str) -> str:
     text = " ".join(text.split())
+    # Non-whitespace controls (NUL, BEL, DEL, ...) survive split() and would
+    # be written raw into the .ass file, where a NUL can truncate parsing.
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cc")
     return text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
 
 
