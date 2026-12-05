@@ -49,8 +49,18 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             normalized["words"] = words
         segments.append(normalized)
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
-    language = raw.get("language") or "unknown"
-    if not isinstance(language, str) or _text_units(language) > 32:
+    raw_language = raw.get("language")
+    if raw_language is None or raw_language == "":
+        language = "unknown"
+    elif isinstance(raw_language, str):
+        language = raw_language
+    else:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    try:
+        language_units = _text_units(language)
+    except PolicyError as error:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID") from error
+    if language_units > 32:
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     return {
         "language": language,
