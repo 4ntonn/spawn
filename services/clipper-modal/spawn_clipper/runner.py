@@ -643,7 +643,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     if not style["enabled"]:
         return "\n".join(lines) + "\n"
     if caption_words and _words_match_captions(captions, caption_words, duration_ms):
-        lines.extend(_karaoke_events(caption_words, style))
+        lines.extend(_karaoke_events(caption_words, style, duration_ms=duration_ms))
         return "\n".join(lines) + "\n"
     for caption in captions[:32]:
         if not isinstance(caption, dict):
@@ -768,7 +768,7 @@ def _entrance_tags(style: dict, x: float, y: float, elapsed: int) -> str:
     return f"\\move({x:g},{y + offset:g},{x:g},{y:g},0,{remaining})"
 
 
-def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> list[str]:
+def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE, *, duration_ms: int) -> list[str]:
     groups: list[list[dict]] = []
     for word in words:
         if not groups or len(groups[-1]) == style["words_per_group"] or word["from_ms"] - groups[-1][-1]["to_ms"] > 350:
@@ -780,8 +780,10 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> l
         x, y = _group_position(group, style, font_size, line_break)
         boundaries = sorted({word[key] for word in group for key in ("from_ms", "to_ms")})
         for start, end in zip(boundaries, boundaries[1:]):
-            if _ass_time(start) == _ass_time(end):
-                continue
+            # Same rounding/clip-boundary logic as sentence captions:
+            # independently rounded endpoints can collapse (dropping the
+            # event entirely) or pass the clip end in the final ms.
+            start_text, end_text = _ass_interval(start, end, duration_ms)
             elapsed = start - group[0]["from_ms"]
             entrance = _entrance_tags(style, x, y, elapsed)
             text = f"{{\\an5\\q2\\fs{font_size}{entrance}}}"
@@ -790,7 +792,7 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> l
                     text += r"\N" if index == line_break else " "
                 color = _ass_color(style["highlight_color"] if word["from_ms"] <= start < word["to_ms"] else style["text_color"])
                 text += f"{{\\c&H{color}&}}" + _display_word(word["text"], style)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{text}")
     return lines
 
 
