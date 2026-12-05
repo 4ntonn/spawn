@@ -33,14 +33,18 @@ const taByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteOffse
 const taByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')!.get!;
 
 function copyNonEmptyPayload(payload: unknown): Uint8Array<ArrayBuffer> | null {
-  if (!(payload instanceof Uint8Array)) return null;
-  const byteLength = taByteLength.call(payload) as number;
-  if (!Number.isSafeInteger(byteLength) || byteLength <= 0) return null;
-  const buffer = taBuffer.call(payload) as ArrayBufferLike;
-  const byteOffset = taByteOffset.call(payload) as number;
-  const out = new Uint8Array(byteLength);
-  out.set(new Uint8Array(buffer, byteOffset, byteLength));
-  return out;
+  try {
+    if (!(payload instanceof Uint8Array)) return null;
+    const byteLength = taByteLength.call(payload) as number;
+    if (!Number.isSafeInteger(byteLength) || byteLength <= 0) return null;
+    const buffer = taBuffer.call(payload) as ArrayBufferLike;
+    const byteOffset = taByteOffset.call(payload) as number;
+    const out = new Uint8Array(byteLength);
+    out.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 export function hasOnlyDataFields(input: unknown, fields: readonly string[]): input is Record<string, unknown> {

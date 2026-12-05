@@ -84,3 +84,12 @@ test('isReleaseKeyBinding rejects Proxy objects whose getter changes between des
   const withSymbol = { ...VALID_BINDING, [Symbol('extra')]: true };
   expect(isReleaseKeyBinding(withSymbol)).toBe(false);
 });
+
+test('dualReleaseSigningBytes rejects proxied and revoked Uint8Array payloads with INVALID_RELEASE_SIGNING_INPUT', () => {
+  const proxied = new Proxy(Uint8Array.of(1, 2, 3), {});
+  expect(() => dualReleaseSigningBytes(proxied, VALID_BINDING)).toThrow('INVALID_RELEASE_SIGNING_INPUT');
+
+  const revoked = Proxy.revocable(Uint8Array.of(1, 2, 3), {});
+  revoked.revoke();
+  expect(() => dualReleaseSigningBytes(revoked.proxy, VALID_BINDING)).toThrow('INVALID_RELEASE_SIGNING_INPUT');
+});
