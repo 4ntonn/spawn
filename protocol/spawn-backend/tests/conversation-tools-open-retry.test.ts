@@ -79,7 +79,16 @@ describe("ConversationTools open retry idempotency and terms validation", () => 
   it("rejects blank or control-character terms.purpose at construction instead of failing later on open", () => {
     const store = new SqliteWorkbenchStore(":memory:", HOST, () => 1_800_000_000_000);
     const conv = new ConversationNegotiation<Subject>(store, access);
-    for (const badPurpose of ["   ", "\t\n", "Bad\u0000purpose", "Bad\u0007bell"]) {
+    for (const badPurpose of [
+      "   ",
+      "\t\n",
+      "Bad\u0000purpose",
+      "Bad\u0007bell",
+      "\u200b",
+      "\u2060",
+      "Valid \u202e spoofed",
+      "Valid \u0085 c1",
+    ]) {
       expect(
         () =>
           new ConversationTools<Subject>(conv, catalog(), {
