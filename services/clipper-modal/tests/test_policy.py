@@ -242,6 +242,25 @@ class PolicyTest(unittest.TestCase):
                 b"https://youtu.be/abc",
             ))
 
+    def test_duplicate_clip_put_urls_are_rejected(self):
+        put_url = "https://account.r2.cloudflarestorage.com/bucket/clip?X-Amz-Signature=abc"
+        with self.assertRaises(PolicyError):
+            parse_job_request(
+                _job(render_clips=True, clip_put_urls=[put_url, put_url], max_clips=2)
+            )
+        clip = {"in_ms": 0, "out_ms": 8_000, "aspect": "9:16", "put_url": put_url}
+        body = json.dumps({
+            "job_id": "render_clipjob_dup",
+            "source_get_url": "https://account.r2.cloudflarestorage.com/bucket/source",
+            "source_sha256": "ab" * 32,
+            "source_bytes": 2048,
+            "duration_ms": 30_000,
+            "openshorts_commit": OPENSHORTS_COMMIT,
+            "clips": [clip, {**clip, "in_ms": 8_000, "out_ms": 16_000}],
+        }).encode()
+        with self.assertRaises(PolicyError):
+            parse_render_request(body)
+
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (
             "https://169.254.169.254/latest/meta-data",
