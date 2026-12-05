@@ -260,9 +260,26 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function isOwnPlainObject(parent: Record<string, unknown>, key: string): boolean {
+  const desc = Object.getOwnPropertyDescriptor(parent, key);
+  return desc !== undefined && desc.enumerable === true && 'value' in desc && isPlainObject(desc.value);
+}
+
 export function parseBinding(raw: unknown, bindingRef?: string): NativeWorkBinding {
-  // valibot reads inherited fields, so a binding must be a plain object of its own fields.
+  // valibot reads inherited fields, so a binding and its nested preference pin must be plain objects of their own fields.
   requireCondition(isPlainObject(raw), 'NATIVE_BINDING_INVALID');
+  const prefDesc = Object.getOwnPropertyDescriptor(raw, 'work_preference');
+  if (prefDesc !== undefined) {
+    requireCondition(prefDesc.enumerable && 'value' in prefDesc, 'NATIVE_BINDING_INVALID');
+    if (prefDesc.value !== undefined) {
+      requireCondition(
+        isPlainObject(prefDesc.value) &&
+          isOwnPlainObject(prefDesc.value, 'source') &&
+          isOwnPlainObject(prefDesc.value, 'recipient'),
+        'NATIVE_BINDING_INVALID',
+      );
+    }
+  }
   const binding = v.parse(bindingSchema, raw);
   requireCondition(bindingRef === undefined || binding.binding_ref === bindingRef, 'NATIVE_BINDING_MISMATCH');
   return binding;
