@@ -32,8 +32,7 @@ function canonicalHttpsOrigin(origin: unknown): string | null {
       parsed.password ||
       parsed.pathname !== "/" ||
       parsed.search ||
-      parsed.hash ||
-      parsed.origin !== origin
+      parsed.hash
     )
       return null;
     return parsed.origin;
