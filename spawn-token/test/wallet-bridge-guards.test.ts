@@ -212,4 +212,60 @@ describe('wallet bridge input snapshotting and malformed boundary guards', () =>
       code: 'EXPLICIT_USER_APPROVAL_REQUIRED',
     });
   });
+
+  it('snapshots clock.now, reading.getTime, and wallet.supported_networks on single read so mutating getters do not throw raw TypeError', async () => {
+    const launch = await makeLaunch();
+    let nowArmed = true;
+    let nowGetterReads = 0;
+    let getTimeGetterReads = 0;
+    let networksGetterReads = 0;
+    const oneShotClock = {
+      get now() {
+        nowGetterReads += 1;
+        if (!nowArmed) return 42 as unknown as () => Date;
+        nowArmed = false;
+        return () => {
+          nowArmed = true;
+          let timeArmed = true;
+          return {
+            get getTime() {
+              getTimeGetterReads += 1;
+              if (!timeArmed) return 42;
+              timeArmed = false;
+              return () => Date.parse(launch.quote.quoted_at) + 1000;
+            },
+          };
+        };
+      },
+    } as unknown as { now: () => Date };
+    const oneShotWallet = {
+      public_key: launch.wallet_public_key,
+      get supported_networks() {
+        networksGetterReads += 1;
+        return ['devnet'] as const;
+      },
+      signTransaction: async (tx: Transaction) => {
+        tx.partialSign(walletKey);
+        return tx;
+      },
+    } as unknown as WalletAdapter;
+    const bridge = createWalletBridge(oneShotWallet, rpc(), oneShotClock);
+    const result = await bridge.executeReviewedLaunch({
+      launch,
+      approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true },
+      mint_signer: {
+        public_key: launch.mint_address,
+        partialSign: async (tx: Transaction) => {
+          tx.partialSign(mintKey);
+          return tx;
+        },
+      },
+      recordSigned: async () => {},
+      submitSigned: async (submission) => submission.signature,
+    });
+    expect(result.status).toBe('submitted');
+    expect(nowGetterReads).toBe(4);
+    expect(getTimeGetterReads).toBe(4);
+    expect(networksGetterReads).toBe(5);
+  });
 });

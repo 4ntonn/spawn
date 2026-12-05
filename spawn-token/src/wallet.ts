@@ -26,14 +26,19 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
   async function freshness(launch:PreparedLaunch,signal?:AbortSignal):Promise<void> {
     abort(signal);
     // A malformed injected clock is a LaunchError, as in the frontend bridge; never a TypeError or a stale-quote verdict.
-    requireCondition(clock !== null && typeof clock === 'object' && !Array.isArray(clock) && typeof clock.now === 'function', 'INVALID_QUOTE_CLOCK');
-    const reading: unknown = clock.now();
-    requireCondition(reading !== null && typeof reading === 'object' && !Array.isArray(reading) && typeof (reading as Date).getTime === 'function', 'INVALID_QUOTE_CLOCK');
-    const now = (reading as Date).getTime();
+    requireCondition(clock !== null && typeof clock === 'object' && !Array.isArray(clock), 'INVALID_QUOTE_CLOCK');
+    const nowFn = clock.now;
+    requireCondition(typeof nowFn === 'function', 'INVALID_QUOTE_CLOCK');
+    const reading: unknown = nowFn.call(clock);
+    requireCondition(reading !== null && typeof reading === 'object' && !Array.isArray(reading), 'INVALID_QUOTE_CLOCK');
+    const getTimeFn = (reading as Date).getTime;
+    requireCondition(typeof getTimeFn === 'function', 'INVALID_QUOTE_CLOCK');
+    const now = getTimeFn.call(reading);
     requireCondition(Number.isFinite(now), 'INVALID_QUOTE_CLOCK');
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
     requireCondition(wallet !== null && typeof wallet === 'object' && !Array.isArray(wallet) && wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
-    requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
+    const supportedNetworks = wallet.supported_networks;
+    requireCondition(Array.isArray(supportedNetworks) && supportedNetworks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
     requireCondition(await rpc.getGenesisHash() === launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const blockHeight=await rpc.getBlockHeight();
     requireCondition(Number.isSafeInteger(blockHeight) && blockHeight>=0 && blockHeight <= launch.last_valid_block_height,'EXPIRED_TRANSACTION');
@@ -59,7 +64,8 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       const signTransaction=wallet.signTransaction;
       requireCondition(typeof signTransaction === 'function','UNSUPPORTED_WALLET_FEATURE');
       requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
-      requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
+      const supportedNetworks=wallet.supported_networks;
+      requireCondition(Array.isArray(supportedNetworks) && supportedNetworks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
       const mintSigner=options.mint_signer;
       requireCondition(mintSigner !== null && typeof mintSigner === 'object' && !Array.isArray(mintSigner) && mintSigner.public_key === launch.mint_address,'CLIENT_MINT_SIGNER_MISMATCH');
       const partialSign=mintSigner.partialSign;
