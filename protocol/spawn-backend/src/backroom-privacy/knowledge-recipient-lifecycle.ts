@@ -88,13 +88,18 @@ export function recipientLocalReuse(state: RecipientState): string | null {
   if (!state || typeof state !== "object" || Array.isArray(state)) return null;
   const accepted = state.accepted;
   if (!accepted || typeof accepted !== "object" || Array.isArray(accepted)) return null;
-  if (accepted.verdict !== "supports" || !hex(accepted.revision)) return null;
-  if (!validSources(accepted.sources) || accepted.sources.length === 0) return null;
-  if (!Array.isArray(state.blocked)) return null;
-  for (let i = 0; i < state.blocked.length; i++) {
-    if (!Object.hasOwn(state.blocked, i) || !validPin(state.blocked[i]!)) return null;
+  const verdict = accepted.verdict;
+  const revision = accepted.revision;
+  if (verdict !== "supports" || !hex(revision)) return null;
+  const clonedSources = safeClone(accepted.sources);
+  if (!clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) return null;
+  const clonedBlocked = safeClone(state.blocked);
+  if (!clonedBlocked.ok || !Array.isArray(clonedBlocked.value)) return null;
+  const blocked = clonedBlocked.value;
+  for (let i = 0; i < blocked.length; i++) {
+    if (!Object.hasOwn(blocked, i) || !validPin(blocked[i]!)) return null;
   }
-  return !intersects(accepted.sources, state.blocked) ? accepted.revision : null;
+  return !intersects(clonedSources.value, blocked) ? revision : null;
 }
 function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
   return { next: state, reply: { state: "refused", reason } };

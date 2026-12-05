@@ -195,3 +195,42 @@ test("transition clones command data per invocation so mutating returned next st
   expect(reply).toEqual({ state: "reviewed", candidate: HEX_A });
   expect(secondResult!.pending?.candidate).toBe(HEX_A);
 });
+
+test("recipientLocalReuse reads accepted.revision, accepted.sources, and state.blocked once so getter mutation cannot bypass validation", () => {
+  let revisionReads = 0;
+  let sourcesReads = 0;
+  let blockedReads = 0;
+  const state = {
+    initialCandidate: HEX_A,
+    initialSources: [PIN_A],
+    epoch: 0,
+    known: [PIN_A],
+    get blocked() {
+      blockedReads += 1;
+      return blockedReads === 1 ? [PIN_A] : [];
+    },
+    pending: null,
+    accepted: {
+      candidate: HEX_A,
+      predecessor: null,
+      epoch: 0,
+      get sources() {
+        sourcesReads += 1;
+        return sourcesReads === 1 ? [PIN_A] : [{ releaseDigest: HEX_B, revisionDigest: HEX_B }];
+      },
+      reviewReceipt: HEX_B,
+      verdict: "supports" as const,
+      get revision() {
+        revisionReads += 1;
+        return revisionReads === 1 ? HEX_C : "unvalidated-revision";
+      },
+      acceptanceReceipt: HEX_B,
+      authorityReceipt: HEX_C,
+    },
+  } as unknown as RecipientState;
+
+  expect(recipientLocalReuse(state)).toBeNull();
+  expect(revisionReads).toBe(1);
+  expect(sourcesReads).toBe(1);
+  expect(blockedReads).toBe(1);
+});
