@@ -146,7 +146,7 @@ export function checkTemplate(template, where, status) {
     "must be lowercase letters, digits and single hyphens, at most 64 characters (for example \"spool-21\")");
   check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
-  check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name.trim()).length <= 100, "must be at most 100 characters");
+  check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
   const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
