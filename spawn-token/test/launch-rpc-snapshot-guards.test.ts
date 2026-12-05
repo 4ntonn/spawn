@@ -103,6 +103,25 @@ describe('launch.ts strict RPC, clock, expiry, and snapshot guards', () => {
     }
     expect(caught).toBeInstanceOf(LaunchError);
     expect((caught as LaunchError).code).toBe('INVALID_QUOTE_CLOCK');
+
+    // Finite timestamps outside ECMAScript Date range (+/-8.64e15 ms) must fail closed with INVALID_QUOTE_CLOCK, not RangeError.
+    for (const outOfRangeMs of [1e20, -1e20, 8.64e15 + 1]) {
+      const outOfRangeClock: Clock = {
+        now: () =>
+          ({
+            getTime: () => outOfRangeMs,
+            toISOString: () => expectedIso,
+          }) as unknown as Date,
+      };
+      let rangeCaught: unknown;
+      try {
+        await prepareLaunch(input, rpc(), outOfRangeClock);
+      } catch (err) {
+        rangeCaught = err;
+      }
+      expect(rangeCaught).toBeInstanceOf(LaunchError);
+      expect((rangeCaught as LaunchError).code).toBe('INVALID_QUOTE_CLOCK');
+    }
   });
 
   it('clones launch before inspecting keys in validatePreparedLaunch so a hostile proxy throws LaunchError instead of a raw error', async () => {
