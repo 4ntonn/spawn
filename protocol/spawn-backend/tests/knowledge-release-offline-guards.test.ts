@@ -74,3 +74,48 @@ test('verifyOfflineKnowledgeRelease refuses if any verification callback invocat
   const verdict = await verifyOfflineKnowledgeRelease(failThenSucceed, receipt, policy, policy.observedAtMs);
   expect(verdict).toMatchObject({ ok: false, reason: 'signature_refused' });
 });
+
+test('encodeOfflineReleaseReceipt rejects Uint8Array subclasses spoofing length or byteLength', () => {
+  class SpoofedBytes extends Uint8Array {
+    private readonly fakeLen: number;
+    constructor(actualLen: number, fakeLen: number) {
+      super(actualLen);
+      this.fakeLen = fakeLen;
+    }
+    override get length() {
+      return this.fakeLen;
+    }
+    override get byteLength() {
+      return this.fakeLen;
+    }
+  }
+
+  const validEd = Buffer.from(receipt.evidence.ed25519, 'base64');
+  const validMl = Buffer.from(receipt.evidence.mlDsa65, 'base64');
+  const baseEvidence = {
+    profile: receipt.evidence.profile,
+    binding: structuredClone(receipt.evidence.binding),
+    ed25519: validEd,
+    mlDsa65: validMl,
+  };
+
+  expect(() =>
+    encodeOfflineReleaseReceipt({
+      canonicalRelease: receipt.canonicalRelease,
+      evidence: {
+        ...baseEvidence,
+        ed25519: new SpoofedBytes(1, 64),
+      },
+    }),
+  ).toThrow('INVALID_RELEASE_ATTESTATION');
+
+  expect(() =>
+    encodeOfflineReleaseReceipt({
+      canonicalRelease: receipt.canonicalRelease,
+      evidence: {
+        ...baseEvidence,
+        mlDsa65: new SpoofedBytes(1, 3309),
+      },
+    }),
+  ).toThrow('INVALID_RELEASE_ATTESTATION');
+});

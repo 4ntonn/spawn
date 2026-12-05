@@ -15,6 +15,20 @@ function ownData(input: unknown, field: string): { ok: true; value: unknown } | 
 }
 
 /** Serialize the existing Rings attestation, retaining only the signed selection and detached evidence. */
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const taBuffer = Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')!.get!;
+const taByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteOffset')!.get!;
+const taByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')!.get!;
+
+function copyExactBytes(value: unknown, expectedLength: number): Buffer | null {
+  if (!(value instanceof Uint8Array)) return null;
+  const byteLength = taByteLength.call(value) as number;
+  if (byteLength !== expectedLength) return null;
+  const buffer = taBuffer.call(value) as ArrayBufferLike;
+  const byteOffset = taByteOffset.call(value) as number;
+  return Buffer.from(Uint8Array.from(new Uint8Array(buffer, byteOffset, byteLength)));
+}
+
 export function encodeOfflineReleaseReceipt(attested: { canonicalRelease: string; evidence: DualReleaseEvidence }) {
   const canonicalReleaseField = ownData(attested, 'canonicalRelease');
   const evidenceField = ownData(attested, 'evidence');
@@ -32,17 +46,15 @@ export function encodeOfflineReleaseReceipt(attested: { canonicalRelease: string
   }
   const profile = profileField.value;
   const binding = bindingField.value;
-  const ed25519 = ed25519Field.value;
-  const mlDsa65 = mlDsa65Field.value;
-  if (profile !== DUAL_RELEASE_PROFILE || !isReleaseKeyBinding(binding) ||
-      !(ed25519 instanceof Uint8Array) || ed25519.length !== 64 ||
-      !(mlDsa65 instanceof Uint8Array) || mlDsa65.length !== 3309) {
+  const ed25519 = copyExactBytes(ed25519Field.value, 64);
+  const mlDsa65 = copyExactBytes(mlDsa65Field.value, 3309);
+  if (profile !== DUAL_RELEASE_PROFILE || !isReleaseKeyBinding(binding) || !ed25519 || !mlDsa65) {
     throw new TypeError('INVALID_RELEASE_ATTESTATION');
   }
   return {
     schema: OFFLINE_RELEASE_RECEIPT, canonicalRelease,
     evidence: { profile, binding: { ...binding },
-      ed25519: Buffer.from(ed25519).toString('base64'), mlDsa65: Buffer.from(mlDsa65).toString('base64') },
+      ed25519: ed25519.toString('base64'), mlDsa65: mlDsa65.toString('base64') },
   } as const;
 }
 
