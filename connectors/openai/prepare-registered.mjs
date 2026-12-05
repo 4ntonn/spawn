@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
-import { cp, lstat, mkdir, readFile, readlink, realpath, writeFile } from "node:fs/promises";
-import { dirname, basename, resolve, relative, isAbsolute, sep } from "node:path";
+import { cp, lstat, mkdir, readFile, readlink, writeFile } from "node:fs/promises";
+import { dirname, join, parse, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const template = resolve(dirname(fileURLToPath(import.meta.url)), "spawn");
@@ -20,43 +20,59 @@ export function registeredAppMapping(appId) {
 }
 
 /**
- * Resolve symlinks for the deepest existing ancestor and re-attach any
- * not-yet-created suffix. `realpath` on a path with a missing parent fails,
- * which otherwise prevents packaging into a new nested output directory.
+ * Resolve symlinks component-by-component left-to-right (matching OS path
+ * lookup) and retain any not-yet-created suffix. Expanding symlinks before
+ * collapsing `..` prevents a `symlink/..` sequence in the input path or in a
+ * dangling symlink target from resolving lexically to a different directory.
  */
-async function canonicalPath(path) {
+async function canonicalPath(inputPath) {
   const MAX_SYMLINK_HOPS = 40;
-  let remaining = [];
-  let current = resolve(path);
+  const raw = isAbsolute(inputPath)
+    ? inputPath
+    : `${process.cwd()}${sep}${inputPath}`;
+  const parsedRoot = parse(raw).root;
+  const queue = raw
+    .slice(parsedRoot.length)
+    .split(/[\\/]+/)
+    .filter((segment) => segment.length > 0 && segment !== ".");
+  let current = parsedRoot;
   let hops = 0;
-  for (;;) {
+
+  while (queue.length > 0) {
+    const segment = queue.shift();
+    if (segment === "..") {
+      current = dirname(current);
+      continue;
+    }
+    const next = join(current, segment);
+    let linkStat = null;
     try {
-      return resolve(await realpath(current), ...remaining.reverse());
+      linkStat = await lstat(next);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      let linkStat = null;
-      try {
-        linkStat = await lstat(current);
-      } catch (lstatError) {
-        if (lstatError.code !== "ENOENT") throw lstatError;
-      }
-      if (linkStat?.isSymbolicLink()) {
-        if (++hops > MAX_SYMLINK_HOPS) {
-          throw Object.assign(new Error("Too many symbolic links while resolving output path"), {
-            code: "ELOOP",
-          });
-        }
-        const linkTarget = await readlink(current);
-        current = resolve(dirname(current), linkTarget, ...remaining.reverse());
-        remaining = [];
-        continue;
-      }
-      const parent = dirname(current);
-      if (parent === current) throw error;
-      remaining.push(basename(current));
-      current = parent;
     }
+    if (linkStat?.isSymbolicLink()) {
+      if (++hops > MAX_SYMLINK_HOPS) {
+        throw Object.assign(
+          new Error("Too many symbolic links while resolving output path"),
+          { code: "ELOOP" },
+        );
+      }
+      const linkTarget = await readlink(next);
+      const targetRoot = parse(linkTarget).root;
+      const targetSegments = linkTarget
+        .slice(targetRoot.length)
+        .split(/[\\/]+/)
+        .filter((part) => part.length > 0 && part !== ".");
+      if (targetRoot) {
+        current = targetRoot;
+      }
+      queue.unshift(...targetSegments);
+      continue;
+    }
+    current = next;
   }
+  return resolve(current);
 }
 
 export function isOutsideTemplate(
@@ -80,8 +96,12 @@ export async function prepareRegistered(appId, outputDirectory) {
     throw new Error("Output directory must be a non-empty path");
   const output = resolve(outputDirectory);
   const canonicalTemplate = await canonicalPath(template);
-  const canonicalOutput = await canonicalPath(output);
-  if (!isOutsideTemplate(canonicalTemplate, canonicalOutput))
+  const canonicalLogicalOutput = await canonicalPath(output);
+  const canonicalPhysicalOutput = await canonicalPath(outputDirectory);
+  if (
+    !isOutsideTemplate(canonicalTemplate, canonicalLogicalOutput) ||
+    !isOutsideTemplate(canonicalTemplate, canonicalPhysicalOutput)
+  )
     throw new Error("Output must be outside the template");
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // Fail if it already exists. Never overwrite user files.
