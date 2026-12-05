@@ -1,5 +1,4 @@
 import * as v from 'valibot';
-import { canonicalJson } from './contracts.ts';
 
 // On an unknown surface the host must stop discovery and deny the operation.
 const inferenceSurfaces = ['inference', 'fallback_inference', 'nested_inference', 'media_generation'] as const;
@@ -89,20 +88,63 @@ function routeQualified(e: Edge, q: Qualification, hostMode: DisclosureContext['
   return !policy.effective_zdr && !excludesSafety;
 }
 
+function snapshotPlainJson(value: unknown, depth = 0): unknown {
+  if (depth > 32) throw new Error('DEPTH');
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('NUMBER');
+    return value;
+  }
+  if (typeof value !== 'object') throw new Error('TYPE');
+  if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype || Reflect.ownKeys(value).length !== value.length + 1) {
+      throw new Error('ARRAY');
+    }
+    const items: unknown[] = new Array(value.length);
+    for (let i = 0; i < value.length; i++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, i);
+      if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) throw new Error('ARRAY_ENTRY');
+      items[i] = snapshotPlainJson(descriptor.value, depth + 1);
+    }
+    return items;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) throw new Error('OBJECT_PROTO');
+  const keys = Reflect.ownKeys(value);
+  const copy: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (typeof key !== 'string') throw new Error('SYMBOL_KEY');
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) throw new Error('OBJECT_ENTRY');
+    Object.defineProperty(copy, key, {
+      value: snapshotPlainJson(descriptor.value, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
+}
+
 /**
  * Compare a host-discovered operation to the separately retrieved, authoritative policy snapshot.
  * Inputs are decoded JSON; the return value carries no authority and performs no dispatch.
  */
 export function checkDisclosurePlan(context: unknown, snapshot: unknown, observed: unknown): DisclosureDecision {
-  // valibot reads inherited fields, so every input must be plain JSON data of its own fields.
+  // valibot reads inherited fields and Proxy get traps, so materialize a plain JSON snapshot from own data descriptors first.
+  let safeContext: unknown;
+  let safeSnapshot: unknown;
+  let safeObserved: unknown;
   try {
-    for (const input of [context, snapshot, observed]) canonicalJson(input);
+    safeContext = snapshotPlainJson(context);
+    safeSnapshot = snapshotPlainJson(snapshot);
+    safeObserved = snapshotPlainJson(observed);
   } catch {
     return { status: 'deny', reason: 'invalid_input' };
   }
-  const c = v.safeParse(contextSchema, context);
-  const s = v.safeParse(snapshotSchema, snapshot);
-  const o = v.safeParse(planSchema, observed);
+  const c = v.safeParse(contextSchema, safeContext);
+  const s = v.safeParse(snapshotSchema, safeSnapshot);
+  const o = v.safeParse(planSchema, safeObserved);
   if (!c.success || !s.success || !o.success) return { status: 'deny', reason: 'invalid_input' };
   const { plan, qualifications } = s.output;
   for (const candidate of [plan, o.output]) {
