@@ -63,39 +63,42 @@ test('nativeFundedProvider snapshots options.signal at entry so clearing options
   assert.equal(reply.errorMessage, 'NATIVE_MODEL_ABORTED');
 });
 
-test('nativeFundedProvider snapshots authority methods on single read so mutating getters cannot cause raw TypeError', async () => {
-  const binding = await fixtureBinding('authority_single_read');
+test('nativeFundedProvider invokes authority methods directly so Cloudflare RPC service bindings work', async () => {
+  const binding = await fixtureBinding('authority_rpc_stub');
   const identity = await bindingIdentity(binding);
-  let resolveReads = 0;
-  let executeReads = 0;
+
+  function rpcMethod<T extends (...args: never[]) => unknown>(fn: T): T {
+    return new Proxy(fn, {
+      get(_target, prop) {
+        if (prop === 'call' || prop === 'apply' || prop === 'bind') {
+          return () => {
+            throw new TypeError(`The RPC receiver does not implement the method "${String(prop)}".`);
+          };
+        }
+        return Reflect.get(_target, prop);
+      },
+    });
+  }
 
   const authority = {
-    get resolveConversation() {
-      resolveReads += 1;
-      return resolveReads === 1 ? async () => binding : 42;
-    },
-    get executeModel() {
-      executeReads += 1;
-      return executeReads === 1
-        ? async (request: { request_key: string; wire_sha256: string }) => ({
-            protocol: WIRE_PROTOCOL,
-            request_key: request.request_key,
-            wire_sha256: request.wire_sha256,
-            operation_id: 'op_1',
-            operation_ordinal: 0,
-            hold_ref: 'hold_1',
-            state: 'recorded',
-            provenance: 'synthetic',
-            http_status: 200,
-            response_text: COMPLETION,
-            response_sha256: await sha256(COMPLETION),
-            provider_request_id: PROVIDER_REQUEST_ID,
-            receipt_ref: 'receipt_1',
-            cost_micro_usd: '0',
-            accounting: 'settled',
-          })
-        : 42;
-    },
+    resolveConversation: rpcMethod(async () => binding),
+    executeModel: rpcMethod(async (request: { request_key: string; wire_sha256: string }) => ({
+      protocol: WIRE_PROTOCOL,
+      request_key: request.request_key,
+      wire_sha256: request.wire_sha256,
+      operation_id: 'op_1',
+      operation_ordinal: 0,
+      hold_ref: 'hold_1',
+      state: 'recorded',
+      provenance: 'synthetic',
+      http_status: 200,
+      response_text: COMPLETION,
+      response_sha256: await sha256(COMPLETION),
+      provider_request_id: PROVIDER_REQUEST_ID,
+      receipt_ref: 'receipt_1',
+      cost_micro_usd: '0',
+      accounting: 'settled',
+    })),
   } as unknown as NativeAuthority;
 
   const provider = nativeFundedProvider(() => authority);
@@ -112,6 +115,4 @@ test('nativeFundedProvider snapshots authority methods on single read so mutatin
   );
 
   assert.equal(reply.stopReason, 'stop');
-  assert.equal(resolveReads, 1);
-  assert.equal(executeReads, 1);
 });

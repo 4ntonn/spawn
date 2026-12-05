@@ -20,13 +20,11 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
-        native !== null && typeof native === 'object' && !Array.isArray(native),
-        'NATIVE_AUTHORITY_UNAVAILABLE',
-      );
-      const resolveConversation = native.resolveConversation;
-      const executeModel = native.executeModel;
-      requireCondition(
-        typeof resolveConversation === 'function' && typeof executeModel === 'function',
+        native !== null &&
+          typeof native === 'object' &&
+          !Array.isArray(native) &&
+          typeof native.resolveConversation === 'function' &&
+          typeof native.executeModel === 'function',
         'NATIVE_AUTHORITY_UNAVAILABLE',
       );
       requireCondition(
@@ -52,16 +50,15 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       );
       const instanceId = eventId ?? runtimeInstanceId;
       requireCondition(instanceId, 'NATIVE_INSTANCE_CONTEXT_REQUIRED');
-      const binding = parseBinding(await resolveConversation.call(native, instanceId));
+      const binding = parseBinding(await native.resolveConversation(instanceId));
       const identity = await bindingIdentity(binding);
       requireCondition(identity.conversation_id === instanceId, 'NATIVE_CONVERSATION_MISMATCH');
       const request = await prepareModelRequest(binding, identity.binding_hash, execution.callSite, model, context, options);
       requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       const pin = binding.work_preference;
-      const executePreferenceModel = pin ? native.executePreferenceModel : undefined;
-      if (pin) requireCondition(typeof executePreferenceModel === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
-      const pending = pin ? executePreferenceModel!.call(native, request, pin) : executeModel.call(native, request);
+      if (pin) requireCondition(typeof native.executePreferenceModel === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+      const pending = pin ? native.executePreferenceModel!(request, pin) : native.executeModel(request);
       const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, signal));
       requireCondition(result.request_key === request.request_key && result.wire_sha256 === request.wire_sha256,
         'NATIVE_ORIGINAL_MISMATCH');
