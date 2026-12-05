@@ -99,11 +99,12 @@ export class NativeRuntimeBridge {
     assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'abort'), bindingRef);
     const intent = await bindingIdentity(binding);
-    // Validate the conversation handle before stopping: a failed abort must
-    // not leave the authority believing the run stopped while the
-    // conversation was never aborted.
-    const conversation = this.openConversation(intent.conversation_id);
+    // Stop the native run first: it is the one effect that still works when
+    // the conversation handle is broken, and the run may already be live.
+    // The refusal still surfaces below when the conversation cannot be
+    // opened, so a broken handle is never reported as a clean abort.
     await this.native.stop(binding.binding_ref);
+    const conversation = this.openConversation(intent.conversation_id);
     await conversation.abort();
   }
 }
