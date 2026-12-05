@@ -13,11 +13,12 @@ function messageInstructionDtos(instructions:readonly TransactionInstruction[],f
  return instructions.map(instruction=>{const dto=instructionDto(instruction);return {...dto,accounts:dto.accounts.map(account=>({...account,...privileges.get(account.public_key)!}))};});
 }
 export function policyRecipients(policy:EconomyPolicy):readonly FeeRecipient[]{
- requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
- requireCondition(policy.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');
- requireCondition(policy.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');
- requireCondition(Array.isArray(policy.other_recipients),'INVALID_RECIPIENTS');
- const recipients=[{address:policy.platform_recipient,share_bps:policy.platform_share_bps},...policy.other_recipients];validateRecipients(recipients,10000);return recipients;
+ const snapshot=cloneStructured(policy,'INVALID_ECONOMY_POLICY');
+ requireCondition(snapshot!==null&&typeof snapshot==='object'&&!Array.isArray(snapshot),'INVALID_ECONOMY_POLICY');
+ requireCondition(snapshot.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');
+ requireCondition(snapshot.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');
+ requireCondition(Array.isArray(snapshot.other_recipients),'INVALID_RECIPIENTS');
+ const recipients=[{address:snapshot.platform_recipient,share_bps:snapshot.platform_share_bps},...snapshot.other_recipients];validateRecipients(recipients,10000);return recipients;
 }
 export async function distributionInstructions(mintAddress:string,feePayer:string,phase:'bonding_curve'|'graduated',recipients:readonly FeeRecipient[]):Promise<InstructionDto[]>{
  publicKey(mintAddress);publicKey(feePayer);

@@ -123,4 +123,31 @@ describe('economy pump input and snapshot guards', () => {
     expect(plan.recipient_shares).toEqual(validRecipients);
     expect(reads).toBe(1);
   });
+
+  it('snapshots policy once in policyRecipients so getters and live recipient objects cannot mutate after validation', () => {
+    let bpsReads = 0;
+    let othersReads = 0;
+    const liveOther = { address: WALLET, share_bps: 8000 };
+    const mutatingPolicy = { ...basePolicy } as EconomyPolicy;
+    Object.defineProperty(mutatingPolicy, 'platform_share_bps', {
+      enumerable: true,
+      get() {
+        bpsReads += 1;
+        return bpsReads === 1 ? 2000 : 5000;
+      },
+    });
+    Object.defineProperty(mutatingPolicy, 'other_recipients', {
+      enumerable: true,
+      get() {
+        othersReads += 1;
+        return othersReads === 1 ? [liveOther] : [{ address: WALLET, share_bps: 5000 }];
+      },
+    });
+
+    const recipients = policyRecipients(mutatingPolicy);
+    liveOther.address = PLATFORM;
+    expect(recipients).toEqual(validRecipients);
+    expect(bpsReads).toBe(1);
+    expect(othersReads).toBe(1);
+  });
 });
