@@ -94,13 +94,21 @@ class RunnerInputValidationTest(unittest.TestCase):
         self.assertEqual(runner._ass_time(9), "0:00:00.01")
         self.assertEqual(runner._ass_time(1005), "0:00:01.01")
         self.assertEqual(runner._ass_time(59_995), "0:01:00.00")
-        ass = runner._ass(
-            [{"text": "brief", "from_ms": 0, "to_ms": 9}],
-            duration_ms=5000,
-        )
-        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
-        self.assertEqual(len(dialogues), 1)
-        self.assertIn("Dialogue: 0,0:00:00.00,0:00:00.01,Default", dialogues[0])
+        # Rounding endpoints independently must not collapse a
+        # positive-duration caption to a zero-length Dialogue event.
+        for from_ms, to_ms, expected in [
+            (0, 9, "Dialogue: 0,0:00:00.00,0:00:00.01,Default"),
+            (1, 4, "Dialogue: 0,0:00:00.00,0:00:00.01,Default"),
+            (6, 14, "Dialogue: 0,0:00:00.01,0:00:00.02,Default"),
+        ]:
+            with self.subTest(from_ms=from_ms, to_ms=to_ms):
+                ass = runner._ass(
+                    [{"text": "brief", "from_ms": from_ms, "to_ms": to_ms}],
+                    duration_ms=5000,
+                )
+                dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+                self.assertEqual(len(dialogues), 1)
+                self.assertIn(expected, dialogues[0])
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
