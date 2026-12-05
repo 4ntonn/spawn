@@ -645,6 +645,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     if caption_words and _words_match_captions(captions, caption_words, duration_ms):
         lines.extend(_karaoke_events(caption_words, style, duration_ms=duration_ms))
         return "\n".join(lines) + "\n"
+    sentence_captions = []
     for caption in captions[:32]:
         if not isinstance(caption, dict):
             continue
@@ -659,7 +660,25 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         end = min(duration_ms, raw_end)
         if end <= start:
             continue
-        start_text, end_text = _ass_interval(start, end, duration_ms)
+        sentence_captions.append((text, start, end))
+    # Adjacent sentence captions can overlap after centisecond
+    # rounding/clamping just like karaoke intervals, so resolve
+    # non-overlapping captions together. Captions that overlap in ms
+    # (validate_captions allows them) keep their independent intervals,
+    # as do more captions than centiseconds in the clip, where merging
+    # would drop caption text.
+    order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])
+    sorted_intervals = [(sentence_captions[index][1], sentence_captions[index][2]) for index in order]
+    if len(sorted_intervals) <= max(1, duration_ms // 10) and all(
+        sorted_intervals[index][1] <= sorted_intervals[index + 1][0]
+        for index in range(len(sorted_intervals) - 1)
+    ):
+        intervals = [None] * len(sentence_captions)
+        for index, interval in zip(order, _ass_intervals(sorted_intervals, duration_ms)):
+            intervals[index] = interval
+    else:
+        intervals = [_ass_interval(start, end, duration_ms) for _, start, end in sentence_captions]
+    for (text, start, end), (start_text, end_text) in zip(sentence_captions, intervals):
         if caption_style is None:
             # Historical, sentence-only requests retain their original appearance.
             lines.append(f"Dialogue: 0,{start_text},{end_text},Default,,0,0,0,,{{\\q0}}{text}")
@@ -774,16 +793,30 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE, *, d
         if not groups or len(groups[-1]) == style["words_per_group"] or word["from_ms"] - groups[-1][-1]["to_ms"] > 350:
             groups.append([])
         groups[-1].append(word)
+    boundaries_by_group = [
+        sorted({word[key] for word in group for key in ("from_ms", "to_ms")}) for group in groups
+    ]
+    # Resolve every boundary interval together, across groups too:
+    # formatting adjacent intervals independently can make them overlap
+    # after centisecond rounding/clamping (987-996 ms and 996-1000 ms in
+    # a 1 s clip both became 0.99-1.00), so clamp/shift neighbours apart.
+    intervals = iter(_ass_intervals(
+        [(start, end) for boundaries in boundaries_by_group
+         for start, end in zip(boundaries, boundaries[1:])],
+        duration_ms,
+    ))
     lines = []
-    for group in groups:
+    for group, boundaries in zip(groups, boundaries_by_group):
         font_size, line_break = _group_layout(group, style)
         x, y = _group_position(group, style, font_size, line_break)
-        boundaries = sorted({word[key] for word in group for key in ("from_ms", "to_ms")})
         for start, end in zip(boundaries, boundaries[1:]):
-            # Same rounding/clip-boundary logic as sentence captions:
-            # independently rounded endpoints can collapse (dropping the
-            # event entirely) or pass the clip end in the final ms.
-            start_text, end_text = _ass_interval(start, end, duration_ms)
+            interval = next(intervals)
+            if interval is None:
+                # More boundary intervals than centiseconds in the clip:
+                # this state was merged into the previous event, as ASS
+                # cannot represent it separately without overlapping.
+                continue
+            start_text, end_text = interval
             elapsed = start - group[0]["from_ms"]
             entrance = _entrance_tags(style, x, y, elapsed)
             text = f"{{\\an5\\q2\\fs{font_size}{entrance}}}"
@@ -805,6 +838,11 @@ def _ass_time(ms: object) -> str:
 
 
 def _ass_interval(start_ms: int, end_ms: int, duration_ms: int) -> tuple[str, str]:
+    start, end = _ass_interval_centiseconds(start_ms, end_ms, duration_ms)
+    return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
+
+
+def _ass_interval_centiseconds(start_ms: int, end_ms: int, duration_ms: int) -> tuple[int, int]:
     # Rounding each endpoint independently can still collapse a
     # positive-duration caption (e.g. 1-4 ms or 6-14 ms) to equal
     # centiseconds, so extend the end by one centisecond in that case.
@@ -814,7 +852,44 @@ def _ass_interval(start_ms: int, end_ms: int, duration_ms: int) -> tuple[str, st
     limit = max(1, duration_ms // 10)
     start = min((max(0, start_ms) + 5) // 10, limit - 1)
     end = min(max((max(0, end_ms) + 5) // 10, start + 1), limit)
-    return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
+    return start, end
+
+
+def _ass_intervals(intervals_ms: list[tuple[int, int]], duration_ms: int) -> list[tuple[str, str] | None]:
+    """Format sorted, non-overlapping ms intervals as non-overlapping ASS intervals.
+
+    Each interval first gets the _ass_interval centiseconds; neighbours
+    that then overlap are clamped/shifted apart (forward pass, then a
+    backward pass from the clip end), so 987-996 ms and 996-1000 ms in a
+    1 s clip become 0.98-0.99 and 0.99-1.00 instead of both 0.99-1.00.
+    Intervals whose formatted form already does not overlap are unchanged.
+    Only when there are more intervals than centiseconds in the clip --
+    where separate non-overlapping events are impossible -- are the
+    shortest adjacent intervals merged; merged entries return None and
+    their span is covered by the previous kept event.
+    """
+    limit = max(1, duration_ms // 10)
+    kept = list(range(len(intervals_ms)))
+    spans = [[start, end] for start, end in intervals_ms]
+    while len(kept) > limit:
+        index = min(range(len(kept) - 1), key=lambda i: spans[i + 1][1] - spans[i][0])
+        spans[index][1] = spans[index + 1][1]
+        del kept[index + 1], spans[index + 1]
+    resolved = [list(_ass_interval_centiseconds(start, end, duration_ms)) for start, end in spans]
+    for index in range(1, len(resolved)):
+        if resolved[index][0] < resolved[index - 1][1]:
+            resolved[index][0] = resolved[index - 1][1]
+            resolved[index][1] = max(resolved[index][1], resolved[index][0] + 1)
+    if resolved and resolved[-1][1] > limit:
+        resolved[-1][1] = limit
+        resolved[-1][0] = min(resolved[-1][0], limit - 1)
+        for index in range(len(resolved) - 2, -1, -1):
+            resolved[index][1] = min(resolved[index][1], resolved[index + 1][0])
+            resolved[index][0] = min(resolved[index][0], resolved[index][1] - 1)
+    formatted: list[tuple[str, str] | None] = [None] * len(intervals_ms)
+    for index, (start, end) in zip(kept, resolved):
+        formatted[index] = (_format_ass_centiseconds(start), _format_ass_centiseconds(end))
+    return formatted
 
 
 def _format_ass_centiseconds(centiseconds: int) -> str:
