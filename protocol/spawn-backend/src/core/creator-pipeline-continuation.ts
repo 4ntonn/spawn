@@ -96,7 +96,14 @@ export function creatorContinuations(
     limit,
   ).map((row) => {
     const stored = parseStoredRunRecord(row.body, row.body_hash);
-    const session = sessionBinding(stored.continuation_session);
+    // A stored continuation session that no longer parses is storage corruption,
+    // not caller input (matching WorkspaceSessionFence.storedValue).
+    let session: CoreSessionBinding;
+    try {
+      session = sessionBinding(stored.continuation_session);
+    } catch {
+      assert(false, "CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(
       session.scope.owner_id === scope.owner_id &&
         session.scope.project_id === scope.project_id,
