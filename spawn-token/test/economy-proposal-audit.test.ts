@@ -62,6 +62,14 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   expect(evaluate([{...item,proposal:{...item.proposal,secret_key:'leak'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
+ it('rejects a stored eligible entry whose action the writer could never have produced',()=>{
+  const item=storedAudit('p1')[0]!;
+  // A forged eligible entry with an unknown action would otherwise be counted
+  // toward the reserved budget and veto legitimate proposals.
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'bogus_action'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'report',requested_lamports:'10'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
  it('still evaluates a ledger where a pre-#165 writer stored blocked entries with rejected fields',()=>{
   const audit=[
    legacyBlocked({proposal_id:'p_old_unapproved',policy_version:0},'OWNER_APPROVAL_REQUIRED'),
@@ -92,6 +100,12 @@ describe('recordEconomyProposal stored audit ledger shape', () => {
   expect(record([{...item,can_sign:true}])).toThrow('INVALID_PROPOSAL_AUDIT');
   expect(record([{...item,status:'approved'}])).toThrow('INVALID_PROPOSAL_AUDIT');
   expect(record([{...item,proposal:{...item.proposal,requested_lamports:10}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('does not copy a stored eligible entry with an unproducible action forward',()=>{
+  const item=storedAudit('p1')[0]!;
+  expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'bogus_action'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'report',requested_lamports:'10'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
  it('still appends to a ledger with well-formed entries and pre-#165 blocked entries',()=>{

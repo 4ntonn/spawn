@@ -83,7 +83,14 @@ function requireStoredAuditEntry(item:unknown):void{
  for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
  validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT');
- try{lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ let requested:bigint;
+ try{requested=lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ // The writer only ever produces eligible entries for a real action, and a
+ // report never requests spend; a stored eligible entry that breaks either
+ // invariant is forged, and counting its request toward the reserved budget
+ // would let one corrupt row veto legitimate proposals.
+ requireCondition(actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
+ requireCondition(entry.proposal.action!=='report'||requested===0n,'INVALID_PROPOSAL_AUDIT');
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
