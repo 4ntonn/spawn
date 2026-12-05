@@ -352,9 +352,11 @@ export class ConversationNegotiation {
     });
   }
   agreed(t) { return this.members(t.id).every(m => m.status === 'joined' && m.agreed_transcript === t.transcript_hash); }
-  /** Principal keys of everyone who wrote at least one message in the thread. */
+  /** Principal keys of everyone who wrote at least one message in the thread.
+   * json_extract throws on a body that is not JSON, so such a row yields no
+   * author and is reported like any other damaged row. */
   writers(conversationId) {
-    return new Set(Array.from(this.sql.exec("SELECT DISTINCT json_extract(body,'$.author.project_ref') project_ref,json_extract(body,'$.author.installation_ref') installation_ref FROM conversation_messages_v1 WHERE conversation_id=?", conversationId), r => {
+    return new Set(Array.from(this.sql.exec("SELECT DISTINCT CASE WHEN json_valid(body) THEN json_extract(body,'$.author.project_ref') END project_ref,CASE WHEN json_valid(body) THEN json_extract(body,'$.author.installation_ref') END installation_ref FROM conversation_messages_v1 WHERE conversation_id=?", conversationId), r => {
       const p = principal({project_ref: r.project_ref, installation_ref: r.installation_ref});
       check(p, 'CONVERSATION_CORRUPT');
       return principalKey(p);
