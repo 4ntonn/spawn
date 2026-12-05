@@ -659,9 +659,10 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         end = min(duration_ms, raw_end)
         if end <= start:
             continue
+        start_text, end_text = _ass_interval(start, end)
         if caption_style is None:
             # Historical, sentence-only requests retain their original appearance.
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{{\\q0}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Default,,0,0,0,,{{\\q0}}{text}")
         else:
             # Style sentence captions honestly; never invent word timing.
             group = [{"text": word} for word in text.split()]
@@ -670,7 +671,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
             texts = [_display_word(word["text"], style) for word in group]
             text = " ".join(texts) if line_break is None else " ".join(texts[:line_break]) + r"\N" + " ".join(texts[line_break:])
             tags = _entrance_tags(style, x, y, 0)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
     return "\n".join(lines) + "\n"
 
 
@@ -798,7 +799,19 @@ def _ass_time(ms: object) -> str:
     # ASS timestamps carry centiseconds. Round to the nearest one instead of
     # truncating, so a caption shorter than 10 ms does not collapse to a
     # zero-length Dialogue event.
-    centiseconds = (value + 5) // 10
+    return _format_ass_centiseconds((value + 5) // 10)
+
+
+def _ass_interval(start_ms: int, end_ms: int) -> tuple[str, str]:
+    # Rounding each endpoint independently can still collapse a
+    # positive-duration caption (e.g. 1-4 ms or 6-14 ms) to equal
+    # centiseconds, so extend the end by one centisecond in that case.
+    start = (max(0, start_ms) + 5) // 10
+    end = max((max(0, end_ms) + 5) // 10, start + 1)
+    return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
+
+
+def _format_ass_centiseconds(centiseconds: int) -> str:
     seconds, centis = divmod(centiseconds, 100)
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
