@@ -795,7 +795,11 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> l
 
 def _ass_time(ms: object) -> str:
     value = max(0, int(ms or 0))
-    seconds, millis = divmod(value, 1000)
+    # ASS timestamps carry centiseconds. Round to the nearest one instead of
+    # truncating, so a caption shorter than 10 ms does not collapse to a
+    # zero-length Dialogue event.
+    centiseconds = (value + 5) // 10
+    seconds, centis = divmod(centiseconds, 100)
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}.{millis // 10:02d}"
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"
