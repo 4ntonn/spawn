@@ -61,10 +61,13 @@ export function Backroom() {
         requireCondition(result.operation_id === toolCallId, 'NATIVE_TOOL_RESULT_MISMATCH');
         return result;
       };
-      const output = validate(await step.do('summarize-v1', () => withNativeCallSite('summary:0', async () => {
+      const summarize = () => withNativeCallSite('summary:0', async () => {
         const reply = await harness.prompt(input.text);
         return validate({ version: 'spawn.native-summary-result.v1' as const, operation_id: toolCallId, text: reply?.text });
-      })));
+      });
+      // When work_preference is bound, the native authority owns the original; a cached Flue
+      // step cannot release its bytes after the preference or model grant has been withdrawn.
+      const output = validate(binding.work_preference ? await summarize() : await step.do('summarize-v1', summarize));
       return { output };
     },
   });
