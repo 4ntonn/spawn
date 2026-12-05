@@ -120,15 +120,14 @@ async function pins(a:VersionFixture,b:VersionFixture){
   return {principal:input,deployment_signature:deploymentSig,
     expected_deployment:{fingerprint_digest:observed.fingerprint_digest,last_deployed_slot:observed.deployment.last_deployed_slot}};
 }
-async function read(value:unknown,a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc):Promise<any>{
-  const fn=Reflect.get(archive,"readBullSolanaDeploymentBoundPrincipalPair") as (v:unknown,a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc)=>Promise<unknown>;
-  expect(fn).toBeTypeOf("function");
-  return await fn(value,a,b);
+async function read(value:archive.BullSolanaDeploymentBoundPins,a:BullSolanaArchiveRpc,b:BullSolanaArchiveRpc){
+  return await archive.readBullSolanaDeploymentBoundPrincipalPair(value,a,b);
 }
 describe("composed Solana deployment-bound principal candidates",()=>{
   it.each(["upgrade","deploy"] as const)("binds actual archive verifier paths to the exact latest %s instruction fixture",async mode=>{
     const a=versionFixture(80,mode),b=versionFixture(80,mode),p=await pins(a,b);
     const proof=await read(p,a.rpc,b.rpc);
+    if(!proof)throw Error("expected composed proof candidate");
     expect(proof).toMatchObject({
       kind:"deployment_bound_spl_principal_candidate",chain:"solana",agreement_account:agreement,
       deployment_fingerprint_digest:p.expected_deployment.fingerprint_digest,
@@ -143,7 +142,7 @@ describe("composed Solana deployment-bound principal candidates",()=>{
     expect(proof.evidence_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
     const freshA=versionFixture(80,mode),freshB=versionFixture(80,mode);
     const recovered=await read({...p,retained_evidence_digest:proof.evidence_digest},freshA.rpc,freshB.rpc);
-    expect(recovered.evidence_digest).toBe(proof.evidence_digest);
+    expect(recovered?.evidence_digest).toBe(proof.evidence_digest);
     await expect(read({...p,retained_evidence_digest:hash("wrong original")},freshA.rpc,freshB.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
   it("retains the exact same-slot original and later candidate order",async()=>{
@@ -195,12 +194,16 @@ describe("composed Solana deployment-bound principal candidates",()=>{
   });
   it("rejects a changed deployment fingerprint after principal read",async()=>{
     const a=versionFixture(),b=versionFixture(),p=await pins(a,b);
+    let changed=false;
     const rpc:BullSolanaArchiveRpc=async(m,v)=>{
       const result=await a.rpc(m,v);
-      if(m==="getTransaction"&&v[0]===original){a.data[120]^=1;a.values[1].data=encode(a.data);}
+      // Model one persistent upgrade observation, not a reversible XOR
+      // on each of the verifier’s repeated original transaction reads.
+      if(!changed&&m==="getTransaction"&&v[0]===original){changed=true;a.data[120]^=1;a.values[1].data=encode(a.data);}
       return result;
     };
     await expect(read(p,rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH"});
+    expect(changed).toBe(true);
   });
   it("rejects a substituted retained fingerprint before trusting transaction evidence",async()=>{
     const a=versionFixture(),b=versionFixture(),p=await pins(a,b);
