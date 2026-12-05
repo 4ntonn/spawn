@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hash } from "../common";
+import { DomainError, hash } from "../common";
 import type { BullServiceRegistry } from "./bull-services";
 
 const name = z.string().min(1);
@@ -144,11 +144,12 @@ class CoverageBudget {
   incomplete = false;
 
   constructor(overrides: Partial<BullCoverageLimits>) {
-    this.limits = { ...defaultCoverageLimits, ...overrides };
+    this.limits = { ...defaultCoverageLimits };
     for (const key of Object.keys(defaultCoverageLimits) as (keyof BullCoverageLimits)[]) {
-      const value = this.limits[key];
+      const value = overrides[key] === undefined ? defaultCoverageLimits[key] : overrides[key];
       if (!Number.isSafeInteger(value) || value < 0 || value > defaultCoverageLimits[key])
         throw new Error("Invalid Bull coverage budget: " + key);
+      this.limits[key] = value;
     }
   }
 
@@ -232,7 +233,17 @@ export async function assessBullRoomCoverage(
   reader?: BullCoverageReader | BullInstalledCoverageReader,
   limits: Partial<BullCoverageLimits> = {},
 ) {
-  const catalogue = bullCoverageCatalogue.parse(raw);
+  const parsed = bullCoverageCatalogue.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]?.message;
+    throw new DomainError(
+      "BULL_COVERAGE_CATALOGUE_INVALID",
+      422,
+      false,
+      issue ? `BULL_COVERAGE_CATALOGUE_INVALID: ${issue}` : "BULL_COVERAGE_CATALOGUE_INVALID",
+    );
+  }
+  const catalogue = parsed.data;
   const budget = new CoverageBudget(limits);
   const rooms = [];
   const publicDirectory = new Map<string, Promise<PageScan<Offer>>>();
