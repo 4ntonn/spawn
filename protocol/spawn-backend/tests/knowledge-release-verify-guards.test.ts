@@ -117,6 +117,84 @@ describe('knowledge-release-verify fail-closed snapshot and input guards', () =>
     });
   });
 
+  test('dualReleaseForkAuthorizer refuses accessor or changing proxy fence/state snapshots and returns captured fence', async () => {
+    let fenceReads = 0;
+    const alternatingGetterSnapshot = {
+      state: 'current',
+      get fence() {
+        fenceReads += 1;
+        return fenceReads <= 2 ? 'grant-epoch-1' : 'tampered-fence';
+      },
+      source: validSource,
+      trustedBinding: trusted,
+      evidence,
+    };
+    const getterGate = dualReleaseForkAuthorizer(
+      codec,
+      async () => alternatingGetterSnapshot as never,
+    );
+    await expect(getterGate(scope, req, validCanonical)).resolves.toEqual({
+      state: 'refused',
+    });
+
+    let proxyReads = 0;
+    const changingProxySnapshot = new Proxy(
+      {
+        state: 'current',
+        fence: 'grant-epoch-1',
+        source: validSource,
+        trustedBinding: trusted,
+        evidence,
+      },
+      {
+        getOwnPropertyDescriptor(target, prop) {
+          if (prop === 'fence') {
+            proxyReads += 1;
+            return {
+              configurable: true,
+              enumerable: true,
+              value: proxyReads === 1 ? 'grant-epoch-1' : 'tampered-fence',
+            };
+          }
+          return Reflect.getOwnPropertyDescriptor(target, prop);
+        },
+        get(target, prop, receiver) {
+          if (prop === 'fence') {
+            proxyReads += 1;
+            return proxyReads <= 2 ? 'grant-epoch-1' : 'tampered-fence';
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      },
+    );
+    const proxyGate = dualReleaseForkAuthorizer(
+      codec,
+      async () => changingProxySnapshot as never,
+    );
+    await expect(proxyGate(scope, req, validCanonical)).resolves.toEqual({
+      state: 'current',
+      fence: 'grant-epoch-1',
+    });
+    expect(proxyReads).toBe(1);
+
+    const throwingGetterSnapshot = {
+      state: 'current',
+      get fence() {
+        throw new Error('boom');
+      },
+      source: validSource,
+      trustedBinding: trusted,
+      evidence,
+    };
+    const throwingGate = dualReleaseForkAuthorizer(
+      codec,
+      async () => throwingGetterSnapshot as never,
+    );
+    await expect(throwingGate(scope, req, validCanonical)).resolves.toEqual({
+      state: 'refused',
+    });
+  });
+
   test('verifyDualRelease fails closed on null or non-object input without throwing TypeError', () => {
     for (const badInput of [null, undefined, 'bad', 123]) {
       expect(verifyDualRelease(badInput as never)).toEqual({
