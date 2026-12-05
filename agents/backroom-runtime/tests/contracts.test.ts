@@ -268,6 +268,46 @@ test('funded provider cleans up abort listeners and timers immediately when inte
   assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
 });
 
+test('interruptible re-arms its 60s timer instead of rejecting before a later deadline', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realNow = Date.now;
+  let now = 1_000_000;
+  const arms: { callback: () => void; delay: number }[] = [];
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    arms.push({ callback, delay: delay ?? 0 });
+    return arms.length;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  Date.now = () => now;
+  try {
+    let resolvePending!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { resolvePending = resolve; });
+    const result = interruptible(pending, now + 120_000);
+    void result.catch(() => {});
+    assert.equal(arms.length, 1);
+    assert.equal(arms[0]?.delay, 60_000);
+    now += 60_000;
+    arms[0]?.callback();
+    assert.equal(arms.length, 2);
+    assert.equal(arms[1]?.delay, 60_000);
+    resolvePending('done');
+    assert.equal(await result, 'done');
+
+    const expiring = interruptible(new Promise<string>(() => {}), now + 120_000);
+    void expiring.catch(() => {});
+    now += 60_000;
+    arms[2]?.callback();
+    now += 60_000;
+    arms[3]?.callback();
+    await assert.rejects(expiring, /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    Date.now = realNow;
+  }
+});
+
 test('canonicalJson sorts array-index keys lexicographically and rejects sparse array holes', () => {
   assert.equal(canonicalJson({ '10': 1, '2': 2 }), '{"10":1,"2":2}');
   assert.equal(canonicalJson({ '!': 1, '0': 2, a: 3 }), '{"!":1,"0":2,"a":3}');
