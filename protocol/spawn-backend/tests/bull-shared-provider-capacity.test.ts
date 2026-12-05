@@ -15,7 +15,7 @@ const now=(terms.expires_at_seconds-300)*1000;
 const h=(n:number)=>"0x"+n.toString(16).padStart(64,"0");
 const seller=terms.seller_installation,other="other-seller";
 const auth={allows:()=>true};
-function offer(id:string,sellerId=seller):BullX402Offer{
+function offer(id:string,sellerId:string=seller):BullX402Offer{
   return {request_id:"request-"+id,buyer_installation:terms.buyer_installation,seller_installation:sellerId,
     payer:terms.payer,service_revision:terms.service_revision,request_digest:hash("request-"+id),
     issued_at_seconds:now/1000,expires_at_seconds:now/1000+60,
@@ -32,7 +32,7 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
   }
   function mount(){x402=new BullX402NonceJournal(sql,tx,()=>clock);indexOpenBullOrders(sql);}
   function restart(){sql.db.close();open();mount();}
-  function seedOrder(id:string,n:number,sellerId=seller,state="released",terminalKind="release"){
+  function seedOrder(id:string,n:number,sellerId:string=seller,state="released",terminalKind="release"){
     const {commitment:_c,terms_hash:_th,...base}=terms;
     const selected={...base,order_id:id,seller_installation:sellerId};
     const commitment=hash(selected),t={...selected,commitment,terms_hash:bullTermsHash("base",commitment)};
@@ -49,12 +49,12 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
     sql.exec("UPDATE bull_funded_orders SET funding_tx=?,agreement_id=?,terminal_tx=?,body=? WHERE order_id=?",
       lock.transaction_hash,lock.agreement_id,state==="funded"?null:terminal.transaction_hash,JSON.stringify(body),id);
   }
-  function candidate(id:string,n:number,agreement=String(n),sellerId=seller){
+  function candidate(id:string,n:number,agreement=String(n),sellerId:string=seller){
     const o=offer(id,sellerId),issued=x402.issue(o,auth);
     return x402.reserve({nonce:o.requirements.extra.nonce,offer_digest:issued.offer_digest,
       candidate:{funding_transaction_hash:h(n),agreement_id:agreement}},auth);
   }
-  function legacyCollision(id:string,n:number,agreement=String(n),sellerId=seller){
+  function legacyCollision(id:string,n:number,agreement=String(n),sellerId:string=seller){
     const legacy=new TestSql();
     try{
       const j=new BullX402NonceJournal(legacy,fn=>legacy.transaction(fn),()=>clock);
