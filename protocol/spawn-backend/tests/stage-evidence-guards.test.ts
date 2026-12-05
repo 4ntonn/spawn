@@ -1,26 +1,43 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../src/core/research-exchange.mjs";
 import { OfflineWorkspace } from "../src/core/offline-workbench.mjs";
+// @ts-expect-error -- untyped ESM verification module
+import { PROFILE as RISC_ZERO_PROFILE } from "../../verification/execution/handoff.mjs";
+// @ts-expect-error -- untyped ESM verification module
+import { RULE as DELTA_RULE } from "../../verification/execution/delta/verify.mjs";
+
+const { mockVerifyDeliveryBytes } = vi.hoisted(() => ({
+  mockVerifyDeliveryBytes: vi.fn(),
+}));
+
+vi.mock("../../verification/execution/verify.mjs", async () => {
+  const actual = await vi.importActual<Record<string, unknown>>(
+    "../../verification/execution/verify.mjs",
+  );
+  return {
+    ...actual,
+    verifyDeliveryBytes: (...args: unknown[]) => mockVerifyDeliveryBytes(...args),
+  };
+});
+
 // @ts-expect-error -- untyped ESM verification module
 import { ResearchStageEvidence } from "../../verification/execution/stage-evidence.mjs";
 // @ts-expect-error -- untyped ESM verification module
 import { DELTA_RISC_ZERO_PROFILE } from "../../verification/execution/verify.mjs";
-// @ts-expect-error -- untyped ESM verification module
-import { RULE as DELTA_RULE } from "../../verification/execution/delta/verify.mjs";
 
 const sha256 = (data: string | Uint8Array) =>
   "sha256:" + createHash("sha256").update(data).digest("hex");
 
 const SERVICE = Object.freeze({});
 const STAGE = "stage-01";
-const PROFILE = "spawn.receipt.risc0-count-lf.v1";
+const PROFILE = RISC_ZERO_PROFILE;
 const RULE = "spawn.check.count-lf.v1";
 const INPUT = new TextEncoder().encode("line1\nline2\n");
 const ARTIFACT = new Uint8Array([2, 0, 0, 0]);
 const PROOF = new Uint8Array([1, 2, 3, 4]);
 
-function makeWorkspace(resolveRule?: string) {
+function makeWorkspace(resolveRule?: string | (() => string | undefined)) {
   const source = { project_ref: "proj-src", room_ref: "room-src" };
   const target = { project_ref: "proj-dst", room_ref: "room-dst" };
   const assignment = { agenda_id: "ag-1", question_id: "q-1", assignment_id: "as-1" };
@@ -148,10 +165,11 @@ function makeWorkspace(resolveRule?: string) {
   const evidence = new ResearchStageEvidence(receiver, (action: string, subject: unknown) => {
     if (subject !== SERVICE) return null;
     if (action === "read") return true;
+    const rule = typeof resolveRule === "function" ? resolveRule() : resolveRule;
     return {
       stage: STAGE,
       fence: "epoch-1",
-      ...(resolveRule !== undefined ? { rule: resolveRule } : { profile: PROFILE }),
+      ...(rule !== undefined ? { rule } : { profile: PROFILE }),
       verifier: "/bin/true",
       input: INPUT,
       artifact: ARTIFACT,
@@ -236,6 +254,27 @@ describe("ResearchStageEvidence corrupt row and historical rule guards", () => {
         "historical stage selection mismatch",
       );
     } finally {
+      h.close();
+    }
+  });
+
+  it("rejects reverify when the host's resolved rule drifts after awaiting verification", async () => {
+    let resolvedRule: string | undefined = RULE;
+    const h = makeWorkspace(() => resolvedRule);
+    try {
+      const encoded = canonicalJson(h.validRecord);
+      h.insertRow(encoded, sha256(encoded), PROOF);
+      mockVerifyDeliveryBytes.mockImplementationOnce(async () => {
+        // Simulate host rule policy drifting while async verification is in flight,
+        // while keeping profile, fence, verifier, input, and artifact identical.
+        resolvedRule = undefined;
+        return h.validRecord.verification;
+      });
+      await expect(h.evidence.reverify(SERVICE, h.deliveryId, STAGE)).rejects.toThrow(
+        "historical stage changed",
+      );
+    } finally {
+      mockVerifyDeliveryBytes.mockReset();
       h.close();
     }
   });
