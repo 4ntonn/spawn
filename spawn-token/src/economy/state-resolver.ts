@@ -21,8 +21,8 @@ function owned(account:unknown,owner:PublicKey):AccountInfo<Buffer> {
  requireCondition(account!==null&&typeof account==='object'&&!Array.isArray(account),'UNTRUSTED_CHAIN_ACCOUNT');
  const candidate=account as AccountInfo<Buffer>;
  const executable=candidate.executable,accountOwner=candidate.owner,data=candidate.data;
- requireCondition(executable===false&&accountOwner instanceof PublicKey&&owner.equals(accountOwner)&&Buffer.isBuffer(data)&&data.length<=MAX_ACCOUNT_BYTES,'UNTRUSTED_CHAIN_ACCOUNT');
- return {...candidate,executable,owner:accountOwner,data:Buffer.from(data)};
+ requireCondition(executable===false&&accountOwner!==null&&typeof accountOwner==='object'&&owner.equals(accountOwner)&&Buffer.isBuffer(data)&&data.length<=MAX_ACCOUNT_BYTES,'UNTRUSTED_CHAIN_ACCOUNT');
+ return {...candidate,executable,owner,data:Buffer.from(data)};
 }
 function regular(value:RecordValue):void {
  requireCondition(value.isMayhemMode===false&&value.isCashbackCoin===false&&value.isHolderReward===false,'UNSUPPORTED_ECONOMY_COIN_MODE');

@@ -145,4 +145,38 @@ describe('economy state resolver fail-closed RPC guards', () => {
     f.setBatchValue([spoofedMint, f.curveAccount, null, null]);
     expect(await f.resolve(structuredClone(binding))).toBeNull();
   });
+
+  it('accepts valid PublicKey-compatible owner objects from a separate @solana/web3.js instance', async () => {
+    const f = await makeFixture();
+    class ForeignPublicKey {
+      readonly _bn: BN;
+      private readonly bytes: Buffer;
+      constructor(key: PublicKey) {
+        this.bytes = Buffer.from(key.toBytes());
+        this._bn = new BN(this.bytes);
+      }
+      toBytes() {
+        return Uint8Array.from(this.bytes);
+      }
+      toBuffer() {
+        return Buffer.from(this.bytes);
+      }
+      toBase58() {
+        return new PublicKey(this.bytes).toBase58();
+      }
+      equals(other: { _bn: BN }) {
+        return this._bn.eq(other._bn);
+      }
+    }
+    const foreignMint = {
+      ...f.mintAccount,
+      owner: new ForeignPublicKey(TOKEN_2022_PROGRAM_ID) as unknown as PublicKey,
+    };
+    const foreignCurve = {
+      ...f.curveAccount,
+      owner: new ForeignPublicKey(PUMP_PROGRAM_ID) as unknown as PublicKey,
+    };
+    f.setBatchValue([foreignMint, foreignCurve, null, null]);
+    expect((await f.resolve(structuredClone(binding)))?.phase).toBe('bonding_curve');
+  });
 });
