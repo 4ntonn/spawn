@@ -25,11 +25,37 @@ export type ConversationToolRegistrar<Result> = <Schema extends z.ZodType>(
   handler: (input: z.output<Schema>) => Promise<Result>,
 ) => unknown;
 
+const READ = "conversations:read",
+  WRITE = "conversations:write",
+  COMMISSION = "commissions:request";
+/** The generated contract's required_scopes for each conversation tool. */
+const TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  spawn_list_conversation_targets: [READ],
+  spawn_bull_capabilities: [READ],
+  spawn_plan_bull_hire: [WRITE, COMMISSION],
+  spawn_observe_bull_hire: [WRITE, COMMISSION],
+  spawn_read_bull_order: [READ],
+  spawn_preview_bull_order_terms: [WRITE, COMMISSION],
+  spawn_reserve_bull_order: [WRITE, COMMISSION],
+  spawn_open_conversation: [WRITE],
+  spawn_send_message: [WRITE],
+  spawn_list_conversations: [READ],
+  spawn_read_conversation: [READ],
+  spawn_agree_conversation: [WRITE],
+  spawn_draft_conversation_proposal: [WRITE],
+};
+
 export function registerConversationTools<Result>(
-  register: ConversationToolRegistrar<Result>,
+  registerTool: ConversationToolRegistrar<Result>,
   call: (path: string, method?: string, body?: unknown) => Promise<Result>,
   host?: { fundedOrders: boolean; scopes: readonly string[] },
 ) {
+  // Given the installation's scopes, list only the tools they allow. Without
+  // them, the host's own registry filters the list.
+  const register: ConversationToolRegistrar<Result> = (name, tool, handler) =>
+    !host || TOOL_SCOPES[name].every((scope) => host.scopes.includes(scope))
+      ? registerTool(name, tool, handler)
+      : undefined;
   const read = {
     readOnlyHint: true,
     destructiveHint: false,
