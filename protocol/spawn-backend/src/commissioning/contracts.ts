@@ -9,11 +9,24 @@ import {
 // Additive protocol only. These schemas confer no authorization and are not routed.
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+const FORBIDDEN_TEXT_CHARS = /[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const MIME_TYPE_PATTERN =
+  /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
+
 const boundedText = (max: number) =>
   z
     .string()
     .min(1)
-    .refine((v) => v.trim().length > 0 && bytes(v) <= max);
+    .refine(
+      (v) =>
+        v.trim().length > 0 &&
+        !LONE_SURROGATE.test(v) &&
+        !FORBIDDEN_TEXT_CHARS.test(v) &&
+        bytes(v) <= max,
+    );
+const mimeType = boundedText(200).refine((v) => MIME_TYPE_PATTERN.test(v));
 const uniqueIds = (max: number) =>
   z
     .array(identifier)
@@ -225,7 +238,7 @@ export const artifactManifestSchema = z
               .int()
               .nonnegative()
               .max(Number.MAX_SAFE_INTEGER),
-            mime_type: boundedText(200),
+            mime_type: mimeType,
             license_hash: evidenceHash,
             provenance_hash: evidenceHash,
           })
