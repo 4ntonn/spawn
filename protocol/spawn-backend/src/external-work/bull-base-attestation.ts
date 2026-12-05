@@ -4,6 +4,8 @@ import { z } from "zod";
 import { assert, hash } from "../common";
 import {
   baseBullBlockAt,
+  baseBullEvidenceUnavailable,
+  baseBullNotYet,
   baseBullPositionedLog,
   baseBullQuantity,
   baseBullTransaction,
@@ -31,6 +33,16 @@ const digest = z
   .toLowerCase();
 function check(ok: unknown, code = "BULL_ATTESTATION_MISMATCH"): asserts ok {
   assert(ok, code, 409);
+}
+function parseCheck<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
+  const parsed = schema.safeParse(value);
+  check(parsed.success);
+  return parsed.data;
+}
+/** A null node reply is evidence not served yet, never a mismatch. */
+function nodeReply<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
+  if (value === null) throw baseBullEvidenceUnavailable();
+  return parseCheck(schema, value);
 }
 function uint(value: string) {
   check(typeof value === "string" && /^(0|[1-9]\d{0,77})$/.test(value));
@@ -174,8 +186,15 @@ export function prepareBaseBullAttestationRequest(
 export type BullBaseAttestationRequest = ReturnType<typeof prepareBaseBullAttestationRequest>;
 
 /** Recover only the original journal-pinned transaction. A repeat attest emits the
- * same event, including in the same block: establish the first transition explicitly. */
+ * same event, including in the same block: establish the first transition explicitly.
+ * Evidence a node has not served yet (a null transaction, header or log page)
+ * returns null, the same not-yet result as a missing receipt. */
 export async function observeBaseBullAttestation(
+  ...args: Parameters<typeof observeAttestation>
+) {
+  return baseBullNotYet(observeAttestation(...args));
+}
+async function observeAttestation(
   order: BullOrder,
   request: BullBaseAttestationRequest,
   pinnedTxHash: string,
@@ -184,7 +203,7 @@ export async function observeBaseBullAttestation(
   const { request_id, ...body } = request;
   check(hash(body) === request_id);
   const call = boundCall(order, request);
-  const txHash = digest.parse(pinnedTxHash);
+  const txHash = parseCheck(digest, pinnedTxHash);
   const proof = await finalizedBaseBullReceipt(txHash, rpc);
   if (!proof) return null;
   const { block, receipt } = proof;
@@ -209,8 +228,8 @@ export async function observeBaseBullAttestation(
       reserved.data === call.data &&
       reserved.accessList?.length === 0,
   );
-  const tx = baseBullTransaction
-    .extend({
+  const tx = nodeReply(
+    baseBullTransaction.extend({
       blockNumber: baseBullQuantity,
       transactionIndex: baseBullQuantity,
       chainId: baseBullQuantity,
@@ -220,8 +239,9 @@ export async function observeBaseBullAttestation(
       maxFeePerGas: baseBullQuantity,
       maxPriorityFeePerGas: baseBullQuantity,
       accessList: z.tuple([]),
-    })
-    .parse(await rpc("eth_getTransactionByHash", [txHash]));
+    }),
+    await rpc("eth_getTransactionByHash", [txHash]),
+  );
   check(
     tx.hash === txHash &&
       tx.blockHash === block.hash &&
@@ -253,7 +273,8 @@ export async function observeBaseBullAttestation(
     { blockHash: parent.hash, requireCanonical: true },
   ]);
   check(prior === abi.encodeFunctionResult("attested", [false]));
-  const logs = z.array(baseBullPositionedLog).parse(
+  const logs = nodeReply(
+    z.array(baseBullPositionedLog),
     await rpc("eth_getLogs", [
       {
         blockHash: block.hash,

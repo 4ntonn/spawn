@@ -76,7 +76,7 @@ export function initialRecipientState(candidate: string, sources: readonly Sourc
 /** This is only the local correction gate. The canonical host must additionally
  * authorize each retrieval against current grants and rights in the same fence. */
 export function recipientLocalReuse(state: RecipientState): string | null {
-  return state.accepted && !intersects(state.accepted.sources, state.blocked) ? state.accepted.revision : null;
+  return state.accepted && state.accepted.verdict === "supports" && !intersects(state.accepted.sources, state.blocked) ? state.accepted.revision : null;
 }
 function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
   return { next: state, reply: { state: "refused", reason } };
@@ -111,6 +111,7 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   if (c.kind === "accept") {
     const r = state.pending;
     if (!r || c.predecessor !== predecessor || c.predecessor !== r.predecessor || c.epoch !== state.epoch || c.epoch !== r.epoch || c.candidate !== r.candidate || c.reviewReceipt !== r.reviewReceipt || c.revision === predecessor) return refusal(state,"stale");
+    if (r.verdict !== "supports") return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     const accepted = { ...r, revision: c.revision, acceptanceReceipt: c.acceptanceReceipt, authorityReceipt: c.authorityReceipt };
     return { next: { ...state, accepted, pending: null }, reply: { state: "accepted", revision: c.revision } };

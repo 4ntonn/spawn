@@ -1,8 +1,26 @@
 name: Bull isolated local qualification
 on:
   pull_request:
+    # The replay is skipped by the normal protocol suite, so this job is the
+    # only one that executes it. List every module it imports (directly or
+    # transitively) and the lockfile; bull-local-qualification.test.ts keeps
+    # this list in step with the imports.
     paths:
       - 'protocol/spawn-backend/tests/bull-local-x402-replay.test.ts'
+      - 'protocol/spawn-backend/tests/sql.ts'
+      - 'protocol/spawn-backend/src/common.ts'
+      - 'protocol/spawn-backend/src/worker-fetch.ts'
+      - 'protocol/spawn-backend/src/external-work/agent-conversations.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-base-funding.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-base-indirect-trace.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-hire.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-provider-rate.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-x402-commitment.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-x402-lock.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-x402-nonce.ts'
+      - 'protocol/spawn-backend/src/external-work/contracts.ts'
+      - 'protocol/spawn-backend/src/external-work/request-body.ts'
+      - 'protocol/package-lock.json'
       - '.github/workflows/bull-local-qualification.yml'
   workflow_dispatch:
 permissions:

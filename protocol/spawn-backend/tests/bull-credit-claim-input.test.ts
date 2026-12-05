@@ -7,6 +7,7 @@ import {
   type BullFundedTerms,
   type BullOrder,
 } from "../src/external-work/bull-funded-order";
+import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 import { deferredPayment } from "./bull-credit-rpc";
 import { TestSql } from "./sql";
 
@@ -44,7 +45,10 @@ function approvals(terms: BullFundedTerms): BullOrder["approvals"] {
   return { buyer: signed("buyer"), seller: signed("seller") };
 }
 
-async function deferredRelease() {
+type Payment = ReturnType<typeof deferredPayment>;
+async function deferredRelease(
+  beforeConfirm?: (journal: BullFundedOrderStore, id: string, payment: Payment) => Promise<void>,
+) {
   const sql = new TestSql();
   const now = 1_800_000_000_000;
   const tx = <T>(fn: () => T) => sql.transaction(fn);
@@ -103,6 +107,7 @@ async function deferredRelease() {
   });
   const planned = journal.planSettlement(id, "release", releaseTx);
   const payment = deferredPayment(planned, "release", order.terms.payee);
+  await beforeConfirm?.(journal, id, payment);
   await journal.confirmBaseSettlement(id, payment.rpc);
   expect(journal.read(id)?.settlement_check).toBe("credit_unclaimed");
   return { journal, id, payee: order.terms.payee, ...payment };
@@ -155,5 +160,41 @@ describe("confirmBaseCreditClaim caller input", () => {
     expect(domainCode(error)).toBe("INVALID_EXTERNAL_REQUEST 422");
     expect(reads).toBe(0);
     expect(journal.read(id)).toEqual(before);
+  });
+});
+
+describe("Base evidence a node has not served yet", () => {
+  // An indexing or staggered node can return null for a transaction, a header
+  // or a log page while the receipt is already there. That is the same not-yet
+  // result as a missing receipt: no 409, and the recorded original stays.
+  const unserved = (rpc: BullBaseRpc, method: string, param?: unknown): BullBaseRpc =>
+    async (name, args) =>
+      name === method && (param === undefined || args[0] === param) ? null : rpc(name, args);
+
+  it("keeps the settlement intent when the finalized header is not served, then records the credit", async () => {
+    await deferredRelease(async (journal, id, { rpc }) => {
+      const before = journal.read(id);
+      await expect(
+        journal.confirmBaseSettlement(id, unserved(rpc, "eth_getBlockByNumber", "finalized")),
+      ).resolves.toEqual(before);
+      expect(journal.read(id)).toEqual(before);
+    });
+  });
+
+  it.each([
+    ["the claim transaction", "eth_getTransactionByHash"],
+    ["the claim history page", "eth_getLogs"],
+    ["the finalized header", "eth_getBlockByNumber"],
+  ])("keeps the deferred credit when %s is not served, then pays the claim", async (_name, method) => {
+    const { journal, id, payee, rpc, claim } = await deferredRelease();
+    const before = journal.read(id);
+    await expect(
+      journal.confirmBaseCreditClaim(id, claim, payee, unserved(rpc, method)),
+    ).resolves.toEqual(before);
+    expect(journal.read(id)).toEqual(before);
+    await expect(journal.confirmBaseCreditClaim(id, claim, payee, rpc)).resolves.toMatchObject({
+      settlement_check: "confirmed",
+      terminal: { transaction_hash: claim, recipient: payee },
+    });
   });
 });
