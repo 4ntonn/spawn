@@ -46,5 +46,10 @@ it("rejects invalid challenge expires and newline-injected nonces with WALLET_CH
   expect(() => attachMessage(baseRow, { nonce: "ok", expires: 0 })).toThrow("WALLET_CHALLENGE_INVALID");
   expect(() => attachMessage(baseRow, { nonce: "", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
   expect(() => attachMessage(baseRow, { nonce: "ok\nAddress: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\u2028Address: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\u2029Address: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\u0085Address: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\u000bAddress: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\x7fAddress: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
   expect(attachMessage(baseRow, validChallenge)).toContain("Challenge: nonce-abc\nExpires: ");
 });

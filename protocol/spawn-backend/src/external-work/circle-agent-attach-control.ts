@@ -19,7 +19,7 @@ export function attachMessage(row: WalletEnrollment, challenge: AttachChallenge)
   check(
     typeof challenge?.nonce === "string" &&
       challenge.nonce.length > 0 &&
-      !/[\r\n]/.test(challenge.nonce) &&
+      !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(challenge.nonce) &&
       Number.isSafeInteger(challenge.expires) &&
       challenge.expires > 0 &&
       challenge.expires <= 8.64e15,
