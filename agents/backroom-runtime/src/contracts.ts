@@ -180,6 +180,7 @@ export function interruptible<T>(
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (complete: () => void) => {
       if (settled) return;
       settled = true;
@@ -188,10 +189,17 @@ export function interruptible<T>(
       complete();
     };
     const abort = () => finish(() => reject(new Error(codes.aborted)));
-    const timer = setTimeout(
-      () => finish(() => reject(new Error(codes.deadlineExceeded))),
-      Math.min(60_000, Math.max(0, deadline - Date.now())),
-    );
+    // Deadlines can be minutes out, so cap each timer arm at 60s and re-arm
+    // instead of rejecting when the first arm fires before the deadline.
+    const arm = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        finish(() => reject(new Error(codes.deadlineExceeded)));
+        return;
+      }
+      timer = setTimeout(arm, Math.min(60_000, remaining));
+    };
+    arm();
     signal?.addEventListener('abort', abort, { once: true });
     pending.then(
       value => finish(() => resolve(value)),
