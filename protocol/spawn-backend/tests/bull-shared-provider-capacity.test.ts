@@ -6,21 +6,11 @@ import { beforeEach,afterEach,describe,expect,it } from "vitest";
 import { hash } from "../src/common";
 import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
-import * as capacity from "../src/external-work/bull-provider-capacity";
-const {bullOrderCapacityHeld,indexOpenBullOrders}=capacity;
-function activeBullSharedSlots(sql:TestSql,seller:string):number{
-  const fn=Reflect.get(capacity,"activeBullSharedSlots") as (s:TestSql,v:string)=>number;
-  expect(fn).toBeTypeOf("function");
-  return fn(sql,seller);
-}
+import { activeBullSharedSlots,bullOrderCapacityHeld,indexOpenBullOrders } from "../src/external-work/bull-provider-capacity";
 function issueWithinCapacity(journal:BullX402NonceJournal,offer:BullX402Offer,max:number){
-  const fn=Reflect.get(journal,"issueWithinCapacity") as (v:BullX402Offer,a:{allows:()=>boolean},m:number)=>ReturnType<BullX402NonceJournal["issue"]>;
-  expect(fn).toBeTypeOf("function");return fn.call(journal,offer,{allows:()=>true},max);
+  return journal.issueWithinCapacity(offer,{allows:()=>true},max);
 }
-function auditCapacityScopes(journal:BullX402NonceJournal){
-  const fn=Reflect.get(journal,"auditCapacityScopes") as ()=>unknown;
-  expect(fn).toBeTypeOf("function");return fn.call(journal);
-}
+function auditCapacityScopes(journal:BullX402NonceJournal){return journal.auditCapacityScopes();}
 import { terms } from "./bull-base-signed-fixtures";
 import { bullTermsHash } from "../src/external-work/bull-hire";
 import { TestSql } from "./sql";

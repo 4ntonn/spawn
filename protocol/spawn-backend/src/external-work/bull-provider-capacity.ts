@@ -1,5 +1,5 @@
-import { DomainError, rows, type SqlLike } from "../common";
-import { requireBaseBullOrderLockIndex } from "./bull-cross-rail-lock";
+import { assert, DomainError, rows, type SqlLike } from "../common";
+import { countBaseBullX402Slots, requireBaseBullOrderLockIndex } from "./bull-cross-rail-lock";
 import { idSchema } from "./contracts";
 
 // An original with uncertain payment keeps its slot. The host records a terminal transfer
@@ -134,4 +134,17 @@ export function bullOrderCapacityHeld(sql: SqlLike, orderId: string): boolean | 
     "SELECT CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
     orderId)[0];
   return row ? row.held === 1 : null;
+}
+
+
+/** Joint native admission capacity. Keep the existing guarded funded-order
+ * predicate (including its bounded parsed terminal checks) unchanged.
+ * The caller must hold the SAME synchronous transaction as any fresh
+ * reservation/offer issue. No capacity is freed by x402 expiry or replay. */
+export function activeBullSharedSlots(sql:SqlLike,seller:string){
+  const funded=activeBullOrders(sql,seller);
+  if(!hasTable(sql,"bull_x402_nonce_journal"))return funded;
+  const total=funded+countBaseBullX402Slots(sql,seller);
+  assert(Number.isSafeInteger(total)&&total>=0,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  return total;
 }

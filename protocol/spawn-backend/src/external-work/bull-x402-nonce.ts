@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
-import {requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage} from "./bull-cross-rail-lock";
+import {indexBaseBullX402Capacity, requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage, requireBaseBullCrossRailMount} from "./bull-cross-rail-lock";
+import { activeBullSharedSlots } from "./bull-provider-capacity";
 
 // Host-side, durable x402 service nonce fence. This is not a wallet nonce,
 // general funded-order ledger, HTTP handler, or a facilitator verifier.
@@ -89,6 +90,7 @@ type Row = {
   agreement_id: string | null; funding_tx: string | null;
   reservation_id: string | null; reserved_at_seconds: number | null;
   admission: string | null;
+  seller_installation: string | null;
 };
 type Tx = <T>(fn: () => T) => T;
 type Authority = {
@@ -205,6 +207,7 @@ export class BullX402NonceJournal {
       reservation_id TEXT UNIQUE,
       reserved_at_seconds INTEGER,
       admission TEXT,
+      seller_installation TEXT,
       CHECK ((agreement_id IS NULL AND funding_tx IS NULL AND reservation_id IS NULL AND reserved_at_seconds IS NULL)
         OR (agreement_id IS NOT NULL AND funding_tx IS NOT NULL AND reservation_id IS NOT NULL AND reserved_at_seconds IS NOT NULL))
     )`);
@@ -213,6 +216,9 @@ export class BullX402NonceJournal {
       const columns=rows<{name:string}>(sql,"PRAGMA table_info(bull_x402_nonce_journal)");
       if(!columns.some(c=>c.name==="admission"))
         sql.exec("ALTER TABLE bull_x402_nonce_journal ADD COLUMN admission TEXT");
+      if(!columns.some(c=>c.name==="seller_installation"))
+        sql.exec("ALTER TABLE bull_x402_nonce_journal ADD COLUMN seller_installation TEXT");
+      indexBaseBullX402Capacity(sql);
     });
   }
   private time() { return parse(seconds, Math.floor(this.now()/1000)); }
@@ -222,7 +228,8 @@ export class BullX402NonceJournal {
     try {
       const offer = exactOffer(JSON.parse(row.offer));
       check(offer.requirements.extra.nonce === n && row.nonce === n &&
-        offer.request_id === row.request_id && offerHash(offer) === row.offer_digest);
+        offer.request_id === row.request_id && offerHash(offer) === row.offer_digest &&
+        (row.seller_installation===null || row.seller_installation===offer.seller_installation));
       const unbound = row.agreement_id === null && row.funding_tx === null &&
         row.reservation_id === null && row.reserved_at_seconds === null;
       if (unbound) {
@@ -246,9 +253,60 @@ export class BullX402NonceJournal {
       return original;
     } catch { throw new DomainError("BULL_X402_JOURNAL_CORRUPT",500); }
   }
+  /** Quiesced operator mount only, not an online reconciliation or a
+   * permission grant. Verify EVERY canonical original/receipt before
+   * deriving any missing scope. A single invalid row or collision rolls
+   * back all changes. No original identity or financial state is changed.
+   */
+  auditCapacityScopes(){
+    return this.tx(()=>{
+      requireBaseBullCrossRailMount(this.sql);
+      let after:string|null=null,verified=0,indexed=0;
+      for(;;){
+        const page: {nonce:string;seller_installation:string|null}[] = after===null
+          ? rows(this.sql,"SELECT nonce,seller_installation FROM bull_x402_nonce_journal ORDER BY nonce LIMIT 128")
+          : rows(this.sql,"SELECT nonce,seller_installation FROM bull_x402_nonce_journal WHERE nonce>? ORDER BY nonce LIMIT 128",after);
+        for(const row of page){
+          const saved=this.saved(row.nonce);
+          check(saved,"BULL_X402_JOURNAL_CORRUPT");
+          if(row.seller_installation===null){
+            this.sql.exec("UPDATE bull_x402_nonce_journal SET seller_installation=? WHERE nonce=? AND offer_digest=? AND seller_installation IS NULL",
+              saved.offer.seller_installation,row.nonce,saved.offer_digest);
+            const scoped=rows<{seller_installation:string|null}>(this.sql,
+              "SELECT seller_installation FROM bull_x402_nonce_journal WHERE nonce=?",row.nonce)[0];
+            check(scoped?.seller_installation===saved.offer.seller_installation&&this.saved(row.nonce),
+              "BULL_X402_JOURNAL_CORRUPT");
+            indexed++;
+          }
+          verified++;
+          check(Number.isSafeInteger(verified),"BULL_X402_JOURNAL_CORRUPT");
+        }
+        if(page.length<128)break;
+        after=page[page.length-1].nonce;
+      }
+      return {verified,indexed,authorizedToSpend:false as const,authorizedToServe:false as const};
+    });
+  }
+
   issue(input: BullX402Offer, auth: Authority) {
+    return this.issueOriginal(input,auth,null);
+  }
+
+  /** Shared native host must use this variant for fresh offer issue.
+   * maxOpen comes from current authorized service publication, never a
+   * client-selected limit. Capacity is checked on this exact journal's SQL
+   * transaction before insertion. Exact authorized replay is historical
+   * and does not consume another slot, even if the limit is now exhausted.
+   */
+  issueWithinCapacity(input:BullX402Offer,auth:Authority,maxOpen:number){
+    check(Number.isSafeInteger(maxOpen)&&maxOpen>0,"BULL_PROVIDER_CAPACITY_UNVERIFIED");
+    return this.issueOriginal(input,auth,maxOpen);
+  }
+
+  private issueOriginal(input: BullX402Offer, auth: Authority, maxOpen:number|null) {
     const offer = exactOffer(input), h = offerHash(offer), n = offer.requirements.extra.nonce;
     return this.tx(() => {
+      if(maxOpen!==null)requireBaseBullCrossRailSharedStorage(this.sql);
       authorized(auth,offer,null);
       const old = this.saved(n);
       if (old) {
@@ -263,8 +321,9 @@ export class BullX402NonceJournal {
         "BULL_X402_OFFER_EXPIRED");
       check(!rows(this.sql,"SELECT 1 FROM bull_x402_nonce_journal WHERE request_id=?",offer.request_id).length,
         "BULL_X402_REQUEST_ALREADY_ISSUED");
-      this.sql.exec("INSERT INTO bull_x402_nonce_journal(nonce,request_id,offer_digest,offer) VALUES(?,?,?,?)",
-        n,offer.request_id,h,JSON.stringify(offer));
+      if(maxOpen!==null)check(activeBullSharedSlots(this.sql,offer.seller_installation)<maxOpen,"BULL_PROVIDER_AT_CAPACITY");
+      this.sql.exec("INSERT INTO bull_x402_nonce_journal(nonce,request_id,offer_digest,offer,seller_installation) VALUES(?,?,?,?,?)",
+        n,offer.request_id,h,JSON.stringify(offer),offer.seller_installation);
       return output(this.saved(n)!,false);
     });
   }
