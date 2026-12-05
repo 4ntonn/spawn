@@ -82,13 +82,17 @@ export class NativeRuntimeBridge {
     // Work that was never admitted has no receipt to read, as in NativeResearchBridge.read.
     const pin = binding.work_preference;
     if (pin) requireCondition(typeof this.native.readPreferenceAdmission === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
-    const admission = pin ? await this.native.readPreferenceAdmission!(intent, pin) : await this.native.readAdmission(binding.binding_ref);
+    const admission = pin
+      ? await this.native.readPreferenceAdmission!(structuredClone(intent), structuredClone(pin))
+      : await this.native.readAdmission(binding.binding_ref);
     requireCondition(admission !== null && admission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
     const receipt = v.parse(receiptSchema, admission);
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
     const output = await this.openConversation(intent.conversation_id).read(receipt.submissionId);
     if (pin) {
-      const current = v.parse(receiptSchema, await this.native.readPreferenceAdmission!(intent, pin));
+      const currentAdmission = await this.native.readPreferenceAdmission!(structuredClone(intent), structuredClone(pin));
+      requireCondition(currentAdmission !== null && currentAdmission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
+      const current = v.parse(receiptSchema, currentAdmission);
       requireCondition(current.submissionId === receipt.submissionId && current.uid === receipt.uid &&
         current.acceptedAt === receipt.acceptedAt, 'NATIVE_SUBMISSION_MISMATCH');
     }
