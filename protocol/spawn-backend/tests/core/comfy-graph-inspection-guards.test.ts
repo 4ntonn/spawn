@@ -86,6 +86,65 @@ describe("inspectComfyGraph boundary guards", () => {
     expect(report.structurally_valid).toBe(true);
   });
 
+  it("counts linked node ids and class_type in characters, not UTF-16 code units", () => {
+    // Follow-up to the character-limit fix: a 100-emoji node key is accepted
+    // by parseGraphJson, so a direct link to it and a 100-emoji class_type
+    // must be accepted too. 161 emoji are 161 characters, so both checks
+    // must still reject them.
+    const emoji = "🎬";
+    const emojiKey = emoji.repeat(100);
+    const linkReport = inspectComfyGraph(
+      JSON.stringify({
+        [emojiKey]: { class_type: "CheckpointLoaderSimple", inputs: {} },
+        save: {
+          class_type: "SaveImage",
+          inputs: { images: [emojiKey, 0] },
+        },
+      }),
+    );
+    expect(comfyGraphInspection.parse(linkReport)).toEqual(linkReport);
+    expect(linkReport.issues.map((item) => item.code)).not.toContain(
+      "INVALID_LINK",
+    );
+    expect(linkReport.structurally_valid).toBe(true);
+
+    const classReport = inspectComfyGraph(
+      JSON.stringify({
+        a: { class_type: emoji.repeat(100), inputs: {} },
+        save: { class_type: "SaveImage", inputs: {} },
+      }),
+    );
+    expect(comfyGraphInspection.parse(classReport)).toEqual(classReport);
+    expect(classReport.issues.map((item) => item.code)).not.toContain(
+      "INVALID_NODE",
+    );
+    expect(classReport.structurally_valid).toBe(true);
+
+    const longLinkReport = inspectComfyGraph(
+      JSON.stringify({
+        a: {
+          class_type: "SaveImage",
+          inputs: { images: [emoji.repeat(161), 0] },
+        },
+      }),
+    );
+    expect(
+      longLinkReport.issues.some((item) => item.code === "INVALID_LINK"),
+    ).toBe(true);
+    expect(longLinkReport.structurally_valid).toBe(false);
+
+    const longClassReport = inspectComfyGraph(
+      JSON.stringify({
+        a: { class_type: emoji.repeat(161), inputs: {} },
+        save: { class_type: "SaveImage", inputs: {} },
+      }),
+    );
+    expect(
+      longClassReport.issues.some((item) => item.code === "INVALID_NODE"),
+    ).toBe(true);
+    expect(longClassReport.structurally_valid).toBe(false);
+  });
+
   it("still rejects character limits exceeded in characters", () => {
     // 161 emoji are 161 characters, so the 160-character display-id limit
     // must still reject them; 17,000 emoji exceed the 16,384-character
