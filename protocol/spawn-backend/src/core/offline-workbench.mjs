@@ -114,8 +114,11 @@ export class OfflineWorker {
     require(Array.isArray(peers)&&peers.length>0&&peers.length<=16,'OFFLINE_WORKER_LIMIT');this.control=control;this.maxVisits=options.maxVisits??16;require(integer(this.maxVisits)&&this.maxVisits>0&&this.maxVisits<=64,'OFFLINE_WORKER_LIMIT');
     this.peers=new Map();for(const peer of peers){require(isObject(peer)&&isObject(peer.workspace)&&isObject(peer.workspace.store)&&isObject(peer.workspace.store.scope),'OFFLINE_WORKER_SCOPE');const k=endpointKey(peer.workspace.store.scope);require(!this.peers.has(k)&&peer.workspace.store!==control,'OFFLINE_WORKER_SCOPE');this.peers.set(k,peer);}
     this.lanes=[...this.peers.keys()].sort().flatMap(key=>['conversation-send','research-send','conversation-observe','research-observe'].map(kind=>({key,kind})));
-    control.pinPolicy('worker-lanes',this.lanes);if(control.draining())for(const p of this.peers.values())p.workspace.store.setDraining(true);
+    control.pinPolicy('worker-lanes',this.lanes);this.#reapplyDrain();
   }
+  /** Copy a draining control flag to every endpoint while holding the control
+   * lock, so a concurrent resume() cannot finish between the read and the writes. */
+  #reapplyDrain(){this.control.atomic(()=>{if(this.control.draining())for(const p of this.peers.values())p.workspace.store.setDraining(true);});}
   peer(scope){const p=this.peers.get(endpointKey(scope));require(p,'OFFLINE_DESTINATION_UNAVAILABLE');return p;}
   visit(lane){const from=this.peers.get(lane.key),{workspace:w,serviceSubject:s}=from;
     if(lane.kind==='conversation-send'){
@@ -138,8 +141,9 @@ export class OfflineWorker {
     }return {visits,outcomes,...this.snapshot()};
   }
   snapshot(){const endpoints=[...this.peers.values()].map(({workspace:w})=>({scope:w.store.scope,conversation:w.conversation.counts(),research:w.research.counts()}));const unresolved=endpoints.reduce((n,e)=>n+e.conversation.unresolved+e.research.unresolved,0);return {draining:this.control.draining(),drained:unresolved===0,unresolved,endpoints};}
-  drain(visits=this.maxVisits){this.control.setDraining(true);for(const p of this.peers.values())p.workspace.store.setDraining(true);return this.tick(visits);}
-  resume(){for(const p of this.peers.values())p.workspace.store.setDraining(false);this.control.setDraining(false);}
+  drain(visits=this.maxVisits){this.control.setDraining(true);this.#reapplyDrain();return this.tick(visits);}
+  /** Under the control lock: endpoints first, control last, so a crash keeps control draining for restart. */
+  resume(){this.control.atomic(()=>{for(const p of this.peers.values())p.workspace.store.setDraining(false);this.control.setDraining(false);});}
   /** Explicit operator recovery. Only separately authorized cancellation may
    * request a recipient-side no-effect seal; observation never creates one. */
   reconcileConversation(source,id,subject,mode='observe',sealSubject=undefined){const from=this.peer(source),journal=from.workspace.conversation;const {reference:ref,retained}=journal.prepareRecovery(id,subject,mode);if(retained)return retained;let result,to;try{to=this.peer(ref.target);result=to.workspace.conversation.observe(ref,mode==='seal_if_uncommitted'?sealSubject:from.serviceSubject,mode);}catch{return journal.recordRecoveryFailure(id,subject);}try{return journal.settle(id,result,to.serviceSubject);}catch(error){if(error.message!=='OFFLINE_NOT_AUTHORIZED')throw error;return journal.recordRecoveryFailure(id,subject);}}
