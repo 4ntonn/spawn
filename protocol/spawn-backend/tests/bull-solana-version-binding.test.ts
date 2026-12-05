@@ -144,7 +144,7 @@ describe("composed Solana deployment-bound principal candidates",()=>{
     const freshA=versionFixture(80,mode),freshB=versionFixture(80,mode);
     const recovered=await read({...p,retained_evidence_digest:proof.evidence_digest},freshA.rpc,freshB.rpc);
     expect(recovered.evidence_digest).toBe(proof.evidence_digest);
-    await expect(read({...p,retained_evidence_digest:hash("wrong original")},freshA.rpc,freshB.rpc)).rejects.toThrow();
+    await expect(read({...p,retained_evidence_digest:hash("wrong original")},freshA.rpc,freshB.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
   it("retains the exact same-slot original and later candidate order",async()=>{
     const a=versionFixture(80,"upgrade",true,true),b=versionFixture(80,"upgrade",true,true);
@@ -185,13 +185,13 @@ describe("composed Solana deployment-bound principal candidates",()=>{
       if(m==="getBlock"&&v[0]===80&&(v[1] as any).transactionDetails==="signatures"&&fault==="block membership")result.signatures=[sig(7)];
       return result;
     };
-    await expect(read(p,rpc,b.rpc)).rejects.toThrow();
+    await expect(read(p,rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
   it("refuses a substituted deploy CreateAccount owner",async()=>{
     const a=versionFixture(80,"deploy"),b=versionFixture(80,"deploy"),p=await pins(a,b);
     const original=a.tx.transaction.message.instructions[0];
     const data=bs58.decode(original.data);data.set(bs58.decode(system),20);original.data=bs58.encode(data);
-    await expect(read(p,a.rpc,b.rpc)).rejects.toThrow();
+    await expect(read(p,a.rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
   it("rejects a changed deployment fingerprint after principal read",async()=>{
     const a=versionFixture(),b=versionFixture(),p=await pins(a,b);
@@ -200,14 +200,14 @@ describe("composed Solana deployment-bound principal candidates",()=>{
       if(m==="getTransaction"&&v[0]===original){a.data[120]^=1;a.values[1].data=encode(a.data);}
       return result;
     };
-    await expect(read(p,rpc,b.rpc)).rejects.toThrow();
+    await expect(read(p,rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH"});
   });
   it("rejects a substituted retained fingerprint before trusting transaction evidence",async()=>{
     const a=versionFixture(),b=versionFixture(),p=await pins(a,b);
-    await expect(read({...p,expected_deployment:{...p.expected_deployment,fingerprint_digest:hash("other program version")}},a.rpc,b.rpc)).rejects.toThrow();
+    await expect(read({...p,expected_deployment:{...p.expected_deployment,fingerprint_digest:hash("other program version")}},a.rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_DEPLOYMENT_EVIDENCE_MISMATCH"});
   });
   it("refuses a deployment transaction identity equal to the original before RPC",async()=>{
     const a=versionFixture(),b=versionFixture(),p=await pins(a,b);
-    await expect(read({...p,deployment_signature:original},a.rpc,b.rpc)).rejects.toThrow();
+    await expect(read({...p,deployment_signature:original},a.rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
 });
