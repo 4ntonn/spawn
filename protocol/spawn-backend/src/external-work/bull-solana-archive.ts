@@ -97,7 +97,7 @@ function retainedAccount(value: string) {
 }
 const finalized = Object.freeze({ commitment: "finalized" as const });
 
-async function readInvocationDetails(account: string, signature: string, rpc: BullSolanaArchiveRpc) {
+async function readInvocationDetails(account: string, signature: string, rpc: BullSolanaArchiveRpc, invokedProgram=program as string, expectedSlot?:number) {
   const raw = await call(rpc, "getTransaction", [
     signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 0 },
   ]);
@@ -105,7 +105,8 @@ async function readInvocationDetails(account: string, signature: string, rpc: Bu
   if (raw === null) return null;
   const tx = parse(record, raw);
   if (tx.meta === null) return null;
-  check(tx.meta.err === null && tx.transaction.signatures[0] === signature);
+  check(tx.meta.err === null && tx.transaction.signatures[0] === signature &&
+    (expectedSlot===undefined||tx.slot===expectedSlot));
   const { message, signatures } = tx.transaction;
   const { header, accountKeys: staticKeys, instructions } = message;
   check(header.numRequiredSignatures === signatures.length &&
@@ -135,7 +136,7 @@ async function readInvocationDetails(account: string, signature: string, rpc: Bu
       : i < staticKeys.length + writable;
   check(isWritable(accountIndex));
   const matching = instructions.flatMap((ix, instruction_index) =>
-    staticKeys[ix.programIdIndex] === program && ix.accounts.includes(accountIndex)
+    staticKeys[ix.programIdIndex] === invokedProgram && ix.accounts.includes(accountIndex)
       ? [{ instruction_index, instruction_data: ix.data, accounts: ix.accounts.map(i => keys[i]) }]
       : []);
   // A single explicit top-level invocation is the narrow supported surface.
@@ -644,4 +645,163 @@ export async function observeBullSolanaDeployment(
     authorized_to_spend:false as const,authorized_to_serve:false as const,replacement_authorized:false as const,
   };
   return {...evidence,evidence_digest:hash(evidence)};
+}
+
+
+// Loader-v3's classic bincode instruction and account reference profile:
+// https://docs.rs/solana-loader-v3-interface/latest/solana_loader_v3_interface/instruction/enum.UpgradeableLoaderInstruction.html
+// https://github.com/solana-labs/solana/blob/master/sdk/program/src/bpf_loader_upgradeable.rs
+// The new version becomes effective at deployment_slot + 1:
+// https://solana.com/developers/docs/core/programs/program-deployment
+const loaderRent="SysvarRent111111111111111111111111111111111";
+const loaderClock="SysvarC1ock11111111111111111111111111111111";
+const systemProgram="11111111111111111111111111111111";
+const deploymentBoundInput= z.object({
+  principal:principalInput,
+  deployment_signature:sig,
+  expected_deployment:deploymentReplay,
+  retained_evidence_digest:deploymentDigest.optional(),
+}).strict();
+export type BullSolanaDeploymentBoundPins=z.input<typeof deploymentBoundInput>;
+
+type DeploymentObservation=NonNullable<Awaited<ReturnType<typeof observeBullSolanaDeployment>>>;
+async function readLoaderCandidate(signature:string,deployment:DeploymentObservation,rpc:BullSolanaArchiveRpc){
+  await mainnet(rpc);
+  const expected=deployment.deployment;
+  const details=await readInvocationDetails(deploymentProgramData,signature,rpc,deploymentLoader,expected.last_deployed_slot);
+  if(!details)return null;
+  const {invocation,keys,instructions,isWritable}=details;
+  check(invocation.block_hash===expected.last_deployed_block_hash);
+  const bytes=bs58.decode(invocation.instruction_data);
+  if(bytes.length<4)return null;
+  const tag=view(bytes).getUint32(0,true);
+  // Only the classic wire shapes are supported. An extension, authority
+  // change, migration or newer instruction encoding is not a deploy proof.
+  const kind=tag===2&&bytes.length===12?"deploy" as const:
+    tag===3&&bytes.length===4?"upgrade" as const:null;
+  if(!kind)return null;
+  const ix=instructions[invocation.instruction_index],accounts=invocation.accounts;
+  const dataIndex=keys.indexOf(deploymentProgramData),programIndex=keys.indexOf(program);
+  check(dataIndex>=0&&programIndex>=0&&isWritable(dataIndex)&&isWritable(programIndex));
+  const signed=(address:string)=>invocation.signers.includes(address);
+  let authority:string,buffer:string,spill:string|null=null;
+  let maxDataLen:string|null=null,createAccountDigest:string|null=null;
+  const touches=(candidate:z.infer<typeof instruction>)=>candidate.accounts.includes(dataIndex)||candidate.accounts.includes(programIndex);
+  const otherTouches=instructions.map((candidate,i)=>({candidate,i}))
+    .filter(({candidate,i})=>i!==invocation.instruction_index&&touches(candidate));
+  if(kind==="upgrade"){
+    check(accounts.length===7&&accounts[0]===deploymentProgramData&&accounts[1]===program&&
+      accounts[4]===loaderRent&&accounts[5]===loaderClock&&
+      isWritable(ix.accounts[2])&&isWritable(ix.accounts[3])&&signed(accounts[6])&&
+      otherTouches.length===0);
+    buffer=accounts[2];spill=accounts[3];authority=accounts[6];
+  }else{
+    check(accounts.length===8&&accounts[1]===deploymentProgramData&&accounts[2]===program&&
+      accounts[4]===loaderRent&&accounts[5]===loaderClock&&accounts[6]===systemProgram&&
+      isWritable(ix.accounts[0])&&signed(accounts[0])&&isWritable(ix.accounts[3])&&
+      signed(accounts[7])&&signed(program));
+    authority=accounts[7];buffer=accounts[3];
+    const requested=view(bytes).getBigUint64(4,true);
+    check(requested>0n&&requested<=BigInt(expected.program_allocation_bytes));
+    maxDataLen=String(requested);
+    // Narrow initial-deploy profile: explicit preceding System CreateAccount
+    // for the exact Program account; ProgramData creation is loader CPI.
+    check(otherTouches.length===1);
+    const {candidate:create,i}=otherTouches[0];
+    check(i<invocation.instruction_index&&keys[create.programIdIndex]===systemProgram&&
+      create.accounts.length===2&&keys[create.accounts[0]]===accounts[0]&&create.accounts[1]===programIndex);
+    const data=bs58.decode(create.data);
+    check(data.length===52&&view(data).getUint32(0,true)===0&&
+      view(data).getBigUint64(4,true)>0n&&view(data).getBigUint64(12,true)===36n&&
+      bs58.encode(data.subarray(20,52))===deploymentLoader);
+    createAccountDigest=hash({instruction_index:i,accounts:create.accounts.map(a=>keys[a]),data:create.data});
+  }
+  check(buffer!==program&&buffer!==deploymentProgramData&&
+    (spill===null||spill!==program&&spill!==deploymentProgramData&&spill!==buffer));
+  // Historical authority may differ from the current authority. The signer
+  // is an observed historical role, not proof of authority continuity.
+  return {
+    kind,...invocation,program,programdata:deploymentProgramData,loader:deploymentLoader,
+    authority,buffer,spill,max_data_len:maxDataLen,create_account_digest:createAccountDigest,
+  };
+}
+
+/** Re-observe one host-pinned deployment and the exact original SPL movement
+ * pair against two archival readers. A latest-deployment slot before both
+ * invocations and a matching canonical loader instruction are a necessary
+ * consistency gate, not a proof of historical binary execution or lifetime.
+ * Current account snapshots do not reconstruct bytes of an older version.
+ * No assertion of complete history, source/IDL, provider independence or
+ * financial permission is made.
+ */
+export async function readBullSolanaDeploymentBoundPrincipalPair(
+  value:BullSolanaDeploymentBoundPins,primary:BullSolanaArchiveRpc,secondary:BullSolanaArchiveRpc,
+){
+  const input=parse(deploymentBoundInput,value);
+  check(primary!==secondary&&input.deployment_signature!==input.principal.original_signature&&
+    input.deployment_signature!==input.principal.candidate_signature);
+  const before=await observeBullSolanaDeployment(primary,secondary,input.expected_deployment);
+  if(!before)return null;
+  const principal=await readBullSolanaHistoricalPrincipalPair(input.principal,primary,secondary);
+  if(!principal)return null;
+  const deployed=before.deployment.last_deployed_slot;
+  // Strictly after the reported deployment slot, both at or before each
+  // finalized snapshot. Same-slot or preceding versions stay unknown.
+  if(principal.original.slot<=deployed||principal.candidate.slot<=deployed||
+    before.observations.some(o=>o.context_slot<principal.candidate.slot))return null;
+  const first=await readLoaderCandidate(input.deployment_signature,before,primary);
+  if(!first)return null;
+  const second=await readLoaderCandidate(input.deployment_signature,before,secondary);
+  if(!second)return null;
+  check(hash(first)===hash(second));
+  const after=await observeBullSolanaDeployment(primary,secondary,input.expected_deployment);
+  if(!after)return null;
+  check(after.fingerprint_digest===before.fingerprint_digest&&
+    after.observations.every((o,i)=>o.context_slot>=before.observations[i].context_slot));
+  if(after.observations.some(o=>o.context_slot<principal.candidate.slot))return null;
+  // Re-read the transaction contents after the deployment recheck, not only
+  // their signatures. Re-read all original/context anchors on both readers.
+  const principalIdentity=hash({original:principal.original,candidate:principal.candidate});
+  const contexts=[...before.observations,...after.observations];
+  const maxContext=Math.max(...contexts.map(o=>o.context_slot));
+  for(const rpc of [primary,secondary]){
+    const loaderAgain=await readLoaderCandidate(input.deployment_signature,after,rpc);
+    const principalAgain=await principalPair(input.principal,rpc);
+    if(!loaderAgain||!principalAgain)return null;
+    check(hash(loaderAgain)===hash(first)&&hash(principalAgain)===principalIdentity);
+    const root=await deploymentRoot(rpc);
+    if(root<maxContext)return null;
+    for(const observed of [first,principal.original,principal.candidate]){
+      const raw=await call(rpc,"getBlock",[observed.slot,{...finalized,transactionDetails:"signatures",rewards:false}]);
+      if(raw===null)return null;
+      const canonical=parse(block,raw);
+      check(canonical.blockhash===observed.block_hash&&
+        canonical.signatures[observed.transaction_index]===observed.signature&&
+        canonical.signatures.indexOf(observed.signature)===observed.transaction_index&&
+        canonical.signatures.lastIndexOf(observed.signature)===observed.transaction_index);
+    }
+    for(const context of contexts){
+      const actual=await deploymentAnchor(rpc,context.context_slot);
+      if(actual===null)return null;
+      deploymentCheck(actual===context.context_block_hash);
+    }
+    deploymentCheck(await deploymentRoot(rpc)>=root);
+  }
+  // Stable original evidence digest excludes advancing RPC context slots.
+  // Context anchors are returned separately as observation provenance.
+  const evidence={
+    kind:"deployment_bound_spl_principal_candidate" as const,chain:"solana" as const,
+    agreement_account:principal.agreement_account,
+    deployment_fingerprint_digest:before.fingerprint_digest,
+    program_allocation_sha256:before.deployment.program_allocation_sha256,
+    reported_effective_from_slot:deployed+1,reported_deployment_interval_matches:true as const,
+    loader:first,principal,
+    historical_program_version_verified:false as const,program_semantics_verified:false as const,
+    account_lifetime_verified:false as const,independent_rpc_administration_verified:false as const,
+    asset_qualified:false as const,funding_verified:false as const,settlement_verified:false as const,
+    authorized_to_spend:false as const,authorized_to_serve:false as const,replacement_authorized:false as const,
+  };
+  const evidenceDigest=hash(evidence);
+  check(!input.retained_evidence_digest||input.retained_evidence_digest===evidenceDigest);
+  return {...evidence,evidence_digest:evidenceDigest,deployment_observations:after.observations};
 }
