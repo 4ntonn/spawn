@@ -6,7 +6,21 @@ import { beforeEach,afterEach,describe,expect,it } from "vitest";
 import { hash } from "../src/common";
 import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
-import { activeBullOrders,bullOrderCapacityHeld,indexOpenBullOrders } from "../src/external-work/bull-provider-capacity";
+import * as capacity from "../src/external-work/bull-provider-capacity";
+const {bullOrderCapacityHeld,indexOpenBullOrders}=capacity;
+function activeBullSharedSlots(sql:TestSql,seller:string):number{
+  const fn=Reflect.get(capacity,"activeBullSharedSlots") as (s:TestSql,v:string)=>number;
+  expect(fn).toBeTypeOf("function");
+  return fn(sql,seller);
+}
+function issueWithinCapacity(journal:BullX402NonceJournal,offer:BullX402Offer,max:number){
+  const fn=Reflect.get(journal,"issueWithinCapacity") as (v:BullX402Offer,a:{allows:()=>boolean},m:number)=>ReturnType<BullX402NonceJournal["issue"]>;
+  expect(fn).toBeTypeOf("function");return fn.call(journal,offer,{allows:()=>true},max);
+}
+function auditCapacityScopes(journal:BullX402NonceJournal){
+  const fn=Reflect.get(journal,"auditCapacityScopes") as ()=>unknown;
+  expect(fn).toBeTypeOf("function");return fn.call(journal);
+}
 import { terms } from "./bull-base-signed-fixtures";
 import { bullTermsHash } from "../src/external-work/bull-hire";
 import { TestSql } from "./sql";
@@ -62,8 +76,12 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
       j.reserve({nonce:o.requirements.extra.nonce,offer_digest:issued.offer_digest,
         candidate:{funding_transaction_hash:h(n),agreement_id:agreement}},auth);
       const row=legacy.db.prepare("SELECT * FROM bull_x402_nonce_journal").get()!;
-      sql.exec("INSERT INTO bull_x402_nonce_journal(nonce,request_id,offer_digest,offer,agreement_id,funding_tx,reservation_id,reserved_at_seconds,admission) VALUES(?,?,?,?,?,?,?,?,?)",
-        row.nonce,row.request_id,row.offer_digest,row.offer,row.agreement_id,row.funding_tx,row.reservation_id,row.reserved_at_seconds,row.admission);
+      const columns=sql.db.prepare("PRAGMA table_info(bull_x402_nonce_journal)").all();
+      const scoped=columns.some(c=>c.name==="seller_installation");
+      const names="nonce,request_id,offer_digest,offer,agreement_id,funding_tx,reservation_id,reserved_at_seconds,admission";
+      const values=[row.nonce,row.request_id,row.offer_digest,row.offer,row.agreement_id,row.funding_tx,row.reservation_id,row.reserved_at_seconds,row.admission];
+      if(scoped)values.push(row.seller_installation);
+      sql.exec("INSERT INTO bull_x402_nonce_journal("+names+(scoped?",seller_installation":"")+") VALUES("+values.map(()=>"?").join(",")+")",...values);
     }finally{legacy.db.close();}
   }
   function retained(){
@@ -75,7 +93,7 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
 
   it("preserves standalone capacity and does not create an x402 journal on a read",()=>{
     seedOrder("settled",7);seedOrder("open",8,seller,"funded");
-    expect(activeBullOrders(sql,seller)).toBe(1);
+    expect(activeBullSharedSlots(sql,seller)).toBe(1);
     expect(bullOrderCapacityHeld(sql,"settled")).toBe(false);
     expect(bullOrderCapacityHeld(sql,"missing")).toBeNull();
     expect(sql.db.prepare("SELECT name FROM sqlite_master WHERE name='bull_x402_nonce_journal'").get()).toBeUndefined();
@@ -87,12 +105,12 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
     expect(()=>orders.read("held")).toThrow("BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT");
     // Two unresolved reservations; never treat this as a count of unique
     // economic payments or choose a winning rail.
-    expect(activeBullOrders(sql,seller)).toBe(2);
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
     expect(bullOrderCapacityHeld(sql,"held")).toBe(true);
     expect(bullOrderCapacityHeld(sql,"healthy")).toBe(false);
-    expect(activeBullOrders(sql,other)).toBe(1);
+    expect(activeBullSharedSlots(sql,other)).toBe(1);
     restart();
-    expect(activeBullOrders(sql,seller)).toBe(2);
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
     expect(retained()).toEqual(before);
   });
   it.each(["hidden hash","moved agreement","numeric agreement","wrong order id","wrong chain","invalid hash","out-of-range agreement"] as const)
@@ -109,26 +127,72 @@ describe("shared Bull provider capacity (actual file-backed SQLite)",()=>{
     if(fault==="out-of-range agreement"){const huge=(1n<<256n).toString();body.lock.agreement_id=huge;sql.exec("UPDATE bull_funded_orders SET agreement_id=?,body=? WHERE order_id='held'",huge,JSON.stringify(body));}
     expect(()=>orders.read("held")).toThrow("BULL_CROSS_RAIL_LOCK_INDEX_INVALID");
     expect(bullOrderCapacityHeld(sql,"held")).toBe(true);
-    expect(activeBullOrders(sql,seller)).toBe(1);
+    expect(activeBullSharedSlots(sql,seller)).toBe(1);
     expect(bullOrderCapacityHeld(sql,"healthy")).toBe(false);
   });
   it("counts retained x402 offers and candidates without treating expiry as no effect",()=>{
     seedOrder("settled",7);mount();
     x402.issue(offer("unbound"),auth);candidate("bound",8);candidate("foreign",9,"9",other);
-    expect(activeBullOrders(sql,seller)).toBe(2);
-    expect(activeBullOrders(sql,other)).toBe(1);
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
+    expect(activeBullSharedSlots(sql,other)).toBe(1);
     clock+=61_000;restart();
-    expect(activeBullOrders(sql,seller)).toBe(2);
-    expect(activeBullOrders(sql,other)).toBe(1);
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
+    expect(activeBullSharedSlots(sql,other)).toBe(1);
   });
-  it("holds a candidate with unknown seller scope rather than silently discarding it",()=>{
-    mount();candidate("corrupt",8);sql.exec("UPDATE bull_x402_nonce_journal SET offer='{}'");
-    expect(()=>activeBullOrders(sql,seller)).toThrow("BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN");
-    expect(()=>activeBullOrders(sql,other)).toThrow("BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN");
+  it.each(["missing","embedded NUL","substituted seller"] as const)("holds %s scope rather than silently discarding it",fault=>{
+    mount();candidate("corrupt",8);
+    const o=offer("corrupt");
+    const body=fault==="missing"?{}:{...o,seller_installation:fault==="embedded NUL"?seller+"\u0000hidden":other};
+    sql.exec("UPDATE bull_x402_nonce_journal SET offer=?",JSON.stringify(body));
+    expect(()=>activeBullSharedSlots(sql,seller)).toThrow("BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN");
+    expect(()=>activeBullSharedSlots(sql,other)).toThrow("BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN");
+  });
+  it("holds a legacy scope until an explicit quiesced original audit fills only the derived index",()=>{
+    mount();candidate("legacy",8);
+    sql.exec("UPDATE bull_x402_nonce_journal SET seller_installation=NULL");
+    const before=retained();
+    expect(()=>activeBullSharedSlots(sql,seller)).toThrow("BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN");
+    expect(x402.read("capacity-legacy",auth)?.candidate?.funding_transaction_hash).toBe(h(8));
+    expect(auditCapacityScopes(x402)).toMatchObject({verified:1,indexed:1,authorizedToSpend:false,authorizedToServe:false});
+    expect(activeBullSharedSlots(sql,seller)).toBe(1);
+    expect(retained().funded).toEqual(before.funded);
+    expect(retained().x402.map(r=>({...r,seller_installation:null}))).toEqual(before.x402);
+    restart();expect(activeBullSharedSlots(sql,seller)).toBe(1);
+    expect(auditCapacityScopes(x402)).toMatchObject({verified:1,indexed:0});
+  });
+  it("does not backfill any scope when a retained offer digest fails the quiesced audit",()=>{
+    mount();candidate("good",8);candidate("tampered",9);
+    sql.exec("UPDATE bull_x402_nonce_journal SET seller_installation=NULL");
+    sql.exec("UPDATE bull_x402_nonce_journal SET offer_digest=? WHERE nonce='capacity-tampered'",hash("bad"));
+    const before=retained();
+    expect(()=>auditCapacityScopes(x402)).toThrow("BULL_X402_JOURNAL_CORRUPT");
+    expect(retained()).toEqual(before);
+  });
+  it("atomically consumes a provider slot on first issue, but never on exact replay",()=>{
+    seedOrder("open",7,seller,"funded");mount();
+    const first=issueWithinCapacity(x402,offer("first"),2);
+    expect(first.replay).toBe(false);
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
+    const before=retained();
+    expect(()=>issueWithinCapacity(x402,offer("second"),2)).toThrow("BULL_PROVIDER_AT_CAPACITY");
+    expect(retained()).toEqual(before);
+    restart();
+    expect(issueWithinCapacity(x402,offer("first"),1)).toEqual({...first,replay:true});
+    expect(()=>issueWithinCapacity(x402,{...offer("first"),request_digest:hash("changed")},3)).toThrow("BULL_X402_ORIGINAL_OFFER_REQUIRED");
+    expect(activeBullSharedSlots(sql,seller)).toBe(2);
+    expect(issueWithinCapacity(x402,offer("foreign",other),1).replay).toBe(false);
+    expect(activeBullSharedSlots(sql,other)).toBe(1);
+  });
+  it("does not allow shared offer issue before shared storage is mounted",()=>{
+    // The actual x402 table exists but the joint capacity initializer has not run.
+    mount();sql.exec("DROP INDEX IF EXISTS bull_terminal_order_slots_by_seller");
+    const before=retained();
+    expect(()=>issueWithinCapacity(x402,offer("held"),2)).toThrow("BULL_PROVIDER_CAPACITY_UNVERIFIED");
+    expect(retained()).toEqual(before);
   });
   it("propagates a missing shared index column rather than classifying it as free capacity",()=>{
     seedOrder("settled",7);mount();sql.exec("ALTER TABLE bull_x402_nonce_journal RENAME COLUMN funding_tx TO unavailable");
-    expect(()=>activeBullOrders(sql,seller)).toThrow(/no such column/);
+    expect(()=>activeBullSharedSlots(sql,seller)).toThrow(/no such column/);
     expect(()=>bullOrderCapacityHeld(sql,"settled")).toThrow(/no such column/);
   });
 });

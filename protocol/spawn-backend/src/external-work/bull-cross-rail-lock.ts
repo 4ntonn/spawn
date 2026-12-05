@@ -53,53 +53,6 @@ export function requireBaseBullCrossRailSharedStorage(sql:SqlLike){
   assert(exists(sql,orderTable)&&exists(sql,x402Table),"BULL_CROSS_RAIL_SHARED_STORAGE_REQUIRED",409);
 }
 
-
-// Static SQL shared by the quiesced mount audit and hot-path capacity
-// accounting. These expressions use the canonical funded-order table;
-// callers must first establish that the opposite journal is present.
-// Explicit JSON/storage types prevent SQLite coercion from accepting a
-// numeric agreement ID where the journal requires the exact text identity.
-export const baseBullOrderIndexInvalidSql = `CASE WHEN json_valid(body)=0 THEN 1
-      WHEN json_type(body,'$.terms') IS NOT 'object' THEN 1
-      WHEN json_type(body,'$.terms.order_id') IS NOT 'text' THEN 1
-      WHEN json_extract(body,'$.terms.order_id') IS NOT order_id THEN 1
-      WHEN json_type(body,'$.terms.chain') IS NOT 'text' THEN 1
-      WHEN json_extract(body,'$.terms.chain') IS NOT chain THEN 1
-      WHEN COALESCE(json_type(body,'$.funding_tx'),'null') NOT IN ('null','text') THEN 1
-      WHEN typeof(funding_tx) NOT IN ('null','text') THEN 1
-      WHEN json_extract(body,'$.funding_tx') IS NOT funding_tx THEN 1
-      WHEN COALESCE(json_type(body,'$.lock.agreement_id'),'null') NOT IN ('null','text') THEN 1
-      WHEN typeof(agreement_id) NOT IN ('null','text') THEN 1
-      WHEN json_extract(body,'$.lock.agreement_id') IS NOT agreement_id THEN 1
-      WHEN chain='base' AND funding_tx IS NOT NULL AND
-        (length(funding_tx)<>66 OR substr(funding_tx,1,2)<>'0x' OR substr(funding_tx,3) GLOB '*[^0-9a-f]*') THEN 1
-      WHEN chain='base' AND agreement_id IS NOT NULL AND
-        (funding_tx IS NULL OR length(agreement_id) NOT BETWEEN 1 AND 78 OR substr(agreement_id,1,1)='0' OR
-          agreement_id GLOB '*[^0-9]*' OR (length(agreement_id)=78 AND agreement_id>'115792089237316195423570985008687907853269984665640564039457584007913129639935')) THEN 1
-      ELSE 0 END=1`;
-export const baseBullOrderCollisionSql = `(chain='base' AND
-    (EXISTS(SELECT 1 FROM bull_x402_nonce_journal x WHERE x.funding_tx=bull_funded_orders.funding_tx) OR
-     EXISTS(SELECT 1 FROM bull_x402_nonce_journal x WHERE x.agreement_id=bull_funded_orders.agreement_id)))`;
-export const baseBullOrderCrossRailHeldSql = `(${baseBullOrderIndexInvalidSql} OR ${baseBullOrderCollisionSql})`;
-
-export function hasBaseBullX402Journal(sql:SqlLike){
-  return exists(sql,x402Table);
-}
-
-// The offer is immutable through the canonical journal API. This is a
-// seller-scope index, not an independent owner/authorization proof. A
-// quiesced mount must separately validate every retained offer digest and
-// all writer routes. Malformed or absent seller scope fails closed.
-export const baseBullX402SellerScopeSql = `CASE WHEN json_valid(offer)=0 THEN NULL
-    WHEN json_type(offer,'$.seller_installation') IS NOT 'text' THEN NULL
-    WHEN length(json_extract(offer,'$.seller_installation')) NOT BETWEEN 1 AND 128 THEN NULL
-    WHEN json_extract(offer,'$.seller_installation') GLOB '*[^A-Za-z0-9_-]*' THEN NULL
-    ELSE json_extract(offer,'$.seller_installation') END`;
-
-export function indexBaseBullX402Capacity(sql:SqlLike){
-  sql.exec("CREATE INDEX IF NOT EXISTS bull_x402_slots_by_seller ON bull_x402_nonce_journal(("+baseBullX402SellerScopeSql+"))");
-}
-
 /** Explicit offline mount audit. Run under quiesced writes in the intended
  * singleton SQL authority before activating BOTH rails. This is a full index
  * integrity scan (no caller data, no automatic backfill or cleanup). It returns
@@ -111,7 +64,19 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
   requireBaseBullCrossRailSharedStorage(sql);
   // Scan indexed columns and body in SQL. CASE protects JSON operations on
   // malformed historical rows; NULL-safe IS NOT detects missing/moved pins.
-  const bad=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE ${baseBullOrderIndexInvalidSql} LIMIT 1`);
+  const bad=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE
+    CASE WHEN json_valid(body)=0 THEN 1
+      WHEN json_type(body,'$.terms') IS NOT 'object' THEN 1
+      WHEN json_extract(body,'$.terms.order_id') IS NOT order_id THEN 1
+      WHEN json_extract(body,'$.terms.chain') IS NOT chain THEN 1
+      WHEN json_extract(body,'$.funding_tx') IS NOT funding_tx THEN 1
+      WHEN json_extract(body,'$.lock.agreement_id') IS NOT agreement_id THEN 1
+      WHEN chain='base' AND funding_tx IS NOT NULL AND
+        (length(funding_tx)<>66 OR substr(funding_tx,1,2)<>'0x' OR substr(funding_tx,3) GLOB '*[^0-9a-f]*') THEN 1
+      WHEN chain='base' AND agreement_id IS NOT NULL AND
+        (funding_tx IS NULL OR length(agreement_id) NOT BETWEEN 1 AND 78 OR substr(agreement_id,1,1)='0' OR
+          agreement_id GLOB '*[^0-9]*' OR (length(agreement_id)=78 AND agreement_id>'115792089237316195423570985008687907853269984665640564039457584007913129639935')) THEN 1
+      ELSE 0 END=1 LIMIT 1`);
   const badX=rows(sql,`SELECT 1 FROM bull_x402_nonce_journal WHERE
     ((funding_tx IS NULL)<>(agreement_id IS NULL)) OR
     ((funding_tx IS NULL)<>(reservation_id IS NULL)) OR
@@ -121,7 +86,9 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
     (agreement_id IS NOT NULL AND (length(agreement_id) NOT BETWEEN 1 AND 78 OR substr(agreement_id,1,1)='0' OR
       agreement_id GLOB '*[^0-9]*' OR (length(agreement_id)=78 AND agreement_id>'115792089237316195423570985008687907853269984665640564039457584007913129639935'))) LIMIT 1`);
   assert(!bad.length&&!badX.length,"BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
-  const collision=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE ${baseBullOrderCollisionSql} LIMIT 1`);
+  const collision=rows(sql,`SELECT 1 FROM bull_funded_orders o WHERE o.chain='base' AND
+    (EXISTS(SELECT 1 FROM bull_x402_nonce_journal x WHERE x.funding_tx=o.funding_tx) OR
+     EXISTS(SELECT 1 FROM bull_x402_nonce_journal x WHERE x.agreement_id=o.agreement_id)) LIMIT 1`);
   assert(!collision.length,"BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT",409);
   return {sharedStorage:true as const,indexAudit:"passed" as const,authorizedToSpend:false as const,authorizedToServe:false as const};
 }

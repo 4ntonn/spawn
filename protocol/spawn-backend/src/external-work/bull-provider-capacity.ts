@@ -1,5 +1,5 @@
-import { assert, rows, type SqlLike } from "../common";
-import { baseBullOrderCrossRailHeldSql, baseBullX402SellerScopeSql, hasBaseBullX402Journal } from "./bull-cross-rail-lock";
+import { DomainError, rows, type SqlLike } from "../common";
+import { requireBaseBullOrderLockIndex } from "./bull-cross-rail-lock";
 import { idSchema } from "./contracts";
 
 // An original with uncertain payment keeps its slot. The host records a terminal transfer
@@ -16,6 +16,78 @@ const openOrder = `CASE WHEN json_extract(body,'$.settlement_check')='confirmed'
       AND json_extract(body,'$.observed_settlement.receipt.agreement_id')=json_extract(body,'$.terminal.agreement_id'))
   ) THEN 0 ELSE 1 END=1`;
 const sellerKey = "json_extract(body,'$.terms.seller_installation')";
+const closedOrder = "NOT (" + openOrder + ")";
+const terminalPageSize = 64;
+const terminalCheckLimit = 1024;
+const indexedColumns = "order_id,chain,funding_tx,agreement_id,body";
+const terminalIndex = "bull_terminal_order_slots_by_seller";
+type IndexedOriginal = {
+  order_id: string; chain: string; funding_tx: string | null; agreement_id: string | null; body: string;
+};
+
+function hasTable(sql: SqlLike, name: string) {
+  return rows(sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", name).length > 0;
+}
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// Reuse the actual journal guard, not a second cross-rail policy or a cached
+// release decision. A terminal marker alone is insufficient in shared storage.
+// Only known per-original failures become held slots; SQL/authority errors escape.
+function guardedTerminalHeld(sql: SqlLike, row: IndexedOriginal): boolean {
+  let order: unknown;
+  try { order = JSON.parse(row.body); }
+  catch (error) { if (error instanceof SyntaxError) return true; throw error; }
+  if (!record(order) || !record(order.terms) || !record(order.lock) || !record(order.terminal)) return true;
+  try {
+    requireBaseBullOrderLockIndex(sql, row, {
+      terms: { order_id: order.terms.order_id, chain: order.terms.chain },
+      funding_tx: order.funding_tx,
+      lock: { agreement_id: order.lock.agreement_id },
+    });
+  } catch (error) {
+    if (error instanceof DomainError && (error.code === "BULL_CROSS_RAIL_LOCK_INDEX_INVALID" ||
+        error.code === "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT")) return true;
+    throw error;
+  }
+  // Recheck the terminal eligibility on the exact parsed original as well.
+  // JSON1 and JSON.parse can disagree on a damaged row with duplicate keys.
+  if (order.settlement_check !== "confirmed" || typeof order.terminal.transaction_hash !== "string" ||
+      !order.terminal.transaction_hash || typeof order.funding_tx !== "string" || !order.funding_tx ||
+      order.lock.transaction_hash !== order.funding_tx || typeof order.lock.agreement_id !== "string" ||
+      !order.lock.agreement_id || order.terminal.agreement_id !== order.lock.agreement_id) return true;
+  const terminalKind = order.terminal.kind;
+  if (order.status === "refunded" && terminalKind === "refund") return false;
+  if (order.status === "released" && terminalKind === "release") return false;
+  const observed = order.observed_settlement;
+  return !(order.status === "released_unreviewed" && terminalKind === "release" &&
+    record(observed) && observed.review_chronology === "unproven" && record(observed.receipt) &&
+    observed.receipt.kind === "release" && observed.receipt.agreement_id === order.terminal.agreement_id);
+}
+
+// An explicit bounded exact history check, not a lifetime order limit or a
+// financial transition. The caller's synchronous storage boundary must cover
+// this read and any fresh reservation. An over-limit seller has unknown capacity;
+// do not return a partial count that could authorize a new slot.
+function additionalHeldTerminalSlots(sql: SqlLike, seller: string): number {
+  if (!rows(sql, "SELECT 1 FROM sqlite_master WHERE type='index' AND tbl_name='bull_funded_orders' AND name=?", terminalIndex).length)
+    throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED", 409);
+  let after: string | null = null, checked = 0, held = 0;
+  for (;;) {
+    const limit = Math.min(terminalPageSize, terminalCheckLimit - checked + 1);
+    const prefix = "SELECT " + indexedColumns + " FROM bull_funded_orders INDEXED BY " + terminalIndex +
+      " WHERE " + sellerKey + "=? AND " + closedOrder;
+    const page: IndexedOriginal[] = after === null
+      ? rows<IndexedOriginal>(sql, prefix + " ORDER BY order_id LIMIT ?", seller, limit)
+      : rows<IndexedOriginal>(sql, prefix + " AND order_id>? ORDER BY order_id LIMIT ?", seller, after, limit);
+    if (checked + page.length > terminalCheckLimit) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED", 409);
+    for (const row of page) if (guardedTerminalHeld(sql, row)) held++;
+    checked += page.length;
+    if (page.length < limit) return held;
+    after = page[page.length - 1].order_id;
+  }
+}
 
 export function indexOpenBullOrders(sql: SqlLike) {
   sql.exec(
@@ -24,51 +96,42 @@ export function indexOpenBullOrders(sql: SqlLike) {
       ") WHERE " +
       openOrder,
   );
-  // Keep the terminal-history scan seller-local and use the opposite
-  // journal's unique original indexes for collision probes. No JSON repair,
-  // automatic release or second financial journal.
-  sql.exec("CREATE INDEX IF NOT EXISTS bull_terminal_order_slots_by_seller ON bull_funded_orders("+
-    sellerKey+") WHERE NOT ("+openOrder+")");
+  // The shared host must call the existing index initializer after both
+  // journals are present. Leave the standalone schema unchanged and never
+  // perform DDL from a capacity read.
+  if (hasTable(sql, "bull_x402_nonce_journal"))
+    sql.exec("CREATE INDEX IF NOT EXISTS " + terminalIndex + " ON bull_funded_orders(" +
+      sellerKey + ",order_id) WHERE " + closedOrder);
   sql.exec("DROP INDEX IF EXISTS bull_open_orders_by_seller");
 }
 
 export function activeBullOrders(sql: SqlLike, seller: string) {
   idSchema.parse(seller);
-  if (
-    !rows(
-      sql,
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='bull_funded_orders'",
-    ).length
-  )
+  const shared = hasTable(sql, "bull_x402_nonce_journal");
+  if (!hasTable(sql, "bull_funded_orders")) {
+    if (shared) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED", 409);
     return 0;
-  if(!hasBaseBullX402Journal(sql))return rows<{ count: number }>(
+  }
+  const open = rows<{ count: number }>(
     sql,
     "SELECT count(*) AS count FROM bull_funded_orders WHERE " +
-      sellerKey + "=? AND " + openOrder,
+      sellerKey +
+      "=? AND " +
+      openOrder,
     seller,
   )[0].count;
-  // A single aggregate snapshot of the retained slot obligations, not a
-  // count of distinct payments. A legacy collision conservatively holds
-  // both rails. Every issued x402 offer remains held until a separately
-  // qualified original disposition/no-effect transition exists; expiry
-  // or absence of a candidate is not proof that nobody paid the offer.
-  // Unknown seller scope cannot be assigned to another provider.
-  const result=rows<{count:number;unknown_scope:number}>(sql,
-    "SELECT (SELECT count(*) FROM bull_funded_orders WHERE "+sellerKey+"=? AND "+openOrder+") + "+
-    "(SELECT count(*) FROM bull_funded_orders WHERE "+sellerKey+"=? AND NOT ("+openOrder+") AND "+baseBullOrderCrossRailHeldSql+") + "+
-    "(SELECT count(*) FROM bull_x402_nonce_journal WHERE ("+baseBullX402SellerScopeSql+")=?) AS count, "+
-    "EXISTS(SELECT 1 FROM bull_x402_nonce_journal WHERE ("+baseBullX402SellerScopeSql+") IS NULL LIMIT 1) AS unknown_scope",
-    seller,seller,seller,
-  )[0];
-  assert(result&&result.unknown_scope===0,"BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN",409);
-  assert(Number.isSafeInteger(result.count)&&result.count>=0,"BULL_CROSS_RAIL_CAPACITY_INVALID",500);
-  return result.count;
+  return shared ? open + additionalHeldTerminalSlots(sql, seller) : open;
 }
 
 export function bullOrderCapacityHeld(sql: SqlLike, orderId: string): boolean | null {
-  const predicate=hasBaseBullX402Journal(sql)?"("+openOrder+" OR "+baseBullOrderCrossRailHeldSql+")":openOrder;
+  if (hasTable(sql, "bull_x402_nonce_journal")) {
+    const row = rows<IndexedOriginal & { held: number }>(sql,
+      "SELECT " + indexedColumns + ", CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
+      orderId)[0];
+    return row ? row.held === 1 || guardedTerminalHeld(sql, row) : null;
+  }
   const row = rows<{ held: number }>(sql,
-    "SELECT CASE WHEN " + predicate + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
+    "SELECT CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
     orderId)[0];
   return row ? row.held === 1 : null;
 }
