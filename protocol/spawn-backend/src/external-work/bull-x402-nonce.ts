@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
-import {requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage} from "./bull-cross-rail-lock";
+import {indexBaseBullX402Capacity, requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage} from "./bull-cross-rail-lock";
 
 // Host-side, durable x402 service nonce fence. This is not a wallet nonce,
 // general funded-order ledger, HTTP handler, or a facilitator verifier.
@@ -213,6 +213,7 @@ export class BullX402NonceJournal {
       const columns=rows<{name:string}>(sql,"PRAGMA table_info(bull_x402_nonce_journal)");
       if(!columns.some(c=>c.name==="admission"))
         sql.exec("ALTER TABLE bull_x402_nonce_journal ADD COLUMN admission TEXT");
+      indexBaseBullX402Capacity(sql);
     });
   }
   private time() { return parse(seconds, Math.floor(this.now()/1000)); }
