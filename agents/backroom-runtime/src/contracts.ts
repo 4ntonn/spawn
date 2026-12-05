@@ -201,6 +201,13 @@ export function interruptible<T>(
     };
     arm();
     signal?.addEventListener('abort', abort, { once: true });
+    // arm() can settle synchronously when the deadline passes between the
+    // deadline pre-check and its own clock read; finish() then ran before this
+    // listener existed, so its cleanup missed it. Remove it here instead.
+    if (settled) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
     pending.then(
       value => finish(() => resolve(value)),
       error => finish(() => reject(error)),
