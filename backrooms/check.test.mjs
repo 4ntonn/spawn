@@ -408,6 +408,24 @@ test("a symlinked proposal or example is reported instead of being skipped", () 
   }
 });
 
+test("an explicitly named symlinked proposal is rejected like a scanned one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-explicit-link-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const target = join(dir, "outside.json");
+    writeFileSync(target, JSON.stringify(researchTemplate(["Q?"])));
+    const link = join(dir, "proposals", "test-room.json");
+    symlinkSync(target, link);
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs"), link], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/test-room\.json: symlinks are not allowed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("invoking check.mjs through a symlinked directory alias still runs the CLI entrypoint", () => {
   const root = mkdtempSync(join(tmpdir(), "backrooms-check-symlink-"));
   try {
