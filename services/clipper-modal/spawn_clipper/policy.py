@@ -346,8 +346,6 @@ def parse_job_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_INVALID")
     for item in urls:
         assert_direct_source_url(item)
-    if len(set(urls)) != len(urls):
-        raise PolicyError("REQUEST_INVALID")
     max_clips = payload.get("max_clips")
     if type(max_clips) is not int or not 1 <= max_clips <= MAX_CLIPS:
         raise PolicyError("REQUEST_INVALID")
@@ -376,6 +374,8 @@ def parse_job_request(raw: bytes) -> dict:
         raise PolicyError("ANALYSIS_PROTOCOL_UNSUPPORTED")
     if payload.get("analysis_protocol") and render:
         raise PolicyError("ANALYSIS_RENDER_UNSUPPORTED")
+    if len(set(urls)) != len(urls):
+        raise PolicyError("REQUEST_INVALID")
     return payload
 
 
