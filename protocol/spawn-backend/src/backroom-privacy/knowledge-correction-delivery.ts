@@ -60,22 +60,22 @@ export async function deliverCorrection(port: CorrectionDeliveryPort): Promise<D
   const claim = structuredClone(retained);
   const p = claim !== null && typeof claim === "object" && !Array.isArray(claim) ? claim.packet : null;
   const retry = async (): Promise<DeliveryStep> => {
-    try { return await port.retry(structuredClone(claim)) ? "retry" : "stale"; } catch { return "unknown"; }
+    try { return (await port.retry(structuredClone(claim))) === true ? "retry" : "stale"; } catch { return "unknown"; }
   };
   if (claim === null || typeof claim !== "object" || Array.isArray(claim) ||
       p === null || typeof p !== "object" || Array.isArray(p) ||
       !opaque(claim.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
       !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536 ||
       await sha256(p.noticeBytes) !== p.noticeDigest) {
-    try { return await port.hold(structuredClone(claim)) ? "held" : "stale"; } catch { return "unknown"; }
+    try { return (await port.hold(structuredClone(claim))) === true ? "held" : "stale"; } catch { return "unknown"; }
   }
   let receipt: CorrectionReceipt | null;
   try {
     receipt = receiptFor(await port.dispatch(structuredClone(claim)),p);
-    if (!receipt || !await port.authenticate(structuredClone(claim),structuredClone(receipt))) return retry();
+    if (!receipt || (await port.authenticate(structuredClone(claim),structuredClone(receipt))) !== true) return retry();
   } catch { return retry(); }
   // If completion may already have committed, do not attempt another mutation.
-  try { return await port.complete(structuredClone(claim),receipt) ? "recorded" : "stale"; }
+  try { return (await port.complete(structuredClone(claim),receipt)) === true ? "recorded" : "stale"; }
   catch { return "unknown"; }
 }
 
