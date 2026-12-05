@@ -164,11 +164,11 @@ export class PublisherClient {
     this.now = config.now ?? Date.now;
   }
   async token(scope: SocialScope): Promise<string> {
+    if (scope === null || typeof scope !== "object" || Array.isArray(scope))
+      throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
+    const { owner_id, project_id } = scope;
     if (
-      scope === null ||
-      typeof scope !== "object" ||
-      Array.isArray(scope) ||
-      ![scope.owner_id, scope.project_id].every(
+      ![owner_id, project_id].every(
         (value) =>
           typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value),
       )
@@ -195,8 +195,8 @@ export class PublisherClient {
       encode({
         iss: this.config.issuer,
         aud: this.config.audience,
-        tenant_id: scope.project_id,
-        sub: scope.owner_id,
+        tenant_id: project_id,
+        sub: owner_id,
         iat: issued,
         nbf: issued,
         exp: issued + 120,

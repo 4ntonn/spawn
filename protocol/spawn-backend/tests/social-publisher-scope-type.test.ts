@@ -54,6 +54,31 @@ describe("PublisherClient.token scope type validation", () => {
     }
   });
 
+  it("reads owner_id and project_id once so mutating getters cannot bypass validation", async () => {
+    const client = makeClient();
+    let ownerReads = 0;
+    let projectReads = 0;
+    const scope = {
+      get owner_id() {
+        ownerReads += 1;
+        return ownerReads === 1 ? "owner_1" : "evil/owner";
+      },
+      get project_id() {
+        projectReads += 1;
+        return projectReads === 1 ? "project_1" : (123 as unknown as string);
+      },
+    } as SocialScope;
+
+    const jwt = await client.token(scope);
+    expect(ownerReads).toBe(1);
+    expect(projectReads).toBe(1);
+    const payload = JSON.parse(
+      Buffer.from(jwt.split(".")[1], "base64url").toString("utf8"),
+    );
+    expect(payload.sub).toBe("owner_1");
+    expect(payload.tenant_id).toBe("project_1");
+  });
+
   it("still signs a valid HS256 JWT for valid string scopes", async () => {
     const client = makeClient();
     const jwt = await client.token({ owner_id: "owner_1", project_id: "project_1" });
