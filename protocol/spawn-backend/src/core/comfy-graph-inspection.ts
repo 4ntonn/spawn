@@ -275,7 +275,7 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
         !record(item) ||
         typeof item.class_type !== "string" ||
         !item.class_type.trim() ||
-        item.class_type.length > 160 ||
+        Array.from(item.class_type).length > 160 ||
         !record(item.inputs)
       ) {
         issue({
@@ -366,7 +366,7 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
           inputValue.length !== 2 ||
           typeof inputValue[0] !== "string" ||
           !inputValue[0].trim() ||
-          inputValue[0].length > 160 ||
+          Array.from(inputValue[0]).length > 160 ||
           typeof inputValue[1] !== "number" ||
           !Number.isSafeInteger(inputValue[1]) ||
           inputValue[1] < 0
