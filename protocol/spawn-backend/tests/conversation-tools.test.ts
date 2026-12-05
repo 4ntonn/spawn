@@ -191,7 +191,7 @@ describe("generated conversation descriptors served by the negotiation state mac
       tools.call("spawn_agree_conversation", { conversation_id: id, transcript_hash: second.transcript_hash }, sb);
       expect(tools.call("spawn_draft_conversation_proposal", next, sa).unconfirmed_counterparty).toBe(false);
       // A draft the schema allows but over the 32 KiB wire limit is still stored.
-      const big: ProposalDraft = { ...proposal, deliverable: "d".repeat(4096), acceptance_criteria: Array.from({ length: 16 }, (_, i) => String(i).padEnd(4096, "c")), proposed_micro_usdc: "1000000", proposed_micro_usdg: "2000000" };
+      const big: ProposalDraft = { ...proposal, deliverable: "d".repeat(4096), acceptance_criteria: Array.from({ length: 16 }, (_, i) => String(i).padEnd(4096, "c")), proposed_micro_usdg: "2000000" };
       expect(tools.call("spawn_draft_conversation_proposal", { ...next, idempotency_key: "d-big", proposal: big }, sb).state).toBe("draft");
       expect((Array.from(store.sql.exec("SELECT count(*) n FROM conversation_drafts_v1"))[0] as { n: number }).n).toBe(3);
       // Leaving closes the thread to drafts.
