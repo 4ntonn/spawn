@@ -58,4 +58,64 @@ describe("inspectComfyGraph boundary guards", () => {
       "INVALID_NODE",
     ]);
   });
+
+  it("counts character limits in characters, not UTF-16 code units", () => {
+    // "🎬" is one character but two UTF-16 code units. Each of these values
+    // is within its stated character limit yet exceeds it in code units, so
+    // the old `.length` checks rejected them.
+    const emoji = "🎬";
+    const displayId = emoji.repeat(100);
+    const longString = emoji.repeat(10_000);
+    const emojiKey = emoji.repeat(100);
+    const raw = JSON.stringify({
+      [emojiKey]: {
+        class_type: "SaveImage",
+        inputs: { text: longString },
+        override_display_id: displayId,
+      },
+    });
+    const report = inspectComfyGraph(raw);
+    expect(comfyGraphInspection.parse(report)).toEqual(report);
+    expect(report.issues.map((item) => item.code)).not.toContain(
+      "STRING_LIMIT",
+    );
+    expect(report.issues.map((item) => item.code)).not.toContain("KEY_LIMIT");
+    expect(report.issues.map((item) => item.code)).not.toContain(
+      "INVALID_NODE_METADATA",
+    );
+    expect(report.structurally_valid).toBe(true);
+  });
+
+  it("still rejects character limits exceeded in characters", () => {
+    // 161 emoji are 161 characters, so the 160-character display-id limit
+    // must still reject them; 17,000 emoji exceed the 16,384-character
+    // string limit. The fix must not turn the limits off.
+    const emoji = "🎬";
+    const displayReport = inspectComfyGraph(
+      JSON.stringify({
+        a: {
+          class_type: "SaveImage",
+          inputs: {},
+          override_display_id: emoji.repeat(161),
+        },
+      }),
+    );
+    expect(
+      displayReport.issues.some(
+        (item) => item.code === "INVALID_NODE_METADATA",
+      ),
+    ).toBe(true);
+    const stringReport = inspectComfyGraph(
+      JSON.stringify({
+        a: {
+          class_type: "SaveImage",
+          inputs: { text: emoji.repeat(17_000) },
+        },
+      }),
+    );
+    expect(
+      stringReport.issues.some((item) => item.code === "STRING_LIMIT"),
+    ).toBe(true);
+    expect(stringReport.structurally_valid).toBe(false);
+  });
 });
