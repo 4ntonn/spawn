@@ -237,7 +237,15 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
         raise PolicyError("IMPORT_LIVE_UNSUPPORTED")
     duration = info.get("duration")
     if duration is not None:
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration < 0:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        try:
+            finite = math.isfinite(duration)
+        except OverflowError:
+            # A positive int too large for float is certainly over the cap;
+            # isfinite would otherwise leak OverflowError to the caller.
+            raise PolicyError("IMPORT_TOO_LONG") from None
+        if not finite:
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
         if duration * 1000 > max_duration_ms:
             raise PolicyError("IMPORT_TOO_LONG")
@@ -387,11 +395,14 @@ def _duration_ms(probe: dict) -> int:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
     try:
         seconds = float(raw)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if not math.isfinite(seconds) or seconds <= 0:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    milliseconds = int(round(seconds * 1000))
+    scaled = seconds * 1000
+    if not math.isfinite(scaled):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    milliseconds = int(round(scaled))
     # A nonzero sub-millisecond duration rounds to 0, which would reach
     # video_bitrate_kbps and divide by zero before run_import's own check.
     if milliseconds < 1:
