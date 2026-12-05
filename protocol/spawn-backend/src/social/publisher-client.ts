@@ -165,8 +165,12 @@ export class PublisherClient {
   }
   async token(scope: SocialScope): Promise<string> {
     if (
-      ![scope.owner_id, scope.project_id].every((value) =>
-        /^[A-Za-z0-9_-]{1,160}$/.test(value),
+      scope === null ||
+      typeof scope !== "object" ||
+      Array.isArray(scope) ||
+      ![scope.owner_id, scope.project_id].every(
+        (value) =>
+          typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value),
       )
     )
       throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
