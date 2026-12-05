@@ -22,7 +22,7 @@ export class NativeResearchBridge {
   private openConversation(id: string): RuntimeConversation {
     const conv = this.conversation(id);
     requireCondition(
-      conv !== null && typeof conv === 'object' &&
+      conv !== null && typeof conv === 'object' && !Array.isArray(conv) &&
       typeof conv.dispatch === 'function' && typeof conv.read === 'function' && typeof conv.abort === 'function',
       'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE',
     );
@@ -44,8 +44,9 @@ export class NativeResearchBridge {
     const intent = { selector: { ...binding.selector }, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
+    const conversation = this.openConversation(binding.conversation_id);
     await this.native.prepare(intent);
-    const receipt = v.parse(researchAdmissionSchema, await this.openConversation(binding.conversation_id).dispatch({
+    const receipt = v.parse(researchAdmissionSchema, await conversation.dispatch({
       message: binding.message, initialData: { binding_ref: binding.binding_ref,
         binding_hash: binding.binding_hash, system_instructions: binding.system_instructions },
       idempotencyKey: binding.delivery_key,
