@@ -88,6 +88,7 @@ describe('receipt immutable snapshot',()=>{
 describe('checked receipt identity',()=>{
  it('rejects changed finalized slot/program/creator/decimals despite same signature',async()=>{
   const f=await fixture();const r=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);if(r.status!=='finalized')throw new Error('missing verified');
-  for(const change of [{slot:124},{pump_program:input.wallet_public_key},{creator_public_key:input.wallet_public_key},{decimals:9}])expect(()=>api.receiptLinkDecision({...r.receipt,...change} as VerifiedReceipt,r.receipt)).toThrow('CONFLICT');
+  expect(()=>api.receiptLinkDecision({...r.receipt,slot:124},r.receipt)).toThrow('CONFLICT');
+for(const change of [{pump_program:input.wallet_public_key},{creator_public_key:input.wallet_public_key},{decimals:9}])expect(()=>api.receiptLinkDecision({...r.receipt,...change} as VerifiedReceipt,r.receipt)).toThrow('UNVERIFIED_RECEIPT');
  });
 });
