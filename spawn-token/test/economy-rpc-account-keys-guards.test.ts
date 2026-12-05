@@ -110,4 +110,19 @@ describe('createEconomyRpcAdapter meta, transaction, account keys, and privilege
       code: 'MALFORMED_TRANSACTION_MESSAGE',
     });
   });
+
+  it('rejects account keys missing callable toBase58 or returning non-string/empty with LaunchError', async () => {
+    for (const badKey of [{}, { toBase58: 123 }, { toBase58: () => 42 }, { toBase58: () => '' }]) {
+      const adapter = createEconomyRpcAdapter({
+        getTransaction: async () =>
+          makeTx((tx) => {
+            tx.transaction.message.getAccountKeys = () => ({ length: 2, get: () => badKey });
+          }),
+      } as unknown as Connection);
+      await expect(adapter.getFeeTransaction('sig1')).rejects.toThrowError(LaunchError);
+      await expect(adapter.getFeeTransaction('sig1')).rejects.toMatchObject({
+        code: 'MALFORMED_TRANSACTION_MESSAGE',
+      });
+    }
+  });
 });
