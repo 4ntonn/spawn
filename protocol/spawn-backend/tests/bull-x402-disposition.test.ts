@@ -85,6 +85,9 @@ function fixture(){
     observeBullX402Lock(journal,n,authority,resolve,read);
   return {sql,journal,offer,pin,b,f,receipt,raw,makeInput,initial,current,rpc,observe};
 }
+const releaseTopic="0x3bfce8de0db7450cc169b94323c210e69a36c6a4a58c9f5d96bec4973adce392";
+const refundTopic="0x7ca5472b7ea78c2c0141c5a12ee6d170cf4ce8ed06be3d22c8252ddfc7a6a2c4";
+const owedTopic="0x7db67ca0eaf1eb1df6356349ae960f6d765d6ac9107e8ba57035a12bab0d5290";
 const terminalTx=d("d"),caller=addr("4");
 
 /** Synthetic historical RPC extension of the actual unsigned prepare fixture.
@@ -156,7 +159,7 @@ function terminalFixture(kind:"release"|"refund"="release",deferred=false){
  * An actual EVM replay separately covers direct and claimed principal. */
 function setup(kind:"release"|"refund"="release",deferred=false){
   const x=terminalFixture(kind,deferred);
-  let now=start+1;
+  let now=expiry+30;
   const tx=<T>(fn:()=>T)=>x.sql.transaction(fn);
   new BullFundedOrderStore(x.sql,tx,()=>now*1000);
   indexOpenBullOrders(x.sql);
