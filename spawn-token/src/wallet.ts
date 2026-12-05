@@ -26,12 +26,13 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
   async function freshness(launch:PreparedLaunch,signal?:AbortSignal):Promise<void> {
     abort(signal);
     // A malformed injected clock is a LaunchError, as in the frontend bridge; never a TypeError or a stale-quote verdict.
-    requireCondition(clock !== null && typeof clock === 'object' && typeof clock.now === 'function', 'INVALID_QUOTE_CLOCK');
+    requireCondition(clock !== null && typeof clock === 'object' && !Array.isArray(clock) && typeof clock.now === 'function', 'INVALID_QUOTE_CLOCK');
     const reading: unknown = clock.now();
-    requireCondition(reading !== null && typeof reading === 'object' && typeof (reading as Date).getTime === 'function' && Number.isFinite((reading as Date).getTime()), 'INVALID_QUOTE_CLOCK');
+    requireCondition(reading !== null && typeof reading === 'object' && !Array.isArray(reading) && typeof (reading as Date).getTime === 'function', 'INVALID_QUOTE_CLOCK');
     const now = (reading as Date).getTime();
+    requireCondition(Number.isFinite(now), 'INVALID_QUOTE_CLOCK');
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
-    requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
+    requireCondition(wallet !== null && typeof wallet === 'object' && !Array.isArray(wallet) && wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
     requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
     requireCondition(await rpc.getGenesisHash() === launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const blockHeight=await rpc.getBlockHeight();
@@ -53,31 +54,39 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       // Snapshot immutable input before any awaited calls so UI mutation cannot alter the approved intent.
       const launch=cloneStructured(options.launch,'INVALID_LAUNCH_STATE');
       const approval=options.approval;
-      requireCondition(approval?.user_approved === true && typeof launch.intent_id === 'string' && launch.intent_id.length > 0 && approval.intent_id === launch.intent_id && typeof launch.message_hash === 'string' && launch.message_hash.length > 0 && approval.message_hash === launch.message_hash,'EXPLICIT_USER_APPROVAL_REQUIRED');
-      requireCondition(typeof wallet.signTransaction === 'function','UNSUPPORTED_WALLET_FEATURE');
+      requireCondition(approval !== null && typeof approval === 'object' && !Array.isArray(approval) && approval.user_approved === true && typeof launch.intent_id === 'string' && launch.intent_id.length > 0 && approval.intent_id === launch.intent_id && typeof launch.message_hash === 'string' && launch.message_hash.length > 0 && approval.message_hash === launch.message_hash,'EXPLICIT_USER_APPROVAL_REQUIRED');
+      requireCondition(wallet !== null && typeof wallet === 'object' && !Array.isArray(wallet),'UNSUPPORTED_WALLET_FEATURE');
+      const signTransaction=wallet.signTransaction;
+      requireCondition(typeof signTransaction === 'function','UNSUPPORTED_WALLET_FEATURE');
       requireCondition(wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
       requireCondition(Array.isArray(wallet.supported_networks) && wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
-      requireCondition(options.mint_signer !== null && typeof options.mint_signer === 'object' && !Array.isArray(options.mint_signer) && options.mint_signer.public_key === launch.mint_address && typeof options.mint_signer.partialSign === 'function','CLIENT_MINT_SIGNER_MISMATCH');
-      requireCondition(typeof options.recordSigned === 'function' && typeof options.submitSigned === 'function','INVALID_LAUNCH_CALLBACKS');
-      abort(options.signal);
+      const mintSigner=options.mint_signer;
+      requireCondition(mintSigner !== null && typeof mintSigner === 'object' && !Array.isArray(mintSigner) && mintSigner.public_key === launch.mint_address,'CLIENT_MINT_SIGNER_MISMATCH');
+      const partialSign=mintSigner.partialSign;
+      requireCondition(typeof partialSign === 'function','CLIENT_MINT_SIGNER_MISMATCH');
+      const recordSigned=options.recordSigned;
+      const submitSigned=options.submitSigned;
+      requireCondition(typeof recordSigned === 'function' && typeof submitSigned === 'function','INVALID_LAUNCH_CALLBACKS');
+      const signal=options.signal;
+      abort(signal);
       requireCondition(!attempted.has(launch.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       // Synchronous fence blocks repeated clicks, concurrent calls, refusal retries and unknown-outcome spending.
       attempted.add(launch.intent_id);
-      await validatePreparedLaunch(launch); await freshness(launch,options.signal);
+      await validatePreparedLaunch(launch); await freshness(launch,signal);
       let tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));
-      tx=normalizeTransaction(await options.mint_signer.partialSign(tx),'INVALID_CLIENT_MINT_SIGNATURE');
+      tx=normalizeTransaction(await partialSign.call(mintSigner,tx),'INVALID_CLIENT_MINT_SIGNATURE');
       await checkMessage(tx,launch);
-      requireCondition(tx.signatures.find(s=>s.publicKey.toBase58()===launch.mint_address)?.signature && tx.verifySignatures(false),'INVALID_CLIENT_MINT_SIGNATURE');
-      await freshness(launch,options.signal);
-      tx=normalizeTransaction(await wallet.signTransaction(tx),'INVALID_WALLET_SIGNATURE');
-      await checkMessage(tx,launch); await freshness(launch,options.signal);
+      requireCondition(tx.signatures.find(s=>s!==null&&typeof s==='object'&&s.publicKey&&typeof s.publicKey.toBase58==='function'&&s.publicKey.toBase58()===launch.mint_address)?.signature && tx.verifySignatures(false),'INVALID_CLIENT_MINT_SIGNATURE');
+      await freshness(launch,signal);
+      tx=normalizeTransaction(await signTransaction.call(wallet,tx),'INVALID_WALLET_SIGNATURE');
+      await checkMessage(tx,launch); await freshness(launch,signal);
       requireCondition(tx.verifySignatures(true) && tx.signature !== null,'INVALID_WALLET_SIGNATURE');
       const submission:WalletSubmission={signature:bs58.encode(tx.signature),signed_transaction_base64:tx.serialize().toString('base64'),message_hash:launch.message_hash};
       // Must succeed before transport. Server persists signature/message hash; signed bytes remain browser-only.
-      await options.recordSigned({...submission});
-      await freshness(launch,options.signal);
+      await recordSigned({...submission});
+      await freshness(launch,signal);
       try {
-        const returned=await options.submitSigned({...submission});
+        const returned=await submitSigned({...submission});
         if(returned !== submission.signature) return {status:'unknown',submission:{...submission}};
         return {status:'submitted',submission:{...submission}};
       } catch {

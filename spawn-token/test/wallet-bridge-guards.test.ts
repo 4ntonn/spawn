@@ -1,0 +1,215 @@
+import { describe, expect, it } from 'vitest';
+import { Keypair, type Transaction } from '@solana/web3.js';
+import { createWalletBridge } from '../src/wallet.js';
+import { prepareLaunch } from '../src/launch.js';
+import type { Clock, WalletAdapter } from '../src/types.js';
+import { input, rpc, clock, now } from './fixtures.js';
+
+// Public synthetic fixture keypairs; no live wallet, mint, or network involved.
+const walletKey = Keypair.fromSeed(new Uint8Array(32).fill(21));
+const mintKey = Keypair.fromSeed(new Uint8Array(32).fill(23));
+
+async function makeLaunch() {
+  return prepareLaunch(
+    { ...input, wallet_public_key: walletKey.publicKey.toBase58(), mint_address: mintKey.publicKey.toBase58() },
+    rpc(),
+    clock,
+  );
+}
+
+describe('wallet bridge input snapshotting and malformed boundary guards', () => {
+  it('snapshots callbacks, signers, and AbortSignal before awaits so post-call mutation cannot swap them', async () => {
+    const launch = await makeLaunch();
+    const events: string[] = [];
+    const controller = new AbortController();
+
+    const walletAdapter: WalletAdapter = {
+      public_key: launch.wallet_public_key,
+      supported_networks: ['devnet'],
+      signTransaction: async (tx) => {
+        events.push('original-wallet');
+        tx.partialSign(walletKey);
+        return tx;
+      },
+    };
+
+    const bridge = createWalletBridge(walletAdapter, rpc(), clock);
+    const options = {
+      launch,
+      approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true as const },
+      mint_signer: {
+        public_key: launch.mint_address,
+        partialSign: async (tx: Transaction) => {
+          events.push('original-mint');
+          tx.partialSign(mintKey);
+          return tx;
+        },
+      },
+      recordSigned: async () => {
+        events.push('original-record');
+      },
+      submitSigned: async (submission: { signature: string }) => {
+        events.push('original-submit');
+        return submission.signature;
+      },
+      signal: controller.signal,
+    };
+
+    const pending = bridge.executeReviewedLaunch(options);
+
+    // Mutate every mutable reference immediately after invocation while awaits are pending.
+    options.mint_signer = {
+      public_key: launch.mint_address,
+      partialSign: async () => {
+        events.push('swapped-mint');
+        throw new Error('SHOULD_NOT_RUN');
+      },
+    };
+    walletAdapter.signTransaction = async () => {
+      events.push('swapped-wallet');
+      throw new Error('SHOULD_NOT_RUN');
+    };
+    options.recordSigned = async () => {
+      events.push('swapped-record');
+      throw new Error('SHOULD_NOT_RUN');
+    };
+    options.submitSigned = async () => {
+      events.push('swapped-submit');
+      return 'swapped';
+    };
+    // Dropping options.signal after call must not disable aborting the snapshotted controller.
+    options.signal = undefined as unknown as AbortSignal;
+
+    const result = await pending;
+    expect(result.status).toBe('submitted');
+    expect(events).toEqual(['original-mint', 'original-wallet', 'original-record', 'original-submit']);
+  });
+
+  it('still honors abort on the snapshotted AbortSignal even if options.signal is cleared before signing', async () => {
+    const launch = await makeLaunch();
+    const controller = new AbortController();
+    const events: string[] = [];
+
+    const bridge = createWalletBridge(
+      {
+        public_key: launch.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => {
+          events.push('wallet');
+          tx.partialSign(walletKey);
+          return tx;
+        },
+      },
+      rpc(),
+      clock,
+    );
+
+    const options = {
+      launch,
+      approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true as const },
+      mint_signer: {
+        public_key: launch.mint_address,
+        partialSign: async (tx: Transaction) => {
+          events.push('mint');
+          tx.partialSign(mintKey);
+          // Clear options.signal and abort the original controller before the next freshness check.
+          options.signal = undefined as unknown as AbortSignal;
+          controller.abort();
+          return tx;
+        },
+      },
+      recordSigned: async () => {
+        events.push('record');
+      },
+      submitSigned: async (s: { signature: string }) => {
+        events.push('submit');
+        return s.signature;
+      },
+      signal: controller.signal,
+    };
+
+    await expect(bridge.executeReviewedLaunch(options)).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'USER_CANCELLED',
+    });
+    expect(events).toEqual(['mint']);
+  });
+
+  it('reads clock.now().getTime() once per freshness check so a flaky Date cannot pass validation then return NaN', async () => {
+    const launch = await makeLaunch();
+    let getTimeCalls = 0;
+    const flakyClock: Clock = {
+      now: () =>
+        ({
+          getTime: () => {
+            getTimeCalls += 1;
+            return getTimeCalls === 1 ? Date.parse(now) : Number.NaN;
+          },
+        }) as Date,
+    };
+
+    const bridge = createWalletBridge(
+      {
+        public_key: launch.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => {
+          tx.partialSign(walletKey);
+          return tx;
+        },
+      },
+      rpc(),
+      flakyClock,
+    );
+
+    await expect(
+      bridge.executeReviewedLaunch({
+        launch,
+        approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true as const },
+        mint_signer: {
+          public_key: launch.mint_address,
+          partialSign: async (tx) => {
+            tx.partialSign(mintKey);
+            return tx;
+          },
+        },
+        recordSigned: async () => {},
+        submitSigned: async (s) => s.signature,
+      }),
+    ).rejects.toMatchObject({ name: 'LaunchError', code: 'INVALID_QUOTE_CLOCK' });
+  });
+
+  it('rejects null/non-object wallet and array approval with LaunchError instead of raw TypeError', async () => {
+    const launch = await makeLaunch();
+    const validApproval = { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true as const };
+    const baseOptions = {
+      launch,
+      approval: validApproval,
+      mint_signer: { public_key: launch.mint_address, partialSign: async (tx: Transaction) => tx },
+      recordSigned: async () => {},
+      submitSigned: async (s: { signature: string }) => s.signature,
+    };
+
+    const nullWalletBridge = createWalletBridge(null as unknown as WalletAdapter, rpc(), clock);
+    await expect(nullWalletBridge.executeReviewedLaunch(baseOptions)).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'UNSUPPORTED_WALLET_FEATURE',
+    });
+
+    const arrayApproval = Object.assign([], validApproval);
+    const okBridge = createWalletBridge(
+      {
+        public_key: launch.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => tx,
+      },
+      rpc(),
+      clock,
+    );
+    await expect(
+      okBridge.executeReviewedLaunch({ ...baseOptions, approval: arrayApproval as unknown as typeof validApproval }),
+    ).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'EXPLICIT_USER_APPROVAL_REQUIRED',
+    });
+  });
+});
