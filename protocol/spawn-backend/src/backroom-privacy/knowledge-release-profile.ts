@@ -26,6 +26,22 @@ export type TrustedReleaseKeys = Readonly<{
 const encoder = new TextEncoder();
 const opaqueId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const isId = (s: unknown): s is string => typeof s === 'string' && opaqueId.test(s);
+const BINDING_FIELDS = ['issuerId', 'installationId', 'keyEpoch', 'ed25519KeyId', 'mlDsa65KeyId'] as const;
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const taBuffer = Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')!.get!;
+const taByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteOffset')!.get!;
+const taByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')!.get!;
+
+function copyNonEmptyPayload(payload: unknown): Uint8Array<ArrayBuffer> | null {
+  if (!(payload instanceof Uint8Array)) return null;
+  const byteLength = taByteLength.call(payload) as number;
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0) return null;
+  const buffer = taBuffer.call(payload) as ArrayBufferLike;
+  const byteOffset = taByteOffset.call(payload) as number;
+  const out = new Uint8Array(byteLength);
+  out.set(new Uint8Array(buffer, byteOffset, byteLength));
+  return out;
+}
 
 export function hasOnlyDataFields(input: unknown, fields: readonly string[]): input is Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== fields.length) return false;
@@ -35,27 +51,46 @@ export function hasOnlyDataFields(input: unknown, fields: readonly string[]): in
   });
 }
 
+function snapshotReleaseKeyBinding(input: unknown): ReleaseKeyBinding | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== BINDING_FIELDS.length) return null;
+  const values: Record<string, unknown> = {};
+  for (const k of BINDING_FIELDS) {
+    const field = Object.getOwnPropertyDescriptor(input, k);
+    if (!field?.enumerable || !('value' in field)) return null;
+    values[k] = field.value;
+  }
+  const issuerId = values.issuerId;
+  const installationId = values.installationId;
+  const keyEpoch = values.keyEpoch;
+  const ed25519KeyId = values.ed25519KeyId;
+  const mlDsa65KeyId = values.mlDsa65KeyId;
+  if (!isId(issuerId) || (installationId !== null && !isId(installationId)) ||
+      typeof keyEpoch !== 'number' || !Number.isSafeInteger(keyEpoch) || keyEpoch < 1 ||
+      !isId(ed25519KeyId) || !isId(mlDsa65KeyId) || ed25519KeyId === mlDsa65KeyId) {
+    return null;
+  }
+  return { issuerId, installationId, keyEpoch, ed25519KeyId, mlDsa65KeyId };
+}
+
 export function isReleaseKeyBinding(input: unknown): input is ReleaseKeyBinding {
-  if (!hasOnlyDataFields(input, ['issuerId', 'installationId', 'keyEpoch', 'ed25519KeyId', 'mlDsa65KeyId'])) return false;
-  const b = input as ReleaseKeyBinding;
-  return isId(b.issuerId) && (b.installationId === null || isId(b.installationId)) &&
-    Number.isSafeInteger(b.keyEpoch) && b.keyEpoch >= 1 &&
-    isId(b.ed25519KeyId) && isId(b.mlDsa65KeyId) && b.ed25519KeyId !== b.mlDsa65KeyId;
+  return snapshotReleaseKeyBinding(input) !== null;
 }
 
 /** Receives the result of the pinned Rings codec's knowledgeReleaseSigningBytes.
  * The restricted ASCII identifiers make the JSON representation unambiguous.
  * The zero byte terminates the header; the remaining payload is verbatim. */
 export function dualReleaseSigningBytes(payload: Uint8Array, binding: ReleaseKeyBinding): Uint8Array<ArrayBuffer> {
-  if (!(payload instanceof Uint8Array) || !payload.length || !isReleaseKeyBinding(binding)) {
+  const bytes = copyNonEmptyPayload(payload);
+  const snapshot = snapshotReleaseKeyBinding(binding);
+  if (!bytes || !snapshot) {
     throw new TypeError('INVALID_RELEASE_SIGNING_INPUT');
   }
   const header = encoder.encode(JSON.stringify([
-    DUAL_RELEASE_PROFILE, binding.issuerId, binding.installationId, binding.keyEpoch,
-    binding.ed25519KeyId, binding.mlDsa65KeyId,
+    DUAL_RELEASE_PROFILE, snapshot.issuerId, snapshot.installationId, snapshot.keyEpoch,
+    snapshot.ed25519KeyId, snapshot.mlDsa65KeyId,
   ]));
-  const message = new Uint8Array(header.length + 1 + payload.length);
+  const message = new Uint8Array(header.length + 1 + bytes.byteLength);
   message.set(header);
-  message.set(payload, header.length + 1);
+  message.set(bytes, header.length + 1);
   return message;
 }
