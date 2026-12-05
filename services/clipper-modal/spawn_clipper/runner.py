@@ -659,7 +659,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         end = min(duration_ms, raw_end)
         if end <= start:
             continue
-        start_text, end_text = _ass_interval(start, end)
+        start_text, end_text = _ass_interval(start, end, duration_ms)
         if caption_style is None:
             # Historical, sentence-only requests retain their original appearance.
             lines.append(f"Dialogue: 0,{start_text},{end_text},Default,,0,0,0,,{{\\q0}}{text}")
@@ -802,12 +802,16 @@ def _ass_time(ms: object) -> str:
     return _format_ass_centiseconds((value + 5) // 10)
 
 
-def _ass_interval(start_ms: int, end_ms: int) -> tuple[str, str]:
+def _ass_interval(start_ms: int, end_ms: int, duration_ms: int) -> tuple[str, str]:
     # Rounding each endpoint independently can still collapse a
     # positive-duration caption (e.g. 1-4 ms or 6-14 ms) to equal
     # centiseconds, so extend the end by one centisecond in that case.
-    start = (max(0, start_ms) + 5) // 10
-    end = max((max(0, end_ms) + 5) // 10, start + 1)
+    # Constrain both ends to the clip boundary too: a caption starting
+    # in the final 5 ms would otherwise round to an interval entirely
+    # past the clip end (996-1000 ms in a 1 s clip -> 1.00-1.01).
+    limit = max(1, duration_ms // 10)
+    start = min((max(0, start_ms) + 5) // 10, limit - 1)
+    end = min(max((max(0, end_ms) + 5) // 10, start + 1), limit)
     return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
 
 
