@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -249,6 +249,14 @@ async function main() {
   for (const rawPath of proposals) {
     const path = resolve(rawPath);
     const where = relative(here, path);
+    // Explicit paths bypass jsonFiles(), so apply its symlink rule here too:
+    // readFile() would otherwise follow a linked proposal outside the repo.
+    let stat = null;
+    try { stat = await lstat(path); } catch { /* json() reports unreadable paths */ }
+    if (stat?.isSymbolicLink()) {
+      errors.push(`${where}: symlinks are not allowed`);
+      continue;
+    }
     let template;
     try {
       template = await json(path);
