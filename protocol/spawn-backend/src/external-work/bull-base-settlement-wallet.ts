@@ -91,7 +91,13 @@ export class BullBaseSettlementWalletJournal {
     return row ? { request: decoded(row), transaction_hash: row.tx_hash } : null;
   }
   private allowed(mandate: BullBaseSettlementMandate, request: BullBaseSettlementRequest) {
-    check(mandate.allows(Object.freeze({ ...request })), "BULL_WALLET_MANDATE_REQUIRED");
+    check(
+      mandate !== null &&
+        typeof mandate === "object" &&
+        typeof mandate.allows === "function" &&
+        mandate.allows(Object.freeze({ ...request })) === true,
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
   }
   /** Reconstruct from the current order without erasing the durable intent.
    * Only the already pinned exact hash may use this verification projection.
