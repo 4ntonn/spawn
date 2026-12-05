@@ -7,18 +7,42 @@ export const OFFLINE_RELEASE_VERIFIER = 'spawn.knowledge-release.offline-verifie
 export const OFFLINE_RELEASE_RECEIPT = 'spawn.knowledge-release.receipt.v1' as const;
 export const OFFLINE_RELEASE_POLICY = 'spawn.knowledge-release.offline-policy.v1' as const;
 
+function ownData(input: unknown, field: string): { ok: true; value: unknown } | { ok: false } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false };
+  const desc = Object.getOwnPropertyDescriptor(input, field);
+  if (!desc || !desc.enumerable || !('value' in desc)) return { ok: false };
+  return { ok: true, value: desc.value };
+}
+
 /** Serialize the existing Rings attestation, retaining only the signed selection and detached evidence. */
 export function encodeOfflineReleaseReceipt(attested: { canonicalRelease: string; evidence: DualReleaseEvidence }) {
-  const { canonicalRelease, evidence } = attested;
-  if (typeof canonicalRelease !== 'string' || !evidence || evidence.profile !== DUAL_RELEASE_PROFILE ||
-      !isReleaseKeyBinding(evidence.binding) || !(evidence.ed25519 instanceof Uint8Array) || evidence.ed25519.length !== 64 ||
-      !(evidence.mlDsa65 instanceof Uint8Array) || evidence.mlDsa65.length !== 3309) {
+  const canonicalReleaseField = ownData(attested, 'canonicalRelease');
+  const evidenceField = ownData(attested, 'evidence');
+  if (!canonicalReleaseField.ok || !evidenceField.ok) {
+    throw new TypeError('INVALID_RELEASE_ATTESTATION');
+  }
+  const canonicalRelease = canonicalReleaseField.value;
+  const evidence = evidenceField.value;
+  const profileField = ownData(evidence, 'profile');
+  const bindingField = ownData(evidence, 'binding');
+  const ed25519Field = ownData(evidence, 'ed25519');
+  const mlDsa65Field = ownData(evidence, 'mlDsa65');
+  if (typeof canonicalRelease !== 'string' || !profileField.ok || !bindingField.ok || !ed25519Field.ok || !mlDsa65Field.ok) {
+    throw new TypeError('INVALID_RELEASE_ATTESTATION');
+  }
+  const profile = profileField.value;
+  const binding = bindingField.value;
+  const ed25519 = ed25519Field.value;
+  const mlDsa65 = mlDsa65Field.value;
+  if (profile !== DUAL_RELEASE_PROFILE || !isReleaseKeyBinding(binding) ||
+      !(ed25519 instanceof Uint8Array) || ed25519.length !== 64 ||
+      !(mlDsa65 instanceof Uint8Array) || mlDsa65.length !== 3309) {
     throw new TypeError('INVALID_RELEASE_ATTESTATION');
   }
   return {
     schema: OFFLINE_RELEASE_RECEIPT, canonicalRelease,
-    evidence: { profile: evidence.profile, binding: { ...evidence.binding },
-      ed25519: Buffer.from(evidence.ed25519).toString('base64'), mlDsa65: Buffer.from(evidence.mlDsa65).toString('base64') },
+    evidence: { profile, binding: { ...binding },
+      ed25519: Buffer.from(ed25519).toString('base64'), mlDsa65: Buffer.from(mlDsa65).toString('base64') },
   } as const;
 }
 
@@ -127,12 +151,34 @@ export async function verifyOfflineKnowledgeRelease(
   if (!ed25519 || !mlDsa65) return refuse('invalid_evidence');
   const signatures = { profile: DUAL_RELEASE_PROFILE, binding: { ...evidence.binding }, ed25519, mlDsa65 };
 
-  let authenticated = false;
+  const codecSignatures = {
+    profile: signatures.profile,
+    binding: { ...signatures.binding },
+    ed25519: Buffer.from(signatures.ed25519),
+    mlDsa65: Buffer.from(signatures.mlDsa65),
+  };
+  const codecExpected: Scope = {
+    source: { ...expected.source },
+    recipient: { ...expected.recipient },
+    purpose: expected.purpose,
+    releaseId: expected.releaseId,
+    manifestSha256: expected.manifestSha256,
+  };
+  const codecTrustedKeys = {
+    source: { ...trustedKeys.source },
+    binding: { ...trustedKeys.binding },
+    ed25519PublicKey: Buffer.from(trustedKeys.ed25519PublicKey),
+    mlDsa65PublicKey: Buffer.from(trustedKeys.mlDsa65PublicKey),
+  };
+
+  let verifiedCount = 0;
+  let failed = false;
   try {
-    await codec.verifyAttestedKnowledgeRelease({ canonicalRelease, evidence: signatures }, expected, trustedKeys,
+    await codec.verifyAttestedKnowledgeRelease({ canonicalRelease, evidence: codecSignatures }, codecExpected, codecTrustedKeys,
       ({ payload }) => {
         const verdict = verifyDualRelease({ payload, evidence: signatures, trustedBinding: trustedKeys });
-        authenticated = verdict.ok;
+        if (verdict.ok) verifiedCount += 1;
+        else failed = true;
         return verdict;
       });
   } catch (error) {
@@ -146,7 +192,7 @@ export async function verifyOfflineKnowledgeRelease(
     }
     return refuse('invalid_release');
   }
-  if (!authenticated) return refuse('signature_refused');
+  if (failed || verifiedCount !== 1) return refuse('signature_refused');
   return {
     ok: true, verifier: OFFLINE_RELEASE_VERIFIER, profile: DUAL_RELEASE_PROFILE, releaseId: expected.releaseId,
     manifestSha256: expected.manifestSha256, keyEpoch: trustedKeys.binding.keyEpoch, policyEpoch,
