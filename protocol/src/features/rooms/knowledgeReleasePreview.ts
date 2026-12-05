@@ -58,8 +58,18 @@ const digest = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{
 const libraryDigest = (x: unknown): x is string => typeof x === "string" && /^sha256:[a-f0-9]{64}$/.test(x);
 const label = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0 && x.length <= 160;
 const instant = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
+function isPlainObject(x: unknown): x is Record<string, unknown> {
+  if (!x || typeof x !== "object" || Array.isArray(x)) return false;
+  const proto = Object.getPrototypeOf(x);
+  return proto === Object.prototype || proto === null;
+}
+function denseArray(x: unknown): x is unknown[] {
+  if (!Array.isArray(x)) return false;
+  for (let i = 0; i < x.length; i++) if (!Object.hasOwn(x, i)) return false;
+  return true;
+}
 function record(x: unknown, required: string[], optional: string[] = []): x is Record<string, unknown> {
-  return !!x && typeof x === "object" && !Array.isArray(x) &&
+  return isPlainObject(x) &&
     required.every(key => Object.hasOwn(x, key)) &&
     Object.keys(x).every(key => required.includes(key) || optional.includes(key));
 }
@@ -85,7 +95,7 @@ function purpose(x: unknown): x is ReleasePurpose {
 function item(x: unknown): x is ReleaseItem {
   if (!record(x,["selectionId","kind","label","revision","bindingDigest","dependencies"],["libraryId","definitionHash"]) ||
       !id(x.selectionId) || !label(x.label) || !id(x.revision) || !digest(x.bindingDigest) ||
-      !Array.isArray(x.dependencies) || x.dependencies.length > 128 || !x.dependencies.every(id) ||
+      !denseArray(x.dependencies) || x.dependencies.length > 128 || !x.dependencies.every(id) ||
       new Set(x.dependencies).size !== x.dependencies.length) return false;
   if (x.kind === "workflow") return id(x.libraryId) && libraryDigest(x.definitionHash);
   return (x.kind === "knowledge" || x.kind === "asset" || x.kind === "agent_definition") &&
@@ -94,7 +104,7 @@ function item(x: unknown): x is ReleaseItem {
 function offer(x: unknown): x is ReleaseOffer {
   if (!record(x,["offerId","recipient","mode","purpose","items"]) || !id(x.offerId) ||
       !recipient(x.recipient,true) || !mode(x.mode) || !purpose(x.purpose) ||
-      !Array.isArray(x.items) || x.items.length < 1 || x.items.length > 128 || !x.items.every(item)) return false;
+      !denseArray(x.items) || x.items.length < 1 || x.items.length > 128 || !x.items.every(item)) return false;
   const ids = new Set(x.items.map(i => i.selectionId));
   if (ids.size !== x.items.length || x.items.some(i => i.dependencies.some(d => !ids.has(d)))) return false;
   if (x.mode === "team_workflow" && x.items.some(i => i.kind === "knowledge")) return false;
@@ -112,36 +122,50 @@ function offer(x: unknown): x is ReleaseOffer {
   return x.items.every(i => visit(i.selectionId));
 }
 function fail(): never { throw new Error("Release preview is unavailable or no longer current. Reload before trying again."); }
+function safeClone<T>(value: T): T {
+  try {
+    return structuredClone(value);
+  } catch {
+    return fail();
+  }
+}
 export function readReleaseCatalog(raw: unknown, expected: ReleaseSource, now: number): ReleaseCatalog {
-  if (!instant(now) || !source(expected) || !record(raw,["source","catalogId","expiresAt","offers"]) ||
-      !source(raw.source) || releaseSourceKey(raw.source) !== releaseSourceKey(expected) ||
-      !id(raw.catalogId) || !instant(raw.expiresAt) || raw.expiresAt <= now ||
-      !Array.isArray(raw.offers) || raw.offers.length > 32 || !raw.offers.every(offer) ||
-      new Set(raw.offers.map(o => o.offerId)).size !== raw.offers.length) return fail();
-  return structuredClone(raw) as ReleaseCatalog;
+  if (!instant(now)) return fail();
+  const data = safeClone(raw);
+  const expectedSource = safeClone(expected);
+  if (!source(expectedSource) || !record(data,["source","catalogId","expiresAt","offers"]) ||
+      !source(data.source) || releaseSourceKey(data.source) !== releaseSourceKey(expectedSource) ||
+      !id(data.catalogId) || !instant(data.expiresAt) || data.expiresAt <= now ||
+      !denseArray(data.offers) || data.offers.length > 32 || !data.offers.every(offer) ||
+      new Set(data.offers.map(o => o.offerId)).size !== data.offers.length) return fail();
+  return data as ReleaseCatalog;
 }
 export function makeReleasePreviewRequest(catalog: ReleaseCatalog, offerId: string, selected: string[], now: number): ReleasePreviewRequest {
-  if (!instant(now) || !instant(catalog.expiresAt) || catalog.expiresAt <= now) return fail();
-  if (typeof offerId !== "string" || !Array.isArray(selected)) return fail();
-  const offer = catalog.offers.find(o => o.offerId === offerId);
-  if (!offer || !selected.length || new Set(selected).size !== selected.length) return fail();
-  const items = offer.items.filter(i => selected.includes(i.selectionId));
-  if (items.length !== selected.length || items.some(i => i.dependencies.some(d => !selected.includes(d)))) return fail();
-  if (offer.mode === "accepted_knowledge" && !items.some(i => i.kind === "knowledge")) return fail();
-  if (offer.mode === "team_workflow" && !items.some(i => i.kind === "workflow" || i.kind === "agent_definition")) return fail();
-  const workflow = catalog.source.workflow;
+  if (!instant(now) || typeof offerId !== "string") return fail();
+  const c = safeClone(catalog);
+  const sel = safeClone(selected);
+  if (!record(c,["source","catalogId","expiresAt","offers"]) || !source(c.source) || !id(c.catalogId) ||
+      !instant(c.expiresAt) || c.expiresAt <= now || !denseArray(c.offers) || c.offers.length > 32 ||
+      !c.offers.every(offer) || !denseArray(sel) || !sel.every(s => typeof s === "string")) return fail();
+  const matchedOffer = c.offers.find(o => o.offerId === offerId);
+  if (!matchedOffer || !sel.length || new Set(sel).size !== sel.length) return fail();
+  const items = matchedOffer.items.filter(i => sel.includes(i.selectionId));
+  if (items.length !== sel.length || items.some(i => i.dependencies.some(d => !sel.includes(d)))) return fail();
+  if (matchedOffer.mode === "accepted_knowledge" && !items.some(i => i.kind === "knowledge")) return fail();
+  if (matchedOffer.mode === "team_workflow" && !items.some(i => i.kind === "workflow" || i.kind === "agent_definition")) return fail();
+  const workflow = c.source.workflow;
   if (workflow && !items.some(i => i.kind === "workflow" && i.libraryId === workflow.libraryId && i.definitionHash === workflow.definitionHash)) return fail();
   return {
-    source: structuredClone(catalog.source), catalogId: catalog.catalogId, offerId,
-    recipient: { ownerId: offer.recipient.ownerId, projectId: offer.recipient.projectId },
-    mode: offer.mode, purpose: offer.purpose,
+    source: c.source, catalogId: c.catalogId, offerId,
+    recipient: { ownerId: matchedOffer.recipient.ownerId, projectId: matchedOffer.recipient.projectId },
+    mode: matchedOffer.mode, purpose: matchedOffer.purpose,
     selection: items.map(i => ({ selectionId: i.selectionId, bindingDigest: i.bindingDigest })).sort((a,b) => a.selectionId < b.selectionId ? -1 : a.selectionId > b.selectionId ? 1 : 0),
   };
 }
 function requestKey(x: unknown): string {
   if (!record(x,["source","catalogId","offerId","recipient","mode","purpose","selection"]) ||
       !source(x.source) || !id(x.catalogId) || !id(x.offerId) || !recipient(x.recipient,false) ||
-      !mode(x.mode) || !purpose(x.purpose) || !Array.isArray(x.selection) ||
+      !mode(x.mode) || !purpose(x.purpose) || !denseArray(x.selection) ||
       x.selection.length < 1 || x.selection.length > 128 ||
       !x.selection.every(i => record(i,["selectionId","bindingDigest"]) && id(i.selectionId) && digest(i.bindingDigest)) ||
       new Set(x.selection.map(i => (i as { selectionId: string }).selectionId)).size !== x.selection.length) return fail();
@@ -149,10 +173,12 @@ function requestKey(x: unknown): string {
   return JSON.stringify([releaseSourceKey(req.source),req.catalogId,req.offerId,req.recipient.ownerId,req.recipient.projectId,req.mode,req.purpose,req.selection.map(i => [i.selectionId,i.bindingDigest])]);
 }
 export function readReleasePreview(raw: unknown, request: ReleasePreviewRequest, now: number, catalogExpiry: number): ReleasePreview {
-  if (!instant(now) || !instant(catalogExpiry) ||
-      !record(raw,["request","manifestSha256","expiresAt","state","childState"]) ||
-      raw.state !== "preview_only" || raw.childState !== "inactive" ||
-      !digest(raw.manifestSha256) || !instant(raw.expiresAt) || raw.expiresAt <= now ||
-      raw.expiresAt > catalogExpiry || requestKey(raw.request) !== requestKey(request)) return fail();
-  return structuredClone(raw) as ReleasePreview;
+  if (!instant(now) || !instant(catalogExpiry)) return fail();
+  const data = safeClone(raw);
+  const expectedRequest = safeClone(request);
+  if (!record(data,["request","manifestSha256","expiresAt","state","childState"]) ||
+      data.state !== "preview_only" || data.childState !== "inactive" ||
+      !digest(data.manifestSha256) || !instant(data.expiresAt) || data.expiresAt <= now ||
+      data.expiresAt > catalogExpiry || requestKey(data.request) !== requestKey(expectedRequest)) return fail();
+  return data as ReleasePreview;
 }
