@@ -129,6 +129,35 @@ class RunnerInputValidationTest(unittest.TestCase):
         dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
         self.assertEqual(len(dialogues), 1)
         self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Karaoke", dialogues[0])
+        # Adjacent words around a centisecond boundary must not overlap:
+        # 987-996 ms and 996-1000 ms both formatted as 0.99-1.00 when
+        # resolved independently. Both events stay, split at 0.99.
+        ass = runner._ass(
+            [{"text": "one two", "from_ms": 987, "to_ms": 1000}],
+            [
+                {"text": "one", "from_ms": 987, "to_ms": 996},
+                {"text": "two", "from_ms": 996, "to_ms": 1000},
+            ],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 2)
+        self.assertIn("Dialogue: 0,0:00:00.98,0:00:00.99,Karaoke", dialogues[0])
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Karaoke", dialogues[1])
+        self.assertEqual(dialogues[0].split(",")[2], dialogues[1].split(",")[1])
+        # Same for adjacent sentence captions without word timing.
+        ass = runner._ass(
+            [
+                {"text": "one", "from_ms": 987, "to_ms": 996},
+                {"text": "two", "from_ms": 996, "to_ms": 1000},
+            ],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 2)
+        self.assertIn("Dialogue: 0,0:00:00.98,0:00:00.99,Default", dialogues[0])
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[1])
+        self.assertEqual(dialogues[0].split(",")[2], dialogues[1].split(",")[1])
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
