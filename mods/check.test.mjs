@@ -271,6 +271,21 @@ test("enforces raw max length on name (60) and description (200) including exact
   assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
 });
 
+test("counts name and description limits in characters, not UTF-16 units", () => {
+  // Each of these emoji is one character but two UTF-16 code units.
+  const exact = structuredClone(validStyle);
+  exact.name = "\u{1F3A4}".repeat(60);
+  exact.description = "\u{1F3B5}".repeat(200);
+  assert.deepEqual(checkManifest(exact), []);
+
+  const over = structuredClone(validStyle);
+  over.name = "\u{1F3A4}".repeat(61);
+  over.description = "\u{1F3B5}".repeat(201);
+  const errors = checkManifest(over);
+  assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
+});
+
 test("rejects sparse clip arrays in clip-recipe manifests", () => {
   const sparse = {
     ...validStyle,
