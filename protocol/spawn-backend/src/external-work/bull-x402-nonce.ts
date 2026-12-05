@@ -14,7 +14,9 @@ const evmHash = z.string().regex(/^0x[0-9a-fA-F]{64}$/).toLowerCase();
 const address = z.string().regex(/^0x[0-9a-fA-F]{40}$/).toLowerCase();
 const nonce = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 const identity = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-const uint = z.string().regex(/^[1-9][0-9]{0,77}$/).refine(v => BigInt(v) < 1n << 256n);
+// Zod runs this refine even after the regex failed; never hand BigInt non-digits.
+const uintText = /^[1-9][0-9]{0,77}$/;
+const uint = z.string().regex(uintText).refine(v => uintText.test(v) && BigInt(v) < 1n << 256n);
 const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const maxWindow = 604800;
 const requirementsSchema = z.object({
