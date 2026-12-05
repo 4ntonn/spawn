@@ -97,15 +97,28 @@ async function loadCatalog(read: typeof fetch) {
       tokenTradeSchema.parse(value),
     ),
   ]);
+  const supportedChainKeys = new Set<string>();
+  for (const chain of registry.supportedChains) {
+    if (supportedChainKeys.has(chain.key))
+      throw new Error("Duplicate supported chain key");
+    supportedChainKeys.add(chain.key);
+  }
+  const connectivityByKey = new Map<
+    string,
+    (typeof registry.connectivity.chains)[number]
+  >();
+  for (const entry of registry.connectivity.chains) {
+    if (connectivityByKey.has(entry.key))
+      throw new Error("Duplicate chain connectivity key");
+    connectivityByKey.set(entry.key, entry);
+  }
   const live = registry.supportedChains.filter(
     (chain) => chain.status === "live",
   );
   const liveKeys = new Set(live.map((chain) => chain.key));
   const chains = await Promise.all(
     live.map(async (chain) => {
-      const surface = registry.connectivity.chains.find(
-        (entry) => entry.key === chain.key,
-      );
+      const surface = connectivityByKey.get(chain.key);
       if (!surface) throw new Error("Missing chain connectivity");
       const agreements = chain.deals && surface.agreements;
       let supported: string[] = [];
@@ -116,6 +129,12 @@ async function loadCatalog(read: typeof fetch) {
         );
         if (catalog.chain !== chain.key)
           throw new Error("Bull catalog chain mismatch");
+        const seenTemplates = new Set<string>();
+        for (const template of catalog.templates) {
+          if (seenTemplates.has(template.name))
+            throw new Error("Duplicate template in Bull catalog");
+          seenTemplates.add(template.name);
+        }
         supported = catalog.templates
           .filter(
             (t) => t.supported && !chain.unsupportedTemplates.includes(t.name),
@@ -210,10 +229,14 @@ export async function readBullCapabilities(
   read: typeof fetch = fetch,
 ): Promise<Catalog> {
   // Cache only the completed public projection. In-flight I/O belongs to its Worker request.
-  if (read === fetch && cache && cache.until > Date.now()) return cache.value;
+  if (read === fetch && cache && cache.until > Date.now()) {
+    return structuredClone(cache.value);
+  }
   try {
     const value = await loadCatalog(read);
-    if (read === fetch) cache = { until: Date.now() + 60_000, value };
+    if (read === fetch) {
+      cache = { until: Date.now() + 60_000, value: structuredClone(value) };
+    }
     return value;
   } catch {
     throw new DomainError("BULL_CAPABILITIES_UNAVAILABLE", 502, true);
