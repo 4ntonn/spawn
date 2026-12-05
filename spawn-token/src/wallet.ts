@@ -89,10 +89,10 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       requireCondition(tx.verifySignatures(true) && tx.signature !== null,'INVALID_WALLET_SIGNATURE');
       const submission:WalletSubmission={signature:bs58.encode(tx.signature),signed_transaction_base64:tx.serialize().toString('base64'),message_hash:launch.message_hash};
       // Must succeed before transport. Server persists signature/message hash; signed bytes remain browser-only.
-      await recordSigned({...submission});
+      await recordSigned.call(options,{...submission});
       await freshness(launch,signal);
       try {
-        const returned=await submitSigned({...submission});
+        const returned=await submitSigned.call(options,{...submission});
         if(returned !== submission.signature) return {status:'unknown',submission:{...submission}};
         return {status:'submitted',submission:{...submission}};
       } catch {

@@ -268,4 +268,39 @@ describe('wallet bridge input snapshotting and malformed boundary guards', () =>
     expect(getTimeGetterReads).toBe(4);
     expect(networksGetterReads).toBe(5);
   });
+
+  it('preserves options this-binding when recordSigned and submitSigned are method-style callbacks', async () => {
+    const launch = await makeLaunch();
+    const wallet: WalletAdapter = {
+      public_key: launch.wallet_public_key,
+      supported_networks: ['devnet'],
+      signTransaction: async (tx: Transaction) => {
+        tx.partialSign(walletKey);
+        return tx;
+      },
+    };
+    const bridge = createWalletBridge(wallet, rpc(), clock);
+    const recorded: string[] = [];
+    const options = {
+      launch,
+      approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true as const },
+      mint_signer: {
+        public_key: launch.mint_address,
+        partialSign: async (tx: Transaction) => {
+          tx.partialSign(mintKey);
+          return tx;
+        },
+      },
+      recorded,
+      async recordSigned(this: { recorded: string[] }, submission: { signature: string }) {
+        this.recorded.push(submission.signature);
+      },
+      async submitSigned(this: { recorded: string[] }, submission: { signature: string }) {
+        return this.recorded[0] === submission.signature ? submission.signature : 'mismatch';
+      },
+    };
+    const result = await bridge.executeReviewedLaunch(options);
+    expect(result.status).toBe('submitted');
+    expect(recorded).toEqual([result.submission.signature]);
+  });
 });
