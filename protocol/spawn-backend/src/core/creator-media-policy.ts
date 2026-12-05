@@ -165,6 +165,56 @@ export function assertCreatorSourceHeader(
   return { state: "next", offset: offset + size };
 }
 
+function acquireStreamReader(
+  source: ReadableStream<Uint8Array>,
+  code: string,
+): {
+  read: () => Promise<ReadableStreamReadResult<Uint8Array>>;
+  cancel: (reason?: unknown) => Promise<void>;
+  releaseLock: () => void;
+} {
+  assert(source !== null && typeof source === "object", code, 422);
+  let getReader: unknown;
+  try {
+    getReader = (source as { getReader?: unknown }).getReader;
+  } catch {
+    assert(false, code, 422);
+  }
+  assert(typeof getReader === "function", code, 422);
+  let rawReader: unknown;
+  try {
+    rawReader = (getReader as () => unknown).call(source);
+  } catch {
+    assert(false, code, 422);
+  }
+  assert(rawReader !== null && typeof rawReader === "object", code, 422);
+  let readFn: unknown;
+  let cancelFn: unknown;
+  let releaseLockFn: unknown;
+  try {
+    readFn = (rawReader as { read?: unknown }).read;
+    cancelFn = (rawReader as { cancel?: unknown }).cancel;
+    releaseLockFn = (rawReader as { releaseLock?: unknown }).releaseLock;
+  } catch {
+    assert(false, code, 422);
+  }
+  assert(
+    typeof readFn === "function" &&
+      typeof cancelFn === "function" &&
+      typeof releaseLockFn === "function",
+    code,
+    422,
+  );
+  return {
+    read: () => (readFn as () => Promise<ReadableStreamReadResult<Uint8Array>>).call(rawReader),
+    cancel: (reason?: unknown) =>
+      Promise.resolve().then(() => (cancelFn as (r?: unknown) => unknown).call(rawReader, reason)).then(() => undefined),
+    releaseLock: () => {
+      (releaseLockFn as () => void).call(rawReader);
+    },
+  };
+}
+
 export async function readCreatorSourceHeader(
   storage: CreatorObjectStore,
   key: string,
@@ -196,17 +246,7 @@ export async function readCreatorSourceHeader(
   const length = Math.min(mimeType === "video/quicktime" ? 24 : 4096, expectedBytes - offset);
   assert(length > 0, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   const stream = await storage.read(key, etag, { offset, length });
-  assert(
-    stream !== null && typeof stream === "object" && typeof stream.getReader === "function",
-    "CREATOR_SOURCE_CONTAINER_INVALID",
-    422,
-  );
-  let reader: ReadableStreamDefaultReader<Uint8Array>;
-  try {
-    reader = stream.getReader();
-  } catch {
-    assert(false, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
-  }
+  const reader = acquireStreamReader(stream, "CREATOR_SOURCE_CONTAINER_INVALID");
   const bytes = new Uint8Array(length);
   let count = 0;
   try {
@@ -246,19 +286,11 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
     Number.isSafeInteger(expectedBytes) &&
       expectedBytes > 0 &&
       typeof expectedSha256 === "string" &&
-      /^[0-9a-f]{64}$/.test(expectedSha256) &&
-      source !== null &&
-      typeof source === "object" &&
-      typeof source.getReader === "function",
+      /^[0-9a-f]{64}$/.test(expectedSha256),
     "CREATOR_UPLOAD_INTEGRITY_FAILED",
     422,
   );
-  let reader: ReadableStreamDefaultReader<Uint8Array>;
-  try {
-    reader = source.getReader();
-  } catch {
-    assert(false, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
-  }
+  const reader = acquireStreamReader(source, "CREATOR_UPLOAD_INTEGRITY_FAILED");
   const digest = sha256.create();
   let count = 0;
   let complete = false;

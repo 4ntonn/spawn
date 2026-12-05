@@ -175,5 +175,27 @@ describe("creator-media-policy stream snapshot, EBML header, and source reader g
       status: 422,
     });
     expect(readCalls).toBe(1);
+
+    // Malformed reader returned by getReader() (e.g. {}) must fail with DomainError, not TypeError.
+    const badReaderStorage: CreatorObjectStore = {
+      ...storage,
+      read: async () =>
+        ({ getReader: () => ({}) }) as unknown as ReadableStream<Uint8Array>,
+    };
+    await expect(
+      readCreatorSourceHeader(badReaderStorage, "k", validIdentity, 0),
+    ).rejects.toMatchObject({
+      code: "CREATOR_SOURCE_CONTAINER_INVALID",
+      status: 422,
+    });
+    expect(() =>
+      boundedCreatorStream(
+        { getReader: () => ({}) } as unknown as ReadableStream<Uint8Array>,
+        {
+          bytes: 2,
+          sha256: creatorBytesDigest(new Uint8Array([1, 2])),
+        },
+      ),
+    ).toThrow(DomainError);
   });
 });
