@@ -147,6 +147,7 @@ class RenderAdmissionTest(unittest.TestCase):
     def test_word_rich_render_has_a_separate_bounded_body_budget(self):
         payload = render_request()
         payload["clips"] *= 4
+        payload["clips"] = [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(payload["clips"])]
         payload["clips"][0]["caption_words"] = [
             {"from_ms": i * 10, "to_ms": i * 10 + 10, "text": "caption" * 8}
             for i in range(256)
