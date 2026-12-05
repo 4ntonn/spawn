@@ -18,6 +18,47 @@ const isRef = x => typeof x === 'string' && REF.test(x);
 const isDigest = x => typeof x === 'string' && DIGEST.test(x);
 const isCount = x => Number.isSafeInteger(x) && x >= 0;
 const plain = x => x !== null && typeof x === 'object' && !Array.isArray(x) && [Object.prototype, null].includes(Object.getPrototypeOf(x));
+const hasExactKeys = (x, keys) => plain(x) && Reflect.ownKeys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k));
+function validMessageReceipt(prior, conversationId) {
+  return hasExactKeys(prior, ['conversation_id', 'message_id', 'seq', 'transcript_hash'])
+    && prior.conversation_id === conversationId
+    && typeof prior.message_id === 'string' && CONVERSATION_ID.test(prior.message_id)
+    && isCount(prior.seq) && prior.seq > 0
+    && isDigest(prior.transcript_hash);
+}
+function validOriginalResponse(op, prior, request) {
+  if (op === 'open') {
+    return hasExactKeys(prior, ['conversation_id', 'terms_sha256'])
+      && typeof prior.conversation_id === 'string' && CONVERSATION_ID.test(prior.conversation_id)
+      && isDigest(prior.terms_sha256);
+  }
+  if (op === 'spawn_open_conversation') {
+    return hasExactKeys(prior, ['conversation_id', 'terms_sha256', 'message'])
+      && typeof prior.conversation_id === 'string' && CONVERSATION_ID.test(prior.conversation_id)
+      && isDigest(prior.terms_sha256)
+      && (request.message === null ? prior.message === null : validMessageReceipt(prior.message, prior.conversation_id));
+  }
+  if (op === 'send' || op === 'open_message') {
+    return validMessageReceipt(prior, request.conversation_id);
+  }
+  if (op === 'draft_proposal') {
+    return hasExactKeys(prior, ['draft_id', 'conversation_id', 'transcript_hash', 'proposal_sha256', 'unconfirmed_counterparty', 'state'])
+      && typeof prior.draft_id === 'string' && CONVERSATION_ID.test(prior.draft_id)
+      && prior.conversation_id === request.conversation_id
+      && prior.transcript_hash === request.transcript_hash
+      && prior.proposal_sha256 === request.proposal_sha256
+      && typeof prior.unconfirmed_counterparty === 'boolean'
+      && prior.state === 'draft';
+  }
+  if (op === 'request') {
+    return hasExactKeys(prior, ['request_id', 'conversation_id', 'agreed_transcript', 'scope_sha256'])
+      && typeof prior.request_id === 'string' && CONVERSATION_ID.test(prior.request_id)
+      && prior.conversation_id === request.conversation_id
+      && prior.agreed_transcript === request.transcript_hash
+      && isDigest(prior.scope_sha256);
+  }
+  return false;
+}
 /** Own data keys only: `required` must all be present, `optional` may be. */
 function shape(x, required, optional = []) {
   check(plain(x));
@@ -162,7 +203,7 @@ export class ConversationNegotiation {
     if (!row) return {id, digest, prior: null};
     check(row.request_sha256 === digest, 'CONVERSATION_ORIGINAL_CONFLICT');
     const prior = parseRow(row.response);
-    check(plain(prior), 'CONVERSATION_CORRUPT');
+    check(validOriginalResponse(op, prior, request), 'CONVERSATION_CORRUPT');
     return {id, digest, prior};
   }
   remember(o, response) { this.sql.exec('INSERT INTO conversation_originals_v1 VALUES(?,?,?)', o.id, o.digest, canonicalJson(response)); return response; }

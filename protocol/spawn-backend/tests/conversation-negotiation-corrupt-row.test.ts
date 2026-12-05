@@ -102,8 +102,8 @@ describe("conversation-negotiation corrupt stored thread and original rows", () 
     }
   });
 
-  it("reports non-object stored original responses (e.g. JSON null or primitive) as CONVERSATION_CORRUPT", () => {
-    for (const corruptResponse of ["null", "123", "[]", "\"bad\""]) {
+  it("reports non-object and malformed stored original responses (including {}) as CONVERSATION_CORRUPT across replay paths", () => {
+    for (const corruptResponse of ["null", "123", "[]", "\"bad\"", "{}"]) {
       const { store, conv, id } = openHost();
       try {
         conv.send({ conversation_id: id, idempotency_key: "send-1", body: "First" }, sa);
@@ -112,9 +112,49 @@ describe("conversation-negotiation corrupt stored thread and original rows", () 
         expect(() =>
           conv.send({ conversation_id: id, idempotency_key: "send-1", body: "First" }, sa),
         ).toThrow(/^CONVERSATION_CORRUPT$/);
+        expect(() =>
+          conv.open({ idempotency_key: "open-1", target_ref: "room-b", terms: { purpose: "Plan one note" } }, sa),
+        ).toThrow(/^CONVERSATION_CORRUPT$/);
       } finally {
         store.close();
       }
+    }
+
+    const { store, conv, id } = openHost();
+    try {
+      const msg = conv.send({ conversation_id: id, idempotency_key: "m1", body: "Hello" }, sa);
+      conv.agree(id, msg.transcript_hash, sa);
+      conv.agree(id, msg.transcript_hash, sb);
+      const draftReq = {
+        conversation_id: id,
+        idempotency_key: "draft-1",
+        transcript_hash: msg.transcript_hash,
+        acknowledge_unconfirmed_counterparty: true,
+        proposal: {
+          title: "Note",
+          summary: "Summary",
+          deliverable: "One note",
+          acceptance_criteria: ["Accurate"],
+        },
+      };
+      const workReq = {
+        conversation_id: id,
+        idempotency_key: "req-1",
+        transcript_hash: msg.transcript_hash,
+        scope: {
+          title: "Note",
+          deliverable: "One note",
+          acceptance_criteria: ["Accurate"],
+        },
+      };
+      conv.draftProposal(draftReq, sa);
+      conv.request(workReq, sa);
+      store.sql.exec("UPDATE conversation_originals_v1 SET response=?", "{}");
+
+      expect(() => conv.draftProposal(draftReq, sa)).toThrow(/^CONVERSATION_CORRUPT$/);
+      expect(() => conv.request(workReq, sa)).toThrow(/^CONVERSATION_CORRUPT$/);
+    } finally {
+      store.close();
     }
   });
 
