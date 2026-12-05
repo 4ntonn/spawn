@@ -109,6 +109,15 @@ class RunnerInputValidationTest(unittest.TestCase):
                 dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
                 self.assertEqual(len(dialogues), 1)
                 self.assertIn(expected, dialogues[0])
+        # A caption beginning in the final 5 ms of the clip must stay
+        # inside the clip boundary, not round to 1.00-1.01 in a 1 s clip.
+        ass = runner._ass(
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[0])
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
