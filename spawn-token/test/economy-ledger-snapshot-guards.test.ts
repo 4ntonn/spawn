@@ -189,4 +189,42 @@ describe('economy ledger snapshot and normalized policy guards', () => {
       expect.objectContaining({ name: 'LaunchError', code: 'INVALID_PROPOSAL_AUDIT' }),
     );
   });
+
+  it('returns the validated frozen snapshot on replay even if a receipt getter mutates and freezes an unfrozen ledger', () => {
+    const deepFreeze = <T>(value: T): T => {
+      if (value && typeof value === 'object') {
+        Object.freeze(value);
+        for (const item of Object.values(value as Record<string, unknown>)) deepFreeze(item);
+      }
+      return value;
+    };
+    const existing = makeReceipt();
+    const mutableLedger = {
+      binding: { ...baseBinding },
+      policy: {
+        ...basePolicy,
+        other_recipients: basePolicy.other_recipients.map((r) => ({ ...r })),
+        allowed_actions: [...basePolicy.allowed_actions],
+      },
+      receipts: [{ ...existing }],
+    } as EconomyLedger;
+
+    const mutatingReceipt = { ...existing } as FinalizedFeeReceipt;
+    Object.defineProperty(mutatingReceipt, 'receipt_id', {
+      enumerable: true,
+      get() {
+        (mutableLedger.binding as { mint_address: string }).mint_address = PLATFORM;
+        (mutableLedger as unknown as { receipts: FinalizedFeeReceipt[] }).receipts = [];
+        deepFreeze(mutableLedger);
+        return existing.receipt_id;
+      },
+    });
+
+    const replayed = reconcileEconomyFee(mutableLedger, mutatingReceipt);
+    expect(replayed).not.toBe(mutableLedger);
+    expect(Object.isFrozen(replayed)).toBe(true);
+    expect(replayed.binding.mint_address).toBe(baseBinding.mint_address);
+    expect(replayed.receipts).toHaveLength(1);
+    expect(replayed.receipts[0]?.receipt_id).toBe(existing.receipt_id);
+  });
 });

@@ -90,6 +90,7 @@ export function createEconomyLedger(binding:EconomyBinding,policy:EconomyPolicy)
 }
 /** Only server-verified source receipts belong here. Durable atomic uniqueness remains a backend responsibility. */
 export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeReceipt):Readonly<EconomyLedger>{
+ const alreadyNormalized=ledger!==null&&typeof ledger==='object'&&!Array.isArray(ledger)&&isNormalizedLedger(ledger);
  const snapshot=requireLedger(ledger);
  const candidateReceipt=cloneStructured(receipt,'UNKNOWN_FEE_RECEIPT_FIELD');
  requireReceiptRecord(candidateReceipt,snapshot.binding);
@@ -98,7 +99,7 @@ export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeRec
  const previous=snapshot.receipts.find(item=>item.receipt_id===candidateReceipt.receipt_id);
  if(previous){
   requireCondition(canonicalJson(previous)===canonicalJson(candidateReceipt),'FEE_RECEIPT_CONFLICT');
-  return isNormalizedLedger(ledger)?ledger:frozen({binding:snapshot.binding,policy:snapshot.storedPolicy,receipts:snapshot.receipts.map(item=>frozen(item))});
+  return alreadyNormalized?ledger:frozen({binding:snapshot.binding,policy:snapshot.storedPolicy,receipts:snapshot.receipts.map(item=>frozen(item))});
  }
  requireCondition(candidateReceipt.policy_version===snapshot.normalizedPolicy.version,'FEE_IDENTITY_MISMATCH');
  requireReceiptAmounts(candidateReceipt);
