@@ -81,25 +81,37 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
+  requireCondition(isPlainObject(value), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  const copy: Record<string, unknown> = Object.create(null);
+  for (const key of Reflect.ownKeys(value)) {
+    requireCondition(typeof key === 'string', 'NATIVE_RESEARCH_BINDING_CHANGED');
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    requireCondition(desc !== undefined && desc.enumerable && 'value' in desc, 'NATIVE_RESEARCH_BINDING_CHANGED');
+    copy[key] = desc.value;
+  }
+  return copy;
+}
+
 export async function parseResearchBinding(
   value: unknown,
   options?: { allowLegacyDateLabel?: boolean },
 ): Promise<NativeResearchBinding> {
   let allowLegacyDateLabel = false;
   if (options !== undefined) {
-    requireCondition(isPlainObject(options), 'NATIVE_RESEARCH_BINDING_CHANGED');
-    const optionKeys = Object.keys(options);
+    const ownOptions = snapshotOwnDataObject(options);
+    const optionKeys = Object.keys(ownOptions);
     requireCondition(optionKeys.every(key => key === 'allowLegacyDateLabel'), 'NATIVE_RESEARCH_BINDING_CHANGED');
-    if (Object.prototype.hasOwnProperty.call(options, 'allowLegacyDateLabel') && options.allowLegacyDateLabel !== undefined) {
-      requireCondition(typeof options.allowLegacyDateLabel === 'boolean', 'NATIVE_RESEARCH_BINDING_CHANGED');
-      allowLegacyDateLabel = options.allowLegacyDateLabel;
-    } else {
-      requireCondition(!('allowLegacyDateLabel' in options), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    if (Object.prototype.hasOwnProperty.call(ownOptions, 'allowLegacyDateLabel')) {
+      requireCondition(typeof ownOptions.allowLegacyDateLabel === 'boolean', 'NATIVE_RESEARCH_BINDING_CHANGED');
+      allowLegacyDateLabel = ownOptions.allowLegacyDateLabel;
     }
   }
-  requireCondition(isPlainObject(value) && Object.prototype.hasOwnProperty.call(value, 'selector') && isPlainObject(value.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  const ownBinding = snapshotOwnDataObject(value);
+  requireCondition(Object.prototype.hasOwnProperty.call(ownBinding, 'selector'), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  ownBinding.selector = snapshotOwnDataObject(ownBinding.selector);
   const schema = allowLegacyDateLabel ? retainedResearchBindingSchema : researchBindingSchema;
-  const binding = v.parse(schema, value);
+  const binding = v.parse(schema, ownBinding);
   const { binding_hash, wire_sha256: _wire, ...basis } = binding;
   requireCondition(binding_hash === await sha256(canonicalJson(basis)) &&
     binding.conversation_id === nativeResearchConversation(binding.selector), 'NATIVE_RESEARCH_BINDING_CHANGED');
