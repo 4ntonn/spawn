@@ -308,6 +308,24 @@ test('interruptible re-arms its 60s timer instead of rejecting before a later de
   }
 });
 
+test('interruptible does not leak its abort listener when the deadline passes before the timer arms', async () => {
+  const realNow = Date.now;
+  const now = 1_000_000;
+  let reads = 0;
+  // The pre-check read sees the deadline in the future; arm()'s re-read sees
+  // it already passed, so finish() runs synchronously before the abort
+  // listener is registered and its cleanup cannot remove that listener.
+  Date.now = () => (++reads === 1 ? now : now + 120_000);
+  try {
+    const controller = new AbortController();
+    const result = interruptible(new Promise<string>(() => {}), now + 60_000, controller.signal);
+    await assert.rejects(result, /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('canonicalJson sorts array-index keys lexicographically and rejects sparse array holes', () => {
   assert.equal(canonicalJson({ '10': 1, '2': 2 }), '{"10":1,"2":2}');
   assert.equal(canonicalJson({ '!': 1, '0': 2, a: 3 }), '{"!":1,"0":2,"a":3}');
