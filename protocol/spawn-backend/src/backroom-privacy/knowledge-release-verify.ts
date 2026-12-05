@@ -34,6 +34,7 @@ function sameBinding(a: ReleaseKeyBinding, b: ReleaseKeyBinding): boolean {
 export function verifyDualRelease(input: {
   payload: Uint8Array; evidence: unknown; trustedBinding: TrustedReleaseKeys;
 }): Verification {
+  if (!input || typeof input !== 'object') return { ok: false, reason: 'invalid_evidence' };
   const { payload, evidence, trustedBinding } = input;
   if (!hasOnlyDataFields(evidence, ['profile', 'binding', 'ed25519', 'mlDsa65'])) return { ok: false, reason: 'invalid_evidence' };
   const e = evidence;
@@ -61,6 +62,14 @@ export function verifyDualRelease(input: {
 
 type ReleaseSource = Readonly<{ ownerId: string; projectId: string; roomId: string }>;
 
+function isReleaseSource(value: unknown): value is ReleaseSource {
+  if (!hasOnlyDataFields(value, ['ownerId', 'projectId', 'roomId'])) return false;
+  const { ownerId, projectId, roomId } = value;
+  return typeof ownerId === 'string' && ownerId.length > 0 &&
+    typeof projectId === 'string' && projectId.length > 0 &&
+    typeof roomId === 'string' && roomId.length > 0;
+}
+
 type ResolveRelease = (
   ...args: Parameters<VerifiedForkHost['authorize']>
 ) => Promise<
@@ -77,12 +86,15 @@ export function dualReleaseForkAuthorizer(
 ): VerifiedForkHost['authorize'] {
   return async (scope, request, canonical) => {
     const snapshot = await resolve(scope, request, canonical);
+    if (!snapshot || typeof snapshot !== 'object') return { state: 'refused' };
     if (snapshot.state === 'pending') return { state: 'pending' };
     if (snapshot.state !== 'current') return { state: 'refused' };
+    if (typeof snapshot.fence !== 'string' || snapshot.fence.trim().length === 0) return { state: 'refused' };
     try {
       const release = codec.decodeCanonicalKnowledgeReleaseSelection(canonical);
       const source = snapshot.source;
-      if (!source || !release.source || source.ownerId !== release.source.ownerId ||
+      if (!isReleaseSource(source) || !isReleaseSource(release?.source) ||
+          source.ownerId !== release.source.ownerId ||
           source.projectId !== release.source.projectId || source.roomId !== release.source.roomId) return { state: 'refused' };
       const payload = codec.knowledgeReleaseSigningBytes(release);
       const result = verifyDualRelease({ payload, evidence: snapshot.evidence, trustedBinding: snapshot.trustedBinding });
