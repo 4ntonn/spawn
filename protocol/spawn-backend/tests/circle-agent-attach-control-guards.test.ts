@@ -1,0 +1,50 @@
+import { expect, it } from "vitest";
+import { attachMessage, observeCircleAttach, type CircleAttachHost } from "../src/external-work/circle-agent-attach-control";
+import type { WalletEnrollment } from "../src/external-work/installation-wallet-enrollment";
+
+const baseRow: WalletEnrollment = {
+  intentId: "11111111-1111-4111-8111-111111111111",
+  ownerId: "owner-1",
+  installationId: "install-1",
+  hostId: "host-1",
+  accountRef: "provider-user-1",
+  epoch: 1,
+  network: "eip155:84532",
+  mode: "circle-attach",
+  state: "reserved",
+  address: "0x" + "a1".repeat(20),
+  walletId: "wallet-1",
+  setId: "set-1",
+  proofRef: null,
+  createDispatched: 0,
+};
+
+const validChallenge = { nonce: "nonce-abc", expires: 1_800_000_300_000 };
+const validSig = "0x" + "ab".repeat(65);
+
+it("rejects unsupported row.network values with WALLET_NETWORK_MISMATCH before calling host", async () => {
+  let hostCalled = false;
+  const host: CircleAttachHost = {
+    async listAgentWallets() {
+      hostCalled = true;
+      return {};
+    },
+    async rpc() {
+      hostCalled = true;
+      return "0x14a34";
+    },
+  };
+  const invalidRow = { ...baseRow, network: "eip155:1" } as unknown as WalletEnrollment;
+  await expect(observeCircleAttach(host, invalidRow, validChallenge, validSig)).rejects.toThrow("WALLET_NETWORK_MISMATCH");
+  expect(hostCalled).toBe(false);
+});
+
+it("rejects invalid challenge expires and newline-injected nonces with WALLET_CHALLENGE_INVALID instead of RangeError", () => {
+  expect(() => attachMessage(baseRow, { nonce: "ok", expires: Number.NaN })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok", expires: Number.POSITIVE_INFINITY })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok", expires: 9e15 })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok", expires: 0 })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(() => attachMessage(baseRow, { nonce: "ok\nAddress: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(attachMessage(baseRow, validChallenge)).toContain("Challenge: nonce-abc\nExpires: ");
+});
