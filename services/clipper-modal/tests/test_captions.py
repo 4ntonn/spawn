@@ -148,10 +148,11 @@ class RenderAdmissionTest(unittest.TestCase):
         payload = render_request()
         payload["clips"] *= 4
         payload["clips"] = [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(payload["clips"])]
-        payload["clips"][0]["caption_words"] = [
-            {"from_ms": i * 10, "to_ms": i * 10 + 10, "text": "caption" * 8}
-            for i in range(256)
-        ]
+        for clip in payload["clips"]:
+            clip["caption_words"] = [
+                {"from_ms": i * 10, "to_ms": i * 10 + 10, "text": "caption" * 8}
+                for i in range(256)
+            ]
         encoded = json.dumps(payload, ensure_ascii=False).encode()
         self.assertGreater(len(encoded), 65_536)
         self.assertEqual(len(parse_render_request(encoded)["clips"]), 4)
