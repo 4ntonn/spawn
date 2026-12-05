@@ -560,6 +560,16 @@ def validate_crop(crop: object) -> None:
         raise PolicyError("REQUEST_INVALID")
 
 
+def _utf8_text(text: str) -> bool:
+    # json.loads turns a "\ud800" escape into a lone surrogate, which the
+    # renderer cannot write to its UTF-8 subtitle file.
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def validate_captions(captions: object) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
     if not isinstance(captions, list) or len(captions) > 64:
@@ -568,7 +578,7 @@ def validate_captions(captions: object) -> None:
         if not isinstance(caption, dict) or not set(caption).issubset({"from_ms", "to_ms", "text"}):
             raise PolicyError("REQUEST_INVALID")
         text = caption.get("text")
-        if text is not None and not isinstance(text, str):
+        if text is not None and (not isinstance(text, str) or not _utf8_text(text)):
             raise PolicyError("REQUEST_INVALID")
         for key in ("from_ms", "to_ms"):
             value = caption.get(key)
@@ -621,6 +631,7 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or type(end) is not int
             or not previous_end <= start < end <= duration_ms
             or not isinstance(text, str)
+            or not _utf8_text(text)
             or not text.strip()
             or len(text) > MAX_CAPTION_WORD_TEXT
         ):
