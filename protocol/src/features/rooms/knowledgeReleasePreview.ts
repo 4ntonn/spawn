@@ -146,7 +146,8 @@ export function makeReleasePreviewRequest(catalog: ReleaseCatalog, offerId: stri
   const sel = safeClone(selected);
   if (!record(c,["source","catalogId","expiresAt","offers"]) || !source(c.source) || !id(c.catalogId) ||
       !instant(c.expiresAt) || c.expiresAt <= now || !denseArray(c.offers) || c.offers.length > 32 ||
-      !c.offers.every(offer) || !denseArray(sel) || !sel.every(s => typeof s === "string")) return fail();
+      !c.offers.every(offer) || new Set(c.offers.map(o => o.offerId)).size !== c.offers.length ||
+      !denseArray(sel) || !sel.every(s => typeof s === "string")) return fail();
   const matchedOffer = c.offers.find(o => o.offerId === offerId);
   if (!matchedOffer || !sel.length || new Set(sel).size !== sel.length) return fail();
   const items = matchedOffer.items.filter(i => sel.includes(i.selectionId));

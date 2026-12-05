@@ -161,4 +161,24 @@ describe("knowledgeReleasePreview snapshot-first and dense-array guards", () => 
       readReleaseCatalog({ fn: () => {} }, SOURCE, 1_000),
     ).toThrow(/Release preview is unavailable/);
   });
+
+  it("rejects catalogs with duplicate offerIds in makeReleasePreviewRequest", () => {
+    const dupCatalog = makeCatalog();
+    dupCatalog.offers.push({
+      ...structuredClone(dupCatalog.offers[0]!),
+      recipient: {
+        ...structuredClone(dupCatalog.offers[0]!.recipient),
+        ownerId: "owner-other",
+        projectId: "project-other",
+      },
+    });
+    expect(() =>
+      makeReleasePreviewRequest(
+        dupCatalog as unknown as ReleaseCatalog,
+        "offer-1",
+        ["know-1"],
+        1_000,
+      ),
+    ).toThrow(/Release preview is unavailable/);
+  });
 });
