@@ -964,12 +964,13 @@ class Mp4Inspection {
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
-      // a video delay.
+      // a video delay. A track without an edit list presents from media time
+      // 0 (editStart stays 0), like a zero-delay edit, so it is tiled too.
       this.samples(
         tables,
         mediaTime.ticks,
         mdats,
-        edit && !trimmedAudio ? editStart : undefined,
+        trimmedAudio ? undefined : editStart,
         frameSamples,
         trimmedAudio,
       );
