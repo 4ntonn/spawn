@@ -59,9 +59,60 @@ export class CreatorPipelineRecords {
         "SELECT 1 FROM creator_storage_migrations WHERE name='run-index-v1'",
       ).length
     ) {
-      sql.exec(
-        "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) SELECT id,owner,project,room,json_extract(body,'$.run.pipeline_id'),0 FROM creator_records WHERE kind='run' ORDER BY rowid",
+      const legacyRuns = rows<{
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        body: string;
+        body_hash: string;
+      }>(
+        sql,
+        "SELECT id,owner,project,room,body,body_hash FROM creator_records WHERE kind='run' ORDER BY rowid",
       );
+      const parsed: {
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        pipeline: string;
+      }[] = [];
+      for (const row of legacyRuns) {
+        let value: unknown;
+        try {
+          value = JSON.parse(row.body);
+        } catch {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        assert(hash(value) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+        const pipeline = (value as { run?: { pipeline_id?: unknown } }).run
+          ?.pipeline_id;
+        assert(
+          typeof pipeline === "string" && pipeline.length > 0,
+          "CREATOR_RECORD_CORRUPT",
+          500,
+        );
+        parsed.push({
+          id: row.id,
+          owner: row.owner,
+          project: row.project,
+          room: row.room,
+          pipeline,
+        });
+      }
+      for (const item of parsed) {
+        sql.exec(
+          "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) VALUES(?,?,?,?,?,0)",
+          item.id,
+          item.owner,
+          item.project,
+          item.room,
+          item.pipeline,
+        );
+      }
       sql.exec("INSERT INTO creator_storage_migrations VALUES('run-index-v1')");
     }
   }
