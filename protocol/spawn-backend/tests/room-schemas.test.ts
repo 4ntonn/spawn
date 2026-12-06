@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { metaTemplateProvenance, room, workflow, workflowResponse } from "../../src/api/roomSchemas";
+import { config, metaTemplateProvenance, room, workflow, workflowResponse } from "../../src/api/roomSchemas";
 
 const snapshotRole = (role_id: string) => ({
   role_id,
@@ -159,5 +159,25 @@ describe("metaTemplateProvenance matches export_snapshot source_identity", () =>
 
   it("accepts provenance when source_identity matches export_snapshot", () => {
     expect(metaTemplateProvenance.safeParse(makeProvenance({ name: "Real Token", symbol: "REAL" })).success).toBe(true);
+  });
+
+  it("rejects duplicate shot_id in video room config.shots", () => {
+    const valid = {
+      kind: "video" as const,
+      storyboard: "Board",
+      shots: [
+        { shot_id: "shot-1", description: "Opening", duration_seconds: 5 },
+        { shot_id: "shot-2", description: "Second", duration_seconds: 3 },
+      ],
+    };
+    expect(config.safeParse(valid).success).toBe(true);
+    const dup = {
+      ...valid,
+      shots: [
+        { shot_id: "shot-1", description: "Opening", duration_seconds: 5 },
+        { shot_id: "shot-1", description: "Duplicate", duration_seconds: 3 },
+      ],
+    };
+    expect(config.safeParse(dup).success).toBe(false);
   });
 });

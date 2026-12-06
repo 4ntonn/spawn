@@ -51,13 +51,28 @@ export const config = z.discriminatedUnion("kind", [
     tool: z.enum(["clips", "memes", "affiliate"]).optional(),
     meme_looks: memeLookCatalogue.optional(),
     storyboard: s,
-    shots: z.array(
-      z.object({
-        shot_id: id,
-        description: s,
-        duration_seconds: z.number().finite().nonnegative().nullable(),
+    shots: z
+      .array(
+        z.object({
+          shot_id: id,
+          description: s,
+          duration_seconds: z.number().finite().nonnegative().nullable(),
+        }),
+      )
+      .superRefine((shots, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < shots.length; i++) {
+          const shotId = shots[i]!.shot_id;
+          if (seen.has(shotId)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [i, "shot_id"],
+              message: "Duplicate shot_id in shots",
+            });
+          }
+          seen.add(shotId);
+        }
       }),
-    ),
   }),
   z.object({
     kind: z.literal("research"),
