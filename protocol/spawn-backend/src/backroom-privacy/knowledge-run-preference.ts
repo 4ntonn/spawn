@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { recipientLocalReuse, type RecipientScope, type RecipientState } from './knowledge-recipient-lifecycle.ts';
 
 /** Only the receiving host supplies this projection, from its current authenticated Rings readPreference operation. */
@@ -24,6 +25,8 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   if (!accepted || recipientLocalReuse(state) !== accepted.revision || view.purpose !== 'retrieve' ||
       view.mediaType !== 'text/plain' || view.recipient.ownerId !== scope.ownerId ||
       view.recipient.projectId !== scope.projectId || accepted.candidate !== view.objectSha256 ||
+      typeof view.text !== 'string' ||
+      createHash('sha256').update(view.text, 'utf8').digest('hex') !== view.objectSha256 ||
       accepted.sources.length !== 1 || !source || source.releaseDigest !== view.manifestSha256 ||
       source.revisionDigest !== view.revisionBindingDigest) {
     throw Error('WORK_PREFERENCE_NOT_ACCEPTED');
