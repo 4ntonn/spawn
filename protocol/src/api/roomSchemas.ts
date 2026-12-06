@@ -345,6 +345,29 @@ export const room = z
       "capabilities",
       "name",
     );
+    // A task link names one run of one task: the same task+run linked
+    // twice is the same link twice, so reject it like every other
+    // duplicate id in this room. The same task with a different run is
+    // a different link and stays allowed. Compare structurally: `id`
+    // is only `z.string().min(1)`, so `:` is legal inside an id and a
+    // `task_id:run_id` joined key could collide across distinct pairs.
+    const linkedTaskRuns = new Map<string, Set<string>>();
+    for (let i = 0; i < value.linked_tasks.length; i++) {
+      const link = value.linked_tasks[i]!;
+      let runs = linkedTaskRuns.get(link.task_id);
+      if (runs === undefined) {
+        runs = new Set<string>();
+        linkedTaskRuns.set(link.task_id, runs);
+      }
+      if (runs.has(link.run_id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["linked_tasks", i, "task_id"],
+          message: "Duplicate task link in linked_tasks",
+        });
+      }
+      runs.add(link.run_id);
+    }
     for (let i = 0; i < value.artifacts.length; i++) {
       if (value.artifacts[i]!.room_id !== value.room_id) {
         ctx.addIssue({
