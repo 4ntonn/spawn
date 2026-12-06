@@ -62,7 +62,10 @@ export const config = z.discriminatedUnion("kind", [
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {
-          const shotId = shots[i]!.shot_id;
+          // Ids compare after trimming and NFC normalization, like
+          // backrooms/check.mjs: "intro" and " intro " (or composed /
+          // decomposed spellings) are one id.
+          const shotId = shots[i]!.shot_id.trim().normalize("NFC");
           if (seen.has(shotId)) {
             ctx.addIssue({
               code: "custom",

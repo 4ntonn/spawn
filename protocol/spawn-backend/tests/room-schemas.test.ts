@@ -179,5 +179,28 @@ describe("metaTemplateProvenance matches export_snapshot source_identity", () =>
       ],
     };
     expect(config.safeParse(dup).success).toBe(false);
+    // Ids compare after trimming and NFC normalization, like
+    // backrooms/check.mjs: padded or canonically-equivalent spellings
+    // of one id are duplicates.
+    for (const [first, second] of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]] as const) {
+      const padded = {
+        ...valid,
+        shots: [
+          { shot_id: first, description: "Opening", duration_seconds: 5 },
+          { shot_id: second, description: "Duplicate", duration_seconds: 3 },
+        ],
+      };
+      expect(config.safeParse(padded).success).toBe(false);
+    }
+    // A single padded id and distinct ids still pass.
+    expect(
+      config.safeParse({
+        ...valid,
+        shots: [
+          { shot_id: " intro ", description: "Opening", duration_seconds: 5 },
+          { shot_id: "outro", description: "Second", duration_seconds: 3 },
+        ],
+      }).success,
+    ).toBe(true);
   });
 });
