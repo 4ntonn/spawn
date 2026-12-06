@@ -100,6 +100,9 @@ export class BullObservationQueue {
     this.sql.exec("INSERT OR IGNORE INTO bull_obs_rooms VALUES(?,0)", roomId);
     this.sql.exec("INSERT INTO bull_obs_queue(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", orderId, roomId, parked?.first_at ?? now, parked?.due_at ?? now);
     this.sql.exec("DELETE FROM bull_obs_parked WHERE order_id=?", orderId);
+    // An admitted original no longer needs its room reservation, as in the
+    // sweep. A callback that admits it must not leave the room reserved.
+    this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", orderId);
     return "queued";
   }
   /** A trusted, synchronous source pages retained originals in strictly increasing ASCII ID order.

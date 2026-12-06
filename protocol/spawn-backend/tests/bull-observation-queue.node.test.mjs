@@ -191,3 +191,29 @@ test("a reservation behind the cursor survives the end of the cycle until the sc
   }
   assert.ok(served.includes("b1"), served.join(","));
 }, { maxPending: 2, maxPendingPerRoom: 1 }));
+
+test("a callback that admits the room-reserved original releases the room reservation", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "a2", "a3", "b1"]);
+  // a1 takes the single room slot, a2 reserves room ra, a3 waits behind a2.
+  const first = queue.sweep(source.page, 0, 10);
+  assert.deepEqual([first.queued, first.roomFull, first.deferred, first.wrapped], [2, 1, 1, true]);
+  assert.deepEqual([serve(queue, 0), serve(queue, 10)], ["a1", "b1"]);
+  // Controls: while a2 holds the reservation, a hint for another original of
+  // ra is refused, and a hint for a2 while ra is at its cap leaves it reserved.
+  assert.equal(queue.wake("a3", "ra", 20), "full");
+  assert.equal(queue.wake("b1", "rb", 20), "queued");
+  assert.equal(serve(queue, 20), "b1");
+  // A provider callback for a2 fills the freed slot, and a2 is read.
+  assert.equal(queue.wake("a2", "ra", 30), "queued");
+  assert.equal(serve(queue, 30), "a2");
+  assert.equal(queue.stats(40).pending, 0);
+  // Room ra is empty and a2 was served. Before the fix the room stayed
+  // reserved for a2: this hint was refused, and the next sweep deferred a1
+  // and a3 again and queued the already-served a2 a second time.
+  assert.equal(queue.wake("a3", "ra", 40), "queued");
+  assert.equal(serve(queue, 40), "a3");
+  // The next sweep starts a fresh cycle: a1 takes the slot again.
+  const next = queue.sweep(source.page, 100, 10);
+  assert.deepEqual([next.queued, next.roomFull, next.deferred], [2, 1, 1]);
+  assert.deepEqual([serve(queue, 100), serve(queue, 110)], ["b1", "a1"]);
+}, { maxPending: 4, maxPendingPerRoom: 1 }));
