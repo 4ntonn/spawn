@@ -178,6 +178,28 @@ export const artifact = z.object({
       message: `Artifact content does not match kind ${value.kind}`,
     });
   }
+  const checkUniqueProvenanceIds = (
+    items: readonly string[],
+    field: string,
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      const key = items[i]!;
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["provenance", field, i],
+          message: `Duplicate ${field} in artifact provenance`,
+        });
+      }
+      seen.add(key);
+    }
+  };
+  checkUniqueProvenanceIds(value.provenance.context_ids, "context_ids");
+  checkUniqueProvenanceIds(
+    value.provenance.input_artifact_ids,
+    "input_artifact_ids",
+  );
 });
 const attempt = z.enum([
   "queued",

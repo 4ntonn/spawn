@@ -192,6 +192,50 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     expect(dupSnapshotRole.success).toBe(false);
   });
 
+  it("rejects duplicate ids in artifact provenance lists", () => {
+    const distinct = artifact.safeParse({
+      ...baseArtifact,
+      provenance: {
+        ...baseArtifact.provenance,
+        context_ids: ["ctx-1", "ctx-2"],
+        input_artifact_ids: ["art-9", "art-8"],
+      },
+    });
+    expect(distinct.success).toBe(true);
+
+    const dupContextIds = artifact.safeParse({
+      ...baseArtifact,
+      provenance: {
+        ...baseArtifact.provenance,
+        context_ids: ["ctx-1", "ctx-1"],
+      },
+    });
+    expect(dupContextIds.success).toBe(false);
+    if (!dupContextIds.success) {
+      expect(dupContextIds.error.issues[0]?.path).toEqual([
+        "provenance",
+        "context_ids",
+        1,
+      ]);
+    }
+
+    const dupInputIds = artifact.safeParse({
+      ...baseArtifact,
+      provenance: {
+        ...baseArtifact.provenance,
+        input_artifact_ids: ["art-9", "art-9"],
+      },
+    });
+    expect(dupInputIds.success).toBe(false);
+    if (!dupInputIds.success) {
+      expect(dupInputIds.error.issues[0]?.path).toEqual([
+        "provenance",
+        "input_artifact_ids",
+        1,
+      ]);
+    }
+  });
+
   it("rejects invalid code_review finding lines and negative/non-finite video shot duration_seconds", () => {
     for (const badLine of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
