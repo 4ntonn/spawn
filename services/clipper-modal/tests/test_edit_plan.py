@@ -78,6 +78,16 @@ class EditManifestTest(unittest.TestCase):
             read_edit_manifest({"version": "spawn.clip-edit.v2", "canonical_json": encoded,
                                 "sha256": hashlib.sha256(encoded.encode()).hexdigest()})
 
+    def test_caption_words_match_captions_under_caseless_folding(self):
+        plan = read_edit_manifest(fixture())
+        plan["captions"] = [{"from_ms": 0, "to_ms": 3000, "text": "STRASSE ΟΔΟΣ"}]
+        plan["caption_words"] = [
+            {"from_ms": 0, "to_ms": 1400, "text": "straße"},
+            {"from_ms": 1500, "to_ms": 3000, "text": "οδοσ"},
+        ]
+        parsed = read_edit_manifest(envelope(plan))
+        self.assertEqual(parsed["caption_words"], plan["caption_words"])
+
     def test_overlapping_sentence_fallback_remains_untimed(self):
         plan = read_edit_manifest(fixture())
         del plan["caption_words"]
