@@ -52,10 +52,11 @@ export const catalogueSchema = z
       });
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
+const nonBlankString = z.string().trim().min(1);
 export const modelRecommendationSchema = z
   .object({
-    recommended_model_id: z.string().nullable(),
-    alternative_model_ids: z.array(z.string()).max(4),
+    recommended_model_id: nonBlankString.nullable(),
+    alternative_model_ids: z.array(nonBlankString).max(4),
   })
   .superRefine((value, context) => {
     if (
@@ -93,7 +94,10 @@ export const modelOptionsSchema = z
         coordinator_unavailable_reason: z.string().nullable().optional(),
         generation_routes: z
           .array(
-            z.object({ route_id: z.string(), pricing_version: z.string() }),
+            z.object({
+              route_id: nonBlankString,
+              pricing_version: nonBlankString,
+            }),
           )
           .refine(
             (routes) =>
@@ -106,15 +110,44 @@ export const modelOptionsSchema = z
     recommendations: z.record(z.string(), modelRecommendationSchema).optional(),
   })
   .superRefine((value, context) => {
-    if (
-      new Set(value.models.map((model) => model.model_selection_id)).size !==
-      value.models.length
-    ) {
+    const modelIds = new Set(value.models.map((model) => model.model_selection_id));
+    if (modelIds.size !== value.models.length) {
       context.addIssue({
         code: "custom",
         path: ["models"],
         message: "Duplicate model_selection_id in model options",
       });
+    }
+    for (let i = 0; i < value.models.length; i++) {
+      const model = value.models[i];
+      if (model.available && model.unavailable_reason !== null) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "unavailable_reason"],
+          message: "Available model cannot have an unavailable_reason",
+        });
+      }
+    }
+    for (const [key, rec] of Object.entries(value.recommendations ?? {})) {
+      if (
+        rec.recommended_model_id !== null &&
+        !modelIds.has(rec.recommended_model_id)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["recommendations", key, "recommended_model_id"],
+          message: "recommended_model_id must reference a model in models",
+        });
+      }
+      for (let i = 0; i < rec.alternative_model_ids.length; i++) {
+        if (!modelIds.has(rec.alternative_model_ids[i])) {
+          context.addIssue({
+            code: "custom",
+            path: ["recommendations", key, "alternative_model_ids", i],
+            message: "alternative_model_ids entry must reference a model in models",
+          });
+        }
+      }
     }
   });
 export type ModelOptions = z.infer<typeof modelOptionsSchema>;
