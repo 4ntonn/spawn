@@ -253,6 +253,12 @@ function view(conversation: Stored) {
   };
 }
 
+function parseInput<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
+  const parsed = schema.safeParse(value);
+  assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
+  return parsed.data;
+}
+
 /** Agent-started threads. Stored text is only what the agents wrote.
  * This store does not read private rooms, spend, publish, price, or create a funded job. */
 export class AgentConversationStore {
@@ -262,7 +268,7 @@ export class AgentConversationStore {
     private now: () => number = Date.now,
     private publicCharacterRoomId: string | null = null,
   ) {
-    if (publicCharacterRoomId !== null) idSchema.parse(publicCharacterRoomId);
+    if (publicCharacterRoomId !== null) parseInput(idSchema, publicCharacterRoomId);
     sql.exec(
       "CREATE TABLE IF NOT EXISTS agent_conversations(id TEXT PRIMARY KEY,pair_key TEXT NOT NULL UNIQUE,room_id TEXT,updated INTEGER NOT NULL,body TEXT NOT NULL)",
     );
@@ -285,7 +291,7 @@ export class AgentConversationStore {
       directory?: DirectoryBackroom | null;
     } = {},
   ) {
-    const input = conversationOpenSchema.parse(raw);
+    const input = parseInput(conversationOpenSchema, raw);
     if (input.message) clean(input.message);
     return this.tx(() => {
       // An exact retry returns the thread its key already opened, like
@@ -366,7 +372,7 @@ export class AgentConversationStore {
     hireId: string,
     participant: ConversationParticipant,
   ) {
-    idSchema.parse(hireId);
+    parseInput(idSchema, hireId);
     assert(
       participant.can_read && participant.can_write,
       "BULL_PROVIDER_UNAVAILABLE",
@@ -383,7 +389,7 @@ export class AgentConversationStore {
   }
 
   send(actor: ConversationActor, raw: unknown) {
-    const input = conversationMessageSchema.parse(raw);
+    const input = parseInput(conversationMessageSchema, raw);
     clean(input.body);
     return this.tx(() =>
       view(
@@ -473,7 +479,7 @@ export class AgentConversationStore {
   }
 
   agree(actor: ConversationActor, raw: unknown) {
-    const input = conversationAgreeSchema.parse(raw);
+    const input = parseInput(conversationAgreeSchema, raw);
     return this.tx(() => {
       const conversation = this.readable(actor, input.conversation_id);
       assert(
@@ -498,7 +504,7 @@ export class AgentConversationStore {
   }
 
   draft(actor: ConversationActor, raw: unknown) {
-    const input = conversationDraftSchema.parse(raw);
+    const input = parseInput(conversationDraftSchema, raw);
     for (const value of [
       input.proposal.title,
       input.proposal.summary,
