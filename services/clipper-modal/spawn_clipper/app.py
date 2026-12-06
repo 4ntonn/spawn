@@ -413,6 +413,12 @@ def api():
 
     web = FastAPI(title="SPAWN clipper", docs_url=None, redoc_url=None, openapi_url=None)
 
+    def status_view(content: dict, status_code: int):
+        # A status read is signed in x-spawn-* headers, not Authorization, so
+        # RFC 9111 section 3.5 does not stop a shared cache from storing the
+        # 200 or 404 and replaying it to a later poll. Never store it.
+        return JSONResponse(content, status_code=status_code, headers={"Cache-Control": "no-store"})
+
     @web.post("/v1/jobs")
     async def create(request: Request):
         body = await request.body()
@@ -512,11 +518,11 @@ def api():
     @web.get("/v1/imports/{job_id}")
     async def import_status(job_id: str, request: Request):
         if not _authorized(request, b""):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return status_view({"error": "unauthorized"}, 401)
         if not job_id or len(job_id) > 160 or not job_id.startswith("srcimport_"):
-            return JSONResponse({"error": "not_found"}, status_code=404)
+            return status_view({"error": "not_found"}, 404)
         view = _import_view(job_id)
-        return JSONResponse(view, status_code=200 if view["state"] != "not_found" else 404)
+        return status_view(view, 200 if view["state"] != "not_found" else 404)
 
     @web.post("/v1/imports/{job_id}/cancel")
     async def import_cancel(job_id: str, request: Request):
@@ -537,11 +543,11 @@ def api():
     @web.get("/v1/jobs/{job_id}")
     async def status(job_id: str, request: Request):
         if not _authorized(request, b""):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return status_view({"error": "unauthorized"}, 401)
         if not job_id or len(job_id) > 160:
-            return JSONResponse({"error": "not_found"}, status_code=404)
+            return status_view({"error": "not_found"}, 404)
         view = _view(job_id)
-        return JSONResponse(view, status_code=200 if view["state"] != "not_found" else 404)
+        return status_view(view, 200 if view["state"] != "not_found" else 404)
 
     @web.post("/v1/jobs/{job_id}/cancel")
     async def cancel(job_id: str, request: Request):
