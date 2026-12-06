@@ -208,6 +208,18 @@ export class BullBaseBuyerWalletJournal {
     check(held <= BigInt(order.terms.max_gas_cost_wei), "BULL_AGGREGATE_GAS_LIMIT");
     return held;
   }
+  private allowed(
+    mandate: BullBaseBuyerAuthority,
+    request: BullBuyerWalletRequest,
+  ) {
+    check(
+      mandate !== null &&
+        typeof mandate === "object" &&
+        typeof mandate.allows === "function" &&
+        mandate.allows(Object.freeze({ ...request })) === true,
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
+  }
   prepare(
     orderId: string,
     step: BullBuyerStep,
@@ -245,10 +257,7 @@ export class BullBaseBuyerWalletJournal {
       const request = { ...selected, request_id: hash(selected) };
       const old = this.entry(orderId, step);
       this.current(order, request, old?.tx_hash ?? null);
-      check(
-        mandate.allows(Object.freeze({ ...request })),
-        "BULL_WALLET_MANDATE_REQUIRED",
-      );
+      this.allowed(mandate, request);
       if (old) {
         check(
           this.request(old).request_id === request.request_id,
@@ -317,10 +326,7 @@ export class BullBaseBuyerWalletJournal {
         request.unsigned_transaction,
         raw,
       );
-      check(
-        mandate.allows(Object.freeze({ ...request })),
-        "BULL_WALLET_MANDATE_REQUIRED",
-      );
+      this.allowed(mandate, request);
       if (row.tx_hash) {
         check(
           row.tx_hash === txHash,
@@ -356,18 +362,12 @@ export class BullBaseBuyerWalletJournal {
     rpc: BullBaseRpc,
   ) {
     const { row, order, request } = this.must(orderId, step);
-    check(
-      mandate.allows(Object.freeze({ ...request })),
-      "BULL_WALLET_MANDATE_REQUIRED",
-    );
+    this.allowed(mandate, request);
     if (row.tx_hash) return row.tx_hash;
     this.current(order, request, null);
     if (step === "fund") await checkAllowance(order, step, rpc);
     const current = this.must(orderId, step);
-    check(
-      mandate.allows(Object.freeze({ ...current.request })),
-      "BULL_WALLET_MANDATE_REQUIRED",
-    );
+    this.allowed(mandate, current.request);
     if (current.row.tx_hash) return current.row.tx_hash;
     this.current(current.order, current.request, null);
     check(current.request.request_id === request.request_id, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
@@ -382,10 +382,7 @@ export class BullBaseBuyerWalletJournal {
   ) {
     const { row, order, request } = this.must(orderId, step);
     check(row.signed && row.tx_hash, "BULL_SIGNED_ORIGINAL_REQUIRED");
-    check(
-      mandate.allows(Object.freeze({ ...request })),
-      "BULL_WALLET_MANDATE_REQUIRED",
-    );
+    this.allowed(mandate, request);
     const terms = order.terms,
       tx = Transaction.from(row.signed);
     check(
@@ -424,10 +421,7 @@ export class BullBaseBuyerWalletJournal {
     this.current(current.order, current.request, current.row.tx_hash);
     check(current.request.request_id === request.request_id && current.row.signed === row.signed &&
       current.row.tx_hash === row.tx_hash, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
-    check(
-      mandate.allows(Object.freeze({ ...current.request })),
-      "BULL_WALLET_MANDATE_REQUIRED",
-    );
+    this.allowed(mandate, current.request);
     const result = await mandate.submitWithinFeeBound(
       Object.freeze({ ...current.request }),
       row.signed,
