@@ -23,6 +23,7 @@ export interface FrontendWalletBridge {
 }
 /** Narrow adapter matching SPAWN UI's injected WalletBridge; not an authentication or wallet-connection mechanism. */
 export function createFrontendWalletBridge(options:FrontendWalletOptions):FrontendWalletBridge {
+  requireCondition(options!==null && typeof options==='object' && !Array.isArray(options),'INVALID_LAUNCH_CALLBACKS');
   const bridge=createWalletBridge(options.wallet,options.rpc,options.clock);
   const attempts=new Set<string>();
   const availability=()=>typeof options.wallet?.signTransaction==='function' && typeof options.wallet.public_key==='string' && options.wallet.public_key.trim().length>0 && Array.isArray(options.wallet.supported_networks) && options.wallet.supported_networks.length>0
@@ -39,6 +40,8 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       requireCondition(typeof envelope.intent_id==='string' && envelope.intent_id.length>0 && envelope.intent_id===launch.intent_id && envelope.agent_id===launch.agent_id && envelope.agent_version===launch.agent_version && envelope.expected_wallet_public_key===launch.wallet_public_key && envelope.network===launch.network && envelope.parameters_hash===launch.parameters_hash,'LAUNCH_ENVELOPE_MISMATCH');
       requireCondition(options.wallet.public_key===launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
       requireCondition(options.wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
+      const confirmReview=options.confirmReview,resolveMintSigner=options.resolveMintSigner,recordSigned=options.recordSigned,submitSigned=options.submitSigned;
+      requireCondition(typeof confirmReview==='function' && typeof resolveMintSigner==='function' && typeof recordSigned==='function' && typeof submitSigned==='function','INVALID_LAUNCH_CALLBACKS');
       requireCondition(!attempts.has(envelope.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
       attempts.add(envelope.intent_id);
       await validatePreparedLaunch(launch);
@@ -48,10 +51,10 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       requireCondition(reading!==null&&typeof reading==='object'&&typeof (reading as Date).getTime==='function'&&Number.isFinite((reading as Date).getTime()),'INVALID_QUOTE_CLOCK');
       const now=(reading as Date).getTime();
       requireCondition(now>=Date.parse(launch.quote.quoted_at)&&now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
-      requireCondition(await options.confirmReview(structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
-      const mint_signer=await options.resolveMintSigner(structuredClone(launch));
+      requireCondition(await confirmReview.call(options,structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
+      const mint_signer=await resolveMintSigner.call(options,structuredClone(launch));
       const result=await bridge.executeReviewedLaunch({launch,approval:{intent_id:launch.intent_id,message_hash:launch.message_hash,user_approved:true},mint_signer,
-        recordSigned:submission=>options.recordSigned(launch.intent_id,{transaction_signature:submission.signature,message_hash:submission.message_hash}),submitSigned:options.submitSigned});
+        recordSigned:submission=>recordSigned.call(options,launch.intent_id,{transaction_signature:submission.signature,message_hash:submission.message_hash}),submitSigned:submission=>submitSigned.call(options,submission)});
       return {transaction_signature:result.submission.signature,outcome:result.status};
     }
   };
