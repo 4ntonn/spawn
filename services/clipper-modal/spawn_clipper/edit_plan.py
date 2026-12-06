@@ -122,7 +122,9 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
     _cues(plan["captions"], plan["duration_ms"])
     if "caption_words" in plan:
         _cues(plan["caption_words"], plan["duration_ms"], True)
-        comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
+        # casefold, not lower: caseless matching must equate "STRASSE" with
+        # "straße" and final sigma with sigma, or valid manifests are rejected.
+        comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
         if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
             _invalid()
     return plan
