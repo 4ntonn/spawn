@@ -559,10 +559,13 @@ export class AgentConversationStore {
         "CONVERSATION_AGREEMENT_REQUIRED",
         409,
       );
+      // The other installation, whichever of the two saves the draft.
       const peer =
-        conversation.target.kind === "installation"
-          ? conversation.target.installation_id
-          : null;
+        conversation.target.kind !== "installation"
+          ? null
+          : conversation.target.installation_id === actor.installation_id
+            ? conversation.opened_by.installation_id
+            : conversation.target.installation_id;
       if (peer)
         assert(agreed.has(peer), "CONVERSATION_AGREEMENT_REQUIRED", 409);
       const confirmed = peer
