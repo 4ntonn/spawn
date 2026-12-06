@@ -63,9 +63,10 @@ const TEMPLATE_KEYS = [
 ];
 const bytes = (value) => new TextEncoder().encode(value).length;
 
-/** Room names compare case-insensitively after trimming: " VESPER-04 " is VESPER-04. */
+/** Room names compare case-insensitively after trimming and NFC normalization:
+ * canonically equivalent spellings (composed or decomposed "Café") are one name. */
 export function roomNameKey(name) {
-  return String(name).trim().toLowerCase();
+  return String(name).trim().normalize("NFC").toLowerCase().normalize("NFC");
 }
 
 function check(errors, where, condition, message) {

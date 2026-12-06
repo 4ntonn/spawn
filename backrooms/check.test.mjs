@@ -15,6 +15,10 @@ test("room names compare case-insensitively after trimming", () => {
   assert.equal(roomNameKey("VESPER-04"), roomNameKey("VESPER-04  "));
 });
 
+test("canonically equivalent room names share a key", () => {
+  assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
