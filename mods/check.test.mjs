@@ -59,6 +59,18 @@ for (const author of ["abc-", "a--b"]) {
   });
 }
 
+test("rejects control characters in name and description", () => {
+  for (const [field, value] of [["name", "Neon\u0007Karaoke"], ["description", "Line one\nLine two"], ["name", "Bad\u0000Name"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
+      `expected a control-character error for ${field}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
 for (const field of ["text_color", "highlight_color", "outline_color"]) {
   test(`rejects a one-element color array in ${field}`, () => {
     const m = structuredClone(validStyle);
