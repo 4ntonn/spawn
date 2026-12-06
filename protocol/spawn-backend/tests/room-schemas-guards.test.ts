@@ -296,9 +296,9 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
           ],
       }).success,
       ).toBe(false);
-    expect(
+  expect(
         projection.safeParse({ ...baseProjection, artifact_summaries: [] })
-      .success,
-      ).toBe(true);
+          .success,
+        ).toBe(true);
   });
 });
