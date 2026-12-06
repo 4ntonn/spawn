@@ -607,6 +607,21 @@ def validate_caption_style(style: object) -> dict:
     return normalized
 
 
+def caption_word_text_units(text: str) -> int:
+    """Caption-word length in UTF-16 code units.
+
+    The edit-manifest reader (edit_plan._cues) and transcript normalization
+    (transcript._text_units) already cap word text this way, matching the
+    shared schema's string length; counting code points here let a word of
+    33 astral characters (66 units) pass legacy admission while the manifest
+    path rejected the same word.
+    """
+    try:
+        return len(text.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        return MAX_CAPTION_WORD_TEXT + 1
+
+
 def validate_caption_words(words: object, duration_ms: int) -> None:
     """Word intervals are relative to the selected clip and cannot overlap."""
     if not isinstance(words, list) or not 1 <= len(words) <= MAX_CAPTION_WORDS:
@@ -622,7 +637,7 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or not previous_end <= start < end <= duration_ms
             or not isinstance(text, str)
             or not text.strip()
-            or len(text) > MAX_CAPTION_WORD_TEXT
+            or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT
         ):
             raise PolicyError("REQUEST_INVALID")
         previous_end = end
