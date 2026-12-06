@@ -3,6 +3,7 @@ import {
   artifact,
   config,
   room,
+  taskLink,
   workflow,
 } from "../../src/api/roomSchemas";
 
@@ -114,6 +115,18 @@ const baseWorkflow = {
   reason: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
+};
+
+const baseTaskLink = {
+  task_id: "task-1",
+  run_id: "run-1",
+  role_id: "role-1",
+  agent_id: "agent-1",
+  agent_version: 1,
+  workflow_id: null,
+  state: "queued" as const,
+  artifact_ids: ["art-1", "art-2"],
+  created_at: "2026-12-01T00:00:00Z",
 };
 
 describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
@@ -269,7 +282,18 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
           ],
         }).success,
         `duration=${badDuration}`,
-      ).toBe(false);
+            ).toBe(false);
     }
+  });
+
+  it("rejects duplicate artifact_ids in taskLink", () => {
+    expect(taskLink.safeParse(baseTaskLink).success).toBe(true);
+    expect(
+      taskLink.safeParse({ ...baseTaskLink, artifact_ids: ["art-1", "art-1"] })
+        .success,
+    ).toBe(false);
+    expect(
+      taskLink.safeParse({ ...baseTaskLink, artifact_ids: [] }).success,
+    ).toBe(true);
   });
 });
