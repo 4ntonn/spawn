@@ -268,12 +268,24 @@ export const creatorReview = z
           path: ["generations", i, "node_id"],
           message: "Generation references unknown generate_video node",
         });
+      if (generation.request.kind !== "video")
+        ctx.addIssue({
+          code: "custom",
+          path: ["generations", i, "request", "kind"],
+          message: "Generation request must be a video request",
+        });
       if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
         sum += BigInt(generation.upper_bound_micro_usd);
       } else {
         allAmountsValid = false;
       }
     }
+    if (value.generations.length !== generationIds.size)
+      ctx.addIssue({
+        code: "custom",
+        path: ["generations"],
+        message: "Every generate_video node must have a generation quote",
+      });
     if (allAmountsValid && BigInt(value.total_micro_usd) < sum)
       ctx.addIssue({
         code: "custom",

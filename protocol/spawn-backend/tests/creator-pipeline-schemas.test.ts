@@ -97,6 +97,32 @@ describe("creatorPipelineSchemas guards", () => {
     expect(creatorReview.safeParse(dup).success).toBe(false);
   });
 
+  it("rejects creatorReview missing a quote for a generate_video node or using an image request", () => {
+    const missingQuote = {
+      ...baseReview,
+      total_micro_usd: "0",
+      generations: [],
+    };
+    expect(creatorReview.safeParse(missingQuote).success).toBe(false);
+
+    const imageRequest = {
+      ...baseReview,
+      generations: [
+        {
+          ...baseReview.generations[0],
+          request: {
+            kind: "image" as const,
+            model: "recraft/recraft-v4",
+            aspect_ratio: "1:1" as const,
+            quality: "auto" as const,
+            prompt: "wrong kind",
+          },
+        },
+      ],
+    };
+    expect(creatorReview.safeParse(imageRequest).success).toBe(false);
+  });
+
   it("rejects duplicate node_id entries in creatorRun.nodes", () => {
     const validRun = {
       run_id: "run_1",
