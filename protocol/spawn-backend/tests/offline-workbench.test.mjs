@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { hash, endpointKey, conversationPacket } from '../src/core/offline-conversation.mjs';
 
 import { A, B, C, openFixtureWorkbench } from '../../workbench/fixture-host.mjs';
+import { OfflineWorker } from '../src/core/offline-workbench.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 function fixture(t,options={}){
   const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-'));
@@ -208,4 +209,51 @@ test('explicit absent research result remains unknown and direct retained acknow
   const f=fixture(t),a=f.ws(A),r=a.research.transport.append(f.research(A,B,'absent-research'),f.who(A).user),lease=a.research.claim(f.who(A).service);
   assert.equal(f.worker.reconcileResearch(A,r.delivery_id,f.who(A).user).status,'UNKNOWN');f.revoked.add(endpointKey(A));f.worker.drain();assert.equal(a.research.counts().unresolved,1);assert.equal(a.research.counts().charged,1);
   f.revoked.clear();const ack=f.ws(B).research.transport.receive(lease.packet,f.who(A).service);a.research.transport.acknowledge(ack,f.who(B).service);assert.equal(a.research.observation(r.delivery_id,f.who(A).user).status,'APPLIED');assert.equal(a.research.counts().unresolved,0);assert.equal(a.research.counts().charged,1);
+});
+
+// Two handles on the same files, as two worker processes. The operator's resume()
+// runs on one handle exactly when the other has read the control flag but has not
+// yet copied it to the endpoints. It must either win (intake reopens) or be refused
+// (control stays draining); it must never leave control resumed and endpoints closed.
+function racingResume(t,race){
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-'));
+  const operator=openFixtureWorkbench(dir),other=openFixtureWorkbench(dir);
+  t.after(()=>{operator.close();other.close();rmSync(dir,{recursive:true,force:true});});
+  operator.worker.control.db.exec('PRAGMA busy_timeout=0');
+  const refused=[];
+  const store=other.ws(A).store,write=store.setDraining.bind(store);let armed=false,fired=false;
+  store.setDraining=value=>{if(armed&&value){armed=false;fired=true;try{operator.worker.resume();}catch(error){refused.push(error.message);}}return write(value);};
+  race(other,()=>{armed=true;});
+  assert.ok(fired,'resume ran inside the race window');
+  const flags=[A,B,C].map(s=>operator.ws(s).store.draining());
+  assert.ok(flags.every(flag=>flag===operator.worker.snapshot().draining),'control '+operator.worker.snapshot().draining+', endpoints '+flags);
+  operator.worker.resume();
+  assert.equal(operator.worker.snapshot().draining,false);
+  send(operator,A,B,'after-resume');
+  return refused;
+}
+test('a restart that races resume() cannot leave endpoints draining under a resumed control',t=>{
+  racingResume(t,(other,arm)=>{
+    other.worker.drain();arm();
+    new OfflineWorker(other.worker.control,[A,B,C].map(s=>({workspace:other.ws(s),serviceSubject:other.who(s).service})));
+  });
+});
+test('a drain that races resume() cannot leave endpoints draining under a resumed control',t=>{
+  racingResume(t,(other,arm)=>{arm();other.worker.drain();});
+});
+test('a restart inside resume() cannot reapply drain after the endpoints were reopened',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'spawn-workbench-'));
+  const operator=openFixtureWorkbench(dir),other=openFixtureWorkbench(dir);
+  t.after(()=>{operator.close();other.close();rmSync(dir,{recursive:true,force:true});});
+  other.worker.control.db.exec('PRAGMA busy_timeout=0');
+  const restart=()=>new OfflineWorker(other.worker.control,[A,B,C].map(s=>({workspace:other.ws(s),serviceSubject:other.who(s).service})));
+  operator.worker.drain();
+  const store=operator.ws(C).store,write=store.setDraining.bind(store);let fired=false;
+  store.setDraining=value=>{const result=write(value);if(!value&&!fired){fired=true;try{restart();}catch{}}return result;};
+  operator.worker.resume();
+  assert.ok(fired,'the restart ran inside resume()');
+  restart();
+  assert.equal(operator.worker.snapshot().draining,false);
+  assert.deepEqual([A,B,C].map(s=>operator.ws(s).store.draining()),[false,false,false]);
+  send(operator,A,B,'after-resume');
 });
