@@ -198,7 +198,11 @@ export const runDiagnostics = z.object({
         }),
       }),
     )
-    .max(8),
+    .max(8)
+    .refine(
+      (calls) => new Set(calls.map((call) => call.call_id)).size === calls.length,
+      { message: "Duplicate call_id in runDiagnostics" },
+    ),
 });
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 export const message = z.object({
