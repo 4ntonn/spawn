@@ -143,6 +143,15 @@ export class CircleBuyerChallengeJournal<Subject> {
       return this.summary(this.row(current.request.request_id)!);
     });
   }
+  /** Trusted server-only provider preflight. No credentials or transaction bytes
+   * are exposed. The exact retained scope is rechecked by claimCreate after I/O. */
+  providerContext(subject: Subject, orderId: string, step: BullBuyerStep) {
+    return this.atomic(() => {
+      const { row, pin } = this.match(subject, orderId, step);
+      this.buyer.requireUnsignedSigningRequest(orderId, step, row.request_id);
+      return { requestId: row.request_id, traceId: pin.traceId, scope: Object.freeze({ ...pin.scope }) };
+    });
+  }
   /** Only one process receives the exact sign-only call. traceId is a Circle
    * X-Request-Id tracing UUID, NOT proof that retrying the POST is idempotent. */
   claimCreate(subject: Subject, orderId: string, step: BullBuyerStep) {

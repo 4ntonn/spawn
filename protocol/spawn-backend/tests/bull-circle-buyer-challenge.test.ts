@@ -9,6 +9,7 @@ import { hash } from "../src/common";
 import { BullFundedOrderStore, type BullFundedTerms } from "../src/external-work/bull-funded-order";
 import { BullBaseBuyerWalletJournal } from "../src/external-work/bull-base-buyer-wallet";
 import { CircleBuyerChallengeJournal, type CircleBuyerScope } from "../src/external-work/bull-circle-buyer-challenge";
+import { CircleBuyerSignOnlyProvider, type CircleBuyerProviderHost } from "../src/external-work/bull-circle-buyer-provider";
 import { terms, quote } from "./bull-base-signed-fixtures";
 import { TestSql } from "./sql";
 
@@ -251,5 +252,176 @@ describe("Circle original buyer challenge provenance", () => {
     const noRpc = vi.fn();
     await expect(challenges.accept(subject, id, "fund", noRpc)).rejects.toThrow("BULL_CIRCLE_CHALLENGE_CORRUPT");
     expect(noRpc).not.toHaveBeenCalled();
+  });
+
+  function providerWallet(change: Record<string, unknown> = {}) {
+    return Response.json({ data: { wallet: { id: scope.walletId, userId: scope.providerUserId,
+      address: scope.walletAddress, custodyType: "ENDUSER", accountType: "EOA", blockchain: "EVM",
+      state: "LIVE", ...change } } });
+  }
+  function providerHost(fetch: CircleBuyerProviderHost<string>["fetch"]) {
+    const host = {
+      credentials: vi.fn<CircleBuyerProviderHost<string>["credentials"]>(() => ({
+        apiKey: "fixture-api-key-not-real", userToken: "fixture-user-token-not-real",
+      })),
+      fetch: vi.fn(fetch),
+    };
+    return { host, adapter: new CircleBuyerSignOnlyProvider(challenges, host) };
+  }
+  it("binds exact documented Circle GET and sign-only POST; restart and presentation do not create again", async () => {
+    const req = prepare();
+    const { host, adapter } = providerHost(async (url, init) => {
+      const headers = new Headers(init.headers);
+      expect(init.redirect).toBe("manual");
+      expect(init.credentials).toBe("omit");
+      expect(headers.get("Authorization")).toBe("Bearer fixture-api-key-not-real");
+      expect(headers.get("X-User-Token")).toBe("fixture-user-token-not-real");
+      if (init.method === "GET") {
+        expect(url).toBe("https://api.circle.com/v1/w3s/wallets/" + scope.walletId);
+        expect(init.body).toBeUndefined();
+        return providerWallet();
+      }
+      expect(url).toBe("https://api.circle.com/v1/w3s/user/sign/transaction");
+      expect(init.method).toBe("POST");
+      expect(JSON.parse(String(init.body))).toEqual({ walletId: scope.walletId, rawTransaction: req.unsigned_transaction });
+      const status = challenges.status(subject, id, "approve");
+      expect(status.state).toBe("awaiting_provider");
+      expect(headers.get("X-Request-Id")).toBe(status.traceId);
+      return Response.json({ data: { challengeId } }, { status: 201 });
+    });
+    const result = await adapter.create(subject, id, "approve");
+    expect(result).toEqual({ requestId: req.request_id, state: "awaiting_result" });
+    expect(JSON.stringify(result)).not.toContain(challengeId);
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    restart();
+    const recovered = new CircleBuyerSignOnlyProvider(challenges, host);
+    await expect(recovered.create(subject, id, "approve")).resolves.toEqual(result);
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    await expect(recovered.presentation(subject, id, "approve")).resolves.toEqual({ requestId: req.request_id, challengeId });
+    expect(host.fetch).toHaveBeenCalledTimes(3);
+    expect(buyer.read(id, "approve")?.transaction_hash).toBeNull();
+  });
+
+  it("holds the reservation without POST on provider inventory mismatch and missing credentials", async () => {
+    prepare();
+    let changed: Record<string, unknown> = {};
+    const { host, adapter } = providerHost(async (_url, init) => {
+      expect(init.method).toBe("GET");
+      return providerWallet(changed);
+    });
+    host.credentials.mockReturnValueOnce(null);
+    await expect(adapter.create(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_PROVIDER_SESSION_REQUIRED");
+    expect(host.fetch).not.toHaveBeenCalled();
+    for (changed of [{ userId: "other" }, { id: otherChallenge }, { address: terms.payee },
+      { custodyType: "DEVELOPER" }, { accountType: "SCA" }, { blockchain: "EVM-TESTNET" }, { state: "FROZEN" }]) {
+      await expect(adapter.create(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_PROVIDER_WALLET_MISMATCH");
+      expect(challenges.status(subject, id, "approve").state).toBe("reserved");
+    }
+    expect(host.fetch).toHaveBeenCalledTimes(7);
+  });
+
+  it("does not POST after revoked authority while reading provider wallet", async () => {
+    prepare();
+    const { host, adapter } = providerHost(async (_url, init) => {
+      expect(init.method).toBe("GET");
+      active = false;
+      return providerWallet();
+    });
+    await expect(adapter.create(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+    expect(host.fetch).toHaveBeenCalledTimes(1);
+    active = true;
+    expect(challenges.status(subject, id, "approve").state).toBe("reserved");
+  });
+
+  it("allows only one POST during concurrent provider reads", async () => {
+    prepare();
+    let reads = 0, posts = 0;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { adapter } = providerHost(async (_url, init) => {
+      if (init.method === "GET") {
+        if (++reads === 2) release();
+        await gate;
+        return providerWallet();
+      }
+      posts++;
+      return Response.json({ data: { challengeId } });
+    });
+    const results = await Promise.all([adapter.create(subject, id, "approve"), adapter.create(subject, id, "approve")]);
+    expect(reads).toBe(2);
+    expect(posts).toBe(1);
+    expect(results.some(r => r.state === "awaiting_result")).toBe(true);
+    expect(challenges.status(subject, id, "approve").challengeId).toBe(challengeId);
+  });
+
+  it.each(["lost", "redirect", "invalid", "oversized"] as const)("holds a claimed %s POST and never repeats it", async mode => {
+    prepare();
+    const { host, adapter } = providerHost(async (_url, init) => {
+      if (init.method === "GET") return providerWallet();
+      if (mode === "lost") throw Error("fixture-user-token-not-real");
+      if (mode === "redirect") return new Response(null, { status: 307, headers: { Location: "https://other.invalid" } });
+      if (mode === "oversized") return new Response("x".repeat(32769), { status: 200 });
+      return Response.json({ data: { challengeId: "malformed" } });
+    });
+    await expect(adapter.create(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_CHALLENGE_CREATE_UNCERTAIN");
+    expect(challenges.status(subject, id, "approve").state).toBe("awaiting_provider");
+    restart();
+    const recovered = new CircleBuyerSignOnlyProvider(challenges, host);
+    await expect(recovered.create(subject, id, "approve")).resolves.toMatchObject({ state: "awaiting_provider" });
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    await expect(recovered.presentation(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_ORIGINAL_CHALLENGE_REQUIRED");
+  });
+
+  it.each(["expiry", "revocation"] as const)("records an authenticated POST response after %s, but denies caller status/presentation", async change => {
+    const req = prepare();
+    const { host, adapter } = providerHost(async (_url, init) => {
+      if (init.method === "GET") return providerWallet();
+      if (change === "expiry") now = quote.expires_at_seconds * 1000;
+      else active = false;
+      return Response.json({ data: { challengeId } });
+    });
+    await expect(adapter.create(subject, id, "approve")).rejects.toThrow(
+      change === "expiry" ? "BULL_CIRCLE_CHALLENGE_EXPIRED" : "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+    restart();
+    const retained = sql.db.prepare("SELECT challenge_id,claimed FROM bull_circle_buyer_challenges_v1 WHERE request_id=?").get(req.request_id);
+    expect(retained).toMatchObject({challenge_id:challengeId,claimed:1});
+    const recovered = new CircleBuyerSignOnlyProvider(challenges, host);
+    await expect(recovered.presentation(subject, id, "approve")).rejects.toThrow();
+    await expect(recovered.create(subject, id, "approve")).rejects.toThrow();
+    expect(host.fetch).toHaveBeenCalledTimes(2);
+    expect(buyer.read(id,"approve")?.transaction_hash).toBeNull();
+  });
+
+  it("bounds a never-resolving provider POST without retry even if transport ignores abort", async () => {
+    prepare();
+    vi.useFakeTimers();
+    try {
+      const { host, adapter } = providerHost(async (_url, init) => {
+        if (init.method === "GET") return providerWallet();
+        return new Promise<Response>(() => {});
+      });
+      const pending = adapter.create(subject, id, "approve");
+      const rejected = expect(pending).rejects.toThrow("BULL_CIRCLE_CHALLENGE_CREATE_UNCERTAIN");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(host.fetch).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await rejected;
+      expect(host.fetch.mock.calls[1][1].signal?.aborted).toBe(true);
+      await expect(adapter.create(subject, id, "approve")).resolves.toMatchObject({ state: "awaiting_provider" });
+      expect(host.fetch).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not present the provider challenge if authority changes while the read is pending", async () => {
+    start();
+    const { host, adapter } = providerHost(async (_url, init) => {
+      expect(init.method).toBe("GET");
+      active = false;
+      return providerWallet();
+    });
+    await expect(adapter.presentation(subject, id, "approve")).rejects.toThrow("BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+    expect(host.fetch).toHaveBeenCalledTimes(1);
+    active = true;
+    expect(challenges.status(subject, id, "approve").state).toBe("awaiting_result");
   });
 });
