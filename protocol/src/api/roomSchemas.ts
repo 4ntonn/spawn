@@ -426,6 +426,30 @@ export const workflow = z.object({
     }
     snapshotIds.add(roleId);
   }
+  const contextIds = new Set<string>();
+  for (let i = 0; i < value.context_snapshot.length; i++) {
+    const contextId = value.context_snapshot[i]!.context_id;
+    if (contextIds.has(contextId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["context_snapshot", i, "context_id"],
+        message: "Duplicate context_id in context_snapshot",
+      });
+    }
+    contextIds.add(contextId);
+  }
+  const workflowArtifactIds = new Set<string>();
+  for (let i = 0; i < value.artifact_ids.length; i++) {
+    const artifactId = value.artifact_ids[i]!;
+    if (workflowArtifactIds.has(artifactId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifact_ids", i],
+        message: "Duplicate artifact_id in artifact_ids",
+      });
+    }
+    workflowArtifactIds.add(artifactId);
+  }
   const stepIds = new Set<string>();
   for (let i = 0; i < value.steps.length; i++) {
     const step = value.steps[i]!;
@@ -443,6 +467,18 @@ export const workflow = z.object({
         path: ["steps", i, "role_id"],
         message: "workflow steps must reference a role in role_snapshot",
       });
+    }
+    const stepArtifactIds = new Set<string>();
+    for (let j = 0; j < step.artifact_ids.length; j++) {
+      const artifactId = step.artifact_ids[j]!;
+      if (stepArtifactIds.has(artifactId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", i, "artifact_ids", j],
+          message: "Duplicate artifact_id in step artifact_ids",
+        });
+      }
+      stepArtifactIds.add(artifactId);
     }
   }
 });
