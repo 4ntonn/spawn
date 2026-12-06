@@ -652,8 +652,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     if not style["enabled"]:
         return "\n".join(lines) + "\n"
     if caption_words and _words_match_captions(captions, caption_words, duration_ms):
-        lines.extend(_karaoke_events(caption_words, style))
+        lines.extend(_karaoke_events(caption_words, style, duration_ms=duration_ms))
         return "\n".join(lines) + "\n"
+    sentence_captions = []
     for caption in captions[:32]:
         if not isinstance(caption, dict):
             continue
@@ -668,9 +669,29 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         end = min(duration_ms, raw_end)
         if end <= start:
             continue
+        sentence_captions.append((text, start, end))
+    # Adjacent sentence captions can overlap after centisecond
+    # rounding/clamping just like karaoke intervals, so resolve
+    # non-overlapping captions together. Captions that overlap in ms
+    # (validate_captions allows them) keep their independent intervals,
+    # as do more captions than centiseconds in the clip. Dense captions
+    # are not coalesced either (coalesce=False), since merging sentence
+    # captions would drop caption text.
+    order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])
+    sorted_intervals = [(sentence_captions[index][1], sentence_captions[index][2]) for index in order]
+    if len(sorted_intervals) <= max(1, duration_ms // 10) and all(
+        sorted_intervals[index][1] <= sorted_intervals[index + 1][0]
+        for index in range(len(sorted_intervals) - 1)
+    ):
+        intervals = [None] * len(sentence_captions)
+        for index, interval in zip(order, _ass_intervals(sorted_intervals, duration_ms, coalesce=False)):
+            intervals[index] = interval
+    else:
+        intervals = [_ass_interval(start, end, duration_ms) for _, start, end in sentence_captions]
+    for (text, start, end), (start_text, end_text) in zip(sentence_captions, intervals):
         if caption_style is None:
             # Historical, sentence-only requests retain their original appearance.
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{{\\q0}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Default,,0,0,0,,{{\\q0}}{text}")
         else:
             # Style sentence captions honestly; never invent word timing.
             group = [{"text": word} for word in text.split()]
@@ -679,7 +700,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
             texts = [_display_word(word["text"], style) for word in group]
             text = " ".join(texts) if line_break is None else " ".join(texts[:line_break]) + r"\N" + " ".join(texts[line_break:])
             tags = _entrance_tags(style, x, y, 0)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
     return "\n".join(lines) + "\n"
 
 
@@ -779,20 +800,36 @@ def _entrance_tags(style: dict, x: float, y: float, elapsed: int) -> str:
     return f"\\move({x:g},{y + offset:g},{x:g},{y:g},0,{remaining})"
 
 
-def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> list[str]:
+def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE, *, duration_ms: int) -> list[str]:
     groups: list[list[dict]] = []
     for word in words:
         if not groups or len(groups[-1]) == style["words_per_group"] or word["from_ms"] - groups[-1][-1]["to_ms"] > 350:
             groups.append([])
         groups[-1].append(word)
+    boundaries_by_group = [
+        sorted({word[key] for word in group for key in ("from_ms", "to_ms")}) for group in groups
+    ]
+    # Resolve every boundary interval together, across groups too:
+    # formatting adjacent intervals independently can make them overlap
+    # after centisecond rounding/clamping (987-996 ms and 996-1000 ms in
+    # a 1 s clip both became 0.99-1.00), so clamp/shift neighbours apart.
+    intervals = iter(_ass_intervals(
+        [(start, end) for boundaries in boundaries_by_group
+         for start, end in zip(boundaries, boundaries[1:])],
+        duration_ms,
+    ))
     lines = []
-    for group in groups:
+    for group, boundaries in zip(groups, boundaries_by_group):
         font_size, line_break = _group_layout(group, style)
         x, y = _group_position(group, style, font_size, line_break)
-        boundaries = sorted({word[key] for word in group for key in ("from_ms", "to_ms")})
         for start, end in zip(boundaries, boundaries[1:]):
-            if _ass_time(start) == _ass_time(end):
+            interval = next(intervals)
+            if interval is None:
+                # More boundary intervals than centiseconds in the clip:
+                # this state was merged into the previous event, as ASS
+                # cannot represent it separately without overlapping.
                 continue
+            start_text, end_text = interval
             elapsed = start - group[0]["from_ms"]
             entrance = _entrance_tags(style, x, y, elapsed)
             text = f"{{\\an5\\q2\\fs{font_size}{entrance}}}"
@@ -801,13 +838,178 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> l
                     text += r"\N" if index == line_break else " "
                 color = _ass_color(style["highlight_color"] if word["from_ms"] <= start < word["to_ms"] else style["text_color"])
                 text += f"{{\\c&H{color}&}}" + _display_word(word["text"], style)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{text}")
     return lines
 
 
 def _ass_time(ms: object) -> str:
     value = max(0, int(ms or 0))
-    seconds, millis = divmod(value, 1000)
+    # ASS timestamps carry centiseconds. Round to the nearest one instead of
+    # truncating, so a caption shorter than 10 ms does not collapse to a
+    # zero-length Dialogue event.
+    return _format_ass_centiseconds((value + 5) // 10)
+
+
+def _ass_interval(start_ms: int, end_ms: int, duration_ms: int) -> tuple[str, str]:
+    start, end = _ass_interval_centiseconds(start_ms, end_ms, duration_ms)
+    return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
+
+
+def _ass_interval_centiseconds(start_ms: int, end_ms: int, duration_ms: int) -> tuple[int, int]:
+    # Rounding each endpoint independently can still collapse a
+    # positive-duration caption (e.g. 1-4 ms or 6-14 ms) to equal
+    # centiseconds, so extend the end by one centisecond in that case.
+    # Constrain both ends to the clip boundary too: a caption starting
+    # in the final 5 ms would otherwise round to an interval entirely
+    # past the clip end (996-1000 ms in a 1 s clip -> 1.00-1.01).
+    limit = max(1, duration_ms // 10)
+    start = min((max(0, start_ms) + 5) // 10, limit - 1)
+    end = min(max((max(0, end_ms) + 5) // 10, start + 1), limit)
+    return start, end
+
+
+def _ass_intervals(
+    intervals_ms: list[tuple[int, int]], duration_ms: int, *, coalesce: bool = True
+) -> list[tuple[str, str] | None]:
+    """Format sorted, non-overlapping ms intervals as ASS intervals.
+
+    Intervals that are representable on their own -- at least 10 ms, or
+    already disjoint from their neighbours after centisecond rounding --
+    are anchored at their _ass_interval centiseconds and never moved by
+    neighbouring states, unless another long interval's centiseconds
+    overlap theirs (possible at the clip tail, across a short separator),
+    in which case neither is anchored. The remaining intervals are
+    resolved in the segments between anchored intervals: a consecutive
+    subset that has
+    more states than centiseconds in its local time window
+    [floor(start / 10), ceil(end / 10)) is coalesced by merging its
+    shortest adjacent states (merged entries return None), so a dense
+    cluster cannot repack its way into a following anchored cue. Each
+    segment is then clamped/shifted apart within its bounds (forward
+    pass, then backward from the segment end), so 987-996 ms and
+    996-1000 ms in a 1 s clip become 0.98-0.99 and 0.99-1.00 instead of
+    both 0.99-1.00. With coalesce=False (sentence captions, where merging
+    would drop text) a segment that would need coalescing keeps its
+    independent _ass_interval centiseconds instead.
+    """
+    limit = max(1, duration_ms // 10)
+    desired = [_ass_interval_centiseconds(start, end, duration_ms) for start, end in intervals_ms]
+    anchored = []
+    for index, (start, end) in enumerate(intervals_ms):
+        neighbours = [other for other in (index - 1, index + 1) if 0 <= other < len(intervals_ms)]
+        disjoint = all(
+            desired[index][1] <= desired[other][0] or desired[other][1] <= desired[index][0]
+            for other in neighbours
+        )
+        # Two long intervals can still overlap after rounding when both
+        # are clamped at the clip end, even when a short interval
+        # separates them in ms (1985-2005 and 2008-2018 ms in a 2018 ms
+        # clip both reach 2.01 s); neither is anchored then, so the
+        # segment resolver shrinks/shifts them apart instead. Check
+        # every other long interval, not only the immediate neighbours,
+        # so retained anchors are pairwise disjoint.
+        long_overlap = any(
+            intervals_ms[other][1] - intervals_ms[other][0] >= 10
+            and desired[index][0] < desired[other][1]
+            and desired[other][0] < desired[index][1]
+            for other in range(len(intervals_ms))
+            if other != index
+        )
+        anchored.append(disjoint or (end - start >= 10 and not long_overlap))
+    resolved: list[tuple[int, int] | None] = [
+        desired[index] if anchored[index] else None for index in range(len(intervals_ms))
+    ]
+    index = 0
+    while index < len(intervals_ms):
+        if anchored[index]:
+            index += 1
+            continue
+        segment_end = index
+        while segment_end < len(intervals_ms) and not anchored[segment_end]:
+            segment_end += 1
+        lower = desired[index - 1][1] if index else 0
+        upper = min(
+            desired[segment_end][0] if segment_end < len(intervals_ms) else limit,
+            -(-intervals_ms[segment_end - 1][1] // 10),
+            limit,
+        )
+        spans = [[start, end] for start, end in intervals_ms[index:segment_end]]
+        kept = list(range(index, segment_end))
+        fallback = False
+        while spans:
+            subset = _dense_subset(spans, lower, upper)
+            if subset is None:
+                break
+            if not coalesce:
+                # Keep every caption's text: fall back to independent
+                # intervals for this segment rather than merging.
+                fallback = True
+                break
+            first, last = subset
+            if first == last:
+                # No centisecond slot for this state between its
+                # anchored neighbours; coalesce it into them.
+                del kept[first], spans[first]
+                continue
+            merge = min(range(first, last), key=lambda i: spans[i + 1][1] - spans[i][0])
+            spans[merge][1] = spans[merge + 1][1]
+            del kept[merge + 1], spans[merge + 1]
+        if fallback:
+            for kept_index in range(index, segment_end):
+                resolved[kept_index] = desired[kept_index]
+            index = segment_end
+            continue
+        segment = [list(_ass_interval_centiseconds(start, end, duration_ms)) for start, end in spans]
+        for position in range(1, len(segment)):
+            if segment[position][0] < segment[position - 1][1]:
+                segment[position][0] = segment[position - 1][1]
+                segment[position][1] = max(segment[position][1], segment[position][0] + 1)
+        if segment and segment[-1][1] > upper:
+            segment[-1][1] = upper
+            segment[-1][0] = min(segment[-1][0], upper - 1)
+            for position in range(len(segment) - 2, -1, -1):
+                segment[position][1] = min(segment[position][1], segment[position + 1][0])
+                segment[position][0] = min(segment[position][0], segment[position][1] - 1)
+        for kept_index, (start, end) in zip(kept, segment):
+            resolved[kept_index] = (start, end)
+        index = segment_end
+    return [
+        None
+        if interval is None
+        else (_format_ass_centiseconds(interval[0]), _format_ass_centiseconds(interval[1]))
+        for interval in resolved
+    ]
+
+
+def _dense_subset(spans: list[list[int]], lower: int, upper: int) -> tuple[int, int] | None:
+    """First consecutive subset with more states than local centiseconds.
+
+    Subset i..j fits its local window when j - i + 1 <= window_end -
+    window_start, where the window is [floor(start_i / 10),
+    ceil(end_j / 10)), capped by the segment bounds at the segment
+    edges. Rearranged, an interior subset is dense when
+    floor(start_i / 10) - i > window_end - j - 1, so a prefix maximum
+    finds one in linear time.
+    """
+    best_index = None
+    best_value = None
+    for last, (_, end) in enumerate(spans):
+        if last:
+            value = spans[last][0] // 10 - last
+            if best_value is None or value > best_value:
+                best_index, best_value = last, value
+        window_end = -(-end // 10)
+        if last == len(spans) - 1:
+            window_end = min(window_end, upper)
+        if last + 1 > window_end - max(spans[0][0] // 10, lower):
+            return 0, last
+        if best_value is not None and best_value > window_end - last - 1:
+            return best_index, last
+    return None
+
+
+def _format_ass_centiseconds(centiseconds: int) -> str:
+    seconds, centis = divmod(centiseconds, 100)
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}.{millis // 10:02d}"
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"
