@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const CONTRACT = '0x6d2497add067d06490b6d9ed2a1f80710b4ec404';
 const FIXTURE_BLOB = '0293518444ec282a2a77b364375da1773245ac41';
@@ -90,6 +92,15 @@ async function main() {
   const report = await observeRuntime({endpoints:[process.env.BULL_BASE_RPC_A,process.env.BULL_BASE_RPC_B],expectedRuntime:fixture.onchainBytecode});
   console.log(JSON.stringify({...report,fixture_blob:FIXTURE_BLOB,observed_at:new Date().toISOString()},null,2));
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a checkout
+// reached through a directory alias or a linked script compared unequal here and the CLI exited 0
+// without reading the fixture, calling either endpoint or printing the held disposition.
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   main().catch(()=>{ console.error('BULL_BASE_RUNTIME_OBSERVATION_HELD'); process.exitCode=1; });
 }

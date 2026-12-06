@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -33,7 +33,7 @@ const exec = promisify(execFile);
 
 // Run the real CLI with its real fixture and replace only external RPC transport.
 // A temporary copy lets a corrupted/missing fixture exercise the actual file boundary.
-async function cli(t, {fixtureState = 'retained', transport = 'match'} = {}) {
+async function cli(t, {fixtureState = 'retained', transport = 'match', via = 'direct'} = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'bull-runtime-cli-'));
   t.after(() => rm(dir, {recursive:true, force:true}));
   const verification = join(dir, 'verification');
@@ -63,9 +63,19 @@ async function cli(t, {fixtureState = 'retained', transport = 'match'} = {}) {
       return new Response(JSON.stringify({jsonrpc:'2.0',id:req.id,result}));
     };
   `);
+  // Reach the same script through a directory alias or a file link, as a symlinked checkout or a bin link does.
+  let entry = script;
+  if (via === 'directory') {
+    const alias = join(dir, 'linked-checkout');
+    await symlink(dir, alias, 'dir');
+    entry = join(alias, 'verification', 'bull-base-runtime-rpc.mjs');
+  } else if (via === 'file') {
+    entry = join(dir, 'linked-bull-base-runtime-rpc.mjs');
+    await symlink(script, entry);
+  }
   let outcome;
   try {
-    outcome = {code:0, ...await exec(process.execPath, ['--import', pathToFileURL(preload).href, script], {
+    outcome = {code:0, ...await exec(process.execPath, ['--import', pathToFileURL(preload).href, entry], {
       cwd:tmpdir(), timeout:5000,
       env:{BULL_BASE_RPC_A:'https://a.example/SECRET_A', BULL_BASE_RPC_B:'https://b.example/?key=SECRET_B'},
     })};
@@ -120,6 +130,23 @@ test('CLI loads the pinned runtime independent of cwd and emits only non-authori
   assert.equal(codeCalls.length, 2);
   for (const call of codeCalls) assert.deepEqual(call.params, ['0x6d2497add067d06490b6d9ed2a1f80710b4ec404', {blockHash:hash,requireCanonical:true}]);
 });
+
+for (const via of ['directory', 'file']) {
+  test(`CLI reached through a ${via} alias reports and holds exactly as when run directly`, async t => {
+    const matched = await cli(t, {via});
+    assert.equal(matched.code, 0, matched.stderr);
+    assert.equal(matched.stderr, '');
+    const report = JSON.parse(matched.stdout);
+    assert.equal(report.fixture_blob, '0293518444ec282a2a77b364375da1773245ac41');
+    assert.equal(report.submission_authorized, false);
+    assert.equal(matched.calls.length, 12);
+    const held = await cli(t, {via, fixtureState:'changed'});
+    assert.equal(held.code, 1);
+    assert.equal(held.stdout, '');
+    assert.equal(held.stderr, 'BULL_BASE_RUNTIME_OBSERVATION_HELD\n');
+    assert.deepEqual(held.calls, []);
+  });
+}
 
 for (const fixtureState of ['changed', 'missing']) {
   test(`CLI holds a ${fixtureState} fixture before any RPC`, async t => {
