@@ -15,6 +15,7 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream();
     const execution = nativeExecutionContext();
+    const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
     void (async () => {
       requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
@@ -53,12 +54,12 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       const identity = await bindingIdentity(binding);
       requireCondition(identity.conversation_id === instanceId, 'NATIVE_CONVERSATION_MISMATCH');
       const request = await prepareModelRequest(binding, identity.binding_hash, execution.callSite, model, context, options);
-      requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       const pin = binding.work_preference;
       if (pin) requireCondition(typeof native.executePreferenceModel === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
       const pending = pin ? native.executePreferenceModel!(request, pin) : native.executeModel(request);
-      const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, options?.signal));
+      const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, signal));
       requireCondition(result.request_key === request.request_key && result.wire_sha256 === request.wire_sha256,
         'NATIVE_ORIGINAL_MISMATCH');
       requireCondition(result.state === 'recorded', 'NATIVE_EFFECT_OUTCOME_UNKNOWN');
@@ -69,7 +70,7 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       // present, and every completion, must match the recorded provider request.
       requireCondition(message.responseId === result.provider_request_id ||
         (message.stopReason === 'error' && message.responseId === undefined), 'NATIVE_PROVIDER_RECEIPT_MISMATCH');
-      requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       message.usage.cost.total = Number(result.cost_micro_usd) / 1_000_000;
       if (message.stopReason === 'error') {
