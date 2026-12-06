@@ -185,7 +185,12 @@ const analysis = z.object({
   finding: z.enum(["positive", "negative", "inconclusive", "not_evaluated"]),
   estimate: z.number().finite().nullable(),
   uncertainty: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("interval"), lower: z.number().finite(), upper: z.number().finite(), level: z.number().gt(0).lt(1) }).strict(),
+    z.object({ kind: z.literal("interval"), lower: z.number().finite(), upper: z.number().finite(), level: z.number().gt(0).lt(1) })
+      .strict()
+      .refine((u) => u.lower <= u.upper, {
+        message: "Uncertainty interval lower bound must not exceed upper bound",
+        path: ["lower"],
+      }),
     z.object({ kind: z.literal("not_estimated"), reason: text }).strict(),
   ]),
   included_attempt_ids: z.array(id).max(RESEARCH_EXPERIMENT_LIMITS.attempts),
