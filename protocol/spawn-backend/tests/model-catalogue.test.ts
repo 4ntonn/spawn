@@ -327,4 +327,58 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
       }).success,
     ).toBe(false);
   });
+
+  it("rejects an unavailable model or coordinator with no reason, and accepts one with a reason", async () => {
+    const { modelOptionsSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const baseDisplay = makeModel().display;
+    const parseOptions = (model: Record<string, unknown>) =>
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [model],
+      }).success;
+    // An unavailable model with no reason is the same contradiction as an
+    // available model with a reason, only the other direction: the snapshot
+    // claims the model is down but says nothing about why.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: null,
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "disabled",
+        generation_routes: [],
+      }),
+    ).toBe(true);
+    // The coordinator pair mirrors available/unavailable_reason.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: null,
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: "disabled",
+        generation_routes: [],
+      }),
+    ).toBe(true);
+  });
 });

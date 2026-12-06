@@ -127,6 +127,13 @@ export const modelOptionsSchema = z
           message: "Available model cannot have an unavailable_reason",
         });
       }
+      if (!model.available && model.unavailable_reason === null) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "unavailable_reason"],
+          message: "Unavailable model must have an unavailable_reason",
+        });
+      }
       if (
         model.coordinator_available &&
         model.coordinator_unavailable_reason != null
@@ -136,6 +143,17 @@ export const modelOptionsSchema = z
           path: ["models", i, "coordinator_unavailable_reason"],
           message:
             "Coordinator-available model cannot have a coordinator_unavailable_reason",
+        });
+      }
+      if (
+        model.coordinator_available === false &&
+        model.coordinator_unavailable_reason == null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "Coordinator-unavailable model must have a coordinator_unavailable_reason",
         });
       }
     }
