@@ -500,10 +500,12 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 "-i", str(source), *maps,
                 # The tier caps the short side, so a portrait recording keeps 720x1280
                 # rather than 406x720. libx264 with yuv420p needs even sides: round an
-                # odd one down one row, and derive the other with -2.
+                # odd one down one row, and derive the other with -2. A one-pixel side
+                # would round to 0, which scale reads as "keep the odd side" and the
+                # encoder then rejects, so floor the capped side at two pixels.
                 "-vf", (
-                    f"scale=w='if(gte(iw,ih),-2,min({height},trunc(iw/2)*2))'"
-                    f":h='if(gte(iw,ih),min({height},trunc(ih/2)*2),-2)'"
+                    f"scale=w='if(gte(iw,ih),-2,min({height},max(2,trunc(iw/2)*2)))'"
+                    f":h='if(gte(iw,ih),min({height},max(2,trunc(ih/2)*2)),-2)'"
                 ),
                 "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",
