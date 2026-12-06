@@ -84,8 +84,8 @@ export type ModelRecommendation = z.infer<typeof modelRecommendationSchema>;
 export const modelOptionsSchema = z
   .object({
     schema_version: z.literal("spawn.model-options.v1"),
-    snapshot_sha256: z.string(),
-    observed_at: z.string(),
+    snapshot_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    observed_at: z.string().datetime(),
     models: z.array(
       providerDisplaySchema.safeExtend({
         available: z.boolean(),
@@ -125,6 +125,17 @@ export const modelOptionsSchema = z
           code: "custom",
           path: ["models", i, "unavailable_reason"],
           message: "Available model cannot have an unavailable_reason",
+        });
+      }
+      if (
+        model.coordinator_available &&
+        model.coordinator_unavailable_reason != null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "Coordinator-available model cannot have a coordinator_unavailable_reason",
         });
       }
     }
