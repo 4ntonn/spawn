@@ -228,5 +228,63 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
         ],
       }).success,
     ).toBe(false);
+
+    expect(
+      modelRecommendationSchema.safeParse({
+        recommended_model_id: "   ",
+        alternative_model_ids: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: "disabled",
+            generation_routes: [],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: [{ route_id: "", pricing_version: "v1" }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: [],
+          },
+        ],
+        recommendations: {
+          default: {
+            recommended_model_id: "nonexistent/model",
+            alternative_model_ids: [],
+          },
+        },
+      }).success,
+    ).toBe(false);
   });
 });
