@@ -107,6 +107,7 @@ function validateRedirectUri(raw, loopbackMode) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error('redirect_uri_loopback_port_required');
     }
+    if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
     return true;
   }
   throw new Error('redirect_uri_protocol_invalid');

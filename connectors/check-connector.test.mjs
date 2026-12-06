@@ -122,3 +122,31 @@ test('refuses symlinks, BOMs, and invalid UTF-8 files', async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('rejects non-canonical loopback http redirect URIs and accepts canonical ones', () => {
+  for (const canonical of [
+    'http://127.0.0.1:27950/callback',
+    'http://localhost:27950/callback',
+    'http://[::1]:27950/callback',
+    'http://127.0.0.1:27950/',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ redirect_uris: [canonical] }), ALLOWED_SCOPES).redirect_count,
+      1,
+      canonical,
+    );
+  }
+  for (const nonCanonical of [
+    'http://127.0.0.1:27950/a/../callback',
+    'http://localhost:27950/callback ',
+    'http://127.0.0.1:27950/callback\\extra',
+    'http://127.0.0.1:27950',
+    'http://127.0.0.1:80/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [nonCanonical] }), ALLOWED_SCOPES),
+      /redirect_uri_non_canonical/,
+      nonCanonical,
+    );
+  }
+});
