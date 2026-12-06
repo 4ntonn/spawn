@@ -57,6 +57,7 @@ export function walletFixture() {
     return { sql, tx, orders, buyer, attest, settlement, credit, recovery };
   }
   let mounted = open();
+  let attestationChain: ReturnType<typeof attestationFixture> | null = null;
   mounted.orders.reserve(terms, approvals(terms));
   async function buyerOriginal(step: "approve" | "fund", signed = true) {
     const request = mounted.buyer.prepare(id, step, { ...gas, nonce: gas.nonce + (step === "fund" ? 1 : 0) },
@@ -97,6 +98,7 @@ export function walletFixture() {
         nonce: gas.nonce + (step === "fund" ? 1 : 0) })));
     const fund = await signed("fund");
     const f = attestationFixture(fund.hash!);
+    attestationChain = f;
     now = f.now * 1000;
     mounted.sql.exec("UPDATE bull_funded_orders SET funding_tx=?,agreement_id=?,body=? WHERE order_id=?",
       f.order.funding_tx, f.order.lock!.agreement_id, JSON.stringify(f.order), id);
@@ -131,6 +133,7 @@ export function walletFixture() {
   };
   return { get mounted() { return mounted; }, mandate, buyerOriginal, funded, settlementOriginal,
     claimOriginal, attestOriginal, original, raw,
+    get attestationChain() { return attestationChain; },
     revoke: () => { allowed = false; mandate.allows.mockClear(); mandate.signOnly.mockClear(); },
     expire: () => { now = (terms.expires_at_seconds + 1000) * 1000; },
     reopen: () => { mounted.sql.db.close(); mounted = open(); return mounted; },
