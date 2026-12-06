@@ -114,7 +114,7 @@ class EditManifestTest(unittest.TestCase):
                              "text": " ".join(word["text"] for word in group)} for group in groups]
         request = {"job_id": "render_unicode", "source_get_url": "https://objects.example.test/source.mp4",
                    "source_sha256": plan["source_sha256"], "source_bytes": 2000, "duration_ms": 60_000,
-                   "openshorts_commit": OPENSHORTS_COMMIT, "clips": [render_clip(envelope(plan)) for _ in range(4)]}
+                   "openshorts_commit": OPENSHORTS_COMMIT, "clips": [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(render_clip(envelope(plan)) for _ in range(4))]}
         raw = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
         self.assertLess(len(raw), 262_144)
         parsed = parse_render_request(raw)
