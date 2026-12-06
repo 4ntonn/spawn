@@ -22,15 +22,17 @@ export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc
   getGenesisHash:()=>connection.getGenesisHash(),
   async getSignatureStatus(signature){const result=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});requireCondition(Array.isArray(result?.value),'INVALID_SIGNATURE_STATUS');const value=result.value[0];if(!value)return null;requireCondition(typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,'err')&&value.err!==undefined,'INVALID_SIGNATURE_STATUS');requireCondition(value.confirmationStatus===undefined||value.confirmationStatus===null||(typeof value.confirmationStatus==='string'&&CONFIRMATION_STATUSES.has(value.confirmationStatus)),'INVALID_SIGNATURE_STATUS');return {confirmation_status:value.confirmationStatus??null,err:value.err,slot:safeSlot(value.slot,'INVALID_STATUS_SLOT')};},
   async getFeeTransaction(signature){
-   const result=await connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});if(!result?.meta||typeof result.meta!=='object'||!Object.hasOwn(result.meta,'err')||result.meta.err===undefined)return null;
+   const result=await connection.getTransaction(signature,{commitment:'finalized',maxSupportedTransactionVersion:0});if(!result?.meta||typeof result.meta!=='object'||Array.isArray(result.meta)||!Object.hasOwn(result.meta,'err')||result.meta.err===undefined)return null;
    const slot=safeSlot(result.slot,'INVALID_TRANSACTION_SLOT');
-   requireCondition(result.transaction!=null&&typeof result.transaction==='object','INVALID_TRANSACTION_SIGNATURES');
+   requireCondition(result.transaction!=null&&typeof result.transaction==='object'&&!Array.isArray(result.transaction),'INVALID_TRANSACTION_SIGNATURES');
    const signatures=denseArray<unknown>(result.transaction.signatures,'INVALID_TRANSACTION_SIGNATURES');
    requireCondition(signatures.length>0&&signatures.every((sig):sig is string=>typeof sig==='string'&&sig.length>0),'INVALID_TRANSACTION_SIGNATURES');
    const message=result.transaction.message;
    requireCondition(message!=null&&typeof message==='object'&&typeof message.getAccountKeys==='function'&&typeof message.isAccountSigner==='function'&&typeof message.isAccountWritable==='function','MALFORMED_TRANSACTION_MESSAGE');
    const keys=message.getAccountKeys({accountKeysFromLookups:result.meta.loadedAddresses});
-   const account=(index:number)=>{requireCondition(typeof index==='number'&&Number.isSafeInteger(index)&&index>=0&&index<keys.length,'MISSING_TRANSACTION_ACCOUNT');const key=keys.get(index);requireCondition(key,'MISSING_TRANSACTION_ACCOUNT');return key.toBase58();};
+   requireCondition(keys!=null&&typeof keys==='object'&&typeof keys.get==='function'&&Number.isSafeInteger(keys.length)&&keys.length>=0,'MALFORMED_TRANSACTION_MESSAGE');
+   const account=(index:number)=>{requireCondition(typeof index==='number'&&Number.isSafeInteger(index)&&index>=0&&index<keys.length,'MISSING_TRANSACTION_ACCOUNT');const key=keys.get(index) as {toBase58?:unknown}|undefined;requireCondition(key!=null&&typeof key==='object','MISSING_TRANSACTION_ACCOUNT');const toBase58=key.toBase58;requireCondition(typeof toBase58==='function','MALFORMED_TRANSACTION_MESSAGE');const encoded=toBase58.call(key);requireCondition(typeof encoded==='string'&&encoded.length>0,'MALFORMED_TRANSACTION_MESSAGE');return encoded;};
+   const flag=(value:unknown)=>{requireCondition(typeof value==='boolean','MALFORMED_TRANSACTION_MESSAGE');return value;};
    const preBalances=denseArray<number>(result.meta.preBalances,'INCOMPLETE_TRANSACTION_BALANCES');
    const postBalances=denseArray<number>(result.meta.postBalances,'INCOMPLETE_TRANSACTION_BALANCES');
    requireCondition(preBalances.length===keys.length&&postBalances.length===keys.length,'INCOMPLETE_TRANSACTION_BALANCES');
@@ -38,7 +40,7 @@ export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc
    const instructions:InstructionDto[]=compiled.map(ix=>{
     requireCondition(ix!==null&&typeof ix==='object'&&ix.data instanceof Uint8Array,'MALFORMED_TRANSACTION_MESSAGE');
     const accountIndexes=denseArray<number>(ix.accountKeyIndexes,'MALFORMED_TRANSACTION_MESSAGE');
-    return {program_id:account(ix.programIdIndex),accounts:accountIndexes.map(index=>({public_key:account(index),is_signer:message.isAccountSigner(index),is_writable:message.isAccountWritable(index)})),data_base64:Buffer.from(ix.data).toString('base64')};
+    return {program_id:account(ix.programIdIndex),accounts:accountIndexes.map(index=>({public_key:account(index),is_signer:flag(message.isAccountSigner(index)),is_writable:flag(message.isAccountWritable(index))})),data_base64:Buffer.from(ix.data).toString('base64')};
    });
    let inner_instructions=null;
    if(result.meta.innerInstructions!=null){
