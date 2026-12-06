@@ -18,6 +18,7 @@ import {
 } from "./bull-base-funding";
 import { idSchema } from "./contracts";
 import type { BullFeeQuote } from "./bull-base-signed";
+import {requireBaseBullCrossRailExclusive,requireBaseBullOrderLockIndex} from "./bull-cross-rail-lock";
 
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const evmHash = z.string().regex(/^0x[a-f0-9]{64}$/);
@@ -268,9 +269,9 @@ export class BullFundedOrderStore {
   }
 
   read(orderId: string): BullOrder | null {
-    const row = rows<{ body: string }>(
+    const row = rows<{ order_id:string;chain:string;funding_tx:string|null;agreement_id:string|null;body:string }>(
       this.sql,
-      "SELECT body FROM bull_funded_orders WHERE order_id=?",
+      "SELECT order_id,chain,funding_tx,agreement_id,body FROM bull_funded_orders WHERE order_id=?",
       orderId,
     )[0];
     if (!row) return null;
@@ -287,6 +288,7 @@ export class BullFundedOrderStore {
       throw new DomainError("BULL_ORDER_CORRUPT", 500);
     }
     order.deferred_credit ??= null;
+    requireBaseBullOrderLockIndex(this.sql,row,order);
     return order;
   }
 
@@ -912,6 +914,9 @@ export class BullFundedOrderStore {
     return this.tx(() => {
       const order = this.must(orderId);
       update(order);
+      if(order.terms.chain==="base")requireBaseBullCrossRailExclusive(this.sql,"funded-order",{
+        fundingTx:order.funding_tx,agreementId:order.lock?.agreement_id??null,
+      });
       this.sql.exec(
         "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
         order.funding_tx,
