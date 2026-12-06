@@ -34,20 +34,29 @@ export function projectBullCatalogue(rooms, nativeTargets) {
     version: 1,
     rooms: rooms
       .map((room) => {
-        const roles = new Map(
-          room.residents.map((role) => [role.id, role.kind]),
-        );
+        const roles = new Map();
+        for (const role of room.residents) {
+          if (roles.has(role.id))
+            throw new Error(`Duplicate resident ${role.id} in room ${room.id}`);
+          roles.set(role.id, role.kind);
+        }
         return {
           id: room.id,
           definition_hash: hash(room),
           input: room.brief,
           deliverable: room.output,
           acceptance: room.acceptance,
-          stages: room.workflow.map((step) => ({
+          stages: room.workflow.map((step) => {
+            if (!roles.has(step.roleId))
+              throw new Error(
+                `Unknown resident ${step.roleId} for stage ${step.id} in room ${room.id}`,
+              );
+            return {
             id: step.id,
             contributor: roles.get(step.roleId),
             evidence: step.manualEvidence ?? "text",
-          })),
+            };
+          }),
           exchanges: room.exchanges.map((edge) => ({
             target: edge.target,
             request: edge.description,
