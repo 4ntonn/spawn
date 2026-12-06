@@ -1,0 +1,366 @@
+/** Offline validator for SPAWN connector manifests (`spawn.connector-manifest.v1`). */
+import { constants } from 'node:fs';
+import { lstat, open, readdir, readFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const CONNECTOR_SCHEMA_VERSION = 'spawn.connector-manifest.v1';
+export const SPAWN_MCP_ENDPOINT = 'https://spawnbackrooms.com/api/v1/external-work/mcp';
+export const MAX_CONNECTOR_BYTES = 65_536;
+
+const REQUIRED_KEYS = [
+  'schema_version',
+  'host_id',
+  'display_name',
+  'transport',
+  'mcp_endpoint',
+  'auth_flow',
+  'client_id',
+  'loopback_port_mode',
+  'redirect_uris',
+  'requested_scopes',
+  'status',
+  'docs_url',
+];
+const OPTIONAL_KEYS = ['verified_host_version', 'setup_command'];
+const ALLOWED_KEYS = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
+const FORBIDDEN_SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bBearer\s+[A-Za-z0-9._-]{8,}/i,
+  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}/,
+  /\bsk-[A-Za-z0-9_-]{20,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /client_secret/i,
+];
+
+function isPlainObject(v) {
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+  );
+}
+
+function readOwn(obj, key, reason) {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) throw new Error(reason);
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc || !('value' in desc) || !desc.enumerable) throw new Error(reason);
+  return desc.value;
+}
+
+function hasControlChars(s) {
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function assertBoundedString(v, minLen, maxLen, reason) {
+  if (typeof v !== 'string' || hasControlChars(v)) throw new Error(reason);
+  const trimmed = v.trim();
+  if (trimmed.length < minLen || v.length > maxLen) throw new Error(reason);
+  return v;
+}
+
+function assertNoSecrets(value, reason) {
+  for (const pattern of FORBIDDEN_SECRET_PATTERNS) {
+    if (pattern.test(value)) throw new Error(reason);
+  }
+}
+
+function validateRedirectUri(raw, loopbackMode) {
+  assertBoundedString(raw, 8, 2048, 'redirect_uri_invalid');
+  if (raw.includes('*')) throw new Error('redirect_uri_wildcard_forbidden');
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('redirect_uri_invalid');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error('redirect_uri_components_forbidden');
+  }
+  if (url.protocol === 'https:') {
+    if (
+      !url.hostname ||
+      url.hostname === 'localhost' ||
+      url.hostname === '127.0.0.1' ||
+      url.hostname === '[::1]' ||
+      url.hostname.endsWith('.invalid')
+    ) {
+      throw new Error('redirect_uri_https_host_invalid');
+    }
+    if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
+    return false;
+  }
+  if (url.protocol === 'http:') {
+    if (loopbackMode === 'none') throw new Error('loopback_redirect_forbidden_for_none_mode');
+    if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost' && url.hostname !== '[::1]') {
+      throw new Error('redirect_uri_non_loopback_http');
+    }
+    const portMatch = /^http:\/\/(?:\[::1\]|127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(?:\/|$)/.exec(raw);
+    if (!portMatch) throw new Error('redirect_uri_loopback_port_required');
+    const port = Number(portMatch[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('redirect_uri_loopback_port_required');
+    }
+    return true;
+  }
+  throw new Error('redirect_uri_protocol_invalid');
+}
+
+export function validateConnectorManifest(manifest, allowedScopes) {
+  if (!isPlainObject(manifest)) throw new Error('manifest_not_object');
+  const keys = Reflect.ownKeys(manifest);
+  if (!keys.every((k) => typeof k === 'string')) throw new Error('manifest_invalid_keys');
+  for (const key of keys) {
+    if (!ALLOWED_KEYS.has(key)) throw new Error(`manifest_unknown_field:${key}`);
+  }
+  for (const key of REQUIRED_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(manifest, key)) {
+      throw new Error(`manifest_missing_field:${key}`);
+    }
+  }
+
+  const schemaVersion = readOwn(manifest, 'schema_version', 'schema_version_invalid');
+  if (schemaVersion !== CONNECTOR_SCHEMA_VERSION) throw new Error('schema_version_invalid');
+
+  const hostId = readOwn(manifest, 'host_id', 'host_id_invalid');
+  if (typeof hostId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,31}$/.test(hostId)) {
+    throw new Error('host_id_invalid');
+  }
+
+  const displayName = assertBoundedString(
+    readOwn(manifest, 'display_name', 'display_name_invalid'),
+    1,
+    80,
+    'display_name_invalid',
+  );
+
+  const transport = readOwn(manifest, 'transport', 'transport_invalid');
+  if (transport !== 'streamable_http' && transport !== 'stdio_bridge') {
+    throw new Error('transport_invalid');
+  }
+
+  const mcpEndpoint = readOwn(manifest, 'mcp_endpoint', 'mcp_endpoint_invalid');
+  if (mcpEndpoint !== SPAWN_MCP_ENDPOINT) throw new Error('mcp_endpoint_invalid');
+
+  const authFlow = readOwn(manifest, 'auth_flow', 'auth_flow_invalid');
+  if (authFlow !== 'oauth2_pkce_s256') throw new Error('auth_flow_invalid');
+
+  const clientId = readOwn(manifest, 'client_id', 'client_id_invalid');
+  if (
+    clientId !== null &&
+    (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{2,64}$/.test(clientId))
+  ) {
+    throw new Error('client_id_invalid');
+  }
+
+  const loopbackMode = readOwn(manifest, 'loopback_port_mode', 'loopback_port_mode_invalid');
+  if (loopbackMode !== 'none' && loopbackMode !== 'fixed' && loopbackMode !== 'rfc8252_ephemeral') {
+    throw new Error('loopback_port_mode_invalid');
+  }
+
+  const redirectUris = readOwn(manifest, 'redirect_uris', 'redirect_uris_invalid');
+  if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 8) {
+    throw new Error('redirect_uris_invalid');
+  }
+  const seenUris = new Set();
+  let loopbackCount = 0;
+  for (let i = 0; i < redirectUris.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(redirectUris, i)) {
+      throw new Error('redirect_uris_sparse');
+    }
+    const uri = redirectUris[i];
+    if (seenUris.has(uri)) throw new Error('redirect_uris_duplicate');
+    seenUris.add(uri);
+    if (validateRedirectUri(uri, loopbackMode)) loopbackCount += 1;
+  }
+  if ((loopbackMode === 'fixed' || loopbackMode === 'rfc8252_ephemeral') && loopbackCount === 0) {
+    throw new Error('loopback_redirect_required');
+  }
+
+  const allowedScopeSet = new Set(allowedScopes);
+  const requestedScopes = readOwn(manifest, 'requested_scopes', 'requested_scopes_invalid');
+  if (!Array.isArray(requestedScopes) || requestedScopes.length === 0 || requestedScopes.length > 32) {
+    throw new Error('requested_scopes_invalid');
+  }
+  const seenScopes = new Set();
+  for (let i = 0; i < requestedScopes.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(requestedScopes, i)) {
+      throw new Error('requested_scopes_sparse');
+    }
+    const scope = requestedScopes[i];
+    if (typeof scope !== 'string' || !allowedScopeSet.has(scope)) {
+      throw new Error(`requested_scope_unknown:${String(scope)}`);
+    }
+    if (seenScopes.has(scope)) throw new Error('requested_scopes_duplicate');
+    seenScopes.add(scope);
+  }
+
+  const status = readOwn(manifest, 'status', 'status_invalid');
+  if (status !== 'proposed' && status !== 'documented' && status !== 'verified') {
+    throw new Error('status_invalid');
+  }
+
+  let verifiedHostVersion;
+  if (Object.prototype.hasOwnProperty.call(manifest, 'verified_host_version')) {
+    verifiedHostVersion = assertBoundedString(
+      readOwn(manifest, 'verified_host_version', 'verified_host_version_invalid'),
+      1,
+      120,
+      'verified_host_version_invalid',
+    );
+  }
+  if (status === 'verified') {
+    if (clientId === null) throw new Error('verified_requires_client_id');
+    if (!verifiedHostVersion) throw new Error('verified_requires_host_version');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(manifest, 'setup_command')) {
+    const setupCommand = assertBoundedString(
+      readOwn(manifest, 'setup_command', 'setup_command_invalid'),
+      1,
+      512,
+      'setup_command_invalid',
+    );
+    assertNoSecrets(setupCommand, 'setup_command_contains_secret');
+  }
+
+  const docsUrlRaw = assertBoundedString(
+    readOwn(manifest, 'docs_url', 'docs_url_invalid'),
+    10,
+    512,
+    'docs_url_invalid',
+  );
+  let docsUrl;
+  try {
+    docsUrl = new URL(docsUrlRaw);
+  } catch {
+    throw new Error('docs_url_invalid');
+  }
+  if (docsUrl.protocol !== 'https:' || docsUrl.username || docsUrl.password) {
+    throw new Error('docs_url_invalid');
+  }
+
+  return {
+    host_id: hostId,
+    display_name: displayName.trim(),
+    transport,
+    client_id: clientId,
+    loopback_port_mode: loopbackMode,
+    redirect_count: redirectUris.length,
+    scope_count: requestedScopes.length,
+    status,
+  };
+}
+
+export async function readConnectorFileBounded(filePath) {
+  const info = await lstat(filePath);
+  if (!info.isFile()) throw new Error('file_not_regular');
+  if (info.size > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
+  const handle = await open(filePath, flags);
+  try {
+    const fdInfo = await handle.stat();
+    if (!fdInfo.isFile()) throw new Error('file_not_regular');
+    if (fdInfo.size > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+    const buf = Buffer.allocUnsafe(MAX_CONNECTOR_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+    const slice = buf.subarray(0, offset);
+    if (slice.length >= 3 && slice[0] === 0xef && slice[1] === 0xbb && slice[2] === 0xbf) {
+      throw new Error('invalid_json');
+    }
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(slice);
+      return JSON.parse(text);
+    } catch {
+      throw new Error('invalid_json');
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+async function discoverConnectorFiles(connectorsDir) {
+  const entries = await readdir(connectorsDir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+    const candidate =
+      entry.name === 'template'
+        ? join(connectorsDir, entry.name, 'connector.example.json')
+        : join(connectorsDir, entry.name, 'connector.json');
+    try {
+      const stat = await lstat(candidate);
+      if (stat.isFile()) files.push(candidate);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+  }
+  return files;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.length === 0) throw new Error('usage_error');
+
+  const connectorsDir = dirname(fileURLToPath(import.meta.url));
+  const contractBytes = await readFile(
+    new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url),
+    'utf8',
+  );
+  const contract = JSON.parse(contractBytes);
+  const allowedScopes = contract?.auth?.scopes;
+  if (!Array.isArray(allowedScopes) || allowedScopes.length === 0) {
+    throw new Error('contract_scopes_unavailable');
+  }
+
+  const targets =
+    args.length === 1 && args[0] === '--all'
+      ? await discoverConnectorFiles(connectorsDir)
+      : args.map((p) => resolve(p));
+  if (targets.length === 0) throw new Error('no_connector_manifests_found');
+
+  const results = [];
+  for (const target of targets) {
+    const manifest = await readConnectorFileBounded(target);
+    results.push(validateConnectorManifest(manifest, allowedScopes));
+  }
+  console.log(JSON.stringify({ status: 'ok', count: results.length, connectors: results }, null, 2));
+}
+
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+
+if (isCliEntry(process.argv[1])) {
+  try {
+    await main();
+  } catch (err) {
+    const reason =
+      ['ENOENT', 'EACCES', 'EISDIR', 'ELOOP', 'ENOTDIR'].includes(err?.code)
+        ? 'file_unavailable'
+        : typeof err?.message === 'string'
+          ? err.message
+          : 'invalid_connector_manifest';
+    console.error(JSON.stringify({ status: 'validation_failed', reason }));
+    process.exitCode = 1;
+  }
+}

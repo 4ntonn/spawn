@@ -328,9 +328,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 58 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 67 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 58);
+  assert.equal(REAL_CONTRACT.tools.length, 67);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
