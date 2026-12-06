@@ -69,14 +69,37 @@ function samePins(a: readonly SourcePin[], b: readonly SourcePin[]): boolean {
   return a.length === b.length && a.every((pin, i) => pinKey(pin) === pinKey(b[i]!));
 }
 const validEpoch = (x: number) => Number.isSafeInteger(x) && x >= 0;
+function safeClone<T>(value: T): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: structuredClone(value) };
+  } catch {
+    return { ok: false };
+  }
+}
 export function initialRecipientState(candidate: string, sources: readonly SourcePin[]): RecipientState {
-  if (!hex(candidate) || !validSources(sources) || sources.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
-  return structuredClone({ initialCandidate: candidate, initialSources: sources, epoch: 0, known: sources, blocked: [], pending: null, accepted: null });
+  const clonedSources = safeClone(sources);
+  if (!hex(candidate) || !clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
+  const normalized = clonedSources.value.map(pin => ({ releaseDigest: pin.releaseDigest, revisionDigest: pin.revisionDigest }));
+  return { initialCandidate: candidate, initialSources: normalized, epoch: 0, known: normalized.map(pin => ({ ...pin })), blocked: [], pending: null, accepted: null };
 }
 /** This is only the local correction gate. The canonical host must additionally
  * authorize each retrieval against current grants and rights in the same fence. */
 export function recipientLocalReuse(state: RecipientState): string | null {
-  return state.accepted && state.accepted.verdict === "supports" && !intersects(state.accepted.sources, state.blocked) ? state.accepted.revision : null;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const accepted = state.accepted;
+  if (!accepted || typeof accepted !== "object" || Array.isArray(accepted)) return null;
+  const verdict = accepted.verdict;
+  const revision = accepted.revision;
+  if (verdict !== "supports" || !hex(revision)) return null;
+  const clonedSources = safeClone(accepted.sources);
+  if (!clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) return null;
+  const clonedBlocked = safeClone(state.blocked);
+  if (!clonedBlocked.ok || !Array.isArray(clonedBlocked.value)) return null;
+  const blocked = clonedBlocked.value;
+  for (let i = 0; i < blocked.length; i++) {
+    if (!Object.hasOwn(blocked, i) || !validPin(blocked[i]!)) return null;
+  }
+  return !intersects(clonedSources.value, blocked) ? revision : null;
 }
 function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
   return { next: state, reply: { state: "refused", reason } };
@@ -128,8 +151,10 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
  * propagate; retry with the same scope and exact command. A historical accepted
  * reply does not establish current usability. */
 export async function applyRecipientCommand(port: KnowledgeRecipientPort, scope: RecipientScope, input: RecipientCommand): Promise<RecipientReply> {
-  const s = structuredClone(scope), c = structuredClone(input);
+  const clonedScope = safeClone(scope), clonedInput = safeClone(input);
+  if (!clonedScope.ok || !clonedInput.ok) return { state: "refused", reason: "invalid" };
+  const s = clonedScope.value, c = clonedInput.value;
   if (!s || typeof s !== "object" || Array.isArray(s) || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
   const [key,fingerprint] = commandIdentity(c);
-  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,c));
+  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,structuredClone(c)));
 }
