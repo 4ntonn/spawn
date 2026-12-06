@@ -466,7 +466,15 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
             host = (urlparse(base).hostname or "").lower()
         except ValueError:
             return "transcript_windows_no_llm", False
-        leaves = host not in ("localhost", "127.0.0.1", "::1")
+        # Loopback has more spellings than 127.0.0.1 and ::1: the whole
+        # 127.0.0.0/8 range, expanded IPv6 forms, and localhost. with a
+        # trailing root dot all stay on this machine, so audio sent to
+        # them does not leave the infra.
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = host in ("localhost", "localhost.")
+        leaves = not loopback
         return "local_llm", leaves
     return "transcript_windows_no_llm", False
 
