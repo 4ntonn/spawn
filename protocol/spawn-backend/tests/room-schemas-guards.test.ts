@@ -363,4 +363,62 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     expect(config.safeParse(videoConfig(1)).success).toBe(true);
     expect(config.safeParse(videoConfig(32)).success).toBe(true);
   });
+
+  it("rejects research configs with zero or more than 16 questions, blank questions, or duplicate questions", () => {
+    const researchConfig = (questions: string[]) => ({
+      kind: "research" as const,
+      questions,
+      citation_policy: "provided_sources_only" as const,
+    });
+    // Same 1-16 bound backrooms/check.mjs enforces for templates.
+    expect(config.safeParse(researchConfig([])).success).toBe(false);
+    expect(
+      config.safeParse(
+        researchConfig(Array.from({ length: 17 }, (_, i) => `q${i + 1}`)),
+      ).success,
+    ).toBe(false);
+    expect(config.safeParse(researchConfig(["q1"])).success).toBe(true);
+    expect(
+      config.safeParse(
+        researchConfig(Array.from({ length: 16 }, (_, i) => `q${i + 1}`)),
+      ).success,
+    ).toBe(true);
+
+    // A question must not be empty or blank.
+    expect(config.safeParse(researchConfig([""])).success).toBe(false);
+    expect(config.safeParse(researchConfig(["   "])).success).toBe(false);
+    expect(config.safeParse(researchConfig(["q1", ""])).success).toBe(false);
+
+    // Duplicates, including padded or canonically-equivalent spellings
+    // (like shot ids), waste one of the 16 slots.
+    expect(config.safeParse(researchConfig(["q1", "q1"])).success).toBe(false);
+    expect(config.safeParse(researchConfig(["q1", " q1 "])).success).toBe(false);
+    expect(
+      config.safeParse(researchConfig(["Café?", "Café?"])).success,
+    ).toBe(false);
+    expect(
+      config.safeParse(researchConfig(["q1", "q2"])).success,
+    ).toBe(true);
+
+    // Same 2048 cap backrooms/check.mjs enforces per question — that
+    // cap is UTF-8 bytes, so the boundary is measured in bytes too.
+    expect(
+      config.safeParse(researchConfig(["x".repeat(10000)])).success,
+    ).toBe(false);
+    expect(
+      config.safeParse(researchConfig(["x".repeat(2049)])).success,
+    ).toBe(false);
+    expect(
+      config.safeParse(researchConfig(["x".repeat(2048)])).success,
+    ).toBe(true);
+    // "é" is 2 bytes but 1 UTF-16 code unit: 1024 of them are exactly
+    // 2048 bytes (accepted), 1025 are 2050 bytes (rejected) even
+    // though both are under 2048 code units.
+    expect(
+      config.safeParse(researchConfig(["é".repeat(1024)])).success,
+    ).toBe(true);
+    expect(
+      config.safeParse(researchConfig(["é".repeat(1025)])).success,
+    ).toBe(false);
+  });
 });
