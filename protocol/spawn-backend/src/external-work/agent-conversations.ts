@@ -508,16 +508,12 @@ export class AgentConversationStore {
       clean(value);
     return this.tx(() => {
       const conversation = this.readable(actor, input.conversation_id);
-      const current = transcriptHash(conversation);
-      assert(
-        current === input.transcript_hash,
-        "CONVERSATION_TRANSCRIPT_CHANGED",
-        409,
-      );
       const digest = hash({
-        transcript_hash: current,
+        transcript_hash: input.transcript_hash,
         proposal: input.proposal,
       });
+      // An exact retry returns the saved draft even if a message arrived
+      // after it: a lost response must not turn into a refusal.
       const prior = this.key(actor.installation_id, input.idempotency_key);
       if (prior) {
         assert(
@@ -529,6 +525,12 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      const current = transcriptHash(conversation);
+      assert(
+        current === input.transcript_hash,
+        "CONVERSATION_TRANSCRIPT_CHANGED",
+        409,
+      );
       this.hit(
         actor.installation_id,
         "draft",
