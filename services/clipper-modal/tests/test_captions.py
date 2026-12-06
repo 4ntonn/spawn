@@ -79,6 +79,14 @@ class TranscriptWordsTest(unittest.TestCase):
                 self.assertEqual(normalized["segments"][0]["text"], "Hello world")
                 self.assertNotIn("words", normalized["segments"][0])
 
+    def test_out_of_order_segments_are_sorted_chronologically(self):
+        raw = {"segments": [
+            {"start": 10, "end": 12, "text": "second"},
+            {"start": 0, "end": 2, "text": "first"},
+        ]}
+        normalized = _transcript(raw, 30_000)
+        self.assertEqual([s["text"] for s in normalized["segments"]], ["first", "second"])
+
     def test_non_finite_segment_is_omitted(self):
         for bad in (math.nan, math.inf, -math.inf):
             with self.subTest(bad=bad):
