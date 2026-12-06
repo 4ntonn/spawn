@@ -32,6 +32,7 @@ from spawn_clipper.policy import (
     PolicyError,
     assert_core_checkout,
     assert_direct_source_url,
+    caption_word_text_units,
     refuse_publish_environment,
     suggestion_document,
     validate_caption_style,
@@ -266,7 +267,7 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
         if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
-        if not text or len(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
+        if not text or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
             return []
         words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
         previous_end = word_end
