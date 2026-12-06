@@ -665,8 +665,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     # rounding/clamping just like karaoke intervals, so resolve
     # non-overlapping captions together. Captions that overlap in ms
     # (validate_captions allows them) keep their independent intervals,
-    # as do more captions than centiseconds in the clip, where merging
-    # would drop caption text.
+    # as do more captions than centiseconds in the clip. Dense captions
+    # are not coalesced either (coalesce=False), since merging sentence
+    # captions would drop caption text.
     order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])
     sorted_intervals = [(sentence_captions[index][1], sentence_captions[index][2]) for index in order]
     if len(sorted_intervals) <= max(1, duration_ms // 10) and all(
@@ -674,7 +675,7 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         for index in range(len(sorted_intervals) - 1)
     ):
         intervals = [None] * len(sentence_captions)
-        for index, interval in zip(order, _ass_intervals(sorted_intervals, duration_ms)):
+        for index, interval in zip(order, _ass_intervals(sorted_intervals, duration_ms, coalesce=False)):
             intervals[index] = interval
     else:
         intervals = [_ass_interval(start, end, duration_ms) for _, start, end in sentence_captions]
@@ -855,41 +856,136 @@ def _ass_interval_centiseconds(start_ms: int, end_ms: int, duration_ms: int) -> 
     return start, end
 
 
-def _ass_intervals(intervals_ms: list[tuple[int, int]], duration_ms: int) -> list[tuple[str, str] | None]:
-    """Format sorted, non-overlapping ms intervals as non-overlapping ASS intervals.
+def _ass_intervals(
+    intervals_ms: list[tuple[int, int]], duration_ms: int, *, coalesce: bool = True
+) -> list[tuple[str, str] | None]:
+    """Format sorted, non-overlapping ms intervals as ASS intervals.
 
-    Each interval first gets the _ass_interval centiseconds; neighbours
-    that then overlap are clamped/shifted apart (forward pass, then a
-    backward pass from the clip end), so 987-996 ms and 996-1000 ms in a
-    1 s clip become 0.98-0.99 and 0.99-1.00 instead of both 0.99-1.00.
-    Intervals whose formatted form already does not overlap are unchanged.
-    Only when there are more intervals than centiseconds in the clip --
-    where separate non-overlapping events are impossible -- are the
-    shortest adjacent intervals merged; merged entries return None and
-    their span is covered by the previous kept event.
+    Intervals that are representable on their own -- at least 10 ms, or
+    already disjoint from their neighbours after centisecond rounding --
+    are anchored at their _ass_interval centiseconds and never moved by
+    neighbouring states. The remaining intervals are resolved in the
+    segments between anchored intervals: a consecutive subset that has
+    more states than centiseconds in its local time window
+    [floor(start / 10), ceil(end / 10)) is coalesced by merging its
+    shortest adjacent states (merged entries return None), so a dense
+    cluster cannot repack its way into a following anchored cue. Each
+    segment is then clamped/shifted apart within its bounds (forward
+    pass, then backward from the segment end), so 987-996 ms and
+    996-1000 ms in a 1 s clip become 0.98-0.99 and 0.99-1.00 instead of
+    both 0.99-1.00. With coalesce=False (sentence captions, where merging
+    would drop text) a segment that would need coalescing keeps its
+    independent _ass_interval centiseconds instead.
     """
     limit = max(1, duration_ms // 10)
-    kept = list(range(len(intervals_ms)))
-    spans = [[start, end] for start, end in intervals_ms]
-    while len(kept) > limit:
-        index = min(range(len(kept) - 1), key=lambda i: spans[i + 1][1] - spans[i][0])
-        spans[index][1] = spans[index + 1][1]
-        del kept[index + 1], spans[index + 1]
-    resolved = [list(_ass_interval_centiseconds(start, end, duration_ms)) for start, end in spans]
-    for index in range(1, len(resolved)):
-        if resolved[index][0] < resolved[index - 1][1]:
-            resolved[index][0] = resolved[index - 1][1]
-            resolved[index][1] = max(resolved[index][1], resolved[index][0] + 1)
-    if resolved and resolved[-1][1] > limit:
-        resolved[-1][1] = limit
-        resolved[-1][0] = min(resolved[-1][0], limit - 1)
-        for index in range(len(resolved) - 2, -1, -1):
-            resolved[index][1] = min(resolved[index][1], resolved[index + 1][0])
-            resolved[index][0] = min(resolved[index][0], resolved[index][1] - 1)
-    formatted: list[tuple[str, str] | None] = [None] * len(intervals_ms)
-    for index, (start, end) in zip(kept, resolved):
-        formatted[index] = (_format_ass_centiseconds(start), _format_ass_centiseconds(end))
-    return formatted
+    desired = [_ass_interval_centiseconds(start, end, duration_ms) for start, end in intervals_ms]
+    anchored = []
+    for index, (start, end) in enumerate(intervals_ms):
+        neighbours = [other for other in (index - 1, index + 1) if 0 <= other < len(intervals_ms)]
+        disjoint = all(
+            desired[index][1] <= desired[other][0] or desired[other][1] <= desired[index][0]
+            for other in neighbours
+        )
+        # Two long intervals can still overlap after rounding when both
+        # are clamped at the clip end; neither is anchored then, so the
+        # segment resolver shrinks/shifts them apart instead.
+        long_overlap = any(
+            intervals_ms[other][1] - intervals_ms[other][0] >= 10
+            and desired[index][0] < desired[other][1]
+            and desired[other][0] < desired[index][1]
+            for other in neighbours
+        )
+        anchored.append(disjoint or (end - start >= 10 and not long_overlap))
+    resolved: list[tuple[int, int] | None] = [
+        desired[index] if anchored[index] else None for index in range(len(intervals_ms))
+    ]
+    index = 0
+    while index < len(intervals_ms):
+        if anchored[index]:
+            index += 1
+            continue
+        segment_end = index
+        while segment_end < len(intervals_ms) and not anchored[segment_end]:
+            segment_end += 1
+        lower = desired[index - 1][1] if index else 0
+        upper = min(
+            desired[segment_end][0] if segment_end < len(intervals_ms) else limit,
+            -(-intervals_ms[segment_end - 1][1] // 10),
+            limit,
+        )
+        spans = [[start, end] for start, end in intervals_ms[index:segment_end]]
+        kept = list(range(index, segment_end))
+        fallback = False
+        while spans:
+            subset = _dense_subset(spans, lower, upper)
+            if subset is None:
+                break
+            if not coalesce:
+                # Keep every caption's text: fall back to independent
+                # intervals for this segment rather than merging.
+                fallback = True
+                break
+            first, last = subset
+            if first == last:
+                # No centisecond slot for this state between its
+                # anchored neighbours; coalesce it into them.
+                del kept[first], spans[first]
+                continue
+            merge = min(range(first, last), key=lambda i: spans[i + 1][1] - spans[i][0])
+            spans[merge][1] = spans[merge + 1][1]
+            del kept[merge + 1], spans[merge + 1]
+        if fallback:
+            for kept_index in range(index, segment_end):
+                resolved[kept_index] = desired[kept_index]
+            index = segment_end
+            continue
+        segment = [list(_ass_interval_centiseconds(start, end, duration_ms)) for start, end in spans]
+        for position in range(1, len(segment)):
+            if segment[position][0] < segment[position - 1][1]:
+                segment[position][0] = segment[position - 1][1]
+                segment[position][1] = max(segment[position][1], segment[position][0] + 1)
+        if segment and segment[-1][1] > upper:
+            segment[-1][1] = upper
+            segment[-1][0] = min(segment[-1][0], upper - 1)
+            for position in range(len(segment) - 2, -1, -1):
+                segment[position][1] = min(segment[position][1], segment[position + 1][0])
+                segment[position][0] = min(segment[position][0], segment[position][1] - 1)
+        for kept_index, (start, end) in zip(kept, segment):
+            resolved[kept_index] = (start, end)
+        index = segment_end
+    return [
+        None
+        if interval is None
+        else (_format_ass_centiseconds(interval[0]), _format_ass_centiseconds(interval[1]))
+        for interval in resolved
+    ]
+
+
+def _dense_subset(spans: list[list[int]], lower: int, upper: int) -> tuple[int, int] | None:
+    """First consecutive subset with more states than local centiseconds.
+
+    Subset i..j fits its local window when j - i + 1 <= window_end -
+    window_start, where the window is [floor(start_i / 10),
+    ceil(end_j / 10)), capped by the segment bounds at the segment
+    edges. Rearranged, an interior subset is dense when
+    floor(start_i / 10) - i > window_end - j - 1, so a prefix maximum
+    finds one in linear time.
+    """
+    best_index = None
+    best_value = None
+    for last, (_, end) in enumerate(spans):
+        if last:
+            value = spans[last][0] // 10 - last
+            if best_value is None or value > best_value:
+                best_index, best_value = last, value
+        window_end = -(-end // 10)
+        if last == len(spans) - 1:
+            window_end = min(window_end, upper)
+        if last + 1 > window_end - max(spans[0][0] // 10, lower):
+            return 0, last
+        if best_value is not None and best_value > window_end - last - 1:
+            return best_index, last
+    return None
 
 
 def _format_ass_centiseconds(centiseconds: int) -> str:
