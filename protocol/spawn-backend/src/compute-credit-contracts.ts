@@ -44,7 +44,18 @@ export const policyInput = z
     revoked: z.boolean(),
     policy_evidence_hash: evidenceHash,
   })
-  .strict();
+  .strict()
+  .refine((v) => {
+    if (
+      !isMicroUsd(v.global_limit_micro_usd) ||
+      !isMicroUsd(v.max_reservation_micro_usd)
+    ) {
+      return true;
+    }
+    return (
+      BigInt(v.max_reservation_micro_usd) <= BigInt(v.global_limit_micro_usd)
+    );
+  });
 export const roomInput = z
   .object({
     action: z.literal("room_budget"),

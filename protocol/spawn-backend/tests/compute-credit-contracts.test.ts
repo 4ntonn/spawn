@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   hostCommand,
   microUsd,
+  policyInput,
   purchaseInput,
   refundInput,
   reserveInput,
@@ -183,5 +184,45 @@ describe("compute-credit-contracts positive microUsd validation", () => {
       expect(() => hostCommand.safeParse(bad)).not.toThrow();
       expect(hostCommand.safeParse(bad).success).toBe(false);
     }
+  });
+
+  it("rejects policyInput when max_reservation_micro_usd exceeds global_limit_micro_usd", () => {
+    const validPolicy = {
+      action: "policy" as const,
+      expected_revision: 0,
+      global_limit_micro_usd: "1000",
+      max_reservation_micro_usd: "500",
+      max_open_reservations_per_owner: 4,
+      expires_at: 1_000_000,
+      max_dispatch_delay_ms: 60_000,
+      max_execution_ms: 300_000,
+      revoked: false,
+      policy_evidence_hash: HASH,
+    };
+    expect(policyInput.safeParse(validPolicy).success).toBe(true);
+    expect(
+      policyInput.safeParse({
+        ...validPolicy,
+        max_reservation_micro_usd: "1000",
+      }).success,
+    ).toBe(true);
+    expect(
+      policyInput.safeParse({
+        ...validPolicy,
+        max_reservation_micro_usd: "1001",
+      }).success,
+    ).toBe(false);
+    expect(
+      hostCommand.safeParse({
+        ...validPolicy,
+        max_reservation_micro_usd: "1001",
+      }).success,
+    ).toBe(false);
+    expect(() =>
+      policyInput.safeParse({
+        ...validPolicy,
+        global_limit_micro_usd: "not-a-number",
+      }),
+    ).not.toThrow();
   });
 });
