@@ -4,8 +4,10 @@ export function requireCondition(condition: unknown, code: string): asserts cond
 export function cloneStructured<T>(value: T, code: string): T {
   try { return structuredClone(value); } catch { throw new LaunchError(code); }
 }
+// TextEncoder, and so the on-chain borsh string, writes a lone surrogate as U+FFFD.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 export function validateText(value: unknown, maxBytes: number, code: string): asserts value is string {
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f]/u.test(value) && !LONE_SURROGATE.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
@@ -41,7 +43,7 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   }
   const { name, symbol, description, image, showName, createdOn, website } = snapshot;
   validateText(name,32,'INVALID_NAME'); validateText(symbol,13,'INVALID_SYMBOL');
-  requireCondition(typeof description === 'string' && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
+  requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
   validatePublicHttps(image); validatePublicHttps(createdOn);
   if (website !== undefined) validatePublicHttps(website);
   requireCondition(typeof showName === 'boolean', 'INVALID_METADATA');

@@ -80,3 +80,4 @@ test('exact synthetic procedure bytes reused on a different task, then correctio
   await f.call(a,correction({target:selected}));f.restart();
   assert.throws(()=>use(['recipient.secret']));assert.equal(recipientLocalReuse(f.read(a)),null);
 });
+test('an opposed or uncertain critic review cannot be accepted or reused',async t=>{for(const verdict of ['opposes','uncertain']){const f=fixture(t);f.init(a);assert.equal((await f.call(a,review({verdict}))).state,'reviewed');assert.deepEqual(await f.call(a,accept()),{state:'refused',reason:'invalid'});assert.equal(recipientLocalReuse(f.read(a)),null);}});

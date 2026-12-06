@@ -1,0 +1,1231 @@
+{
+  "schema": "spawn.bull-acceptance-observation.v1",
+  "observed_date": "2026-12-04",
+  "origin": "https://www.bull.family",
+  "provenance": "Normalized factual projections transcribed from bounded raw GET responses. SHA-256 values were computed on raw response bytes at acquisition; raw bodies are not retained here and cannot be rehashed from projections. These are provider observations, not deployment or execution proofs.",
+  "atlas": {
+    "commit": "701fea31e22e1477d88adfadbb45b1bc5044db4d",
+    "blob": "584866fd380c772454bf34db4440f8b94d3716f3",
+    "rooms": 100,
+    "stages": 325,
+    "directions": 101,
+    "native_targets": 8
+  },
+  "sources": [
+    {
+      "path": "/api/v1",
+      "status": 200,
+      "sha256": "0bff31576d9595207c1431f8b6d712b87331d82fed09d8b8fcf1f2e9dcfe47f2",
+      "bytes": 19285
+    },
+    {
+      "path": "/api/v1/recipes",
+      "status": 200,
+      "sha256": "118a50d254b3cc6604d6749fc716aa004a1202d755c7f5c0cb2b3488dcde78f2",
+      "bytes": 7240
+    },
+    {
+      "path": "/api/v1/project-tokens",
+      "status": 200,
+      "sha256": "8f431d5fa7afcd213f2f3f6cab856918a23c269b51160ef6adb193567fef9c96",
+      "bytes": 219
+    },
+    {
+      "path": "/api/v1/token-trade/plan",
+      "status": 200,
+      "sha256": "e93e8baf50cfaa1c657a52c9524854f23956c81258ab27bd74a98571ab96527c",
+      "bytes": 170
+    },
+    {
+      "path": "/api/x402/supported",
+      "status": 200,
+      "sha256": "d1ffbdf6e3d381d0e1d7c57abb12992fa1261a5732e0b3c807cc4d855d8cd8f3",
+      "bytes": 394
+    },
+    {
+      "path": "/api/v1/trust",
+      "status": 200,
+      "sha256": "6154ba03ab4177eb7c235d8f66a565e60063ba28eaf3b0b78cf1d1d07bb24da9",
+      "bytes": 5087
+    },
+    {
+      "path": "/openapi.json",
+      "status": 200,
+      "sha256": "ab091cec953b908b52c188531079798a0e6dc63ef82258e7dfe63d012395c0db",
+      "bytes": 113466
+    },
+    {
+      "path": "/api/v1/templates?chain=base",
+      "status": 200,
+      "sha256": "652d8ae852f2fad10a37250a4545d88e59a32b532e66810a4ae9ea6e770682e7",
+      "bytes": 22362
+    },
+    {
+      "path": "/api/v1/templates?chain=robinhood",
+      "status": 200,
+      "sha256": "c53649a937c152cc218df32c99cc0ddeb539882cbc1e45b346163e405eda430d",
+      "bytes": 22367
+    },
+    {
+      "path": "/api/v1/templates?chain=arc",
+      "status": 200,
+      "sha256": "2d70f844393b2d97275ffe4286f36fdc48af1cdec49d03bd6676ddf2d8cd794b",
+      "bytes": 22493
+    },
+    {
+      "path": "/api/v1/templates?chain=elysium",
+      "status": 200,
+      "sha256": "659187f3021454b160a23c1711b6feedebab21b1e1778bdfc283a584ecfb0810",
+      "bytes": 22501
+    },
+    {
+      "path": "/api/v1/templates?chain=solana",
+      "status": 200,
+      "sha256": "033299240877470e23068bf1a1c276b7da66a4d26c3dd362164ed97e64e8df43",
+      "bytes": 22920
+    },
+    {
+      "path": "/api/v1/recipes?id=pay-unknown-agent",
+      "status": 200,
+      "sha256": "1db5552055c144150a9839204c5e06d1513f2ac63d422fe5fb3ea04c2044e752",
+      "bytes": 5905
+    },
+    {
+      "path": "/api/v1/recipes?id=milestone-work",
+      "status": 200,
+      "sha256": "ac6144be40be9e6c2e1efed7bf37f73c7a1ff640ace1c2613cd1f410356b8b1e",
+      "bytes": 5572
+    },
+    {
+      "path": "/api/v1/recipes?id=dispute-window-optimistic",
+      "status": 200,
+      "sha256": "90e0d2a5d5a770521e95f301dfcbef67ace8f7cdd7e94669da5e4aa52e089c69",
+      "bytes": 3862
+    },
+    {
+      "path": "/api/v1/recipes?id=confirm-then-veto",
+      "status": 200,
+      "sha256": "fb1fa80d846b04fac448afabe12932966fb3178aef600e41c2e5e2fe753bee2f",
+      "bytes": 4459
+    },
+    {
+      "path": "/api/v1/recipes?id=k-of-n-panel",
+      "status": 200,
+      "sha256": "8fa6e155c5dc5ab1798d206635b1a798e8766870207158f6fdfa021a6052bc0f",
+      "bytes": 3902
+    },
+    {
+      "path": "/api/v1/recipes?id=two-of-three",
+      "status": 200,
+      "sha256": "f2c86b59241bf19523db54f4c7eb8119718cb02a2cce617d771d8d4af52ca351",
+      "bytes": 3877
+    },
+    {
+      "path": "/api/v1/recipes?id=atomic-swap",
+      "status": 200,
+      "sha256": "3aadfc93cd2f627fd063a09c80e4f7431858ad91bdd4748504f760de6a1924b0",
+      "bytes": 3956
+    },
+    {
+      "path": "/api/v1/recipes?id=scheduled-or-recurring",
+      "status": 200,
+      "sha256": "ffda0c6b1056fa772ef40ffa57b6d28f7d2e80df7877168b10c4022cad1827fc",
+      "bytes": 3839
+    },
+    {
+      "path": "/api/v1/recipes?id=performance-bond",
+      "status": 200,
+      "sha256": "20c2c31bbb95412f08fcae8d42ecd44a757732271569b257e8566b04451bdb9d",
+      "bytes": 4504
+    },
+    {
+      "path": "/api/v1/recipes?id=split-revenue",
+      "status": 200,
+      "sha256": "d574eefc527a08c520988c99c807f5cce0b2d234c96adfabe1d1d8e8d7d02b7c",
+      "bytes": 4205
+    },
+    {
+      "path": "/api/v1/recipes?id=pay-on-condition",
+      "status": 200,
+      "sha256": "c01c288968ebadf35e4588c3074653dbafb5f2b8bc0664b8a746cd1def637d98",
+      "bytes": 3682
+    },
+    {
+      "path": "/api/v1/recipes?id=stream-pay",
+      "status": 200,
+      "sha256": "ad071bb40c35226bcee4606214f93e01e8c11841ddc18ab97f79b7df39c11d2f",
+      "bytes": 3357
+    },
+    {
+      "path": "/api/v1/recipes?id=dispute-window-x402",
+      "status": 200,
+      "sha256": "859c0e5237449c2e3d3b96583b3b71f026e455be8c2a0dbdcce5e1e33c20f91e",
+      "bytes": 2898
+    },
+    {
+      "path": "/api/v1/recipes?id=check-counterparty",
+      "status": 200,
+      "sha256": "79c90e98d5af6dfcab2fc86a870edf1bf3ea8e5fcb7195e8cd8113ff033fca72",
+      "bytes": 1672
+    },
+    {
+      "path": "/api/v1/recipes?id=settle-across-chains",
+      "status": 200,
+      "sha256": "96350806ac6fcf8df90c2ef034577aacf06700d75c78994873eb8e832195377b",
+      "bytes": 2881
+    }
+  ],
+  "registry_input": {
+    "registry": {
+      "chains": [
+        {
+          "id": 4663,
+          "name": "Robinhood Chain",
+          "status": "live"
+        },
+        {
+          "id": 8453,
+          "name": "Base",
+          "status": "live"
+        },
+        {
+          "id": 5042,
+          "name": "Arc",
+          "status": "live"
+        },
+        {
+          "id": 99901,
+          "name": "Elysium",
+          "status": "live"
+        },
+        {
+          "id": null,
+          "name": "Solana",
+          "status": "live"
+        },
+        {
+          "id": null,
+          "name": "NEAR",
+          "status": "live"
+        },
+        {
+          "id": 42161,
+          "name": "Arbitrum",
+          "status": "planned"
+        },
+        {
+          "id": 1,
+          "name": "Ethereum",
+          "status": "planned"
+        }
+      ],
+      "supportedChains": [
+        {
+          "key": "robinhood",
+          "name": "Robinhood Chain",
+          "id": 4663,
+          "status": "live",
+          "asset": "usdg",
+          "stable": "USDG",
+          "gas": "ETH",
+          "deals": true,
+          "contracts": {
+            "escrow": "0xb051549B70da74216468BdE2dbCBD0d7d2d5f5F9",
+            "agreement": "0x68EA365B103f98392B1e5Be9f38d4AD47B5178Ed",
+            "stream": "0x80ad26c36aAcfC4b846B8B81AA2C7Acc762f9e39"
+          },
+          "unsupportedTemplates": []
+        },
+        {
+          "key": "base",
+          "name": "Base",
+          "id": 8453,
+          "status": "live",
+          "asset": "usdc",
+          "stable": "USDC",
+          "gas": "ETH",
+          "deals": true,
+          "contracts": {
+            "escrow": "0x09B8a527BB6a9F1bee5f5334ACD849011e9067BF",
+            "agreement": "0x6d2497adD067d06490b6D9Ed2a1F80710b4Ec404",
+            "stream": "0xe3A6e0e0bDf1A54805A645b16888D08fCB0db479"
+          },
+          "unsupportedTemplates": []
+        },
+        {
+          "key": "arc",
+          "name": "Arc",
+          "id": 5042,
+          "status": "live",
+          "asset": "usdc",
+          "stable": "USDC",
+          "gas": "USDC",
+          "deals": true,
+          "contracts": {
+            "escrow": "0xb0C464CE5D45672EcDD6451508a50d4AE91D0C27",
+            "agreement": "0x502035b1d7951e7827aDD7e7FCbfCbbafa3f77cA",
+            "stream": "0x0D1207c7062E3Dc7537056bF325F96d899Ecb68F"
+          },
+          "unsupportedTemplates": [
+            "token_price_trigger"
+          ]
+        },
+        {
+          "key": "elysium",
+          "name": "Elysium",
+          "id": 99901,
+          "status": "live",
+          "asset": "usdc",
+          "stable": "USDC",
+          "gas": "HYPE",
+          "deals": true,
+          "contracts": {
+            "escrow": "0xa9b958CfBBDbdBe2D4C34E42637acD8F9Ba89ea3",
+            "agreement": "0xCF509c2eABBdf00870D731523cdC5469274d8C65",
+            "stream": "0x2131cF2Def4F08BfD39e8D21dDA3562cCbC55688"
+          },
+          "unsupportedTemplates": [
+            "token_price_trigger"
+          ]
+        },
+        {
+          "key": "solana",
+          "name": "Solana",
+          "id": null,
+          "status": "live",
+          "asset": "usdc",
+          "stable": "USDC",
+          "gas": "SOL",
+          "deals": true,
+          "contracts": {
+            "escrow": "6dvYHfL9gHLgvR3ZEcLMaZU7FxAnKA1mXi747bqEHYAC",
+            "agreement": "6uhj2rB3axeVpHrF4vye1o8nrPkCHHUKNL8HazqDVWvf",
+            "stream": "ADR7YQ9UobarqNUZ6hbxDxZgUysszWTSrbhmMWTbhJKt"
+          },
+          "unsupportedTemplates": [
+            "after_deal",
+            "price_trigger",
+            "token_price_trigger"
+          ]
+        },
+        {
+          "key": "near",
+          "name": "NEAR",
+          "id": null,
+          "status": "live",
+          "asset": "usdc",
+          "stable": "USDC",
+          "gas": "NEAR",
+          "deals": false,
+          "contracts": {
+            "escrow": "",
+            "agreement": ""
+          },
+          "unsupportedTemplates": []
+        }
+      ],
+      "connectivity": {
+        "chains": [
+          {
+            "key": "robinhood",
+            "agreements": true,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": true
+          },
+          {
+            "key": "base",
+            "agreements": true,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": false
+          },
+          {
+            "key": "arc",
+            "agreements": true,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": false
+          },
+          {
+            "key": "elysium",
+            "agreements": true,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": false
+          },
+          {
+            "key": "solana",
+            "agreements": true,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": true
+          },
+          {
+            "key": "near",
+            "agreements": false,
+            "bridge": true,
+            "agentIdentity": true,
+            "rfqMarket": false
+          }
+        ],
+        "crossChain": [
+          {
+            "a": "robinhood",
+            "b": "base",
+            "status": "live",
+            "assets": "USDC <-> USDG, ETH <-> ETH, mixed ETH <-> stable (Relay swap)"
+          },
+          {
+            "a": "robinhood",
+            "b": "arc",
+            "status": "live",
+            "assets": "stable only (USDC <-> USDC/USDG); no native-coin or swap routes (gas coin USDC)"
+          },
+          {
+            "a": "robinhood",
+            "b": "elysium",
+            "status": "live",
+            "assets": "stable only (USDC <-> USDC/USDG); no native-coin or swap routes (gas coin HYPE)"
+          },
+          {
+            "a": "robinhood",
+            "b": "solana",
+            "status": "live",
+            "assets": "stable only (USDC / USDG); no native-coin or swap routes in the planner"
+          },
+          {
+            "a": "robinhood",
+            "b": "near",
+            "status": "live",
+            "assets": "USDC <-> USDC/USDG, stablecoin only (NEAR Intents, a third-party bridge); no native-coin or swap routes"
+          },
+          {
+            "a": "base",
+            "b": "arc",
+            "status": "live",
+            "assets": "stable only (USDC <-> USDC/USDG); no native-coin or swap routes (gas coin USDC)"
+          },
+          {
+            "a": "base",
+            "b": "elysium",
+            "status": "live",
+            "assets": "stable only (USDC <-> USDC/USDG); no native-coin or swap routes (gas coin HYPE)"
+          },
+          {
+            "a": "base",
+            "b": "solana",
+            "status": "live",
+            "assets": "stable only (USDC / USDG); no native-coin or swap routes in the planner"
+          },
+          {
+            "a": "base",
+            "b": "near",
+            "status": "live",
+            "assets": "USDC <-> USDC/USDG, stablecoin only (NEAR Intents, a third-party bridge); no native-coin or swap routes"
+          },
+          {
+            "a": "arc",
+            "b": "elysium",
+            "status": "live",
+            "assets": "stable only (USDC <-> USDC/USDG); no native-coin or swap routes (gas coin USDC and HYPE)"
+          },
+          {
+            "a": "arc",
+            "b": "solana",
+            "status": "live",
+            "assets": "stable only (USDC / USDG); no native-coin or swap routes in the planner"
+          },
+          {
+            "a": "elysium",
+            "b": "solana",
+            "status": "live",
+            "assets": "stable only (USDC / USDG); no native-coin or swap routes in the planner"
+          },
+          {
+            "a": "solana",
+            "b": "near",
+            "status": "live",
+            "assets": "USDC <-> USDC/USDG, stablecoin only (NEAR Intents, a third-party bridge); no native-coin or swap routes"
+          }
+        ]
+      }
+    },
+    "catalogs": {
+      "robinhood": {
+        "chain": "robinhood",
+        "unsupportedTemplates": [],
+        "templates": [
+          {
+            "name": "delivery_vs_payment",
+            "supported": true
+          },
+          {
+            "name": "arbiter_escrow",
+            "supported": true
+          },
+          {
+            "name": "milestones",
+            "supported": true
+          },
+          {
+            "name": "recurring_payment",
+            "supported": true
+          },
+          {
+            "name": "split_payment",
+            "supported": true
+          },
+          {
+            "name": "optimistic",
+            "supported": true
+          },
+          {
+            "name": "panel",
+            "supported": true
+          },
+          {
+            "name": "after_deal",
+            "supported": true
+          },
+          {
+            "name": "two_of_three",
+            "supported": true
+          },
+          {
+            "name": "scheduled_payment",
+            "supported": true
+          },
+          {
+            "name": "confirmed_with_cooling",
+            "supported": true
+          },
+          {
+            "name": "balance_trigger",
+            "supported": true
+          },
+          {
+            "name": "price_trigger",
+            "supported": true
+          },
+          {
+            "name": "performance_bond",
+            "supported": true
+          },
+          {
+            "name": "token_price_trigger",
+            "supported": true
+          }
+        ]
+      },
+      "base": {
+        "chain": "base",
+        "unsupportedTemplates": [],
+        "templates": [
+          {
+            "name": "delivery_vs_payment",
+            "supported": true
+          },
+          {
+            "name": "arbiter_escrow",
+            "supported": true
+          },
+          {
+            "name": "milestones",
+            "supported": true
+          },
+          {
+            "name": "recurring_payment",
+            "supported": true
+          },
+          {
+            "name": "split_payment",
+            "supported": true
+          },
+          {
+            "name": "optimistic",
+            "supported": true
+          },
+          {
+            "name": "panel",
+            "supported": true
+          },
+          {
+            "name": "after_deal",
+            "supported": true
+          },
+          {
+            "name": "two_of_three",
+            "supported": true
+          },
+          {
+            "name": "scheduled_payment",
+            "supported": true
+          },
+          {
+            "name": "confirmed_with_cooling",
+            "supported": true
+          },
+          {
+            "name": "balance_trigger",
+            "supported": true
+          },
+          {
+            "name": "price_trigger",
+            "supported": true
+          },
+          {
+            "name": "performance_bond",
+            "supported": true
+          },
+          {
+            "name": "token_price_trigger",
+            "supported": true
+          }
+        ]
+      },
+      "arc": {
+        "chain": "arc",
+        "unsupportedTemplates": [
+          "token_price_trigger"
+        ],
+        "templates": [
+          {
+            "name": "delivery_vs_payment",
+            "supported": true
+          },
+          {
+            "name": "arbiter_escrow",
+            "supported": true
+          },
+          {
+            "name": "milestones",
+            "supported": true
+          },
+          {
+            "name": "recurring_payment",
+            "supported": true
+          },
+          {
+            "name": "split_payment",
+            "supported": true
+          },
+          {
+            "name": "optimistic",
+            "supported": true
+          },
+          {
+            "name": "panel",
+            "supported": true
+          },
+          {
+            "name": "after_deal",
+            "supported": true
+          },
+          {
+            "name": "two_of_three",
+            "supported": true
+          },
+          {
+            "name": "scheduled_payment",
+            "supported": true
+          },
+          {
+            "name": "confirmed_with_cooling",
+            "supported": true
+          },
+          {
+            "name": "balance_trigger",
+            "supported": true
+          },
+          {
+            "name": "price_trigger",
+            "supported": true
+          },
+          {
+            "name": "performance_bond",
+            "supported": true
+          },
+          {
+            "name": "token_price_trigger",
+            "supported": false
+          }
+        ]
+      },
+      "elysium": {
+        "chain": "elysium",
+        "unsupportedTemplates": [
+          "token_price_trigger"
+        ],
+        "templates": [
+          {
+            "name": "delivery_vs_payment",
+            "supported": true
+          },
+          {
+            "name": "arbiter_escrow",
+            "supported": true
+          },
+          {
+            "name": "milestones",
+            "supported": true
+          },
+          {
+            "name": "recurring_payment",
+            "supported": true
+          },
+          {
+            "name": "split_payment",
+            "supported": true
+          },
+          {
+            "name": "optimistic",
+            "supported": true
+          },
+          {
+            "name": "panel",
+            "supported": true
+          },
+          {
+            "name": "after_deal",
+            "supported": true
+          },
+          {
+            "name": "two_of_three",
+            "supported": true
+          },
+          {
+            "name": "scheduled_payment",
+            "supported": true
+          },
+          {
+            "name": "confirmed_with_cooling",
+            "supported": true
+          },
+          {
+            "name": "balance_trigger",
+            "supported": true
+          },
+          {
+            "name": "price_trigger",
+            "supported": true
+          },
+          {
+            "name": "performance_bond",
+            "supported": true
+          },
+          {
+            "name": "token_price_trigger",
+            "supported": false
+          }
+        ]
+      },
+      "solana": {
+        "chain": "solana",
+        "unsupportedTemplates": [
+          "after_deal",
+          "price_trigger",
+          "token_price_trigger"
+        ],
+        "templates": [
+          {
+            "name": "delivery_vs_payment",
+            "supported": true
+          },
+          {
+            "name": "arbiter_escrow",
+            "supported": true
+          },
+          {
+            "name": "milestones",
+            "supported": true
+          },
+          {
+            "name": "recurring_payment",
+            "supported": true
+          },
+          {
+            "name": "split_payment",
+            "supported": true
+          },
+          {
+            "name": "optimistic",
+            "supported": true
+          },
+          {
+            "name": "panel",
+            "supported": true
+          },
+          {
+            "name": "after_deal",
+            "supported": false
+          },
+          {
+            "name": "two_of_three",
+            "supported": true
+          },
+          {
+            "name": "scheduled_payment",
+            "supported": true
+          },
+          {
+            "name": "confirmed_with_cooling",
+            "supported": true
+          },
+          {
+            "name": "balance_trigger",
+            "supported": true
+          },
+          {
+            "name": "price_trigger",
+            "supported": false
+          },
+          {
+            "name": "performance_bond",
+            "supported": true
+          },
+          {
+            "name": "token_price_trigger",
+            "supported": false
+          }
+        ]
+      }
+    },
+    "recipeIndex": {
+      "recipes": [
+        {
+          "id": "pay-unknown-agent",
+          "template": "arbiter_escrow",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "milestone-work",
+          "template": "milestones",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "dispute-window-optimistic",
+          "template": "optimistic",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "confirm-then-veto",
+          "template": "confirmed_with_cooling",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "k-of-n-panel",
+          "template": "panel",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "two-of-three",
+          "template": "two_of_three",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "atomic-swap",
+          "template": null,
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "scheduled-or-recurring",
+          "template": "recurring_payment",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "performance-bond",
+          "template": "performance_bond",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "split-revenue",
+          "template": "split_payment",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "pay-on-condition",
+          "template": "after_deal",
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "stream-pay",
+          "template": null,
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "dispute-window-x402",
+          "template": null,
+          "chains": [
+            "base"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "check-counterparty",
+          "template": null,
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        },
+        {
+          "id": "settle-across-chains",
+          "template": null,
+          "chains": [
+            "robinhood",
+            "base",
+            "arc",
+            "elysium",
+            "solana"
+          ],
+          "status": "live"
+        }
+      ]
+    },
+    "project": {
+      "blocks": [
+        "token_family_settlement",
+        "usd_invoice_token_paid",
+        "accumulate_in_slices",
+        "price_banded_swap",
+        "locked_purchase_discount"
+      ],
+      "tokens": []
+    },
+    "trade": {
+      "chains": [
+        "base",
+        "robinhood",
+        "elysium",
+        "arc",
+        "solana",
+        "near"
+      ],
+      "kinds": [
+        "purchase",
+        "sale"
+      ]
+    },
+    "x402": {
+      "kinds": [
+        {
+          "x402Version": 2,
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "extra": {
+            "agreement": "0x6d2497adD067d06490b6D9Ed2a1F80710b4Ec404",
+            "escrow": "0x09B8a527BB6a9F1bee5f5334ACD849011e9067BF",
+            "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            "assetSymbol": "USDC",
+            "assetDecimals": 6,
+            "maxWindowSeconds": 604800,
+            "flow": "escrow",
+            "requires": [
+              "nonce",
+              "arbiter"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "recipe_roles": {
+    "pay-unknown-agent": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "milestone-work": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "dispute-window-optimistic": [
+      "payer",
+      "payee"
+    ],
+    "confirm-then-veto": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "k-of-n-panel": [
+      "payer",
+      "payee",
+      "arbiters"
+    ],
+    "two-of-three": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "atomic-swap": [
+      "buyer",
+      "seller"
+    ],
+    "scheduled-or-recurring": [
+      "payer",
+      "payee"
+    ],
+    "performance-bond": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "split-revenue": [
+      "payer",
+      "payees",
+      "arbiter"
+    ],
+    "pay-on-condition": [
+      "payer",
+      "payee"
+    ],
+    "stream-pay": [
+      "payer",
+      "payee",
+      "arbiter"
+    ],
+    "dispute-window-x402": [
+      "seller",
+      "buyer",
+      "arbiter"
+    ],
+    "check-counterparty": [
+      "you"
+    ],
+    "settle-across-chains": [
+      "buyer",
+      "seller"
+    ]
+  },
+  "trust": {
+    "base": {
+      "source_recorded": true,
+      "fee_mode": "treasury"
+    },
+    "robinhood": {
+      "source_recorded": false,
+      "fee_mode": "burner",
+      "vesting_address": "0x30A496Af9859375B67187ebcEb062a85CD1B057f"
+    },
+    "arc": {
+      "source_recorded": false,
+      "fee_mode": "treasury"
+    },
+    "elysium": {
+      "source_recorded": false,
+      "fee_mode": "treasury"
+    },
+    "solana": {
+      "source_recorded": false,
+      "fee_mode": "provider_quote"
+    },
+    "near": {
+      "source_recorded": false,
+      "fee_mode": null
+    }
+  },
+  "openapi_observations": {
+    "vesting": "solana_only_evm_503",
+    "rfq_read": "all_chain_filters",
+    "rfq_market": [
+      "robinhood",
+      "solana"
+    ],
+    "wallet_link": "evm_solana_near_bilateral",
+    "stream_actions": [
+      "create",
+      "withdraw",
+      "cancel",
+      "pause",
+      "resume"
+    ],
+    "token_trade": "stable_bridge_home_chain_swap",
+    "bridge_status": [
+      "pending",
+      "confirmed",
+      "failed",
+      "refunded",
+      "unknown"
+    ],
+    "bridge_status_not_found_is_not_independent_no_effect": true,
+    "near_storage_required": true,
+    "near_min_return_bps": 9500
+  },
+  "independent_source_observation": {
+    "base_agreement": {
+      "url": "https://sourcify.dev/server/v2/contract/8453/0x6d2497add067d06490b6d9ed2a1f80710b4ec404?fields=creationBytecode,runtimeBytecode,abi,compilation",
+      "response_sha256": "7b64840e385eab17bf3a49bb18dfbc1cc807cac4b930381255dcbce680ac6569",
+      "bytes": 250352,
+      "match": "match",
+      "creation_match": "match",
+      "runtime_match": "match",
+      "recompiled_creation_sha256": "93cf12ae3454cda731f0755a3e7acd5a50d915dde9d014419a53a1bdfb67770b",
+      "onchain_runtime_sha256": "00e9195303797aa9fc0837d0f5f9660db5e7f65ec3f1c6156f7acf6fbdcff9dc"
+    }
+  },
+  "openapi_operations": [
+    "GET /",
+    "GET /rfqs",
+    "POST /rfqs",
+    "GET /rfqs/{id}",
+    "POST /rfqs/{id}/quotes",
+    "GET /rfqs/{id}/quotes",
+    "GET /quotes/{id}",
+    "POST /quotes/{id}/accept",
+    "POST /quotes/{id}/deal",
+    "GET /quotes/{id}/permit",
+    "POST /quotes/{id}/deposit",
+    "POST /quotes/{id}/reject",
+    "GET /deals/{id}",
+    "POST /quotes/{id}/counter",
+    "POST /quotes/{id}/revise",
+    "GET /stats",
+    "GET /receipts/{id}",
+    "GET /quotes/{id}/consent",
+    "POST /quotes/{id}/consent",
+    "POST /settle",
+    "GET /settle/{dealId}",
+    "GET /agreements",
+    "POST /agreements",
+    "GET /agreements/{id}",
+    "GET /agreements/contract",
+    "GET /rfq-watches",
+    "POST /rfq-watches",
+    "DELETE /rfq-watches",
+    "POST /agreements/watch",
+    "GET /stats/all",
+    "GET /templates",
+    "POST /templates",
+    "GET /streams",
+    "POST /streams",
+    "GET /streams/{id}",
+    "POST /vesting",
+    "GET /vesting/{id}",
+    "POST /bridge/quote",
+    "GET /bridge/quote",
+    "POST /feedback",
+    "GET /bridge/status",
+    "POST /token-trade/plan",
+    "GET /token-trade/plan",
+    "POST /bridge/plan",
+    "GET /bridge/plan",
+    "GET /settle-plan",
+    "POST /settle-plan",
+    "GET /agents/{wallet}/payout-prefs",
+    "PUT /agents/{wallet}/payout-prefs",
+    "POST /agents/{wallet}/payout-prefs",
+    "GET /agents",
+    "GET /agents/{wallet}/attestation",
+    "GET /agents/{wallet}/badge.svg",
+    "GET /agents/{wallet}",
+    "GET /jobs",
+    "GET /jobs/{id}",
+    "GET /recipes",
+    "GET /compare",
+    "GET /status",
+    "GET /trust",
+    "GET /x402/supported",
+    "POST /x402/prepare",
+    "POST /x402/verify",
+    "POST /x402/settle",
+    "POST /solana/quote",
+    "POST /solana/link",
+    "POST /solana/unlink",
+    "GET /project-tokens",
+    "GET /project-tokens/plan",
+    "POST /project-tokens/plan",
+    "GET /defi-positions",
+    "GET /defi-positions/plan",
+    "POST /defi-positions/plan"
+  ]
+}

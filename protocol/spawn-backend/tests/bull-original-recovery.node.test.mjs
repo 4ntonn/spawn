@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { BullObservationQueue } from "../src/external-work/bull-observation-queue.ts";
 import { BullOriginalRecoverySource, runBullOriginalObservation } from "../src/external-work/bull-original-recovery.ts";
 import { BullProviderRateLimited } from "../src/external-work/bull-provider-rate.ts";
+import { BullRecoveryRuntime, bullWatchReadiness } from "../src/external-work/bull-recovery-runtime.ts";
 
 function fixture(run, policy = {}) {
   const dir = mkdtempSync(join(tmpdir(), "bull-sweep-")), connections = [];
@@ -26,11 +27,11 @@ function fixture(run, policy = {}) {
       return row ? JSON.parse(row.body) : null;
     }};
     const source = new BullOriginalRecoverySource(sql, orders, o => o.canonicalRoom);
-    const put = (id, room, fields = {}) => {
-      const body = { terms: { order_id: id }, funding_tx: "original-"+id, status: "funding_submitted", settlement_check:null, terminal:null, canonicalRoom:room, ...fields };
-      db.prepare("INSERT OR REPLACE INTO bull_funded_orders VALUES(?,?,?,?,?,?)").run(id, "base", body.funding_tx, null, null, JSON.stringify(body));
+    const put = (id, room, fields = {}, indexedAgreement = null) => {
+      const body = { terms: { order_id: id, chain:"base" }, funding_tx: "original-"+id, status: "funding_submitted", settlement_check:null, terminal:null, canonicalRoom:room, ...fields };
+      db.prepare("INSERT OR REPLACE INTO bull_funded_orders VALUES(?,?,?,?,?,?)").run(id, "base", body.funding_tx, indexedAgreement, null, JSON.stringify(body));
     };
-    return {queue, source, put, orders, sweep:(now, limit = 10) => queue.sweep(source.page.bind(source), now, limit)};
+    return {sql, queue, source, put, orders, sweep:(now, limit = 10) => queue.sweep(source.page.bind(source), now, limit)};
   }
   return Promise.resolve().then(() => run(open)).finally(() => { connections.forEach(db => db.close()); rmSync(dir,{recursive:true,force:true}); });
 }
@@ -348,3 +349,136 @@ test("100-room sustained hints and bounded scans serve all unresolved originals 
   }
   assert.equal(seen.size,104,`unseen: ${104-seen.size}`);
 }, {maxPending:8,maxPendingPerRoom:1}));
+
+const runtimePolicy = {sweepIntervalMs:100,pageIntervalMs:10,errorRetryMs:20,maxPage:10};
+const controller = a => new BullRecoveryRuntime(a.sql,a.queue,a.source,runtimePolicy);
+const hint = (agreementId,event="agreement.released",chain="base")=>({event,chain,agreementId});
+const bound = (id,agreementId)=>({lock:{agreement_id:agreementId,transaction_hash:"original-"+id},status:"funded"});
+
+test("untrusted callback resolves only an indexed canonical original; duplicates never settle it",()=>fixture(async open=>{
+  const a=open();
+  a.put("a","r",bound("a","7"),"7");
+  a.put("b","r2",bound("b","9"),"8");
+  a.put("c","r3",{},"10");
+  const runtime=controller(a), arms=[];
+  const arm=async at=>{arms.push(at);};
+  await runtime.bootstrap(0,arm);
+  for(const raw of [hint("8"),hint("10"),hint("99"),hint("7","agreement.released","arc"),hint("7","unknown"),{...hint("7"),roomId:"foreign"},hint("../7")])
+    assert.equal(await runtime.hint(raw,0,arm),"ignored");
+  assert.equal(await runtime.hint(hint("7"),0,arm),"queued");
+  for(let i=0;i<20;i++) assert.equal(await runtime.hint(hint("7","agreement.refunded"),0,arm),"coalesced");
+  assert.equal(a.queue.stats(0).pending,1);
+  assert.equal(a.orders.read("a").status,"funded");
+  assert.equal(a.orders.read("a").terminal,null);
+  assert.equal(arms[0],0);
+}));
+
+test("alarm sweeps recover missed/expired watcher hints and persist the next sweep through reopen",()=>fixture(async open=>{
+  let a=open();a.put("a","r",bound("a","7"),"7");
+  let now=0, runtime=controller(a), calls=0, arms=[];
+  const arm=async at=>{arms.push(at);};
+  const read=async(id,current)=>{assert.equal(id,"a");assert.ok(current());calls++;return "checked";};
+  await runtime.bootstrap(now,arm);
+  assert.equal((await runtime.tick(()=>now,arm,read)).result,"checked");
+  assert.equal(calls,1);
+  assert.equal(runtime.nextWakeAt(1),100);
+  a=open();runtime=controller(a);now=20;
+  const beforeIdle = arms.length;
+  const idle=await runtime.tick(()=>now,arm,read);
+  assert.equal(idle.sweep,null);assert.equal(idle.result,"idle");assert.equal(calls,1);
+  assert.deepEqual(arms.slice(beforeIdle),[100]);
+  now=100;await runtime.tick(()=>now,arm,read);assert.equal(calls,2);
+  assert.ok(arms.includes(20));assert.ok(arms.includes(50));
+}));
+
+test("full queue hint is recovered by recurring sweep; missing provider callback cannot erase another room",()=>fixture(async open=>{
+  let a=open(); a.put("a","r1",bound("a","1"),"1");a.put("b","r2",bound("b","2"),"2");
+  let runtime=controller(a), now=0;
+  const arm=async()=>{}, seen=[];
+  const read=async(id)=>{seen.push(id);return "checked";};
+  assert.equal(await runtime.hint(hint("1"),now,arm),"queued");
+  assert.equal(await runtime.hint(hint("2"),now,arm),"full");
+  await runtime.tick(()=>now,arm,read);
+  a=open();runtime=controller(a);now=10;
+  await runtime.tick(()=>now,arm,read);
+  assert.deepEqual(seen,["a","b"]);
+},{maxPending:1,maxPendingPerRoom:1}));
+
+test("failed verifier leaves original wake recoverable at its retry deadline after restart and does not swallow errors",()=>fixture(async open=>{
+  let a=open();a.put("a","r",bound("a","7"),"7");
+  let now=0, runtime=controller(a), arms=[];
+  const arm=async at=>{arms.push(at);};
+  await assert.rejects(runtime.tick(()=>now,arm,async()=>{throw Error("provider offline");}),/provider offline/);
+  assert.equal(a.queue.stats(0).pending,1);
+  assert.equal(a.queue.nextWakeAt(1),20);
+  assert.ok(arms.includes(20));
+  a=open();runtime=controller(a);now=19;
+  assert.equal((await runtime.tick(()=>now,arm,async()=>{throw Error("not yet");})).result,"idle");
+  now=20;
+  assert.equal((await runtime.tick(()=>now,arm,async()=> "checked")).result,"checked");
+  assert.equal(a.orders.read("a").terminal,null);
+}));
+
+test("merged alarm deadlines recover all 100 rooms through contention, expired errors and restart",()=>fixture(async open=>{
+  let a=open(), runtime=controller(a);
+  const ids=[];
+  for(let i=0;i<5;i++){const id="busy-"+i;ids.push(id);a.put(id,"busy");}
+  for(let i=0;i<99;i++){const id="other-"+String(i).padStart(2,"0");ids.push(id);a.put(id,"room-"+i);}
+  const originals=ids.map(a.orders.read), seen=new Set(), outage=new Error("delayed provider outage");
+  let now=0, alarm=null, ticks=0;
+  const arm=async at=>{alarm=alarm===null?at:Math.min(alarm,at);};
+  await runtime.bootstrap(now,arm);
+  while(seen.size<104 && ticks++<2000){
+    assert.notEqual(alarm,null,"recovery alarm was lost");
+    now=Math.max(now,alarm);alarm=null;
+    if(ticks%50===0){a=open();runtime=controller(a);await runtime.bootstrap(now,arm);}
+    try {
+      await runtime.tick(()=>now,arm,async(id,current)=>{
+        assert.ok(current());seen.add(id);
+        a.queue.wake(id,a.orders.read(id).canonicalRoom,now);
+        if(ticks%17===0){now+=50;throw outage;}
+        return ticks%7===0?"retry":"checked";
+      });
+    } catch(error) { assert.equal(error,outage); }
+    assert.ok(a.queue.stats(now).pending<=8);
+  }
+  assert.equal(seen.size,104);
+  assert.deepEqual(ids.map(a.orders.read),originals);
+},{maxPending:8,maxPendingPerRoom:1}));
+
+test("overlapping alarm ticks preserve one live verifier and the next room's wake",()=>fixture(async open=>{
+  const a=open();a.put("a","r1");a.put("b","r2");
+  const runtime=controller(a), seen=[];
+  let now=0,alarm=null,release,started;
+  const began=new Promise(resolve=>{started=resolve;});
+  const arm=async at=>{alarm=alarm===null?at:Math.min(alarm,at);};
+  const pending=runtime.tick(()=>now,arm,async id=>{
+    seen.push(id);started();await new Promise(resolve=>{release=resolve;});return "checked";
+  });
+  await began;
+  const other=await controller(open()).tick(()=>now,arm,async id=>{seen.push(id);return "checked";});
+  assert.equal(other.result,"idle");assert.deepEqual(seen,["a"]);
+  release();await pending;
+  now=10;alarm=null;
+  const next=await runtime.tick(()=>now,arm,async id=>{seen.push(id);return "checked";});
+  assert.equal(next.result,"checked");assert.deepEqual(seen,["a","b"]);
+}));
+
+test("alarm failure prevents provider dispatch; expired lease after asynchronous arm is not used",()=>fixture(async open=>{
+  const a=open();a.put("a","r",bound("a","7"),"7");
+  const runtime=controller(a);
+  let calls=0, now=0, arms=0;
+  await assert.rejects(runtime.tick(()=>now,async()=>{throw Error("alarm offline");},async()=>{calls++;return "checked";}),/alarm offline/);
+  assert.equal(calls,0);
+  const result=await runtime.tick(()=>now,async()=>{if(++arms===2)now=50;},async()=>{calls++;return "checked";});
+  assert.equal(result.result,"stale");assert.equal(calls,0);
+  assert.equal(a.queue.stats(now).pending,1);
+}));
+
+test("watch expiry and renewal are evidence-only readiness states",()=>{
+  assert.equal(bullWatchReadiness(null,100,10),"unknown");
+  assert.equal(bullWatchReadiness(100,100,10),"expired");
+  assert.equal(bullWatchReadiness(110,100,10),"renewal_due");
+  assert.equal(bullWatchReadiness(111,100,10),"active");
+  assert.throws(()=>bullWatchReadiness(-1,100,10),/Invalid/);
+});

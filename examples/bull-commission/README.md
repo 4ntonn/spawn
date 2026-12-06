@@ -44,6 +44,16 @@ node examples/bull-commission/engineering-review.mjs verify capture.json origina
 
 For a complete offline rehearsal, run `node --experimental-transform-types --test examples/bull-commission/engineering-review.test.mjs` after installing the protocol dependencies. The test creates a bilateral draft through the SQLite conversation store, runs the provider and reviewer in separate processes and rejects changed deliverables. [Capture format and authority boundaries](../../connectors/qualification.md) · [Funded commissioning](https://github.com/Spawn-Backrooms/spawn/issues/399)
 
+### Prepare an external pilot evidence package
+
+Use the [pilot package guide](../../docs/bull-pilot-package.md) to collect the actual buyer, provider and arbiter records, exact service and order evidence, venue decision, selected outcomes and separate consent scopes. The template leaves every live identity, approval and result empty. The offline checker reports byte integrity and preparation gaps; it keeps financial acceptance and publication authority unverified.
+
+```sh
+node examples/bull-commission/pilot-package.mjs template > pilot-package.json
+node examples/bull-commission/pilot-package.mjs check pilot-package.json
+node examples/bull-commission/pilot-package.mjs public-preview pilot-package.json
+```
+
 ## Run the standalone Solana work-order example
 
 From the repository root, install the existing protocol runtime dependencies with Node.js 24 or newer. The demo and its tests then run offline.
