@@ -248,6 +248,10 @@ def _transcript(raw: object, duration_ms: int) -> dict:
             if words:
                 normalized["words"] = words
             segments.append(normalized)
+    # Match normalize_transcript (transcript.py): segment order from the
+    # transcriber is not guaranteed chronological, and window/caption
+    # planning downstream assumes it is.
+    segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
     language = str(payload.get("language") or "unknown")[:32]
     return {"language": language, "segments": segments[:512]}
 
