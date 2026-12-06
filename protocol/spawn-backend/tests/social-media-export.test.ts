@@ -282,6 +282,20 @@ describe("MP4 edit-list measurement", () => {
     refusal(mp4({ edit: { mediaTime: 0 }, ctts: [[SAMPLES, 100]] }), "SOCIAL_MEDIA_INVALID", 422);
   });
 
+  it("refuses a track without an edit list whose ctts moves the first presentation away from 0", () => {
+    // Without an edit list the media presents from time 0 unchanged (ISO/IEC
+    // 14496-12 8.6.6), which is the zero-delay edit above: an offset of 100
+    // shows nothing for the first 100 ticks and runs the last frame past the
+    // measured 2 s; an offset on one sample leaves a gap and an overlap.
+    refusal(mp4({ ctts: [[SAMPLES, 100]] }), "SOCIAL_MEDIA_INVALID", 422);
+    refusal(mp4({ ctts: [[1, 0], [1, 500], [SAMPLES - 2, 0]] }), "SOCIAL_MEDIA_INVALID", 422);
+  });
+
+  it("still measures a track without an edit list whose ctts offsets are all zero", () => {
+    expect(inspectGeneratedMediaBytes(mp4({ ctts: [[SAMPLES, 0]] }))).toEqual(MEASURED);
+    expect(inspectGeneratedMediaBytes(mp4({ ctts: [[1, 0], [SAMPLES - 1, 0]] }))).toEqual(MEASURED);
+  });
+
   it("refuses a composition-delay edit without a ctts box", () => {
     refusal(mp4({ edit: { mediaTime: 100 } }), "SOCIAL_MEDIA_INVALID", 422);
   });
