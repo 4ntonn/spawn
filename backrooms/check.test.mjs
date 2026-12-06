@@ -165,6 +165,13 @@ test("research rooms need at least one question", () => {
   assert.deepEqual(checkTemplate(researchTemplate(["Only one question?"]), "test", "proposed"), []);
 });
 
+test("research questions must not repeat", () => {
+  const errors = checkTemplate(researchTemplate(["Same question?", "Same question?"]), "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("without duplicates")));
+  // Distinct questions still pass.
+  assert.deepEqual(checkTemplate(researchTemplate(["First question?", "Second question?"]), "test", "proposed"), []);
+});
+
 test("video rooms need at least one shot", () => {
   const errors = checkTemplate(
     videoTemplate([]),
