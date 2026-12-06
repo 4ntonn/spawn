@@ -458,6 +458,12 @@ export const characterReview = z
     (value) =>
       new Set(value.input_artifact_ids).size ===
       value.input_artifact_ids.length,
+  )
+  .refine(
+  (value) =>
+    new Set(value.context_snapshot.map((entry) => entry.context_id))
+    .size === value.context_snapshot.length,
+    "Duplicate context_id in context_snapshot",
   );
 export const characterCreate = z
   .object({
