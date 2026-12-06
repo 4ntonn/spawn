@@ -158,6 +158,42 @@ class RunnerInputValidationTest(unittest.TestCase):
         self.assertIn("Dialogue: 0,0:00:00.98,0:00:00.99,Default", dialogues[0])
         self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[1])
         self.assertEqual(dialogues[0].split(",")[2], dialogues[1].split(",")[1])
+        # A dense cluster of sub-centisecond words must coalesce within
+        # its local window instead of repacking into the next cue: 30
+        # one-millisecond words at 1000-1030 ms pushed the following
+        # normal cue from 1.04 s to 1.30 s.
+        words = [
+            {"text": f"w{index}", "from_ms": 1000 + index, "to_ms": 1001 + index}
+            for index in range(30)
+        ] + [{"text": "normal", "from_ms": 1040, "to_ms": 1540}]
+        ass = runner._ass(
+            [{"text": " ".join(word["text"] for word in words), "from_ms": 1000, "to_ms": 1540}],
+            words,
+            duration_ms=2000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(
+            [(line.split(",")[1], line.split(",")[2]) for line in dialogues],
+            [
+                ("0:00:01.00", "0:00:01.01"),
+                ("0:00:01.01", "0:00:01.02"),
+                ("0:00:01.02", "0:00:01.03"),
+                ("0:00:01.04", "0:00:01.54"),
+            ],
+        )
+        # Dense sentence captions are not coalesced, since merging them
+        # would drop caption text; the normal cue stays anchored.
+        ass = runner._ass(
+            [
+                {"text": f"w{index}", "from_ms": 1000 + index, "to_ms": 1001 + index}
+                for index in range(30)
+            ]
+            + [{"text": "normal", "from_ms": 1040, "to_ms": 1540}],
+            duration_ms=2000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 31)
+        self.assertIn("Dialogue: 0,0:00:01.04,0:00:01.54,Default", dialogues[-1])
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
