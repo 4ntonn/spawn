@@ -69,8 +69,16 @@ function sourcePaths(){
  return ['/api/v1','/api/v1/recipes','/api/v1/project-tokens','/api/v1/token-trade/plan','/api/x402/supported','/api/v1/trust','/openapi.json',
   ...dealNetworks.map(n=>'/api/v1/templates?chain='+n),...Object.keys(recipes).map(n=>'/api/v1/recipes?id='+n)];
 }
+function validCalendarDate(value){
+ const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value??'');
+ if(!match)return false;
+ const [year,month,day]=match.slice(1).map(Number);
+ const date=new Date(Date.UTC(2000,month-1,day));
+ date.setUTCFullYear(year);
+ return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day;
+}
 function validateObservation(o){
- check(o?.schema==='spawn.bull-acceptance-observation.v1'&&o.origin==='https://www.bull.family'&&/^\d{4}-\d{2}-\d{2}$/.test(o.observed_date),'observation identity');
+ check(o?.schema==='spawn.bull-acceptance-observation.v1'&&o.origin==='https://www.bull.family'&&validCalendarDate(o.observed_date),'observation identity');
  sameSet(o.sources?.map(s=>s.path),sourcePaths(),'source coverage');
  check(o.sources.every(s=>s.status===200&&digest.test(s.sha256)&&Number.isSafeInteger(s.bytes)&&s.bytes>0&&s.bytes<=262144),'source digest/size metadata');
  const catalog=checkRegistry(o.registry_input);

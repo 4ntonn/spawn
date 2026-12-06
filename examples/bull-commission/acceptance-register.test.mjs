@@ -94,6 +94,7 @@ if(existsSync(location)){
   mutate(o=>o.registry_input.catalogs.solana.templates.find(t=>t.name==='after_deal').supported=true);
   mutate(o=>o.registry_input.recipeIndex.recipes.pop());
   mutate(o=>o.recipe_roles['dispute-window-x402']=['buyer']);
+  mutate(o=>o.observed_date='2026-02-30');
   mutate(o=>o.sources.pop());
   mutate(o=>o.sources[0].sha256='fake');
   mutate(o=>o.trust.base.source_recorded=false);
