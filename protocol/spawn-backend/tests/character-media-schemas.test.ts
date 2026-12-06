@@ -3,6 +3,7 @@ import {
   characterCapabilities,
   characterConsent,
   characterCreate,
+  characterJob,
   characterRecipe,
   characterRequest,
   characterReview,
@@ -209,5 +210,23 @@ describe("characterMediaSchemas validation guards", () => {
     };
     expect(characterSharedBudget.safeParse(validSharedBudget).success).toBe(true);
     expect(characterSharedBudget.safeParse({ ...validSharedBudget, room_ids: ["room_1", "room_1"] }).success).toBe(false);
+
+    const validJob = {
+      job_id: "job_1",
+      revision: 1,
+      kind: "image" as const,
+      model: "recraft/recraft-v4",
+      state: "completed" as const,
+      stopped: false,
+      reservation: "settled" as const,
+      held_micro_usd: "1000",
+      actual_micro_usd: "1000",
+      artifact_ids: ["art_1", "art_2"],
+      error_code: null,
+      cancel_capability: "stop_future_steps_only" as const,
+      bank_state: "settled" as const,
+    };
+    expect(characterJob.safeParse(validJob).success).toBe(true);
+    expect(characterJob.safeParse({ ...validJob, artifact_ids: ["art_1", "art_1"] }).success).toBe(false);
   });
 });
