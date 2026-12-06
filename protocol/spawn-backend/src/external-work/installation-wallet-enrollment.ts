@@ -142,8 +142,6 @@ export class InstallationWalletEnrollments<Subject, Proof> {
   }
 
   async completeCircleAttach(subject: Subject, intentId: string, challengeId: string, signature: string, proof: Proof) {
-    const host = this.circleAttachHost;
-    check(host, "WALLET_ATTACH_HOST_REQUIRED");
     const read = () => {
       const row = this.authorized(subject, intentId, "enroll");
       const challenge = this.attachChallenge(intentId);
@@ -155,6 +153,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     };
     const first = this.store.atomic(read);
     if (first.row.state === "bound") return first.row;
+    // Only an unbound attachment needs the host. A retry of an already-bound
+    // row reads stored state only, so it must work on a hostless registry.
+    const host = this.circleAttachHost;
+    check(host, "WALLET_ATTACH_HOST_REQUIRED");
     const controlRef = await observeCircleAttach(host, first.row, first.challenge, signature);
     return this.store.atomic(() => {
       const { row } = read();
