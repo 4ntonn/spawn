@@ -120,8 +120,12 @@ function checkConfig(errors, where, kind, config) {
         const at = `${where}.shots[${i}]`;
         if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
         check(errors, at + ".shot_id", typeof shot.shot_id === "string" && Array.from(shot.shot_id.trim()).length >= 1 && Array.from(shot.shot_id).length <= 160, "must be 1-160 non-blank characters");
-        check(errors, at + ".shot_id", !ids.has(shot.shot_id), "must be unique");
-        ids.add(shot.shot_id);
+        // Ids compare after trimming and NFC normalization, like room names:
+        // "intro" and " intro " (or composed/decomposed spellings) are one id,
+        // so two shots under them would be ambiguous to anything that trims.
+        const shotKey = typeof shot.shot_id === "string" ? shot.shot_id.trim().normalize("NFC") : shot.shot_id;
+        check(errors, at + ".shot_id", !ids.has(shotKey), "must be unique");
+        ids.add(shotKey);
         text(errors, at + ".description", shot.description, 4096);
         check(errors, at + ".duration_seconds",
           shot.duration_seconds === null || (typeof shot.duration_seconds === "number" && shot.duration_seconds >= 0.1 && shot.duration_seconds <= 600),
