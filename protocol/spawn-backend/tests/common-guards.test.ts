@@ -15,6 +15,10 @@ describe("common.ts guards", () => {
   it("noSecrets rejects unlabeled Stripe, GitHub and AWS credential shapes the mods/backrooms checkers refuse", () => {
     expect(noSecrets(`use sk_live_${"a1".repeat(12)} here`)).toBe(false);
     expect(noSecrets(`use sk_test_${"b2".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use pk_live_${"c3".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use pk_test_${"c3".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use rk_live_${"d4".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use rk_test_${"d4".repeat(12)} here`)).toBe(false);
     expect(noSecrets(`token ghp_${"c3".repeat(18)}`)).toBe(false);
     expect(noSecrets(`token gho_${"c3".repeat(18)}`)).toBe(false);
     expect(noSecrets(`token github_pat_${"d4".repeat(14)}`)).toBe(false);
