@@ -422,3 +422,30 @@ test("CLI rejects a mod.json with invalid UTF-8 bytes instead of reading them as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI rejects duplicate JSON keys instead of validating only the last value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-duplicate-keys-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const file = join(modDir, "mod.json");
+    const duplicated = JSON.stringify(validStyle).replace(
+      '"kind":"caption-style"',
+      '"kind":"clip-recipe","kind":"caption-style"',
+    );
+    assert.notEqual(duplicated, JSON.stringify(validStyle));
+    writeFileSync(file, duplicated);
+    const bad = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stdout);
+    assert.match(bad.stderr, /duplicate key "kind"/);
+
+    // Braces and quoted keys inside a string value are prose, not structure.
+    const prose = structuredClone(validStyle);
+    prose.description = 'Braces {"kind":1,"kind":2} in prose.';
+    writeFileSync(file, JSON.stringify(prose));
+    const good = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
