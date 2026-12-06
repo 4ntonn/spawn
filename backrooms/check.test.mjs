@@ -165,6 +165,15 @@ test("research rooms need at least one question", () => {
   assert.deepEqual(checkTemplate(researchTemplate(["Only one question?"]), "test", "proposed"), []);
 });
 
+test("output section headings must not repeat after trimming or NFC normalization", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.output_sections = ["Findings", " Findings ", "Café", "Café"];
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not repeat a section heading")).length, 2);
+  template.output_sections = ["Findings", "Appendix"];
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research questions must not repeat", () => {
   const errors = checkTemplate(researchTemplate(["Same question?", "Same question?"]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("without duplicates")));

@@ -180,8 +180,18 @@ export function checkTemplate(template, where, status) {
     });
     check(errors, where + ".contact_role", seen.has(template.contact_role), "must be one of the room's roles");
   }
-  if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections"))
-    template.output_sections.forEach((section, i) => text(errors, `${where}.output_sections[${i}]`, section, 200));
+  if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections")) {
+    // Headings identify deliverable sections, so duplicates after trimming
+    // and NFC normalization (like shot ids) would be ambiguous.
+    const seenSections = new Set();
+    template.output_sections.forEach((section, i) => {
+      text(errors, `${where}.output_sections[${i}]`, section, 200);
+      if (typeof section !== "string") return;
+      const sectionKey = section.trim().normalize("NFC");
+      check(errors, `${where}.output_sections[${i}]`, !seenSections.has(sectionKey), "must not repeat a section heading");
+      seenSections.add(sectionKey);
+    });
+  }
   for (const field of ["required_work_capabilities", "optional_work_capabilities"]) {
     const list = template[field];
     if (!check(errors, `${where}.${field}`, Array.isArray(list) && new Set(list).size === list.length, "must be a list without duplicates")) continue;
