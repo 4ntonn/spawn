@@ -71,8 +71,13 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
  * TypeError or silently undercounting the reserved budget. Recording appends to the same list, so it
  * runs the same check before it searches the list or copies it forward. Only eligible_human_review entries reach
  * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
- * counted and stays readable even when a writer before #165 stored it without validation. */
-function requireStoredAuditEntry(item:unknown):void{
+ * counted and stays readable even when a writer before #165 stored it without validation. When
+ * evaluating, the caller also passes the normalized binding and policy: an eligible entry that
+ * reaches this policy's reserved sum (same economy and policy version) must be one this policy
+ * could have produced — an action outside allowed_actions, or a request above
+ * max_proposal_lamports, is forged. Entries from another economy or policy version belong to a
+ * different policy and are not judged against this one. */
+function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
@@ -83,14 +88,30 @@ function requireStoredAuditEntry(item:unknown):void{
  for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
  validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT');
- try{lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ let requested:bigint;
+ try{requested=lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ // The writer only ever produces eligible entries for a real action, and a
+ // report never requests spend; a stored eligible entry that breaks either
+ // invariant is forged, and counting its request toward the reserved budget
+ // would let one corrupt row veto legitimate proposals.
+ requireCondition(actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
+ requireCondition(entry.proposal.action!=='report'||requested===0n,'INVALID_PROPOSAL_AUDIT');
+ // The writer only ever marks a proposal eligible when its action is allowed
+ // and its request fits max_proposal_lamports, so a stored eligible entry
+ // that reaches this policy's reserved sum and breaks either bound is forged
+ // too — even when the action itself is real. Entries under another economy
+ // or policy version never reach this reserved sum and are left alone.
+ if(context&&entry.proposal.economy_id===context.binding.economy_id&&entry.proposal.policy_version===context.policy.version){
+  requireCondition(context.policy.allowed_actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
+  requireCondition(requested<=lamports(context.policy.max_proposal_lamports),'INVALID_PROPOSAL_AUDIT');
+ }
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
  requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
  policy=normalizeEconomyPolicy(policy);
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}
+ for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i],{binding,policy});}
  onlyFields(proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
  validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON');const requested=lamports(proposal.requested_lamports);
  let reason=policyBlockReason(binding,policy);

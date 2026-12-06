@@ -62,6 +62,44 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   expect(evaluate([{...item,proposal:{...item.proposal,secret_key:'leak'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
+ it('rejects a stored eligible entry whose action the writer could never have produced',()=>{
+  const item=storedAudit('p1')[0]!;
+  // A forged eligible entry with an unknown action would otherwise be counted
+  // toward the reserved budget and veto legitimate proposals.
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'bogus_action'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'report',requested_lamports:'10'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('rejects a stored eligible entry with an action outside the current policy',()=>{
+  const item=storedAudit('p1')[0]!;
+  // A real action outside policy.allowed_actions: evaluateEconomyProposal would have
+  // blocked such a proposal with ACTION_NOT_PERMITTED, so no eligible entry with
+  // this action can exist under this policy — yet it would be counted toward the
+  // reserved budget and veto legitimate proposals.
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'propose_fee_claim'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('rejects a stored eligible entry requesting more than the current policy allows',()=>{
+  const item=storedAudit('p1')[0]!;
+  // An amount above max_proposal_lamports: the writer would have blocked it with
+  // PROPOSAL_BUDGET_EXCEEDED, so a stored eligible entry requesting more is forged.
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',requested_lamports:'11'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('still evaluates a stored eligible entry that satisfies the current policy',()=>{
+  const small=evaluateEconomyProposal(binding,policy,{...proposal,proposal_id:'p_small',requested_lamports:'5'},[]);
+  const audit=recordEconomyProposal([],small);
+  expect(evaluateEconomyProposal(binding,policy,{...proposal,requested_lamports:'5'},audit)).toMatchObject({status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED'});
+ });
+
+ it('does not judge a stored eligible entry from another policy version against this policy',()=>{
+  const item=storedAudit('p1')[0]!;
+  // The entry belongs to policy version 2, so this policy's allowed_actions and
+  // max_proposal_lamports do not apply to it; it also never reaches the reserved sum.
+  const otherVersion: EvaluatedEconomyProposal={...item,proposal:{...item.proposal,proposal_id:'p_other_version',policy_version:2,action:'propose_fee_claim',requested_lamports:'999'}};
+  expect(evaluateEconomyProposal(binding,policy,proposal,[otherVersion])).toMatchObject({status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED'});
+ });
+
  it('still evaluates a ledger where a pre-#165 writer stored blocked entries with rejected fields',()=>{
   const audit=[
    legacyBlocked({proposal_id:'p_old_unapproved',policy_version:0},'OWNER_APPROVAL_REQUIRED'),
@@ -92,6 +130,12 @@ describe('recordEconomyProposal stored audit ledger shape', () => {
   expect(record([{...item,can_sign:true}])).toThrow('INVALID_PROPOSAL_AUDIT');
   expect(record([{...item,status:'approved'}])).toThrow('INVALID_PROPOSAL_AUDIT');
   expect(record([{...item,proposal:{...item.proposal,requested_lamports:10}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('does not copy a stored eligible entry with an unproducible action forward',()=>{
+  const item=storedAudit('p1')[0]!;
+  expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'bogus_action'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'report',requested_lamports:'10'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
  it('still appends to a ledger with well-formed entries and pre-#165 blocked entries',()=>{
