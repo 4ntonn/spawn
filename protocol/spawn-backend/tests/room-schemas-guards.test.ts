@@ -236,6 +236,41 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     }
   });
 
+  it("rejects duplicate citation_context_ids in research findings", () => {
+    const findingsContent = {
+      type: "research_findings" as const,
+      summary: "Findings",
+      findings: [
+        { claim: "Claim", citation_context_ids: ["ctx-1", "ctx-2"] },
+      ],
+    };
+    expect(
+      artifact.safeParse({
+        ...baseArtifact,
+        kind: "research_findings" as const,
+        content: findingsContent,
+      }).success,
+    ).toBe(true);
+    const dup = artifact.safeParse({
+      ...baseArtifact,
+      kind: "research_findings" as const,
+      content: {
+        ...findingsContent,
+        findings: [
+          { claim: "Claim", citation_context_ids: ["ctx-1", "ctx-1"] },
+        ],
+      },
+    });
+    expect(dup.success).toBe(false);
+    if (!dup.success) {
+      expect(
+        dup.error.issues.some((issue) =>
+          issue.message.includes("Duplicate citation_context_id"),
+        ),
+      ).toBe(true);
+    }
+  });
+
   it("rejects invalid code_review finding lines and negative/non-finite video shot duration_seconds", () => {
     for (const badLine of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
