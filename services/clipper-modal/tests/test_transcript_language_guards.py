@@ -36,6 +36,16 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                 result = normalize_transcript(raw, 10_000, _transcript_words)
                 self.assertEqual(result["language"], "unknown")
 
+    def test_whitespace_only_language_defaults_to_unknown_and_padding_is_stripped(self):
+        for raw_language, expected in (("   ", "unknown"), (" en ", "en")):
+            with self.subTest(language=raw_language):
+                result = normalize_transcript(
+                    {"language": raw_language, "segments": []},
+                    10_000,
+                    _transcript_words,
+                )
+                self.assertEqual(result["language"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

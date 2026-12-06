@@ -50,10 +50,10 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         segments.append(normalized)
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
     raw_language = raw.get("language")
-    if raw_language is None or raw_language == "":
+    if raw_language is None or (isinstance(raw_language, str) and not raw_language.strip()):
         language = "unknown"
     elif isinstance(raw_language, str):
-        language = raw_language
+        language = raw_language.strip()
     else:
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     try:
