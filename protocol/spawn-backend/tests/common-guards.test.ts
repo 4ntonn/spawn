@@ -12,6 +12,18 @@ describe("common.ts guards", () => {
     expect(noSecrets(undefined as never)).toBe(false);
   });
 
+  it("noSecrets rejects unlabeled Stripe, GitHub and AWS credential shapes the mods/backrooms checkers refuse", () => {
+    expect(noSecrets(`use sk_live_${"a1".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use sk_test_${"b2".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`token ghp_${"c3".repeat(18)}`)).toBe(false);
+    expect(noSecrets(`token gho_${"c3".repeat(18)}`)).toBe(false);
+    expect(noSecrets(`token github_pat_${"d4".repeat(14)}`)).toBe(false);
+    expect(noSecrets(`key AKIA${"E5".repeat(8)}`)).toBe(false);
+    // Short lookalikes and ordinary prose still pass.
+    expect(noSecrets("sk_live_short and ghp_short ids")).toBe(true);
+    expect(noSecrets("ordinary text about tokens and keys")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
