@@ -73,7 +73,7 @@ describe('independent finalized receipt verification, fake RPC only',()=>{
  it('is idempotent for same verified link and rejects duplicate conflicting mint',async()=>{
   const f=await fixture();const r=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);if(r.status!=='finalized')throw new Error('missing verified');
   expect(api.receiptLinkDecision(r.receipt)).toBe('new');expect(api.receiptLinkDecision(r.receipt,{...r.receipt,verified_at:'2026-10-03T22:00:00.000Z'})).toBe('duplicate');
-  expect(()=>api.receiptLinkDecision({...r.receipt,mint_address:input.mint_address},r.receipt)).toThrow('CONFLICT');
+  expect(()=>api.receiptLinkDecision({...r.receipt,mint_address:input.mint_address,bonding_curve_address:bondingCurvePda(new PublicKey(input.mint_address)).toBase58()},r.receipt)).toThrow('CONFLICT');
  });
 });
 
