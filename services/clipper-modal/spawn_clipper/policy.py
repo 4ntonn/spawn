@@ -589,7 +589,7 @@ def _utf8_text(text: str) -> bool:
 
 def validate_captions(captions: object) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
-    if not isinstance(captions, list) or len(captions) > 64:
+    if not isinstance(captions, list) or len(captions) > 32:
         raise PolicyError("REQUEST_INVALID")
     for caption in captions:
         if not isinstance(caption, dict) or not set(caption).issubset({"from_ms", "to_ms", "text"}):
