@@ -864,8 +864,11 @@ def _ass_intervals(
     Intervals that are representable on their own -- at least 10 ms, or
     already disjoint from their neighbours after centisecond rounding --
     are anchored at their _ass_interval centiseconds and never moved by
-    neighbouring states. The remaining intervals are resolved in the
-    segments between anchored intervals: a consecutive subset that has
+    neighbouring states, unless another long interval's centiseconds
+    overlap theirs (possible at the clip tail, across a short separator),
+    in which case neither is anchored. The remaining intervals are
+    resolved in the segments between anchored intervals: a consecutive
+    subset that has
     more states than centiseconds in its local time window
     [floor(start / 10), ceil(end / 10)) is coalesced by merging its
     shortest adjacent states (merged entries return None), so a dense
@@ -887,13 +890,18 @@ def _ass_intervals(
             for other in neighbours
         )
         # Two long intervals can still overlap after rounding when both
-        # are clamped at the clip end; neither is anchored then, so the
-        # segment resolver shrinks/shifts them apart instead.
+        # are clamped at the clip end, even when a short interval
+        # separates them in ms (1985-2005 and 2008-2018 ms in a 2018 ms
+        # clip both reach 2.01 s); neither is anchored then, so the
+        # segment resolver shrinks/shifts them apart instead. Check
+        # every other long interval, not only the immediate neighbours,
+        # so retained anchors are pairwise disjoint.
         long_overlap = any(
             intervals_ms[other][1] - intervals_ms[other][0] >= 10
             and desired[index][0] < desired[other][1]
             and desired[other][0] < desired[index][1]
-            for other in neighbours
+            for other in range(len(intervals_ms))
+            if other != index
         )
         anchored.append(disjoint or (end - start >= 10 and not long_overlap))
     resolved: list[tuple[int, int] | None] = [
