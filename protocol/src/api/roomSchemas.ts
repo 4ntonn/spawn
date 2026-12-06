@@ -130,13 +130,30 @@ export const content = z.discriminatedUnion("type", [
     review_artifact_id: id,
     verdict,
   }),
-  z.object({
-    type: z.literal("research_findings"),
-    summary: s,
-    findings: z.array(
-      z.object({ claim: s, citation_context_ids: z.array(id) }),
-    ),
-  }),
+  z
+    .object({
+      type: z.literal("research_findings"),
+      summary: s,
+      findings: z.array(
+        z.object({ claim: s, citation_context_ids: z.array(id) }),
+      ),
+    })
+    .superRefine((value, ctx) => {
+      for (let i = 0; i < value.findings.length; i++) {
+        const seen = new Set<string>();
+        for (let j = 0; j < value.findings[i]!.citation_context_ids.length; j++) {
+          const key = value.findings[i]!.citation_context_ids[j]!;
+          if (seen.has(key)) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["findings", i, "citation_context_ids", j],
+              message: "Duplicate citation_context_id in findings",
+            });
+          }
+          seen.add(key);
+        }
+      }
+    }),
   z.object({
     type: z.literal("media"),
     url: s,
