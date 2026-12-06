@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   artifact,
   config,
+  projection,
   room,
   workflow,
 } from "../../src/api/roomSchemas";
@@ -114,6 +115,17 @@ const baseWorkflow = {
   reason: null,
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
+};
+
+const baseProjection = {
+  room_id: "room-1",
+  kind: "research" as const,
+  name: "Room",
+  description: "Desc",
+  artifact_summaries: [
+    { artifact_id: "art-1", kind: "image" as const, title: "Hero" },
+    ],
+  published_at: "2026-12-01T00:00:00Z",
 };
 
 describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
@@ -271,5 +283,22 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
         `duration=${badDuration}`,
       ).toBe(false);
     }
+  });
+
+  it("rejects duplicate artifact_id in projection artifact_summaries", () => {
+    expect(projection.safeParse(baseProjection).success).toBe(true);
+    expect(
+      projection.safeParse({
+        ...baseProjection,
+        artifact_summaries: [
+          { artifact_id: "art-1", kind: "image" as const, title: "Hero" },
+          { artifact_id: "art-1", kind: "image" as const, title: "Hero again" },
+          ],
+      }).success,
+      ).toBe(false);
+    expect(
+        projection.safeParse({ ...baseProjection, artifact_summaries: [] })
+      .success,
+      ).toBe(true);
   });
 });
