@@ -308,6 +308,50 @@ test("video shot_id rejects whitespace-only strings", () => {
   assert.ok(errors.some((error) => error.includes(".config.shots[0].shot_id")));
 });
 
+test("video shot_id counts characters, not UTF-16 code units", () => {
+  // 100 emoji are 100 characters but 200 UTF-16 code units; the limit is
+  // 160 characters, so this shot_id must pass.
+  const shot_id = "\u{1F3AC}".repeat(100);
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([{ shot_id, description: "Emoji shot.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  // 161 emoji are 161 characters and must still fail.
+  assert.ok(
+    checkTemplate(
+      videoTemplate([{ shot_id: "\u{1F3AC}".repeat(161), description: "Too long.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes(".config.shots[0].shot_id")),
+  );
+});
+
+test("video shot_id counts whitespace padding toward the 160-character limit", () => {
+  // 200 spaces + "s1" is 202 characters, so it must fail even though the
+  // trimmed value is only 2 characters: main counts the raw string.
+  const shot_id = " ".repeat(200) + "s1";
+  assert.ok(
+    checkTemplate(
+      videoTemplate([{ shot_id, description: "Padded shot id.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes(".config.shots[0].shot_id")),
+  );
+  // Short padding stays inside the limit and must still pass.
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([{ shot_id: " ".repeat(10) + "s1", description: "Short padded shot id.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+});
+
 test("template name counts the 100-character limit on the untrimmed value", () => {
   // Same defect class as the video shot_id fix: the check counted the trimmed
   // name, so a whitespace-padded name over 100 characters passed a check that
