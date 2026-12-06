@@ -67,9 +67,13 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
   const bad=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE
     CASE WHEN json_valid(body)=0 THEN 1
       WHEN json_type(body,'$.terms') IS NOT 'object' THEN 1
+      WHEN json_type(body,'$.terms.order_id') IS NOT 'text' THEN 1
       WHEN json_extract(body,'$.terms.order_id') IS NOT order_id THEN 1
+      WHEN json_type(body,'$.terms.chain') IS NOT 'text' THEN 1
       WHEN json_extract(body,'$.terms.chain') IS NOT chain THEN 1
+      WHEN COALESCE(json_type(body,'$.funding_tx'),'null') NOT IN ('text','null') THEN 1
       WHEN json_extract(body,'$.funding_tx') IS NOT funding_tx THEN 1
+      WHEN COALESCE(json_type(body,'$.lock.agreement_id'),'null') NOT IN ('text','null') THEN 1
       WHEN json_extract(body,'$.lock.agreement_id') IS NOT agreement_id THEN 1
       WHEN chain='base' AND funding_tx IS NOT NULL AND
         (length(funding_tx)<>66 OR substr(funding_tx,1,2)<>'0x' OR substr(funding_tx,3) GLOB '*[^0-9a-f]*') THEN 1
@@ -91,4 +95,46 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
      EXISTS(SELECT 1 FROM bull_x402_nonce_journal x WHERE x.agreement_id=o.agreement_id)) LIMIT 1`);
   assert(!collision.length,"BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT",409);
   return {sharedStorage:true as const,indexAudit:"passed" as const,authorizedToSpend:false as const,authorizedToServe:false as const};
+}
+
+
+// Derived immutable seller scope lives on the existing nonce row, not in a
+// second financial ledger. Only the canonical writer or an explicit quiesced
+// digest audit may populate it. NULL is a retained unqualified legacy scope.
+// Reject NUL explicitly: SQLite length/GLOB can stop at the first NUL.
+const x402SellerIndex="bull_x402_capacity_seller";
+const x402UnknownScopeIndex="bull_x402_capacity_unknown_scope";
+const x402InvalidScopeSql=`CASE
+  WHEN typeof(seller_installation)<>'text' THEN 1
+  WHEN length(seller_installation) NOT BETWEEN 1 AND 128 THEN 1
+  WHEN instr(seller_installation,char(0))>0 OR seller_installation GLOB '*[^A-Za-z0-9_-]*' THEN 1
+  WHEN typeof(offer)<>'text' OR json_valid(offer)=0 THEN 1
+  WHEN instr(offer,char(0))>0 OR instr(offer,char(92)||'u0000')>0 THEN 1
+  WHEN json_type(offer,'$.seller_installation') IS NOT 'text' THEN 1
+  WHEN instr(json_extract(offer,'$.seller_installation'),char(0))>0 THEN 1
+  WHEN json_extract(offer,'$.seller_installation') IS NOT seller_installation THEN 1
+  ELSE 0 END=1`;
+
+export function indexBaseBullX402Capacity(sql:SqlLike){
+  sql.exec("CREATE INDEX IF NOT EXISTS "+x402SellerIndex+" ON bull_x402_nonce_journal(seller_installation)");
+  sql.exec("CREATE INDEX IF NOT EXISTS "+x402UnknownScopeIndex+" ON bull_x402_nonce_journal(nonce) WHERE "+x402InvalidScopeSql);
+}
+
+/** Counts retained slot obligations, never unique payments. All offers keep
+ * their slot, including expired/unbound offers, until a separate verified
+ * terminal/no-effect release transition exists. Unknown scope denies a new
+ * capacity decision globally. Read-only: never initialize or repair here.
+ * The host must first audit retained digests and sole-writer routing. */
+export function countBaseBullX402Slots(sql:SqlLike,seller:string){
+  requireBaseBullCrossRailSharedStorage(sql);
+  const indexes=rows(sql,"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='bull_x402_nonce_journal' AND name IN (?,?)",
+    x402SellerIndex,x402UnknownScopeIndex);
+  assert(indexes.length===2,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  const result=rows<{count:number;unknown_scope:number}>(sql,
+    "SELECT (SELECT count(*) FROM bull_x402_nonce_journal INDEXED BY "+x402SellerIndex+
+    " WHERE seller_installation=?) AS count, EXISTS(SELECT 1 FROM bull_x402_nonce_journal INDEXED BY "+
+    x402UnknownScopeIndex+" WHERE "+x402InvalidScopeSql+" LIMIT 1) AS unknown_scope",seller)[0];
+  assert(result&&result.unknown_scope===0,"BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN",409);
+  assert(Number.isSafeInteger(result.count)&&result.count>=0,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  return result.count;
 }
