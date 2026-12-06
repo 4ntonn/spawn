@@ -117,6 +117,13 @@ export const contentWorkflowSource = z
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
+const workflowTags = z
+  .array(z.string().trim().min(1).max(32))
+  .max(8)
+  .refine((tags) => new Set(tags).size === tags.length, {
+    message: "Duplicate tag",
+  });
+
 export const contentWorkflowEntry = z
   .object({
     record_version: z.literal(1),
@@ -124,7 +131,7 @@ export const contentWorkflowEntry = z
     room_id: id,
     name: z.string().trim().min(1).max(100),
     summary: z.string().trim().max(2_000),
-    tags: z.array(z.string().trim().min(1).max(32)).max(8),
+    tags: workflowTags,
     definition: creatorDefinition,
     definition_hash: digest,
     source: contentWorkflowSource,
@@ -165,7 +172,7 @@ export const contentWorkflowSaveCommand = z
     expected_room_revision: revision,
     name: z.string().trim().min(1).max(100),
     summary: z.string().trim().max(2_000),
-    tags: z.array(z.string().trim().min(1).max(32)).max(8),
+    tags: workflowTags,
   })
   .strict();
 export const contentWorkflowEvaluateCommand = z
