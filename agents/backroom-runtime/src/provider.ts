@@ -11,6 +11,31 @@ import {
 import { nativeExecutionContext } from './execution-context.ts';
 import { assistantFromResponse, prepareModelRequest } from './wire.ts';
 
+// As in nativeResearchProvider: an abort settles the turn even while the
+// authority has not answered resolveConversation yet.
+function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error('NATIVE_MODEL_ABORTED'));
+  }
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      complete();
+    };
+    const onAbort = () => finish(() => reject(new Error('NATIVE_MODEL_ABORTED')));
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
+  });
+}
+
 export function nativeFundedProvider(authority: () => NativeAuthority): Provider {
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream();
@@ -50,7 +75,8 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       );
       const instanceId = eventId ?? runtimeInstanceId;
       requireCondition(instanceId, 'NATIVE_INSTANCE_CONTEXT_REQUIRED');
-      const binding = parseBinding(await native.resolveConversation(instanceId));
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      const binding = parseBinding(await abortable(Promise.resolve(native.resolveConversation(instanceId)), signal));
       const identity = await bindingIdentity(binding);
       requireCondition(identity.conversation_id === instanceId, 'NATIVE_CONVERSATION_MISMATCH');
       const request = await prepareModelRequest(binding, identity.binding_hash, execution.callSite, model, context, options);
