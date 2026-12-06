@@ -135,6 +135,9 @@ def verify_request(
 
 def _parse_url(url: str, code: str):
     try:
+        # A JSON "\ud800" escape decodes to a lone surrogate, which httpx
+        # cannot encode into the request line (UnicodeEncodeError).
+        url.encode("utf-8")
         return urlparse(url)
     except ValueError as error:
         raise PolicyError(code) from error
