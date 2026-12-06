@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from spawn_clipper.edit_plan import compiled_render_clip, read_edit_manifest
 from spawn_clipper.policy import OPENSHORTS_COMMIT, PolicyError, parse_render_request
-from spawn_clipper.runner import render_chosen
+from spawn_clipper.runner import _ass, render_chosen
 
 
 def fixture():
@@ -87,6 +87,21 @@ class EditManifestTest(unittest.TestCase):
         ]
         parsed = read_edit_manifest(envelope(plan))
         self.assertEqual(parsed["caption_words"], plan["caption_words"])
+
+    def test_caseless_caption_words_admitted_by_the_manifest_render_as_karaoke(self):
+        plan = read_edit_manifest(fixture())
+        plan["captions"] = [{"from_ms": 0, "to_ms": 3000, "text": "STRASSE ΟΔΟΣ"}]
+        plan["caption_words"] = [
+            {"from_ms": 0, "to_ms": 1400, "text": "straße"},
+            {"from_ms": 1500, "to_ms": 3000, "text": "οδοσ"},
+        ]
+        clip = compiled_render_clip(render_clip(envelope(plan)))
+        document = _ass(clip["captions"], clip["caption_words"], duration_ms=clip["out_ms"] - clip["in_ms"],
+                        caption_style=clip["caption_style"])
+        # The sentence fallback would draw both words without a highlight.
+        green = r"{\c&HA9FF4C&}"
+        self.assertIn(green + "STRASSE", document)
+        self.assertIn(green + "ΟΔΟΣ", document)
 
     def test_overlapping_sentence_fallback_remains_untimed(self):
         plan = read_edit_manifest(fixture())

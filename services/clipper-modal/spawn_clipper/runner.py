@@ -717,7 +717,9 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
         validate_caption_words(words, duration_ms)
     except PolicyError:
         return False
-    normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
+    # casefold, like read_edit_manifest: a v2 manifest admitted there with
+    # "STRASSE" captions over "straße" words must still render its karaoke.
+    normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
     caption_text = " ".join(str(caption.get("text") or "") for caption in captions)
     return normalize(caption_text) == normalize(" ".join(word["text"] for word in words))
 
