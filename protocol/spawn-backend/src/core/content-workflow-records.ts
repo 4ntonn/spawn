@@ -73,6 +73,7 @@ export class ContentWorkflowRecords {
 
   private evaluation(
     row: RecordRow,
+    definitionHash: string,
     refusal: Refusal = CORRUPT,
   ): ContentWorkflowEvaluation {
     const value = this.decode(contentWorkflowEvaluation, row, refusal);
@@ -82,6 +83,7 @@ export class ContentWorkflowRecords {
       value.evaluation_id === row.id &&
         value.workflow_id === row.workflow &&
         value.room_id === row.room &&
+        value.definition_hash === definitionHash &&
         value.run_id === value.source.run_id &&
         value.run_revision === value.source.run_revision &&
         value.reviewer.owner_id === this.scope.owner_id,
@@ -115,7 +117,7 @@ export class ContentWorkflowRecords {
   }
 
   evaluations(room: string, workflow: string): ContentWorkflowEvaluation[] {
-    this.get(room, workflow);
+    const entry = this.get(room, workflow);
     return rows<RecordRow>(
       this.sql,
       "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind='evaluation' AND workflow=? ORDER BY rowid DESC LIMIT ?",
@@ -124,7 +126,7 @@ export class ContentWorkflowRecords {
       room,
       workflow,
       CONTENT_WORKFLOW_LIMITS.evaluationsPerWorkflow,
-    ).map((row) => this.evaluation(row));
+    ).map((row) => this.evaluation(row, entry.definition_hash));
   }
 
   private count(room: string, kind: string, workflow?: string): number {
@@ -173,6 +175,7 @@ export class ContentWorkflowRecords {
     room: string,
     workflow: string,
     value: unknown,
+    definitionHash?: string,
   ) {
     const body = JSON.stringify(value);
     assert(
@@ -185,7 +188,7 @@ export class ContentWorkflowRecords {
     // store would later report as corrupt is ever written.
     const record: RecordRow = { id, room, workflow, body, body_hash };
     if (kind === "workflow") this.entry(record, INVALID);
-    else this.evaluation(record, INVALID);
+    else this.evaluation(record, definitionHash!, INVALID);
     // No UPDATE or replacement path: source evidence and reviews remain exact.
     this.sql.exec(
       "INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)",
@@ -228,7 +231,7 @@ export class ContentWorkflowRecords {
 
   addEvaluation(evaluation: ContentWorkflowEvaluation): void {
     const room = evaluation.room_id;
-    this.get(room, evaluation.workflow_id);
+    const workflow = this.get(room, evaluation.workflow_id);
     if (
       this.replayed(
         "evaluation",
@@ -253,6 +256,7 @@ export class ContentWorkflowRecords {
       room,
       evaluation.workflow_id,
       evaluation,
+      workflow.definition_hash,
     );
   }
 }
