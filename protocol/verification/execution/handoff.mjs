@@ -12,20 +12,26 @@ const sha = value => createHash('sha256').update(value).digest();
 const tagged = value => 'sha256:' + sha(value).toString('hex');
 export const policyDigest = tagged(RULE);
 
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function readBoundedFd(fd, limit) {
+  const stat = fstatSync(fd);
+  if (!stat.isFile() || stat.size > limit) throw Error('file exceeds profile limits');
+  const bytes = Buffer.alloc(stat.size);
+  let pos = 0;
+  while (pos < bytes.length) {
+    const count = readSync(fd, bytes, pos, bytes.length - pos, null);
+    if (count === 0) throw Error('incomplete file');
+    pos += count;
+  }
+  if (readSync(fd, Buffer.alloc(1), 0, 1, null) !== 0) throw Error('file changed size');
+  return bytes;
+}
+
 export function boundedFile(path, limit) {
   const fd = openSync(path, 'r');
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > limit) throw Error('file exceeds profile limits');
-    const bytes = Buffer.alloc(stat.size);
-    let pos = 0;
-    while (pos < bytes.length) {
-      const count = readSync(fd, bytes, pos, bytes.length - pos, null);
-      if (count === 0) throw Error('incomplete file');
-      pos += count;
-    }
-    if (readSync(fd, Buffer.alloc(1), 0, 1, null) !== 0) throw Error('file changed size');
-    return bytes;
+    return readBoundedFd(fd, limit);
   } finally {
     closeSync(fd);
   }
@@ -33,26 +39,30 @@ export function boundedFile(path, limit) {
 
 // The caller obtains the original delivery and stage from its own retained work.
 export async function prepare(delivery, stage, input, selectedArtifact) {
+  if (!(input instanceof Uint8Array) || !(selectedArtifact instanceof Uint8Array) ||
+      input.length > 4096 || selectedArtifact.length !== 4) throw Error('wrong fixture size');
+  // Keep one byte snapshot for the whole verification, including async envelope validation.
+  const inputBytes = Buffer.from(input);
+  const artifactBytes = Buffer.from(selectedArtifact);
   const { envelope, envelope_sha256 } = await verifyEnvelope(delivery, tagged);
   if (!['candidate', 'correction'].includes(envelope.payload.kind)) throw Error('expected a candidate delivery');
   if (typeof stage !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(stage)) throw Error('invalid stage');
   const candidate = envelope.payload.candidate;
   if (candidate.checker_policy_sha256 !== policyDigest) throw Error('unapproved checker policy');
-  if (input.length > 4096 || selectedArtifact.length !== 4) throw Error('wrong fixture size');
   if (candidate.source.kind !== 'file' || candidate.source.size_bytes !== 4 ||
-      candidate.source.sha256 !== tagged(selectedArtifact)) throw Error('selected candidate bytes mismatch');
+      candidate.source.sha256 !== tagged(artifactBytes)) throw Error('selected candidate bytes mismatch');
   const context = sha(DOMAIN + canonicalJson({ envelope_sha256, rule: RULE, stage }));
   const length = Buffer.alloc(4);
-  length.writeUInt32LE(input.length);
+  length.writeUInt32LE(inputBytes.length);
   return {
     original: { envelope_sha256, stage, rule: RULE },
-    guestInput: Buffer.concat([context, length, input]),
-    expectedJournal: Buffer.concat([context, sha(input), selectedArtifact]),
+    guestInput: Buffer.concat([context, length, inputBytes]),
+    expectedJournal: Buffer.concat([context, sha(inputBytes), artifactBytes]),
   };
 }
 
 export function readDelivery(deliveryPath) {
-  const raw = boundedFile(deliveryPath, 32769).toString('utf8');
+  const raw = UTF8_DECODER.decode(boundedFile(deliveryPath, 32769));
   const delivery = JSON.parse(raw);
   if (raw !== canonicalJson(delivery) && raw !== canonicalJson(delivery) + '\n') throw Error('expected canonical delivery JSON');
   return delivery;
@@ -63,14 +73,22 @@ export async function readHandoff(deliveryPath, stage, inputPath, artifactPath) 
 }
 
 export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, receiptBytes, name) {
+  if (typeof localVerifier !== 'string' || !localVerifier ||
+      typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
+    throw Error('unapproved local verifier');
+  }
   // Execute the very same open inode we hashed. A renamed pathname cannot
   // substitute another program between the digest check and execution.
   const fd = openSync(resolve(localVerifier), 'r');
   let verified;
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 128 * 1024 * 1024 ||
-        sha(readFileSync(fd)).toString('hex') !== expectedSha256) throw Error('unapproved local verifier');
+    let verifierBytes;
+    try {
+      verifierBytes = readBoundedFd(fd, 128 * 1024 * 1024);
+    } catch {
+      throw Error('unapproved local verifier');
+    }
+    if (sha(verifierBytes).toString('hex') !== expectedSha256) throw Error('unapproved local verifier');
     verified = spawnSync('/proc/self/fd/3', verifierArgs, {
       input: receiptBytes, encoding: 'utf8', timeout: 60000, maxBuffer: 65536, stdio: ['pipe', 'pipe', 'pipe', fd],
     });

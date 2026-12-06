@@ -38,7 +38,9 @@ const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 function text(errors, at, value, max) {
   if (typeof value !== "string" || !value.trim()) return errors.push(`${at}: must be non-empty text`);
-  if (value.length > max) errors.push(`${at}: at most ${max} characters`);
+  // A limit in characters counts code points, like backrooms/check.mjs and the
+  // zod schemas SPAWN validates with: an emoji is one character, not two.
+  if (Array.from(value).length > max) errors.push(`${at}: at most ${max} characters`);
   if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
@@ -140,7 +142,12 @@ async function main() {
       if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
       ids.add(manifest.id);
     }
-    for (const entry of await readdir(dir, { withFileTypes: true }))
+    const entries = await readdir(dir, { withFileTypes: true });
+    const previews = entries.filter(
+      (entry) => entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name),
+    );
+    if (previews.length > 1) errors.push(`${at}: v1 mods contain only one preview image`);
+    for (const entry of entries)
       if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
         errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);
   }

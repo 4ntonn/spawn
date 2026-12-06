@@ -207,3 +207,24 @@ it("rejects a retained arbiter grant when the independently accepted review is s
   expect(() => x.attest.acceptSignature(x.id,signed,gate)).toThrow("BULL_WALLET_MANDATE_REQUIRED");
   expect(x.attest.read(x.id)?.transaction_hash).toBeNull();
 });
+
+it("retries an attestation whose transaction or block a node has not served yet, keeping the signed original", async () => {
+  const x = await mounted();
+  const request = await x.attest.prepare(x.id, gas, "5", allow, x.rpc);
+  const signed = await x.arbiter.signTransaction(Transaction.from(request.unsigned_transaction));
+  const txHash = x.attest.acceptSignature(x.id, signed, allow);
+  x.mine(txHash);
+  const original = x.attest.read(x.id);
+  expect(original).toMatchObject({ transaction_hash: txHash, receipt: null });
+  // The receipt is available, but an indexing or staggered node returns null for the rest.
+  const unserved = (method: string, param?: string): typeof x.rpc => async (name, args) =>
+    name === method && (param === undefined || args[0] === param) ? null : x.rpc(name, args);
+  for (const rpc of [unserved("eth_getTransactionByHash", txHash), unserved("eth_getLogs"),
+    unserved("eth_getBlockByNumber", "0xe")]) {
+    expect(await x.attest.confirm(x.id, rpc)).toBeNull();
+    expect(x.attest.read(x.id)).toEqual(original);
+  }
+  const receipt = await x.attest.confirm(x.id, x.rpc);
+  expect(receipt).toMatchObject({ transaction_hash: txHash, request_id: request.request_id });
+  expect(x.attest.read(x.id)).toMatchObject({ transaction_hash: txHash, receipt });
+});

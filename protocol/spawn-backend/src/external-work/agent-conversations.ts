@@ -288,7 +288,10 @@ export class AgentConversationStore {
     const input = conversationOpenSchema.parse(raw);
     if (input.message) clean(input.message);
     return this.tx(() => {
-      const target = this.target(actor, input.target, resolve);
+      // An exact retry returns the thread its key already opened, like
+      // send() does, before the peer's current status is consulted. A peer
+      // that went inactive or left the directory after the original open
+      // must not turn a lost response into a refusal.
       const legacyDigest = hash({ target: input.target });
       const digest = hash({
         target: input.target,
@@ -316,6 +319,7 @@ export class AgentConversationStore {
         }
         return view(priorConversation);
       }
+      const target = this.target(actor, input.target, resolve);
       const pairKey = this.pairKey(actor, target);
       const existing = rows<{ id: string }>(
         this.sql,
@@ -400,7 +404,17 @@ export class AgentConversationStore {
       .slice(0, 100);
     let beforeUpdated = Number.MAX_SAFE_INTEGER;
     let beforeId = "\uffff";
-    if (cursor) {
+    // The cursor carries the position the page ended at. Reading the last
+    // thread's current time instead restarts the listing whenever that thread
+    // received a message or agreement after the page was served.
+    const position = cursor
+      ? /^(0|[1-9][0-9]{0,15})-([A-Za-z0-9_-]{1,111})$/.exec(cursor)
+      : null;
+    if (position && Number.isSafeInteger(Number(position[1]))) {
+      beforeUpdated = Number(position[1]);
+      beforeId = position[2];
+    } else if (cursor) {
+      // A bare conversation ID is a cursor issued before positions were carried.
       const current = this.load(cursor);
       assert(
         current && this.allowed(actor, current),
@@ -424,6 +438,7 @@ export class AgentConversationStore {
     const page = membership
       .slice(0, 50)
       .map((row) => this.decode(row.body));
+    const last = page[page.length - 1];
     return {
       conversations: page.map((conversation) => ({
         conversation_id: conversation.conversation_id,
@@ -436,8 +451,8 @@ export class AgentConversationStore {
         updated_at_ms: conversation.updated_at_ms,
       })),
       next_cursor:
-        membership.length > 50
-          ? (page[page.length - 1]?.conversation_id ?? null)
+        membership.length > 50 && last
+          ? last.updated_at_ms + "-" + last.conversation_id
           : null,
     };
   }

@@ -3,6 +3,13 @@ import type { BullFundedOrderStore, BullOrder } from "./bull-funded-order";
 import { BullObservationQueue, type BullRecoveryEntry } from "./bull-observation-queue.ts";
 import { BullProviderRateLimited } from "./bull-provider-rate.ts";
 
+function isRecoveryRowError(error: unknown): boolean {
+  return error instanceof Error && "code" in error &&
+    (error.code === "BULL_ORDER_CORRUPT" ||
+     error.code === "BULL_CROSS_RAIL_LOCK_INDEX_INVALID" ||
+     error.code === "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT");
+}
+
 /** Existing order journal is authoritative. The host resolves the immutable room
  * binding from retained service/peer admission, never from a watcher payload.
  * A missing binding is operator-visible and never replaced with a guessed room. */
@@ -20,7 +27,7 @@ export class BullOriginalRecoverySource {
     try {
       order = this.orders.read(orderId);
     } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "BULL_ORDER_CORRUPT")
+      if (isRecoveryRowError(error))
         return { orderId, disposition: "corrupt" };
       throw error; // infrastructure failures must roll back the page, not skip it
     }
@@ -39,6 +46,26 @@ export class BullOriginalRecoverySource {
     if (!order.funding_tx) return { orderId, disposition: "inactive" };
     const roomId = this.room(order);
     return roomId ? { orderId, roomId, disposition: "eligible" } : { orderId, disposition: "unbound" };
+  }
+  /** Provider references are lookup hints only. The indexed row must still
+   * match the canonical retained funding lock; no association is created here.
+   * A callback before funding readback is recovered by the ordinary sweep. */
+  lookupAgreement(chain: string, agreementId: string): BullRecoveryEntry | null {
+    const found = Array.from(this.sql.exec<{ order_id: string }>(
+      "SELECT order_id FROM bull_funded_orders WHERE chain=? AND agreement_id=? LIMIT 2", chain, agreementId,
+    ));
+    if (found.length !== 1) return null;
+    let order: BullOrder | null;
+    try { order = this.orders.read(found[0].order_id); }
+    catch (error) {
+      if (isRecoveryRowError(error))
+        return { orderId: found[0].order_id, disposition: "corrupt" };
+      throw error;
+    }
+    if (!order || order.terms?.order_id !== found[0].order_id ||
+        order.terms.chain !== chain || !order.funding_tx ||
+        order.lock?.agreement_id !== agreementId || order.lock.transaction_hash !== order.funding_tx) return null;
+    return this.lookup(found[0].order_id);
   }
   page(after: string | null, limit: number): BullRecoveryEntry[] {
     const rows = after === null

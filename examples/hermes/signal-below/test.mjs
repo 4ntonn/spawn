@@ -33,7 +33,7 @@ const reachable=(avoid)=>{const seen=new Set(['1,6']),queue=[[1,6]];for(let i=0;
 assert.equal(reachable(false),true);assert.equal(reachable(true),false,'the spike corridor has no safe geometric bypass');
 assert.throws(()=>step(start(),'unknown',dt),RangeError,'unknown actions fail cleanly instead of throwing TypeError');
 assert.throws(()=>step(start(),'toString',dt),RangeError,'prototype keys are rejected as actions');
-for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INFINITY]){
+for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INFINITY,'0.1',true,null,1n]){
   assert.throws(()=>step(start(),'wait',badDt),RangeError,`invalid seconds ${badDt} cannot corrupt clock or disable spikes`);
 }
 assert.equal(active(-0.5),false,'negative timestamps normalize modulo 4 instead of keeping spikes permanently raised');

@@ -63,6 +63,8 @@ function parseProposal(p) {
   check(proposed_micro_usdc === null || (typeof proposed_micro_usdc === 'string' && MICRO_USDC.test(proposed_micro_usdc)));
   const proposed_micro_usdg = Object.hasOwn(p, 'proposed_micro_usdg') ? p.proposed_micro_usdg : null;
   check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
+  // One commercial currency per draft, as the hosted conversation store refines.
+  check(proposed_micro_usdc === null || proposed_micro_usdg === null);
   return {title: text(p.title, 100), summary: text(p.summary, 2000), deliverable: text(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
 }
 /** The participation-terms digest an invitee must present to `join`. */
@@ -352,9 +354,11 @@ export class ConversationNegotiation {
     });
   }
   agreed(t) { return this.members(t.id).every(m => m.status === 'joined' && m.agreed_transcript === t.transcript_hash); }
-  /** Principal keys of everyone who wrote at least one message in the thread. */
+  /** Principal keys of everyone who wrote at least one message in the thread.
+   * json_extract throws on a body that is not JSON, so such a row yields no
+   * author and is reported like any other damaged row. */
   writers(conversationId) {
-    return new Set(Array.from(this.sql.exec("SELECT DISTINCT json_extract(body,'$.author.project_ref') project_ref,json_extract(body,'$.author.installation_ref') installation_ref FROM conversation_messages_v1 WHERE conversation_id=?", conversationId), r => {
+    return new Set(Array.from(this.sql.exec("SELECT DISTINCT CASE WHEN json_valid(body) THEN json_extract(body,'$.author.project_ref') END project_ref,CASE WHEN json_valid(body) THEN json_extract(body,'$.author.installation_ref') END installation_ref FROM conversation_messages_v1 WHERE conversation_id=?", conversationId), r => {
       const p = principal({project_ref: r.project_ref, installation_ref: r.installation_ref});
       check(p, 'CONVERSATION_CORRUPT');
       return principalKey(p);
