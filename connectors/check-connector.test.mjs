@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -121,6 +129,68 @@ test('refuses symlinks, BOMs, and invalid UTF-8 files', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+function scanTree(setup) {
+  const root = mkdtempSync(join(tmpdir(), 'spawn-connector-scan-'));
+  try {
+    const connectors = join(root, 'connectors');
+    const contractDir = join(root, 'agents', 'mcp-contract');
+    mkdirSync(connectors);
+    mkdirSync(contractDir, { recursive: true });
+    copyFileSync(CLI_PATH, join(connectors, 'check-connector.mjs'));
+    copyFileSync(
+      fileURLToPath(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url)),
+      join(contractDir, 'spawn-mcp-tools.v1.json'),
+    );
+    mkdirSync(join(connectors, 'example-agent'));
+    writeFileSync(join(connectors, 'example-agent', 'connector.json'), JSON.stringify(makeManifest()));
+    setup(connectors, root);
+    return spawnSync(process.execPath, [join(connectors, 'check-connector.mjs'), '--all'], {
+      encoding: 'utf8',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('--all fails on a host folder it would otherwise skip without checking', () => {
+  const ok = scanTree(() => {});
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).count, 1);
+
+  const notRenamed = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.example.json'),
+      JSON.stringify(makeManifest({ host_id: 'new-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(notRenamed.status, 1, notRenamed.stdout);
+  assert.match(notRenamed.stderr, /connector_manifest_missing:new-host/);
+
+  const linkedManifest = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    mkdirSync(join(connectors, 'new-host'));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'new-host', 'connector.json'));
+  });
+  assert.equal(linkedManifest.status, 1, linkedManifest.stdout);
+  assert.match(linkedManifest.stderr, /connector_manifest_not_regular:new-host/);
+
+  const linkedFolder = scanTree((connectors, root) => {
+    mkdirSync(join(root, 'outside'));
+    writeFileSync(join(root, 'outside', 'connector.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    symlinkSync(join(root, 'outside'), join(connectors, 'new-host'));
+  });
+  assert.equal(linkedFolder.status, 1, linkedFolder.stdout);
+  assert.match(linkedFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const linkedFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'shared.md'), '# shared\n');
+    symlinkSync(join(root, 'shared.md'), join(connectors, 'README.md'));
+  });
+  assert.equal(linkedFile.status, 0, linkedFile.stderr);
+  assert.equal(JSON.parse(linkedFile.stdout).count, 1);
 });
 
 test('rejects non-canonical loopback http redirect URIs and accepts canonical ones', () => {
