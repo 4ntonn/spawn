@@ -75,6 +75,21 @@ class RunnerInputValidationTest(unittest.TestCase):
         )
         self.assertEqual(clips_capped, [])
 
+    def test_from_shorts_skips_subsecond_clips(self):
+        job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        clips = runner._from_shorts(
+            [
+                {"start": 2.0, "end": 2.5, "title": "half second"},
+                {"start": 29.8, "end": 30.5, "title": "clamped tail"},
+                {"start": 4.0, "end": 5.0, "title": "exactly one second"},
+            ],
+            transcript,
+            job,
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual([clip["title"] for clip in clips], ["exactly one second"])
+
     def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
         ass = runner._ass(
             [

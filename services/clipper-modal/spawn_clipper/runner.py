@@ -343,7 +343,11 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         if start is None or end is None:
             continue
         end = min(end, start + 60_000, duration)
-        if start < 0 or end <= start:
+        # A render clip must span at least one second (parse_render_request
+        # and windows_from_transcript enforce the same floor); a shorter
+        # suggestion, including one clamped at the source tail, can never
+        # be rendered and only consumes a max_clips slot.
+        if start < 0 or end - start < 1000:
             continue
         title = short.get("title") or short.get("hook")
         clips.append(
