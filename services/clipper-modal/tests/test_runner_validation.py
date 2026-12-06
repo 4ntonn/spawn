@@ -194,6 +194,31 @@ class RunnerInputValidationTest(unittest.TestCase):
         dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
         self.assertEqual(len(dialogues), 31)
         self.assertIn("Dialogue: 0,0:00:01.04,0:00:01.54,Default", dialogues[-1])
+        # Long words separated by a short word can still overlap at a
+        # non-centisecond clip tail: 1985-2005 and 2008-2018 ms in a
+        # 2018 ms clip both reached 2.01 s, emitting 1.99-2.01 and
+        # 2.00-2.01. Neither long word is anchored then; the tail
+        # coalesces/shrinks to disjoint intervals ending at 2.01 s.
+        words = [
+            {"text": "one", "from_ms": 1965, "to_ms": 1985},
+            {"text": "two", "from_ms": 1985, "to_ms": 2005},
+            {"text": "three", "from_ms": 2005, "to_ms": 2008},
+            {"text": "four", "from_ms": 2008, "to_ms": 2018},
+        ]
+        ass = runner._ass(
+            [{"text": "one two three four", "from_ms": 1965, "to_ms": 2018}],
+            words,
+            duration_ms=2018,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(
+            [(line.split(",")[1], line.split(",")[2]) for line in dialogues],
+            [
+                ("0:00:01.97", "0:00:01.99"),
+                ("0:00:01.99", "0:00:02.00"),
+                ("0:00:02.00", "0:00:02.01"),
+            ],
+        )
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400
