@@ -1,18 +1,10 @@
 import { assert, DomainError, hash } from "../common";
+import {circleUserJson,credential,object,type ObjectValue} from "./circle-user-http";
 import type { BullBuyerStep } from "./bull-base-signed";
 import type { CircleBuyerChallengeJournal, CircleBuyerScope } from "./bull-circle-buyer-challenge";
 
-const ORIGIN = "https://api.circle.com";
-const DEADLINE_MS = 15_000;
-const MAX_RESPONSE_BYTES = 32_768;
 const uuid = (v: unknown): v is string => typeof v === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
-const credential = (v: unknown): v is string => typeof v === "string" &&
-  v.length > 0 && v.length <= 8192 && /^[\x21-\x7e]+$/.test(v);
-type ObjectValue = Record<string, unknown>;
-function object(v: unknown): ObjectValue | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? v as ObjectValue : undefined;
-}
 type Credentials = { apiKey: string; userToken: string };
 export interface CircleBuyerProviderHost<Subject> {
   /** Trusted server session resolver for the exact already-enrolled Circle user.
@@ -26,58 +18,11 @@ function publicResult(row: Result): Result {
   return { requestId: row.requestId, state: row.state };
 }
 
-/** Parse a bounded provider response, keeping errors, token material and raw
- * response bytes out of the caller's error/result. A deadline remains terminal
- * even when a supplied transport fails to honor cancellation. */
-async function providerJson<Subject>(host: CircleBuyerProviderHost<Subject>, credentials: Credentials,
-  path: string, method: "GET" | "POST", traceId: string, body?: string): Promise<ObjectValue> {
-  const controller = new AbortController();
-  const url = ORIGIN + path;
-  const code = method === "POST" ? "BULL_CIRCLE_CHALLENGE_CREATE_UNCERTAIN" : "BULL_CIRCLE_WALLET_READ_UNAVAILABLE";
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const work = async () => {
-    const response = await host.fetch(url, {
-      method, redirect: "manual", cache: "no-store", credentials: "omit", signal: controller.signal,
-      headers: { Authorization: "Bearer " + credentials.apiKey, "X-User-Token": credentials.userToken,
-        "X-Request-Id": traceId, Accept: "application/json",
-        ...(method === "POST" ? { "Content-Type": "application/json" } : {}) },
-      ...(body === undefined ? {} : { body }),
-    });
-    if (controller.signal.aborted || response.redirected || (response.url && response.url !== url) ||
-      (response.status !== 200 && !(method === "POST" && response.status === 201)) || !response.body) throw Error();
-    const length = response.headers.get("content-length");
-    if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) throw Error();
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let size = 0, data = "";
-    try {
-      for (;;) {
-        const part = await reader.read();
-        if (controller.signal.aborted) throw Error();
-        if (part.done) break;
-        size += part.value.byteLength;
-        if (size > MAX_RESPONSE_BYTES) throw Error();
-        data += decoder.decode(part.value, { stream: true });
-      }
-      const parsed = object(JSON.parse(data + decoder.decode()));
-      if (!parsed) throw Error();
-      return parsed;
-    } finally {
-      // Cancel an unfinished body without delaying the bounded caller.
-      void reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-  };
-  try {
-    return await Promise.race([work(), new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { controller.abort(); reject(new Error()); }, DEADLINE_MS);
-    })]);
-  } catch {
-    controller.abort();
-    throw new DomainError(code, 503);
-  } finally {
-    clearTimeout(timer);
-  }
+async function providerJson<Subject>(host:CircleBuyerProviderHost<Subject>,credentials:Credentials,
+  path:string,method:"GET"|"POST",traceId:string,body?:string):Promise<ObjectValue>{
+  const code=method==="POST"?"BULL_CIRCLE_CHALLENGE_CREATE_UNCERTAIN":"BULL_CIRCLE_WALLET_READ_UNAVAILABLE";
+  const data=await circleUserJson(host,credentials,path,method,traceId,code,body);
+  assert(data,code,503);return data;
 }
 
 function requireWallet(data: ObjectValue, scope: Readonly<CircleBuyerScope>) {
