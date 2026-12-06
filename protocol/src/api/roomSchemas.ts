@@ -56,9 +56,21 @@ export const config = z.discriminatedUnion("kind", [
         z.object({
           shot_id: id,
           description: s,
-          duration_seconds: z.number().finite().nonnegative().nullable(),
+          duration_seconds: z
+            .number()
+            .finite()
+            .nonnegative()
+            .nullable()
+            .refine(
+              (v) => v === null || (v >= 0.1 && v <= 600),
+              {
+                message: "duration_seconds must be null or between 0.1 and 600",
+              },
+            ),
         }),
       )
+      .min(1)
+      .max(32)
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {

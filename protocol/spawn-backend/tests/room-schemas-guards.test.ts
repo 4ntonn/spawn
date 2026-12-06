@@ -293,7 +293,7 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     }
   });
 
-  it("rejects invalid code_review finding lines and negative/non-finite video shot duration_seconds", () => {
+  it("rejects invalid code_review finding lines and negative/non-finite/out-of-range video shot duration_seconds", () => {
     for (const badLine of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
         artifact.safeParse({
@@ -312,7 +312,7 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
       ).toBe(false);
     }
 
-    for (const badDuration of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    for (const badDuration of [-1, 0, 1000, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
         config.safeParse({
           kind: "video",
@@ -328,5 +328,39 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
         `duration=${badDuration}`,
       ).toBe(false);
     }
+
+    for (const goodDuration of [null, 0.1, 600, 1]) {
+      expect(
+        config.safeParse({
+          kind: "video",
+          storyboard: "Board",
+          shots: [
+            {
+              shot_id: "shot-1",
+              description: "Opening",
+              duration_seconds: goodDuration,
+            },
+          ],
+        }).success,
+        `duration=${goodDuration}`,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects video configs with zero or more than 32 shots, and accepts 1-32 shots", () => {
+    const makeShot = (n: number) => ({
+      shot_id: `shot-${n}`,
+      description: "Shot",
+      duration_seconds: 1,
+    });
+    const videoConfig = (count: number) => ({
+      kind: "video" as const,
+      storyboard: "Board",
+      shots: Array.from({ length: count }, (_, i) => makeShot(i + 1)),
+    });
+    expect(config.safeParse(videoConfig(0)).success).toBe(false);
+    expect(config.safeParse(videoConfig(33)).success).toBe(false);
+    expect(config.safeParse(videoConfig(1)).success).toBe(true);
+    expect(config.safeParse(videoConfig(32)).success).toBe(true);
   });
 });
