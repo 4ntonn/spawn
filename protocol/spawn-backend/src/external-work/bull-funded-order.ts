@@ -255,6 +255,11 @@ export class BullFundedOrderStore {
       PRIMARY KEY(order_id,revision,kind))`);
   }
 
+  /** A dependent evidence journal may only commit with this same SQL authority. */
+  assertSqlAuthority(sql: SqlLike): void {
+    assert(sql === this.sql, "BULL_ORDER_SQL_AUTHORITY_MISMATCH", 500);
+  }
+
   private decode<T>(body: string): T {
     let parsed: unknown;
     try {
