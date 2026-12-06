@@ -245,6 +245,46 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
             ...baseDisplay,
             available: true,
             unavailable_reason: "disabled",
+          generation_routes: [],
+        },
+      ],
+    }).success,
+    ).toBe(false);
+    // The coordinator pair mirrors available/unavailable_reason, and the
+    // snapshot identity fields carry the same shapes as the catalogue's.
+    for (const overrides of [
+      { snapshot_sha256: "not-a-hash" },
+      { observed_at: "yesterday" },
+    ]) {
+      expect(
+        modelOptionsSchema.safeParse({
+          schema_version: "spawn.model-options.v1",
+          snapshot_sha256: "a".repeat(64),
+          observed_at: "2026-12-01T00:00:00Z",
+          models: [
+            {
+              ...baseDisplay,
+              available: true,
+              unavailable_reason: null,
+              generation_routes: [],
+            },
+          ],
+          ...overrides,
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            coordinator_available: true,
+            coordinator_unavailable_reason: "disabled",
             generation_routes: [],
           },
         ],
