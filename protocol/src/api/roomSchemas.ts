@@ -465,16 +465,24 @@ export const event = z.object({
   data: z.record(s, z.unknown()),
   created_at: s,
 });
-export const projection = z.object({
-  room_id: id,
-  kind,
-  name: s,
-  description: s,
-  artifact_summaries: z.array(
-    z.object({ artifact_id: id, kind: artifactKind, title: s }),
-  ),
-  published_at: s,
-});
+export const projection = z
+  .object({
+    room_id: id,
+    kind,
+    name: s,
+    description: s,
+    artifact_summaries: z.array(
+      z.object({ artifact_id: id, kind: artifactKind, title: s }),
+    ),
+    published_at: s,
+  })
+  .refine(
+    (value) =>
+      new Set(
+        value.artifact_summaries.map((entry) => entry.artifact_id),
+      ).size === value.artifact_summaries.length,
+    "Duplicate artifact_id in artifact_summaries",
+  );
 
 /** Immutable, public META-00 export; no room or owner data. */
 const metaVersion = z.union([z.literal(1), z.literal(2)]);
