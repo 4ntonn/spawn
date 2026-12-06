@@ -37,7 +37,11 @@ function validateNetwork(network: AgentWalletNetwork) {
 function normalizeWallet(wallet: Wallet): Wallet {
   check(wallet && validId(wallet.setId) && validId(wallet.walletId), "WALLET_INVALID_INVENTORY");
   check(typeof wallet.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(wallet.address) && !/^0x0{40}$/.test(wallet.address), "WALLET_INVALID_ADDRESS");
-  return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
+  try {
+    return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
+  } catch {
+    throw Error("WALLET_INVALID_ADDRESS");
+  }
 }
 const sameWallet = (record: Pick<WalletEnrollment, "setId" | "walletId" | "address">, wallet: Wallet) =>
   record.setId === wallet.setId && record.walletId === wallet.walletId && record.address === wallet.address;
