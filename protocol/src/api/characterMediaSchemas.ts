@@ -414,7 +414,12 @@ export const characterJob = z
     reservation: z.enum(["held", "settled", "released"]),
     held_micro_usd: characterAmount,
     actual_micro_usd: characterAmount.nullable(),
-    artifact_ids: z.array(id),
+    artifact_ids: z
+      .array(id)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Duplicate artifact_id in artifact_ids",
+      ),
     error_code: z.string().nullable(),
     cancel_capability: z.literal("stop_future_steps_only"),
     bank_state: z.enum([
