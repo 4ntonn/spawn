@@ -229,6 +229,8 @@ async function main() {
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
     check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
   ) {
+    check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
+      'must be "spawn.platform-room-seeds.v1"');
     catalogue.templates.forEach((template, i) => {
       errors.push(...checkTemplate(template, `${catalogueWhere} templates[${i}]`, "editable_proposed_default"));
       if (!template || typeof template !== "object" || Array.isArray(template)) return;

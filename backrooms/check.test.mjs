@@ -108,6 +108,17 @@ test("catalogue with a distinct new room passes", () => {
   assert.match(result.stdout, /7 rooms/);
 });
 
+test("catalogue with a wrong or missing schema_version fails", () => {
+  for (const mutate of [
+    (catalogue) => { catalogue.schema_version = "spawn.platform-room-seeds.v2"; },
+    (catalogue) => { delete catalogue.schema_version; },
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json\.schema_version: must be "spawn\.platform-room-seeds\.v1"/);
+  }
+});
+
 function researchTemplate(questions) {
   return {
     seed_id: "test-room",
