@@ -248,29 +248,29 @@ export class CircleHumanWalletProvisioning<Subject> {
    * or provider token is accepted. Read current provider inventory ourselves. */
   async reconcile(subject:Subject){
     const ctx=this.context(subject,"reconcile");
-    return this.summary(await this.reconcileOriginal(subject,ctx));
+    return this.summary((await this.reconcileOriginal(subject,ctx)).saved);
   }
-  private async reconcileOriginal(subject:Subject,ctx:Context):Promise<Saved>{
+  private async reconcileOriginal(subject:Subject,ctx:Context,existingSession?:Session):Promise<{saved:Saved;session:Session|null}>{
     check(ctx.saved.row.init_claimed===1,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
     const user=await this.user(ctx);
     const afterUser=this.fresh(subject,"reconcile",ctx);
     check(user,"CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
     if(user.pinStatus!=="ENABLED"){
       check(!afterUser.row.wallet_id,"CIRCLE_HUMAN_WALLET_PROVIDER_USER_MISMATCH");
-      return afterUser;
+      return {saved:afterUser,session:null};
     }
-    const session=await this.token(ctx);
+    const session=existingSession??await this.token(ctx);
     this.fresh(subject,"reconcile",ctx);
     const inventory=await this.inventory(ctx,session);
     const latest=this.fresh(subject,"reconcile",ctx);
     if(!inventory.length){
       check(!latest.row.wallet_id,"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
-      return latest;
+      return {saved:latest,session};
     }
     const wallet=walletShape(inventory[0],latest.pin);
     const exact=walletShape(data(await this.call(ctx,"GET","/v1/w3s/wallets/"+wallet.walletId,undefined,session.userToken))?.wallet,latest.pin);
     check(hash(exact)===hash(wallet),"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
-    return this.atomic(()=>{
+    const saved= this.atomic(()=>{
       const saved=this.fresh(subject,"reconcile",ctx);
       if(saved.row.wallet_id){
         check(saved.row.wallet_id===wallet.walletId&&saved.row.wallet_set_id===wallet.walletSetId&&
@@ -284,23 +284,58 @@ export class CircleHumanWalletProvisioning<Subject> {
         wallet.walletId,wallet.walletSetId,wallet.address,evidence,saved.pin.ownerId,this.profile);
       return this.read(saved.pin.ownerId)!;
     });
+    return {saved,session};
   }
   /** Host-private enrollment readback for a separately authorized signer.
    * Requires a previously bound wallet, freshly authenticated provider
    * inventory, exact owner/session/provider namespace and retained identity.
    * Never expose as a browser response or use as a financial mandate. */
   async verifyBoundEnrollment(subject:Subject){
+    return (await this.boundSession(subject)).enrollment;
+  }
+  private async boundSession(subject:Subject){
     const ctx=this.context(subject,"reconcile");
     check(ctx.saved.row.wallet_id,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
     const verified=await this.reconcileOriginal(subject,ctx);
     const latest=this.fresh(subject,"reconcile",ctx);
-    check(hash(verified)===hash(latest)&&latest.row.wallet_id&&latest.row.wallet_set_id&&
+    check(verified.session&&hash(verified.saved)===hash(latest)&&latest.row.wallet_id&&latest.row.wallet_set_id&&
       latest.row.wallet_address&&latest.row.wallet_evidence,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
-    return Object.freeze({
+    const enrollment=Object.freeze({
       ownerId:latest.pin.ownerId,projectId:latest.pin.projectId,providerAccountRef:latest.pin.providerAccountRef,
       providerUserId:latest.pin.userId,walletId:latest.row.wallet_id,walletSetId:latest.row.wallet_set_id,
       walletAddress:latest.row.wallet_address,blockchain:latest.pin.profile,accountType:"EOA" as const,
       enrollmentRef:latest.row.wallet_evidence,spendingAuthorized:false as const,
     });
+    return {ctx,saved:latest,enrollment,session:verified.session};
+  }
+  /** Host-private operation over the same verified provider session. Never
+   * cache its authority or expose this interface as a browser route. */
+  async withVerifiedBoundSession<T>(subject:Subject,operation:(session:{
+    enrollment:Awaited<ReturnType<CircleHumanWalletProvisioning<Subject>["verifyBoundEnrollment"]>>;
+    credentials:Readonly<Session & {apiKey:string}>;
+    assertCurrent:()=>void; refresh:()=>Promise<void>; fetch:CircleUserHttpHost["fetch"];
+  })=>Promise<T>):Promise<T>{
+    check(this.profile==="EVM","CIRCLE_HUMAN_WALLET_MAINNET_REQUIRED");
+    const bound=await this.boundSession(subject);
+    let active=true;
+    const assertCurrent=()=>{
+      check(active,"CIRCLE_HUMAN_WALLET_SESSION_CLOSED");
+      const latest=this.fresh(subject,"reconcile",bound.ctx);
+      check(hash(latest)===hash(bound.saved),"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
+    };
+    const refresh=async()=>{
+      assertCurrent();
+      const result=await this.reconcileOriginal(subject,bound.ctx,bound.session);
+      assertCurrent();
+      check(result.session&&hash(result.saved)===hash(bound.saved),"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
+    };
+    try{
+      assertCurrent();
+      const result=await operation({enrollment:bound.enrollment,
+        credentials:Object.freeze({...bound.session,apiKey:bound.ctx.apiKey}),assertCurrent,refresh,
+        fetch:(url,init)=>{assertCurrent();return this.host.fetch(url,init);}});
+      assertCurrent();
+      return result;
+    }finally{active=false;}
   }
 }
