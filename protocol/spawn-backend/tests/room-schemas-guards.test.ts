@@ -192,6 +192,53 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     expect(dupSnapshotRole.success).toBe(false);
   });
 
+    it("rejects duplicate ids in workflow context_snapshot and artifact lists", () => {
+    const contextEntry = {
+      context_id: "ctx-1",
+      kind: "note" as const,
+      title: "Note",
+      text: "Body",
+      path: null,
+      url: null,
+      content_hash: `sha256:${"b".repeat(64)}`,
+      provenance: "owner_provided_unverified" as const,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    expect(
+      workflow.safeParse({
+        ...baseWorkflow,
+        context_snapshot: [contextEntry, { ...contextEntry, title: "Again" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      workflow.safeParse({ ...baseWorkflow, context_snapshot: [contextEntry] })
+        .success,
+    ).toBe(true);
+    expect(
+      workflow.safeParse({ ...baseWorkflow, artifact_ids: ["art-1", "art-1"] })
+        .success,
+    ).toBe(false);
+    expect(
+      workflow.safeParse({ ...baseWorkflow, artifact_ids: ["art-1", "art-2"] })
+        .success,
+    ).toBe(true);
+    expect(
+      workflow.safeParse({
+        ...baseWorkflow,
+        steps: [
+          { ...baseStep("step-1", "role-1"), artifact_ids: ["art-1", "art-1"] },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      workflow.safeParse({
+        ...baseWorkflow,
+        steps: [
+          { ...baseStep("step-1", "role-1"), artifact_ids: ["art-1", "art-2"] },
+        ],
+      }).success,
+    ).toBe(true);
+  });
   it("rejects duplicate ids in artifact provenance lists", () => {
     const distinct = artifact.safeParse({
       ...baseArtifact,
