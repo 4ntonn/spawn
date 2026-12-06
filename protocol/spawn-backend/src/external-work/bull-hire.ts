@@ -129,6 +129,15 @@ export function prepareBullHire(
     );
     return address.toLowerCase();
   });
+  // The pinned stablecoin and agreement deployment are not wallets. The Base
+  // signer already refuses them; an escrow naming one could never be settled.
+  assert(
+    parties.every(
+      (address) => address !== config.token && address !== config.agreement,
+    ),
+    "BULL_HIRE_INVALID_WALLET",
+    422,
+  );
   assert(
     new Set(parties).size === 3,
     "BULL_HIRE_DISTINCT_WALLETS_REQUIRED",
@@ -201,13 +210,17 @@ export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) 
         signal: AbortSignal.timeout(10_000),
       }),
     );
-    if (!response.ok) throw new Error("Bull planner unavailable");
+    if (!response.ok) {
+      // Release the refused reply's connection; its body is never read.
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Bull planner unavailable");
+    }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
     raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {
     if (error instanceof BullProviderRateLimited)
       throw new DomainError("BULL_PROVIDER_RATE_LIMITED", 429, true, "Bull provider rate limited", {
-        retryable: true, details: { retry_at_ms: error.retryAtMs },
+        retryable: true, details: { retry_at_ms: error.retryAtMs, ...(error.reason ? { reason: error.reason } : {}) },
       });
     throw new DomainError("BULL_HIRE_PLANNER_UNAVAILABLE", 502, true);
   }

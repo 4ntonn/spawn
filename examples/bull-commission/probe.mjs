@@ -15,6 +15,9 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
       quote.termsHash !== plan.expectedSolanaTermsHash) {
     throw new Error('Bull quote metadata does not match the example commission');
   }
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new Error('Bull quote check requires a valid clock');
+  }
   const quoteExpiry = quote.quoteExpiresAt;
   if (!Number.isSafeInteger(quoteExpiry) || quoteExpiry <= Math.floor(now / 1_000)) {
     throw new Error('Bull quote is missing its expiry or has expired');

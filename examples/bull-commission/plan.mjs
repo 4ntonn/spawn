@@ -26,6 +26,8 @@ function isSolanaAddress(value) {
   if (typeof value !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value)) return false;
   let decoded = 0n;
   for (const digit of value) decoded = decoded * 58n + BigInt(alphabet.indexOf(digit));
+  // The all-zero key is the System Program, not a wallet (as prepareBullHire refuses it).
+  if (decoded === 0n) return false;
   const leadingZeros = value.match(/^1*/)[0].length;
   const bytes = decoded === 0n ? 0 : Math.ceil(decoded.toString(16).length / 2);
   return leadingZeros + bytes === 32;

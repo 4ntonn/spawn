@@ -304,6 +304,30 @@ test("video shot_id rejects whitespace-only strings", () => {
   assert.ok(errors.some((error) => error.includes(".config.shots[0].shot_id")));
 });
 
+test("template name counts the 100-character limit on the untrimmed value", () => {
+  // Same defect class as the video shot_id fix: the check counted the trimmed
+  // name, so a whitespace-padded name over 100 characters passed a check that
+  // promises "at most 100 characters" (the separate text() bound is 400 bytes,
+  // so it does not enforce the 100-character promise).
+  const padded = checkTemplate(
+    { ...researchTemplate(["Only one question?"]), name: " ".repeat(200) + "TEST-01" },
+    "test",
+    "proposed",
+  );
+  assert.ok(padded.some((error) => error.includes(".name") && error.includes("at most 100 characters")));
+  // 100 emoji are 100 characters and still pass; 101 are rejected.
+  assert.deepEqual(
+    checkTemplate({ ...researchTemplate(["Only one question?"]), name: "😀".repeat(100) }, "test", "proposed"),
+    [],
+  );
+  const tooLong = checkTemplate(
+    { ...researchTemplate(["Only one question?"]), name: "😀".repeat(101) },
+    "test",
+    "proposed",
+  );
+  assert.ok(tooLong.some((error) => error.includes(".name") && error.includes("at most 100 characters")));
+});
+
 test("a non-object catalogue entry or non-array catalogue.templates reports a validation error without TypeError", () => {
   const nullEntry = runChecker((catalogue) => {
     catalogue.templates.push(null);

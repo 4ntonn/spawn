@@ -1,4 +1,10 @@
 import { assert, DomainError } from "../common";
+
+/** RFC 9110 section 8.3.1: the type and subtype are case-insensitive, and
+ * optional whitespace may surround the ";" that introduces a parameter. */
+export function isJsonMediaType(header: string | null): boolean {
+  return header?.split(";")[0].trim().toLowerCase() === "application/json";
+}
 export async function boundedBytes(
   request: Pick<Request, "headers" | "body">,
   max: number,

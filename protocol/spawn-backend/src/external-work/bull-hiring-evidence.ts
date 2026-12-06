@@ -105,9 +105,13 @@ export async function readBullHireObservation(
         signal: AbortSignal.timeout(10_000),
       }),
     );
-    if (response.status === 404)
-      return { ...base, observation: "unavailable_at_provider" as const };
-    if (!response.ok) throw new Error("Failed provider lookup");
+    if (!response.ok) {
+      // Release the reply's connection; a 404 or refused body is never read.
+      void response.body?.cancel().catch(() => {});
+      if (response.status === 404)
+        return { ...base, observation: "unavailable_at_provider" as const };
+      throw new Error("Failed provider lookup");
+    }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
     raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (error) {

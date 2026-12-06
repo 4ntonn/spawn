@@ -1,6 +1,6 @@
 # Circle Agent Wallet enrollment evidence
 
-Circle CLI 1.4.0 can show a trusted enrolled host which addresses its current Agent Wallet session can access on Base. Its supported command output cannot supply the provider identifiers and original-create evidence that SPAWN needs to bind a dedicated installation wallet. Keep live enrollment disabled at this boundary.
+Circle CLI 1.4.0 and 1.5.0 can show a trusted enrolled host which addresses its current Agent Wallet session can access on Base. Their supported command output cannot supply the provider identifiers and original-create evidence that SPAWN needs to bind a dedicated installation wallet. Keep live enrollment disabled at this boundary.
 
 ## What the host can observe
 
@@ -11,7 +11,7 @@ Circle CLI 1.4.0 can show a trusted enrolled host which addresses its current Ag
 | Inspect session status | The CLI reports a locally stored email and calculates expiry separately for mainnet and testnet. | Status supplies no fresh provider account or wallet ownership assertion. Bind SPAWN ownership to the authenticated installation record. |
 | Sign an enrollment challenge | The CLI supports signing a message for a chain and address and returns a signature. A verifier can use a one-time, expiring challenge tied to the SPAWN owner, installation, epoch, intent, address and network to test address control. | A signature proves control only after independent verification. It does not attest to the Circle identifiers, inventory membership or original creation. For a deployed smart contract account, verify with ERC-1271 on the specified chain. Undeployed accounts require a separately qualified verification path. |
 
-The published 1.4.0 source map contains the command implementations under `../src/commands/wallet/{create,list,status,resolve,sign}.ts`. In `../src/circle-http-client.ts`, creation sends the caller's idempotency key and assigns it as wallet metadata `refId` for each chain. The CLI uses the key for its immediate readback. This operation reference and a Circle wallet-set ID have different meanings. The standard Wallets API models the latter as a system identifier and the former as optional, editable metadata. [Pinned CLI archive](https://registry.npmjs.org/@circle-fin/cli/-/cli-1.4.0.tgz) · [Circle CLI reference](https://developers.circle.com/agent-stack/circle-cli/command-reference) · [List wallets](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/list-wallets) · [Update wallet metadata](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/update-wallet)
+The published 1.4.0 and 1.5.0 source maps contain the command implementations under `../src/commands/wallet/{create,list,status,resolve,sign}.ts`. In `../src/circle-http-client.ts`, creation sends the caller's idempotency key and assigns it as wallet metadata `refId` for each chain. The CLI uses the key for its immediate readback. This operation reference and a Circle wallet-set ID have different meanings. The standard Wallets API models the latter as a system identifier and the former as optional, editable metadata. [CLI 1.4.0 archive](https://registry.npmjs.org/@circle-fin/cli/-/cli-1.4.0.tgz) · [CLI 1.5.0 archive](https://registry.npmjs.org/@circle-fin/cli/-/cli-1.5.0.tgz) · [Circle CLI reference](https://developers.circle.com/agent-stack/circle-cli/command-reference) · [List wallets](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/list-wallets) · [Update wallet metadata](https://developers.circle.com/api-reference/wallets/user-controlled-wallets/update-wallet)
 
 The CLI's internal address resolver reads a provider wallet ID and account type from the Agent Wallet proxy under the host session. The standard user-controlled Wallets API documents wallet IDs and set IDs under application and user credentials. That API contract does not establish that an independently registered application can read an existing hosted Agent Wallet session's inventory. The CLI message signer may also resolve a local account when no matching agent wallet is available. Require independent, authenticated Agent Wallet inventory for the exact address. The host's enrollment credentials belong on the host. [Agent Wallet setup](https://agents.circle.com/) · [Agent Wallet message signing](https://developers.circle.com/agent-stack/agent-wallets/wallet-operations/sign) · [Contract signature verification](https://eips.ethereum.org/EIPS/eip-1271)
 
@@ -33,9 +33,19 @@ An installation with only public CLI output still lacks the independent wallet/s
 
 ## Reproduce the output check
 
-From the repository root with Node 24 and tar, obtain the pinned package archive and run the fixture. The check verifies the archive's SHA-512 digest, then runs the published create and list handlers and JSON formatter from its source map. All session, challenge, and provider calls use fixtures. It supplies two records with identical public fields and different provider identities and references and checks the actual JSON in both cases.
+From the repository root with Node 24 and tar, obtain either pinned package archive and run the fixture. The check accepts only the 1.4.0 and 1.5.0 archives whose SHA-512 digests match their pinned npm registry metadata. It rejects other archives before reading or evaluating package code. It then runs the published create and list handlers and JSON formatter from the matching source map. All session, challenge, and provider calls use fixtures. It supplies two records with identical public fields and different provider identities and references and checks the actual JSON in both cases.
 
 ```sh
 npm pack @circle-fin/cli@1.4.0 --ignore-scripts --pack-destination /tmp
 node --experimental-vm-modules protocol/verification/circle-enrollment-cli-evidence.mjs /tmp/circle-fin-cli-1.4.0.tgz
+
+npm pack @circle-fin/cli@1.5.0 --ignore-scripts --pack-destination /tmp
+node --experimental-vm-modules protocol/verification/circle-enrollment-cli-evidence.mjs /tmp/circle-fin-cli-1.5.0.tgz
+```
+
+Each invocation reports the version identified by the archive's digest:
+
+```text
+Verified 1.4.0: two distinct synthetic provider records yield identical create and list JSON.
+Verified 1.5.0: two distinct synthetic provider records yield identical create and list JSON.
 ```

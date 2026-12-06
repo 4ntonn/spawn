@@ -1,0 +1,195 @@
+import { describe, expect, it, vi } from "vitest";
+import { readBullCapabilities } from "../src/external-work/bull-capabilities";
+
+function makeFixture(overrides: Record<string, unknown> = {}) {
+  const registry = {
+    chains: [{ name: "Ethereum", status: "planned" }],
+    supportedChains: [
+      {
+        key: "solana",
+        name: "Solana",
+        id: null,
+        status: "live",
+        stable: "USDC",
+        gas: "SOL",
+        deals: true,
+        unsupportedTemplates: ["after_deal"],
+        contracts: { stream: "fixture" },
+      },
+    ],
+    connectivity: {
+      chains: [
+        {
+          key: "solana",
+          agreements: true,
+          rfqMarket: true,
+          bridge: true,
+          agentIdentity: true,
+        },
+      ],
+      crossChain: [],
+    },
+  };
+  const catalog = {
+    chain: "solana",
+    templates: [
+      { name: "arbiter_escrow", supported: true },
+      { name: "after_deal", supported: true },
+      { name: "price_trigger", supported: false },
+    ],
+  };
+  const responses: Record<string, unknown> = {
+    "/api/v1": registry,
+    "/api/v1/token-trade/plan": {
+      kinds: ["purchase", "sale"],
+      chains: ["solana"],
+    },
+    "/api/v1/templates?chain=solana": catalog,
+    "/api/x402/supported": {
+      kinds: [
+        {
+          x402Version: 2,
+          scheme: "bull-agreement",
+          network: "eip155:8453",
+          extra: {
+            assetSymbol: "USDC",
+            asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            assetDecimals: 6,
+            maxWindowSeconds: 604800,
+          },
+        },
+      ],
+    },
+    "/api/v1/project-tokens": {
+      blocks: ["usd_invoice_token_paid"],
+      tokens: [],
+    },
+    ...overrides,
+  };
+  const read: typeof fetch = async (input) => {
+    const url = new URL(String(input));
+    const path = url.pathname + url.search;
+    return path in responses
+      ? Response.json(responses[path])
+      : new Response(null, { status: 404 });
+  };
+  return { registry, catalog, read };
+}
+
+describe("readBullCapabilities cache isolation and duplicate registry guards", () => {
+  it("isolates the default fetch cache from caller mutations", async () => {
+    const { read } = makeFixture();
+    const fetchSpy = vi.fn(read);
+    vi.stubGlobal("fetch", fetchSpy);
+    try {
+      const first = await readBullCapabilities();
+      expect(first.funding_authority).toBe(false);
+      expect(first.chains).toHaveLength(1);
+      const callsAfterFirst = fetchSpy.mock.calls.length;
+
+      // Mutate the returned object in-place; cached projection must remain intact.
+      (first as { funding_authority: boolean }).funding_authority = true;
+      first.chains.push({ ...first.chains[0], chain: "forged" });
+      first.x402[0].asset_address = "0x0000000000000000000000000000000000000000";
+
+      const second = await readBullCapabilities();
+      expect(fetchSpy.mock.calls.length).toBe(callsAfterFirst);
+      expect(second.funding_authority).toBe(false);
+      expect(second.chains).toHaveLength(1);
+      expect(second.chains[0].chain).toBe("solana");
+      expect(second.x402[0].asset_address).toBe(
+        "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      );
+
+      // Mutating the cached hit must also not affect subsequent hits.
+      second.chains[0].templates.push("injected_template");
+      const third = await readBullCapabilities();
+      expect(third.chains[0].templates).toEqual(["arbiter_escrow"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rejects conflicting or duplicate template entries in per-chain template catalogs", async () => {
+    for (const templates of [
+      [
+        { name: "arbiter_escrow", supported: true },
+        { name: "arbiter_escrow", supported: false },
+      ],
+      [
+        { name: "arbiter_escrow", supported: true },
+        { name: "arbiter_escrow", supported: true },
+      ],
+    ]) {
+      const { read } = makeFixture({
+        "/api/v1/templates?chain=solana": { chain: "solana", templates },
+      });
+      await expect(readBullCapabilities(read)).rejects.toMatchObject({
+        code: "BULL_CAPABILITIES_UNAVAILABLE",
+        status: 502,
+      });
+    }
+  });
+
+  it("rejects duplicate chain keys in supportedChains or connectivity.chains", async () => {
+    const base = makeFixture();
+    const dupSupported = structuredClone(base.registry);
+    dupSupported.supportedChains.push({
+      ...dupSupported.supportedChains[0],
+      deals: false,
+    });
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/v1": dupSupported }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+
+    const dupConnectivity = structuredClone(base.registry);
+    dupConnectivity.connectivity.chains.push({
+      ...dupConnectivity.connectivity.chains[0],
+      agreements: false,
+    });
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/v1": dupConnectivity }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+
+  it("rejects duplicate x402 kinds sharing the same scheme and network", async () => {
+    const dupX402 = {
+      kinds: [
+        {
+          x402Version: 1,
+          scheme: "exact",
+          network: "eip155:8453",
+          extra: {
+            assetSymbol: "USDC",
+            asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+            assetDecimals: 6,
+            maxWindowSeconds: 86400,
+          },
+        },
+        {
+          x402Version: 1,
+          scheme: "exact",
+          network: "eip155:8453",
+          extra: {
+            assetSymbol: "FAKE",
+            asset: "0x0000000000000000000000000000000000000001",
+            assetDecimals: 18,
+            maxWindowSeconds: 86400,
+          },
+        },
+      ],
+    };
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/x402/supported": dupX402 }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+});

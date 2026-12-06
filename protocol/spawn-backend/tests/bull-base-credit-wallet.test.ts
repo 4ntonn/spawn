@@ -14,6 +14,7 @@ import { BullBaseCreditWalletJournal, type BullBaseCreditMandate } from "../src/
 import { terms, quote } from "./bull-base-signed-fixtures";
 import { deferredPayment } from "./bull-credit-rpc";
 import { TestSql } from "./sql";
+import { BaseBullSigningMandates, type BaseBullSigningScope } from "../src/external-work/bull-base-signing-mandate";
 
 const payer = new Wallet("0x" + "42".repeat(32));
 // Synthetic test keys, unreachable nonces, no external RPC or broadcast.
@@ -174,6 +175,32 @@ describe("deferred-credit sign-only wallet journal", () => {
     expect(confirmed.terminal?.transaction_hash).toBe(h);
     sql.db.close(); reopen();
     expect((await credit.confirm(id, rpc)).terminal).toEqual(confirmed.terminal);
+  });
+  it("binds a refund credit claim to its current beneficiary grant and rechecks revocation during pool reads", async () => {
+    const f = await defer();
+    const request = credit.prepare(id,claimGas,"9000",mandate);
+    const scope: BaseBullSigningScope = {
+      grantId:"claim-grant",ownerId:"buyer-owner",installationId:terms.buyer_installation,hostId:"buyer-host",epoch:3,
+      requestId:request.request_id,orderDigest:request.order_digest,wallet:terms.payer,enrollmentRef:hash("buyer-enroll"),
+      approvalRef:hash("claim-approval"),expiresAtMs:now+60000,
+    };
+    const atomic = <T>(fn: () => T) => sql.transaction(fn);
+    const authoritySql=new TestSql();
+    try {
+    const grants = new BaseBullSigningMandates<string>(authoritySql,fn=>authoritySql.transaction(fn),orders,{
+      resolve:s => s==="buyer-owner" ? scope : null,canRevoke:s => s==="buyer-owner",
+    },()=>now,sql);
+    grants.retain("buyer-owner",scope.grantId,request);
+    const gate = grants.signOnlyAuthority("buyer-owner",scope.grantId);
+    expect(grants.signOnlyAuthority("seller-owner",scope.grantId).allows(request)).toBe(false);
+    const wallet = vi.fn(mandate.signOnly);
+    await expect(credit.sign(id,{...gate,signOnly:wallet},{verifyExclusive:async()=>{
+      grants.revoke("buyer-owner",scope.grantId); return true;
+    }},f.rpc)).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(wallet).not.toHaveBeenCalled();
+    expect(credit.read(id)?.transaction_hash).toBeNull();
+    expect(orders.read(id)?.settlement_check).toBe("credit_unclaimed");
+    } finally { authoritySql.db.close(); }
   });
   it("maps malformed EIP-1559 RLP bytes returned by signOnly to BULL_CREDIT_SIGNATURE_MISMATCH", async () => {
     const f = await defer();

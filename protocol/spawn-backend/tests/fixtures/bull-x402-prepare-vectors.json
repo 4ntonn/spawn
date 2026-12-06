@@ -1,0 +1,299 @@
+{
+  "schema": "spawn.bull-x402-prepare-vector-observation.v1",
+  "observed_date": "2026-12-04",
+  "source": "https://www.bull.family/api/x402/prepare",
+  "docs": "https://www.bull.family/llms.txt",
+  "scope": "unsigned synthetic quote preparation; no wallet, transaction or funding",
+  "note": "Normalized request/response projections and reported SHA-256 of raw responses; raw response bodies and fee signatures intentionally not retained. SHA-256 values are provenance metadata, not locally re-verifiable raw-body digests. First eight are differential observations, final three are held-out predictions checked against actual responses. Upstream server encoder source unavailable.",
+  "vectors": [
+    {
+      "label": "baseline",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5",
+      "response_sha256": "4d6c6b2fcf7e96229d416b1f56daab2a97b0e81cd177f5e12b31eb9783bab4de",
+      "windowEndsAt": 1796394319,
+      "expiresAt": 1796567119
+    },
+    {
+      "label": "nonce",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_02",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x9d232fc32a582dfe3429cc4e0e0db059f789b9307f4e5505db556f4ebdeab969",
+      "response_sha256": "52c1929b72bba9b46cd272f263398d47b1ab72d47c59dc8bb599b5ba509095f3",
+      "windowEndsAt": 1796394319,
+      "expiresAt": 1796567119
+    },
+    {
+      "label": "resource",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      },
+      "termsHash": "0xf6771a42d7c6cd0e96e1d12ea357f2d1f45aebfcb170a22e60a87e155a3cba0b",
+      "response_sha256": "3d22d9b4082dd670149ff4086411e4238fe56b0af4b4b04c6e161d8cdc345e6d",
+      "windowEndsAt": 1796394320,
+      "expiresAt": 1796567120
+    },
+    {
+      "label": "amount",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000001",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5",
+      "response_sha256": "c53516707f8f7018bf6c92e1dc9c4e33e9d40fa6dcfeca8b1e1fb92fd02fc5a5",
+      "windowEndsAt": 1796394320,
+      "expiresAt": 1796567120
+    },
+    {
+      "label": "payer",
+      "status": 200,
+      "request": {
+        "payer": "0x4444444444444444444444444444444444444444",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5",
+      "response_sha256": "e10f7a4f8deffc5191944a90b6801bffbd85090dc6207f9d928763fd10ac257b",
+      "windowEndsAt": 1796394320,
+      "expiresAt": 1796567120
+    },
+    {
+      "label": "payee",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x5555555555555555555555555555555555555555",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x674d1cd9db0cb9a961997be8dfe44849cea297040e46ad1174744b910a0f5dbc",
+      "response_sha256": "128d653b85b83d802c6101d1c3629c3a3cf1ff97e2a1e369b4f1e41f59999e7b",
+      "windowEndsAt": 1796394321,
+      "expiresAt": 1796567121
+    },
+    {
+      "label": "arbiter",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x6666666666666666666666666666666666666666",
+            "windowSeconds": 3600,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5",
+      "response_sha256": "6554e525417edf2b6c3c833f15172e60b4f47f907a4ed53232b5633faf6db1e1",
+      "windowEndsAt": 1796394321,
+      "expiresAt": 1796567121
+    },
+    {
+      "label": "window",
+      "status": 200,
+      "request": {
+        "payer": "0x1111111111111111111111111111111111111111",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "25000000",
+          "payTo": "0x2222222222222222222222222222222222222222",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_x402_qualification_01",
+            "arbiter": "0x3333333333333333333333333333333333333333",
+            "windowSeconds": 7200,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        }
+      },
+      "termsHash": "0x2f492287b98d258ca24f5df711c8f96e27ac737c66b0c2634fff4369557cc5b5",
+      "response_sha256": "57feff0b2511b84275b54fdcbc2123125f4d1ec706d3b87d81118cefd26a1afc",
+      "windowEndsAt": 1796397921,
+      "expiresAt": 1796570721
+    },
+    {
+      "label": "held_out_checksum",
+      "status": 200,
+      "request": {
+        "payer": "0x7777777777777777777777777777777777777777",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "33333333",
+          "payTo": "0xABaBaBaBABabABabAbAbABAbABabababaBaBABaB",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "S3_Held-Out_03",
+            "arbiter": "0x8888888888888888888888888888888888888888",
+            "windowSeconds": 7200,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      },
+      "termsHash": "0xe4d322bb05b4255086e3316dd6cd8bb11c22ffe4c32e240aafa42b8aad953bca",
+      "response_sha256": "9d1f0fc2c285bfc8da53e1d0e39493a0ff8fec706eca2ce4c7dca1da202cb1be",
+      "creation_terms_word": "0xe4d322bb05b4255086e3316dd6cd8bb11c22ffe4c32e240aafa42b8aad953bca",
+      "windowEndsAt": 1796397994,
+      "expiresAt": 1796570794
+    },
+    {
+      "label": "held_out_lower",
+      "status": 200,
+      "request": {
+        "payer": "0x7777777777777777777777777777777777777777",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "33333333",
+          "payTo": "0xabababababababababababababababababababab",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "S3_Held-Out_03",
+            "arbiter": "0x8888888888888888888888888888888888888888",
+            "windowSeconds": 7200,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      },
+      "termsHash": "0xe4d322bb05b4255086e3316dd6cd8bb11c22ffe4c32e240aafa42b8aad953bca",
+      "response_sha256": "2556c819de6bd57279c6c6506e3511a59d83a82b7c2deff56fbd4de192fdcdea",
+      "creation_terms_word": "0xe4d322bb05b4255086e3316dd6cd8bb11c22ffe4c32e240aafa42b8aad953bca",
+      "windowEndsAt": 1796397994,
+      "expiresAt": 1796570794
+    },
+    {
+      "label": "held_out_nonce_case",
+      "status": 200,
+      "request": {
+        "payer": "0x7777777777777777777777777777777777777777",
+        "paymentRequirements": {
+          "scheme": "bull-agreement",
+          "network": "eip155:8453",
+          "asset": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          "amount": "33333333",
+          "payTo": "0xabababababababababababababababababababab",
+          "maxTimeoutSeconds": 3600,
+          "extra": {
+            "nonce": "s3_Held-Out_03",
+            "arbiter": "0x8888888888888888888888888888888888888888",
+            "windowSeconds": 7200,
+            "maxWindowSeconds": 86400,
+            "resource": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        }
+      },
+      "termsHash": "0x511edf6f534188166e45fb02400c2371d52c2093872e9978725d39ece80191ff",
+      "response_sha256": "b272edd366d85e37454635aeea71c372a723c2c803d6d91d61e0ac63d47248dc",
+      "creation_terms_word": "0x511edf6f534188166e45fb02400c2371d52c2093872e9978725d39ece80191ff",
+      "windowEndsAt": 1796397995,
+      "expiresAt": 1796570795
+    }
+  ]
+}
