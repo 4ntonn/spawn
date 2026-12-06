@@ -269,6 +269,24 @@ test("CLI default scan rejects broken symlinks and symlinked directories instead
   }
 });
 
+test("CLI default scan rejects a manifest placed directly in mods/ instead of skipping it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(dir, "my-mod.json"), JSON.stringify(validStyle));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /my-mod\.json: mod manifests belong in mods\/<id>\/mod\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("enforces raw max length on name (60) and description (200) including exact boundary", () => {
   const exact = structuredClone(validStyle);
   exact.name = "a".repeat(60);
