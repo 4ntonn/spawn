@@ -23,6 +23,7 @@ on:
       - 'protocol/spawn-backend/src/external-work/bull-x402-commitment.ts'
       - 'protocol/spawn-backend/src/external-work/bull-x402-lock.ts'
       - 'protocol/spawn-backend/src/external-work/bull-x402-nonce.ts'
+      - 'protocol/spawn-backend/src/external-work/bull-x402-retained.ts'
       - 'protocol/spawn-backend/src/external-work/contracts.ts'
       - 'protocol/spawn-backend/src/external-work/request-body.ts'
       - 'protocol/package-lock.json'

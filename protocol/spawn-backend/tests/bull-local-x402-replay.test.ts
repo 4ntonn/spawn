@@ -12,10 +12,11 @@ import { hash } from "../src/common";
 import { bullHireChains, bullTermsHash } from "../src/external-work/bull-hire";
 import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import { requireBaseBullCrossRailMount } from "../src/external-work/bull-cross-rail-lock";
+import { activeBullSharedSlots, indexOpenBullOrders } from "../src/external-work/bull-provider-capacity";
 import { terms as fundedTermsFixture } from "./bull-base-signed-fixtures";
-import { BullX402NonceJournal, type BullX402Offer, type BullX402QualifiedAdmissionProof, type BullX402AdmissionAuthority } from "../src/external-work/bull-x402-nonce";
+import { BullX402NonceJournal, type BullX402Offer, type BullX402QualifiedAdmissionProof, type BullX402AdmissionAuthority, type BullX402DispositionAuthority } from "../src/external-work/bull-x402-nonce";
 import { bullX402ObservedCommitment } from "../src/external-work/bull-x402-commitment";
-import { observeBullX402Lock, discoverBullX402Terminal, verifyBullX402CreditClaim, type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
+import { observeBullX402Lock, discoverBullX402Terminal, verifyBullX402CreditClaim, reconcileBullX402Disposition, type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
 import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 
 // Opt-in isolated execution only. Ordinary protocol suite has six explicit
@@ -248,6 +249,7 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
       // proof resolver and queue below are TEST FIXTURES, not independent
       // production qualification, native service execution, or fee authority.
       const orders=openOrders();
+      indexOpenBullOrders(sql!);
       const mount=requireBaseBullCrossRailMount(sql!);
       sql!.exec("CREATE TABLE IF NOT EXISTS local_admission_fixture_jobs(id TEXT PRIMARY KEY NOT NULL)");
       const countJobs=()=>Number(sql!.db.prepare("SELECT COUNT(*) AS n FROM local_admission_fixture_jobs").get()!.n);
@@ -280,6 +282,23 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
         return proof;
       };
       let fixtureJob:string|null=null;
+      let fixtureWorkTerminal=false;
+      const dispositionAuthority:BullX402DispositionAuthority={...authority,
+        qualifyDisposition:(original,proof)=>{
+          if(original.job_id!==fixtureJob||original.job_id&&!fixtureWorkTerminal||
+            proof.lock.transaction_hash!==funded.hash||proof.plan_digest!==hash(pin))return null;
+          return {chain_qualification_digest:hash("LOCAL FIXTURE ONLY chain disposition"),
+            fee_reconciliation_digest:hash("LOCAL FIXTURE ONLY fee reconciliation"),
+            work_disposition_digest:hash(["LOCAL FIXTURE ONLY terminal work",original.job_id]),
+            mount_audit_digest:hash(mount)};
+        }};
+      // Both handles intentionally use the same isolated node. The host
+      // authority above is a fixture, NOT independent RPC administration.
+      const secondary:BullBaseRpc=async(m,p)=>rpc(m,p);
+      const occupied=()=>activeBullSharedSlots(sql!,request.seller_installation);
+      expect(occupied()).toBe(1);
+      expect(await reconcileBullX402Disposition(journal,nonce,dispositionAuthority,()=>pin,rpc,secondary)).toBeNull();
+      expect(occupied()).toBe(1);
       if(kind==="release"&&!deferred){
         // Reserve a second order identity without any transaction. The real
         // retained x402 funding hash must not bind to that other rail.
@@ -348,6 +367,11 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
       expect(await token.balanceOf(base.agreement)).toBe(beforeEscrow+(deferred?amount:0n));
       expect(await agreement.owed(base.token,recipient)).toBe(deferred?amount:0n);
       let claimHash:string|null=null;
+      hostNow=await latest();
+      if(deferred||fixtureJob){
+        expect(await reconcileBullX402Disposition(journal,nonce,dispositionAuthority,()=>pin,rpc,secondary)).toBeNull();
+        expect(occupied()).toBe(1);
+      }
       // Create a second independently funded agreement with the same pooled
       // beneficiary. This is a real contract effect, not a fabricated log.
       if(competing){
@@ -424,8 +448,31 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
         expect(history).toMatchObject({status:"original_consumed",replay:true,admission:{job_id:fixtureJob},authorized_to_serve:false,authorized_to_spend:false});
         expect(countJobs()).toBe(1);
       }else expect(countJobs()).toBe(0);
+      hostNow=await latest();
+      fixtureWorkTerminal=true;
+      const claimPin=claimHash?{transaction_hash:claimHash,recipient:alternateAddress}:null;
+      const retainedDisposition=await reconcileBullX402Disposition(journal,nonce,dispositionAuthority,()=>pin,rpc,secondary,claimPin);
+      if(competing){
+        expect(retainedDisposition).toBeNull();
+        expect(occupied()).toBe(1);
+        expect(journal.read(nonce,authority)?.disposition).toBeUndefined();
+      }else{
+        expect(retainedDisposition).toMatchObject({status:"original_disposed",replay:false,disposition:{
+          job_id:fixtureJob,proof:{lock:{agreement_id:id,transaction_hash:funded.hash},
+          terminal:{transaction_hash:terminal.hash,kind},claim:claimHash?{transaction_hash:claimHash,recipient:alternateAddress}:null}},
+          authorized_to_spend:false,authorized_to_serve:false});
+        expect(occupied()).toBe(0);
+        sql!.db.close();journal=open();
+        const absent=async()=>{throw Error("historical disposition must not query RPC");};
+        expect(await reconcileBullX402Disposition(journal,nonce,dispositionAuthority,()=>pin,absent,async()=>absent(),claimPin))
+          .toEqual({...retainedDisposition,replay:true});
+        expect(occupied()).toBe(0);
+        if(!fixtureJob)await expect(journal.admitWork(nonce,admissionAuthority,async()=>{throw Error("disposed original must not verify");},enqueue))
+          .rejects.toThrow("BULL_X402_ORIGINAL_DISPOSED");
+        if(fixtureJob)expect(countJobs()).toBe(1);
+      }
       expect(()=>journal.reserve({nonce,offer_digest:issued.offer_digest,candidate:{agreement_id:"9999",funding_transaction_hash:"0x"+"f".repeat(64)}},authority)).toThrow();
-      console.log("BULL_LOCAL_REPLAY_CASE "+JSON.stringify({kind,deferred,competing,agreement_id:id,funding_tx:funded.hash,terminal_tx:terminal.hash,claim_tx:claimHash,principal_micro:String(amount),terminal_block:terminal.blockNumber,original_recovered:true,admission_fixture_job:fixtureJob,admission_authority_fixture_only:true,live_effects:false}));
+      console.log("BULL_LOCAL_REPLAY_CASE "+JSON.stringify({kind,deferred,competing,agreement_id:id,funding_tx:funded.hash,terminal_tx:terminal.hash,claim_tx:claimHash,principal_micro:String(amount),terminal_block:terminal.blockNumber,original_recovered:true,admission_fixture_job:fixtureJob,admission_authority_fixture_only:true,retained_disposition:retainedDisposition?.disposition?.disposition_digest??null,capacity_slots:occupied(),disposition_authority_fixture_only:true,live_effects:false}));
     }finally{sql?.db.close();rmSync(dir,{recursive:true,force:true});}
   },120000);
 });

@@ -1,4 +1,5 @@
-import { assert, rows, type SqlLike } from "../common";
+import { assert, DomainError, rows, type SqlLike } from "../common";
+import { decodeBullX402Original, type Row } from "./bull-x402-retained";
 
 /** No new ledger: these are the existing durable lock indexes. Both rails
  * MUST use the same host-wide database and synchronous transaction boundary
@@ -104,6 +105,8 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
 // Reject NUL explicitly: SQLite length/GLOB can stop at the first NUL.
 const x402SellerIndex="bull_x402_capacity_seller";
 const x402UnknownScopeIndex="bull_x402_capacity_unknown_scope";
+const x402DispositionIndex="bull_x402_capacity_disposition";
+const dispositionScanLimit=1024;
 const x402InvalidScopeSql=`CASE
   WHEN typeof(seller_installation)<>'text' THEN 1
   WHEN length(seller_installation) NOT BETWEEN 1 AND 128 THEN 1
@@ -118,6 +121,7 @@ const x402InvalidScopeSql=`CASE
 export function indexBaseBullX402Capacity(sql:SqlLike){
   sql.exec("CREATE INDEX IF NOT EXISTS "+x402SellerIndex+" ON bull_x402_nonce_journal(seller_installation)");
   sql.exec("CREATE INDEX IF NOT EXISTS "+x402UnknownScopeIndex+" ON bull_x402_nonce_journal(nonce) WHERE "+x402InvalidScopeSql);
+  sql.exec("CREATE INDEX IF NOT EXISTS "+x402DispositionIndex+" ON bull_x402_nonce_journal(seller_installation,nonce) WHERE disposition IS NOT NULL");
 }
 
 /** Counts retained slot obligations, never unique payments. All offers keep
@@ -127,14 +131,43 @@ export function indexBaseBullX402Capacity(sql:SqlLike){
  * The host must first audit retained digests and sole-writer routing. */
 export function countBaseBullX402Slots(sql:SqlLike,seller:string){
   requireBaseBullCrossRailSharedStorage(sql);
-  const indexes=rows(sql,"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='bull_x402_nonce_journal' AND name IN (?,?)",
-    x402SellerIndex,x402UnknownScopeIndex);
-  assert(indexes.length===2,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  const indexes=rows(sql,"SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='bull_x402_nonce_journal' AND name IN (?,?,?)",
+    x402SellerIndex,x402UnknownScopeIndex,x402DispositionIndex);
+  assert(indexes.length===3,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
   const result=rows<{count:number;unknown_scope:number}>(sql,
     "SELECT (SELECT count(*) FROM bull_x402_nonce_journal INDEXED BY "+x402SellerIndex+
     " WHERE seller_installation=?) AS count, EXISTS(SELECT 1 FROM bull_x402_nonce_journal INDEXED BY "+
     x402UnknownScopeIndex+" WHERE "+x402InvalidScopeSql+" LIMIT 1) AS unknown_scope",seller)[0];
   assert(result&&result.unknown_scope===0,"BULL_CROSS_RAIL_CAPACITY_SCOPE_UNKNOWN",409);
   assert(Number.isSafeInteger(result.count)&&result.count>=0,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
-  return result.count;
+  // Only canonical validated receipts can free a slot. A corrupt or
+  // cross-rail-held disposition remains occupied. Bound the exact seller's
+  // history rather than return a partial count as available capacity.
+  let after:string|null=null,checked=0,released=0;
+  for(;;){
+    const limit=Math.min(64,dispositionScanLimit-checked+1);
+    const prefix="SELECT * FROM bull_x402_nonce_journal INDEXED BY "+x402DispositionIndex+
+      " WHERE seller_installation=? AND disposition IS NOT NULL";
+    const page:Row[]=after===null?rows(sql,prefix+" ORDER BY nonce LIMIT ?",seller,limit):
+      rows(sql,prefix+" AND nonce>? ORDER BY nonce LIMIT ?",seller,after,limit);
+    assert(checked+page.length<=dispositionScanLimit,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+    for(const row of page){
+      try{
+        const original=decodeBullX402Original(row,row.nonce);
+        assert(original.offer.seller_installation===seller&&original.disposition&&original.candidate,
+          "BULL_X402_JOURNAL_CORRUPT",500);
+        requireBaseBullCrossRailExclusive(sql,"x402",{fundingTx:original.candidate.funding_transaction_hash,
+          agreementId:original.candidate.agreement_id});
+        released++;
+      }catch(error){
+        if(!(error instanceof DomainError&&(error.code==="BULL_X402_JOURNAL_CORRUPT"||
+          error.code==="BULL_CROSS_RAIL_LOCK_INDEX_INVALID"||error.code==="BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT")))throw error;
+      }
+    }
+    checked+=page.length;
+    if(page.length<limit)break;
+    after=page[page.length-1].nonce;
+  }
+  assert(released<=result.count,"BULL_PROVIDER_CAPACITY_UNVERIFIED",409);
+  return result.count-released;
 }
