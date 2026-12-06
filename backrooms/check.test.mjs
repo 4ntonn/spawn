@@ -363,6 +363,22 @@ test("video shot_id counts whitespace padding toward the 160-character limit", (
   );
 });
 
+test("video shot_id duplicates compare after trimming and NFC normalization", () => {
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const pair of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]]) {
+    const errors = checkTemplate(videoTemplate(pair.map(shot)), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[1].shot_id") && error.includes("unique")),
+      `expected duplicate shot_id error for ${JSON.stringify(pair)}`,
+    );
+  }
+  // A single padded id and distinct ids still pass.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot(" intro "), shot("outro")]), "test", "proposed"),
+    [],
+  );
+});
+
 test("template name counts the 100-character limit on the untrimmed value", () => {
   // Same defect class as the video shot_id fix: the check counted the trimmed
   // name, so a whitespace-padded name over 100 characters passed a check that
