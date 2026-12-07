@@ -206,6 +206,7 @@ function jpeg(bytes: Uint8Array): Measurement {
   let frames = 0;
   let scans = 0;
   let components = 0;
+  let componentIds: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -241,6 +242,10 @@ function jpeg(bytes: Uint8Array): Measurement {
       requireValue(
         [1, 3, 4].includes(components) && length === 8 + 3 * components,
       );
+      componentIds = Array.from(
+        { length: components },
+        (_, i) => bytes[payload + 6 + 3 * i],
+      );
       imageDimensions(width, height);
     }
     offset += length;
@@ -251,6 +256,15 @@ function jpeg(bytes: Uint8Array): Measurement {
           count > 0 &&
           count <= components &&
           length === 6 + 2 * count,
+      );
+      // Each scan selector must name a distinct frame component.
+      const selectors = Array.from(
+        { length: count },
+        (_, i) => bytes[payload + 1 + 2 * i],
+      );
+      requireValue(
+        new Set(selectors).size === count &&
+          selectors.every((id) => componentIds.includes(id)),
       );
       scans++;
       let entropy = 0;
