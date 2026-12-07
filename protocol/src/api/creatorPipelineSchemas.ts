@@ -395,17 +395,45 @@ export const creatorRun = z
         path: ["room_id"],
         message: "Run room_id must match review",
       });
-    const definedNodes = new Set(
-      value.review.definition.nodes.map((node) => node.node_id),
+    const definedNodes = new Map(
+      value.review.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
     for (let i = 0; i < value.nodes.length; i++) {
       const node = value.nodes[i];
-      if (!definedNodes.has(node.node_id))
+      const kind = definedNodes.get(node.node_id);
+      if (!kind) {
         ctx.addIssue({
           code: "custom",
           path: ["nodes", i, "node_id"],
           message: "Run node references unknown definition node",
         });
+        continue;
+      }
+      if (
+        (node.state === "creating" ||
+          node.state === "created" ||
+          node.state === "running" ||
+          node.state === "outcome_unknown" ||
+          node.state === "completed") &&
+        kind !== "generate_video"
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "state"],
+          message: "Generation state requires a generate_video node",
+        });
+      }
+      if (
+        (node.state === "awaiting_local_export" ||
+          node.state === "local_output") &&
+        kind !== "render_clip"
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "state"],
+          message: "Local export state requires a render_clip node",
+        });
+      }
     }
   });
 export type CreatorRun = z.infer<typeof creatorRun>;
