@@ -211,6 +211,20 @@ test("template text rejects control characters but keeps prose whitespace", () =
   template.description = "A test room.\n\tSecond line.";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
+test("template text rejects bidirectional controls and lone surrogates but keeps plain RTL text", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "TEST\u202e-01";
+  template.description = "A test\u2066 room.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain bidirectional controls")).length, 2);
+  template.name = "TEST\ud800-01";
+  template.description = "A test\udc00 room.";
+  const surrogateErrors = checkTemplate(template, "test", "proposed");
+  assert.equal(surrogateErrors.filter((error) => error.includes("must not contain lone surrogates")).length, 2);
+  template.name = "חדר-01";
+  template.description = "A test room.\n\tSecond line.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
 
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
@@ -470,11 +484,11 @@ test("video shot_id counts whitespace padding toward the 160-character limit", (
   );
 });
 
-test("video shot_id rejects control characters and lone surrogates", () => {
+test("video shot_id rejects control characters, bidirectional controls and lone surrogates", () => {
   // The prose fields reject these through text(); a shot id is checked
   // inline, so it needs the same guards here.
   const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
-  for (const bad of ["s1\u0000x", "s1\u001b[31mx", "s1\u007fx", "s1\ud800x", "s1\udc00x"]) {
+  for (const bad of ["s1\u0000x", "s1\u001b[31mx", "s1\u007fx", "s1\u202ex", "s1\u2066x", "s1\ud800x", "s1\udc00x"]) {
     const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
     assert.ok(
       errors.some((error) => error.includes(".config.shots[0].shot_id")),
