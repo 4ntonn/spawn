@@ -197,6 +197,8 @@ export function checkTemplate(template, where, status) {
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
+  if (typeof template.input_brief === "string")
+    check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
@@ -324,9 +326,12 @@ async function main() {
     // A non-object JSON value is already reported by checkTemplate. The
     // field checks below assume an object and would throw on null/[]/42.
     if (!template || typeof template !== "object" || Array.isArray(template)) continue;
-    if (basename(dirname(path)) === "examples") continue;
+    // Examples skip the file-name check, but their seed_id and name are
+    // taken: a proposal that copies an example verbatim would otherwise
+    // pass as a new room, even though README requires seed_id "not be taken".
+    const isExample = basename(dirname(path)) === "examples";
     if (typeof template.seed_id === "string") {
-      check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
+      if (!isExample) check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
       check(errors, where + ".seed_id", !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
       taken.ids.add(template.seed_id);
     }

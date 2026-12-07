@@ -122,6 +122,34 @@ test("catalogue with a distinct new room passes", () => {
   assert.match(result.stdout, /7 rooms/);
 });
 
+test("a proposal copying an example verbatim fails as already used", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dup-example-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    cpSync(join(dir, "examples", "spool-21.json"), join(dir, "proposals", "spool-21.json"));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /"spool-21" is already used/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a proposal reusing an example room name fails as already used", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dup-example-name-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "spool-22";
+    writeFileSync(join(dir, "proposals", "spool-22.json"), JSON.stringify(template, null, 2));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /the name "SPOOL-21" is already used/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("catalogue with a wrong or missing schema_version fails", () => {
   for (const mutate of [
     (catalogue) => { catalogue.schema_version = "spawn.platform-room-seeds.v2"; },
@@ -204,6 +232,33 @@ test("research questions must not repeat after trimming", () => {
 test("research questions must not repeat after NFC normalization", () => {
   const errors = checkTemplate(researchTemplate(["Café?", "Café?"]), "test", "proposed");
   assert.equal(errors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length, 1);
+});
+
+test("input_brief must contain at least one [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = "Ask the question.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
+  template.input_brief = "Ask [question].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a whitespace-only bracket is not a [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = "Ask [ ].";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
+  // A named field with surrounding spaces still counts.
+  template.input_brief = "Ask [ question ].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a non-string input_brief reports only the type error", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = 42;
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must be a string")));
+  assert.ok(!errors.some((error) => error.includes("must contain at least one [placeholder]")));
 });
 
 test("video rooms need at least one shot", () => {
