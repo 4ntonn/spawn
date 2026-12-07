@@ -128,7 +128,7 @@ function isMappedLoopbackOrUnspecified(host) {
 
 // An https URL in a manifest must name a public host. A trailing root dot is
 // the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
-// unspecified addresses (and their IPv4-mapped IPv6 forms), so redirect_uris
+// whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
 // and docs_url share this list.
 function isReservedHttpsHost(hostname) {
   const host = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
@@ -137,7 +137,7 @@ function isReservedHttpsHost(hostname) {
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
-    host === '0.0.0.0' ||
+    /^0\.\d+\.\d+\.\d+$/.test(host) ||
     isMappedLoopbackOrUnspecified(host) ||
     host === '[::1]' ||
     host === '[::]' ||
