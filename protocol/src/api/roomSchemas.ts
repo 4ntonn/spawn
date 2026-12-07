@@ -586,7 +586,19 @@ export const publishedMetaTemplate = z.object({
   launch_profile: metaProfile, required_capabilities: z.array(z.string()),
   source_identity: z.object({ name: z.string(), symbol: z.string() }).strict(),
   configuration: z.object({ kind: z.literal("coding"), description: z.string(), brief: z.string(), config: z.object({ kind: z.literal("coding"), language: z.null(), repository_label: z.null() }).strict() }).strict(),
-  roles: z.array(z.object({ role: z.enum(["researcher", "artist", "builder", "reviewer"]), instruction: z.string() }).strict()),
+  roles: z
+    .array(
+      z
+        .object({
+          role: z.enum(["researcher", "artist", "builder", "reviewer"]),
+          instruction: z.string(),
+        })
+        .strict(),
+    )
+    .refine(
+      (roles) => new Set(roles.map((entry) => entry.role)).size === roles.length,
+      { message: "Duplicate role in publishedMetaTemplate.roles" },
+    ),
   examples: z.array(z.string()), export_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
 }).strict().refine(matchingMetaProfile);
 export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
