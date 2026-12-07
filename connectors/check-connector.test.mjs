@@ -105,6 +105,10 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
     'https://[::]/callback',
+    // IPv4-mapped IPv6 forms: [::ffff:7f00:1] is how the URL parser
+    // serialises ::ffff:127.0.0.1, and [::ffff:0:0] is ::ffff:0.0.0.0.
+    'https://[::ffff:7f00:1]/callback',
+    'https://[::ffff:0:0]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -456,6 +460,20 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://foo.localhost/docs',
     'https://foo.invalid/docs',
     'https://example.com/a b',
+    // The same reserved hosts redirect_uris refuse: all of 127.0.0.0/8, the
+    // unspecified addresses, and reserved names with a trailing root dot.
+    'https://127.0.0.2/docs',
+    'https://127.1.2.3/docs',
+    'https://0.0.0.0/docs',
+    'https://[::]/docs',
+    'https://foo.localhost./docs',
+    'https://foo.invalid./docs',
+    // IPv4-mapped IPv6 forms of 127.0.0.0/8 and 0.0.0.0, in the canonical
+    // serialisation the URL parser produces (::ffff:127.0.0.1 -> 7f00:1).
+    'https://[::ffff:7f00:1]/docs',
+    'https://[::ffff:7f00:2]/docs',
+    'https://[::ffff:7fff:ffff]/docs',
+    'https://[::ffff:0:0]/docs',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
@@ -463,4 +481,9 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
       docs_url,
     );
   }
+  // Control: a mapped public address (::ffff:8.0.0.1) is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://[::ffff:800:1]/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
 });
