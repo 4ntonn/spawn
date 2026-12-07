@@ -242,7 +242,7 @@ export class PublisherClient {
     // the segment intact. Refuse the same encoded bytes the lifecycle route
     // guard refuses; the query string is untouched.
     if (
-      /%(?:2[fF]|5[cC]|0[0-9a-fA-F]|1[0-9a-fA-F]|20|7[fF])/.test(
+      /%(?:2[35fF]|3[fF]|5[cC]|0[0-9a-fA-F]|1[0-9a-fA-F]|20|7[fF])/.test(
         path.split("?", 1)[0],
       )
     )
