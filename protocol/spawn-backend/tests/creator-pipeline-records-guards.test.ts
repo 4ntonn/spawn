@@ -137,7 +137,7 @@ describe("creator-pipeline-records guards", () => {
       expect(() =>
         records.put("run", "room-1", "r2", { run: { pipeline_id: "" } }),
       ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
-      for (const badNext of [Number.NaN, Number.POSITIVE_INFINITY, -10, 1.5, "100"]) {
+      for (const badNext of [Number.NaN, Number.POSITIVE_INFINITY, -10, 0, 1.5, "100"]) {
         expect(() =>
           records.put("run", "room-1", "r3", {
             run: {

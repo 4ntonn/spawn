@@ -204,7 +204,8 @@ export class CreatorPipelineRecords {
       assert(
         next === undefined ||
           next === null ||
-          (typeof next === "number" && Number.isSafeInteger(next) && next >= 0),
+          // The schema requires a positive integer (.positive()): 0 is not a valid next attempt.
+          (typeof next === "number" && Number.isSafeInteger(next) && next > 0),
         "CREATOR_RECORD_INVALID",
         422,
       );
