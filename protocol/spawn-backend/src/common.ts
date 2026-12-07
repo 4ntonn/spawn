@@ -48,12 +48,18 @@ export function remoteDomainError(
       : undefined;
   const retryable =
     typeof error?.retryable === "boolean" ? error.retryable : undefined;
+  const internalRetryable = betaInternalRetryable(code, retryable);
   return new DomainError(
     code,
     status,
-    betaInternalRetryable(code, retryable),
+    internalRetryable,
     message,
-    details ? { retryable, details } : undefined,
+    // Keep the public envelope when the caller-facing retryable flag
+    // differs from the internal one, even without details to carry it. An
+    // error that sent no flag has nothing public to keep.
+    details || (retryable !== undefined && retryable !== internalRetryable)
+      ? { retryable, ...(details ? { details } : {}) }
+      : undefined,
   );
 }
 function betaInternalRetryable(code: string, retryable: boolean | undefined) {
