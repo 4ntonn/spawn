@@ -690,7 +690,7 @@ class Mp4Inspection {
       const ctts = this.one(stbl, "ctts");
       const entries = this.table(ctts, 8);
       requireValue(this.u32(ctts.data) === 0 && entries > 0);
-      const presentation: { start: number; end: number }[] = [];
+      const presentation: number[] = [];
       let sample = 0,
         decode = 0;
       for (let i = 0; i < entries; i++) {
@@ -698,24 +698,29 @@ class Mp4Inspection {
         const offset = this.u32(ctts.data + 12 + i * 8);
         requireValue(count > 0 && sample + count <= samples);
         for (let j = 0; j < count; j++) {
-          const delta = durations[sample++];
-          const start = decode + offset,
-            end = start + delta;
-          requireValue(Number.isSafeInteger(end));
-          presentation.push({ start, end });
-          decode += delta;
+          const start = decode + offset;
+          requireValue(Number.isSafeInteger(start));
+          presentation.push(start);
+          decode += durations[sample++];
         }
       }
       requireValue(sample === samples);
-      presentation.sort((a, b) => a.start - b.start);
-      let next = editStart;
-      for (const interval of presentation) {
-        requireValue(interval.start === next);
-        next = interval.end;
-      }
-      requireValue(
-        Number.isSafeInteger(next) && next === editStart + mdhdTicks,
+      // A sample presents from its composition time until the next one in
+      // presentation order. Its own stts delta is a decode-order step: with
+      // B-frames that step belongs to another presentation slot whenever the
+      // steps are uneven (29.97 fps on a 600 clock, or a held frame in
+      // variable frame rate). So tile the sorted composition times from the
+      // edit start to its end, and require the slots to use exactly the
+      // stts durations, in any order.
+      presentation.sort((a, b) => a - b);
+      const end = editStart + mdhdTicks;
+      requireValue(Number.isSafeInteger(end) && presentation[0] === editStart);
+      const slots = presentation.map((start, i) =>
+        (i + 1 < presentation.length ? presentation[i + 1] : end) - start,
       );
+      const steps = [...durations].sort((a, b) => a - b);
+      slots.sort((a, b) => a - b);
+      requireValue(slots.every((slot, i) => slot === steps[i]));
     }
     if (trimmedAudio) {
       // A trimmed AAC track presents its samples as they decode: the edit
