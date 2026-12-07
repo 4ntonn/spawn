@@ -7,7 +7,7 @@
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -189,6 +189,28 @@ async function main() {
       (entry) => entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name),
     );
     if (previews.length > 1) errors.push(`${at}: v1 mods contain only one preview image`);
+    for (const preview of previews) {
+      // The extension is not evidence of an image: an empty or text file
+      // named preview.png would publish as a broken catalogue preview.
+      let header = Buffer.alloc(0);
+      try {
+        const handle = await open(join(dir, preview.name), "r");
+        try {
+          const buffer = Buffer.alloc(12);
+          const { bytesRead } = await handle.read(buffer, 0, 12, 0);
+          header = buffer.subarray(0, bytesRead);
+        } finally { await handle.close(); }
+      } catch (error) {
+        errors.push(`${relative(here, join(dir, preview.name))}: cannot read preview image (${error.message})`);
+        continue;
+      }
+      const isPng = preview.name === "preview.png" && header.length >= 8 &&
+        header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const isWebp = preview.name === "preview.webp" && header.length >= 12 &&
+        header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP";
+      if (!isPng && !isWebp)
+        errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
+    }
     for (const entry of entries)
       if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
         errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);

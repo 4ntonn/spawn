@@ -439,6 +439,39 @@ test("CLI rejects a mod.json with invalid UTF-8 bytes instead of reading them as
   }
 });
 
+test("CLI rejects a preview image whose bytes are not the named format", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-bytes-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(modDir, "preview.png"), "");
+    const empty = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(empty.status, 1, empty.stdout);
+    assert.match(empty.stderr, /preview\.png: preview image must be a PNG file/);
+
+    rmSync(join(modDir, "preview.png"));
+    writeFileSync(join(modDir, "preview.webp"), "not a webp");
+    const text = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(text.status, 1, text.stdout);
+    assert.match(text.stderr, /preview\.webp: preview image must be a WebP file/);
+
+    rmSync(join(modDir, "preview.webp"));
+    writeFileSync(join(modDir, "preview.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const signed = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(signed.status, 0, signed.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI rejects duplicate JSON keys instead of validating only the last value", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-duplicate-keys-"));
   try {
