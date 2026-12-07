@@ -13,7 +13,7 @@ const KINDS = ['build', 'listing', 'verifier', 'service_qualification', 'terms',
 const EVENTS = ['inquiry', 'quote', 'funded', 'reviewed_delivery', 'released', 'refunded',
   'referral_attribution', 'referral_paid'];
 const id = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
-const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
+const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value && !/[\x00-\x1f\x7f]/.test(value);
 const hash = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 const uint = value => Number.isSafeInteger(value) && value >= 0;
 const nullable = (value, predicate) => value === null || predicate(value);

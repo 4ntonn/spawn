@@ -102,6 +102,14 @@ async function fixture(t, { count = 1, events = [], disclose = false } = {}) {
   return { directory, manifestPath, manifest, save, inspect, add, change };
 }
 
+test('whitespace-only or padded opaque references are not present identities', async t => {
+  const data = await fixture(t);
+  for (const value of ['   ', ' padded-repository ']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/);
+  }
+});
+
 test('the shipped template leaves all live identities, agreements and outcomes absent', () => {
   const printed = JSON.parse(execFileSync(process.execPath, [cli, 'template']));
   assert.deepEqual(printed, template);
