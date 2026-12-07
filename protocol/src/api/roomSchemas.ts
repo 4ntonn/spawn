@@ -483,6 +483,18 @@ export const workflow = z.object({
   created_at: s,
   updated_at: s,
 }).superRefine((value, ctx) => {
+  const contextIds = new Set<string>();
+  for (let i = 0; i < value.context_snapshot.length; i++) {
+    const contextId = value.context_snapshot[i]!.context_id;
+    if (contextIds.has(contextId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["context_snapshot", i, "context_id"],
+        message: "Duplicate context_id in context_snapshot",
+      });
+    }
+    contextIds.add(contextId);
+  }
   // A step runs by its role: role_snapshot is the roster the workflow
   // dispatches to, so a step naming a role outside the snapshot (never
   // assigned, or gone after the role left) has no agent to run it.
