@@ -192,4 +192,85 @@ describe("readBullCapabilities cache isolation and duplicate registry guards", (
       status: 502,
     });
   });
+
+  it("rejects duplicate cross-chain bridge pairs", async () => {
+    for (const crossChain of [
+      [
+        { a: "solana", b: "ethereum", status: "live", assets: "USDC only" },
+        { a: "solana", b: "ethereum", status: "live", assets: "USDC only" },
+      ],
+      [
+        { a: "solana", b: "ethereum", status: "live", assets: "stable only" },
+        { a: "solana", b: "ethereum", status: "live", assets: "USDC only" },
+      ],
+    ]) {
+      const registry = makeTwoChainRegistry(crossChain);
+      await expect(
+        readBullCapabilities(makeFixture({ "/api/v1": registry }).read),
+      ).rejects.toMatchObject({
+        code: "BULL_CAPABILITIES_UNAVAILABLE",
+        status: 502,
+      });
+    }
+  });
+
+  it("accepts distinct cross-chain bridge pairs", async () => {
+    const registry = makeTwoChainRegistry([
+      { a: "solana", b: "ethereum", status: "live", assets: "USDC only" },
+      { a: "ethereum", b: "solana", status: "live", assets: "USDC only" },
+    ]);
+    const result = await readBullCapabilities(
+      makeFixture({ "/api/v1": registry }).read,
+    );
+    expect(result.bridge_pairs).toHaveLength(2);
+  });
+
+  it("rejects a self-pair in cross-chain bridge pairs", async () => {
+    const registry = makeTwoChainRegistry([
+      { a: "solana", b: "solana", status: "live", assets: "USDC only" },
+    ]);
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/v1": registry }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
 });
+
+function makeTwoChainRegistry(
+  crossChain: Array<{ a: string; b: string; status: string; assets: string }>,
+) {
+  const { registry } = makeFixture();
+  return {
+    ...registry,
+    supportedChains: [
+      ...registry.supportedChains,
+      {
+        key: "ethereum",
+        name: "Ethereum",
+        id: 1,
+        status: "live",
+        stable: "USDC",
+        gas: "ETH",
+        deals: false,
+        unsupportedTemplates: [],
+        contracts: {},
+      },
+    ],
+    connectivity: {
+      ...registry.connectivity,
+      chains: [
+        ...registry.connectivity.chains,
+        {
+          key: "ethereum",
+          agreements: false,
+          rfqMarket: false,
+          bridge: true,
+          agentIdentity: false,
+        },
+      ],
+      crossChain,
+    },
+  };
+}

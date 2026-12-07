@@ -173,6 +173,18 @@ async function loadCatalog(read: typeof fetch) {
     seenX402Kinds.add(key);
   }
 
+  const seenBridgePairs = new Set<string>();
+  for (const pair of registry.connectivity.crossChain) {
+    if (pair.a === pair.b) {
+      throw new Error("Duplicate Bull bridge pair");
+    }
+    const key = `${pair.a}\u0000${pair.b}`;
+    if (seenBridgePairs.has(key)) {
+      throw new Error("Duplicate Bull bridge pair");
+    }
+    seenBridgePairs.add(key);
+  }
+
   return {
     schema_version: "spawn.bull_capabilities.v1",
     observed_at: new Date().toISOString(),
