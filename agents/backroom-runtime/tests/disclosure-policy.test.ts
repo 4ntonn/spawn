@@ -35,6 +35,14 @@ const changes: [string, (f: Fixture) => void][] = [
     f.snapshot.plan.edges[0].destination = 'unknown'; f.snapshot.qualifications[0].subject.destination = 'unknown';
     f.observed = structuredClone(f.snapshot.plan);
   }],
+  ['placeholder destination with trailing punctuation', f => {
+    f.snapshot.plan.edges[0].destination = 'unknown.'; f.snapshot.qualifications[0].subject.destination = 'unknown.';
+    f.observed = structuredClone(f.snapshot.plan);
+  }],
+  ['router model with trailing separator', f => {
+    f.snapshot.plan.edges[0].model = 'openrouter/auto-'; f.snapshot.qualifications[0].subject.model = 'openrouter/auto-';
+    f.observed = structuredClone(f.snapshot.plan);
+  }],
   ['unresolved model routing selector', f => {
     f.snapshot.plan.edges[0].model = 'openrouter/auto'; f.snapshot.qualifications[0].subject.model = 'openrouter/auto';
     f.observed = structuredClone(f.snapshot.plan);

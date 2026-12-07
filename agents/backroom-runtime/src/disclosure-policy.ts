@@ -11,7 +11,10 @@ const mode = v.picklist(['spawn_production', 'external_host']);
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const identifier = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/));
 // Reserved placeholders and the automatic router cannot identify a concrete recipient.
-const concrete = v.pipe(identifier, v.check(value => !/^(unknown|any|all|default|auto|unresolved|openrouter\/auto)$/i.test(value)));
+// Trailing separators do not make a placeholder concrete: "unknown." and
+// "openrouter/auto-" name the same unresolved recipient as the bare word.
+const concrete = v.pipe(identifier, v.check(value =>
+  !/^(unknown|any|all|default|auto|unresolved|openrouter\/auto)$/i.test(value.replace(/[._:/-]+$/, ''))));
 const integer = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const group = v.picklist(['anthropic', 'openai', 'google', 'xai', 'other']);
 const safetySetting = v.picklist(['allow', 'zdr_only']);
