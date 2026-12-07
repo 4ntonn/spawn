@@ -243,7 +243,19 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   } catch {
     throw new Error('docs_url_invalid');
   }
-  if (docsUrl.protocol !== 'https:' || docsUrl.username || docsUrl.password) {
+  if (
+    docsUrl.protocol !== 'https:' ||
+    docsUrl.username ||
+    docsUrl.password ||
+    docsUrl.href !== docsUrlRaw ||
+    !docsUrl.hostname ||
+    docsUrl.hostname === 'localhost' ||
+    docsUrl.hostname === 'localhost.' ||
+    docsUrl.hostname === '127.0.0.1' ||
+    docsUrl.hostname === '[::1]' ||
+    docsUrl.hostname.endsWith('.localhost') ||
+    docsUrl.hostname.endsWith('.invalid')
+  ) {
     throw new Error('docs_url_invalid');
   }
 
