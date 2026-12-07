@@ -223,14 +223,24 @@ export const message = z.object({
   run_id: str.nullable().optional(),
   agent_version: nonneg.optional(),
 });
-export const chat = z.object({
-  chat_id: id,
-  agent_id: id,
-  messages: z.array(message),
-  active_run: run.nullable().optional(),
-  active_run_id: str.nullable().optional(),
-  created_at: str.optional(),
-});
+export const chat = z
+  .object({
+    chat_id: id,
+    agent_id: id,
+    messages: z.array(message),
+    active_run: run.nullable().optional(),
+    active_run_id: str.nullable().optional(),
+    created_at: str.optional(),
+  })
+  .refine(
+    (value) =>
+      new Set(value.messages.map((entry) => entry.message_id)).size ===
+      value.messages.length,
+    {
+      path: ["messages"],
+      message: "Duplicate message_id in chat.messages",
+    },
+  );
 export const task = z.object({
   task_id: id,
   agent_id: id,
