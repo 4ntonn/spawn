@@ -1033,7 +1033,7 @@ export const inspectGeneratedMediaBytes = measure;
  * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
   if (!/^bytes=[^,]*$/.test(header)) return undefined;
-  const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
   // Positions are any digit string (RFC 9110 section 14.1.1). A value past the
   // safe-integer range is still past the snapshot size, which is a safe integer:
