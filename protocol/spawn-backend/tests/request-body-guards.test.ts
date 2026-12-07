@@ -11,6 +11,10 @@ describe("external-work request-body guards", () => {
     expect(isJsonMediaType("application/json; charset=iso-8859-1")).toBe(false);
     expect(isJsonMediaType("application/json; charset=")).toBe(false);
     expect(isJsonMediaType("application/json; charset")).toBe(false);
+    // A semicolon inside a quoted parameter value is not a delimiter, so
+    // charset-looking text inside `note` is not a charset parameter.
+    expect(isJsonMediaType('application/json; note="a;charset=iso-8859-1"')).toBe(true);
+    expect(isJsonMediaType('application/json; note="a"; charset=iso-8859-1')).toBe(false);
   });
 
   it("aborts and cancels immediately on a non-Uint8Array stream chunk instead of turning size into NaN", async () => {

@@ -1,11 +1,33 @@
 import { assert, DomainError } from "../common";
 
+function splitMediaTypeParams(header: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let index = 0; index < header.length; index++) {
+    const character = header[index]!;
+    if (inQuotes && character === "\\" && index + 1 < header.length) {
+      current += character + header[++index];
+      continue;
+    }
+    if (character === '"') inQuotes = !inQuotes;
+    if (character === ";" && !inQuotes) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  parts.push(current);
+  return parts;
+}
+
 /** RFC 9110 section 8.3.1: the type and subtype are case-insensitive, and
  * optional whitespace may surround the ";" that introduces a parameter.
  * Callers decode strictly as UTF-8, so reject non-UTF-8 or malformed charset params. */
 export function isJsonMediaType(header: string | null): boolean {
   if (typeof header !== "string" || !header) return false;
-  const [mediaType, ...params] = header.split(";");
+  const [mediaType, ...params] = splitMediaTypeParams(header);
   if (mediaType?.trim().toLowerCase() !== "application/json") return false;
   for (const param of params) {
     const trimmed = param.trim();
@@ -19,7 +41,7 @@ export function isJsonMediaType(header: string | null): boolean {
     if (key !== "charset") continue;
     let value = trimmed.slice(eq + 1).trim();
     if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-      value = value.slice(1, -1);
+      value = value.slice(1, -1).replace(/\\(.)/g, "$1");
     }
     if (!value) return false;
     let encoding: string;
