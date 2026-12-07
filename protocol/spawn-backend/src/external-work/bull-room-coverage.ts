@@ -200,9 +200,17 @@ async function collectPages<T extends Offer | InstalledOffer>(
     for (const offer of page.offers) {
       if (!budget.take("maxOffers")) return { offers, complete: false };
       const slots = offer.available_slots;
+      if (!belongs(offer))
+        throw new Error("Invalid Bull discovery response");
+      // "unavailable" is a legitimate enum value, not a corrupt response:
+      // skip a paused offer like a full provider (slots === 0 below)
+      // instead of failing the whole census for it. Any other value is a
+      // corrupt discovery response, like the belongs/slots/currency/chain
+      // checks around it.
+      if (offer.card.availability === "unavailable") continue;
+      if (offer.card.availability !== "available")
+        throw new Error("Invalid Bull discovery response");
       if (
-        !belongs(offer) ||
-        offer.card.availability !== "available" ||
         (slots !== null && (!Number.isSafeInteger(slots) || slots < 0)) ||
         offer.currency !== "USDC" ||
         offer.chain !== "base"
