@@ -99,6 +99,8 @@ jobs:
       - run: node --test verification/execution/cli-entry.test.mjs
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
+      - run: node spawn-backend/tests/fixtures/host-exchange/export-vectors.mjs > "$RUNNER_TEMP/exchange-vectors.json"
+      - run: python3 spawn-backend/tests/fixtures/host-exchange/peer.py "$RUNNER_TEMP/exchange-vectors.json"
 
   clipper:
     runs-on: ubuntu-latest
