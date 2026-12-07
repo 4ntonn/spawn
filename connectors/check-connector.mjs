@@ -104,7 +104,7 @@ function validateRedirectUri(raw, loopbackMode) {
       throw new Error('redirect_uri_https_host_invalid');
     }
     if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
-    return false;
+    return null;
   }
   if (url.protocol === 'http:') {
     if (loopbackMode === 'none') throw new Error('loopback_redirect_forbidden_for_none_mode');
@@ -118,7 +118,7 @@ function validateRedirectUri(raw, loopbackMode) {
       throw new Error('redirect_uri_loopback_port_required');
     }
     if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
-    return true;
+    return port;
   }
   throw new Error('redirect_uri_protocol_invalid');
 }
@@ -184,6 +184,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   }
   const seenUris = new Set();
   let loopbackCount = 0;
+  const loopbackPorts = new Set();
   for (let i = 0; i < redirectUris.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(redirectUris, i)) {
       throw new Error('redirect_uris_sparse');
@@ -192,10 +193,19 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     if (seenUris.has(uri)) throw new Error('redirect_uris_duplicate');
     seenUris.add(uri);
     assertNoSecrets(uri, 'redirect_uri_contains_secret');
-    if (validateRedirectUri(uri, loopbackMode)) loopbackCount += 1;
+    const loopbackPort = validateRedirectUri(uri, loopbackMode);
+    if (loopbackPort !== null) {
+      loopbackCount += 1;
+      loopbackPorts.add(loopbackPort);
+    }
   }
   if ((loopbackMode === 'fixed' || loopbackMode === 'rfc8252_ephemeral') && loopbackCount === 0) {
     throw new Error('loopback_redirect_required');
+  }
+  // "fixed" means the host binds one exact loopback port (template README):
+  // two different ports contradict the mode and leave one URI dead.
+  if (loopbackMode === 'fixed' && loopbackPorts.size > 1) {
+    throw new Error('loopback_fixed_port_mismatch');
   }
 
   const allowedScopeSet = new Set(allowedScopes);

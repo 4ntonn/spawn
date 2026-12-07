@@ -313,6 +313,49 @@ test('rejects non-canonical loopback http redirect URIs and accepts canonical on
   }
 });
 
+test('rejects fixed-mode manifests listing more than one loopback port', () => {
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          redirect_uris: [
+            'http://127.0.0.1:27902/callback',
+            'http://127.0.0.1:27903/callback',
+          ],
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /loopback_fixed_port_mismatch/,
+  );
+  // Controls: one port spelled two ways still passes, and ephemeral mode
+  // may list several ports.
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://localhost:27902/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        loopback_port_mode: 'rfc8252_ephemeral',
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://127.0.0.1:27903/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+});
+
 test('rejects secrets in redirect URIs, client_id, and host_id', () => {
   const fineGrainedPat =
     'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
