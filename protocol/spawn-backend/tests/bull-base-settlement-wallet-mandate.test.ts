@@ -166,6 +166,33 @@ describe("BullBaseSettlementWalletJournal strict boolean mandate enforcement", (
     }
   });
 
+  it("rejects an allows-only mandate on sign and submit as DomainError BULL_WALLET_MANDATE_REQUIRED instead of TypeError", async () => {
+    await fund();
+    // Exactly the shape signOnlyAuthority() returns: allows only, no
+    // signOnly/submitWithinFeeBound implementation.
+    const allowsOnly = { allows: () => true } as unknown as BullBaseSettlementMandate;
+    const req = journal.prepare(id, "refund", terminalGas, "7000", okMandate);
+    const rawSigned = await okMandate.signOnly(req);
+    expect(rawSigned).toMatch(/^0x02[0-9a-f]+$/);
+    try {
+      await journal.sign(id, allowsOnly);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).code).toBe("BULL_WALLET_MANDATE_REQUIRED");
+    }
+    const txHash = journal.acceptSignature(id, rawSigned, okMandate);
+    expect(txHash).toMatch(/^0x[0-9a-f]{64}$/);
+    try {
+      await journal.submit(id, allowsOnly, rpc);
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).code).toBe("BULL_WALLET_MANDATE_REQUIRED");
+    }
+    expect(seen.size).toBe(0);
+  });
+
   it("allows an explicit synchronous boolean true mandate through prepare, sign, and submit", async () => {
     await fund();
     journal.prepare(id, "refund", terminalGas, "7000", okMandate);

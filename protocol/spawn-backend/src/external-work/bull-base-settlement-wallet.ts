@@ -166,6 +166,7 @@ export class BullBaseSettlementWalletJournal {
     this.allowed(mandate, request);
     if (row.tx_hash) return row.tx_hash;
     this.revalidate(order, row, request);
+    check(typeof mandate.signOnly === "function", "BULL_WALLET_MANDATE_REQUIRED");
     const raw = await mandate.signOnly(Object.freeze({ ...request }));
     return this.acceptSignature(id, raw, mandate);
   }
@@ -205,6 +206,7 @@ export class BullBaseSettlementWalletJournal {
       current.request.request_id === original.request.request_id,
       "BULL_ORIGINAL_SETTLEMENT_REQUIRED");
     this.allowed(mandate, current.request);
+    check(typeof mandate.submitWithinFeeBound === "function", "BULL_WALLET_MANDATE_REQUIRED");
     const submitted = await mandate.submitWithinFeeBound(Object.freeze({ ...current.request }), original.row.signed);
     check(typeof submitted === "string" && submitted.toLowerCase() === original.row.tx_hash,
       "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
