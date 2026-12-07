@@ -201,6 +201,17 @@ function videoTemplate(shots) {
   };
 }
 
+test("template text rejects control characters but keeps prose whitespace", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "TEST\u0000-01";
+  template.description = "A test\u001b[31m room.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 2);
+  template.name = "TEST-01";
+  template.description = "A test room.\n\tSecond line.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("1-16")));

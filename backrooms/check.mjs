@@ -116,6 +116,10 @@ function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
+  // Prose fields may carry tabs and newlines, but other C0/C1 controls
+  // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
+  // the same reason mods/check.mjs rejects them in display text.
+  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value), "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {
