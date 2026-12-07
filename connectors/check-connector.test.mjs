@@ -56,6 +56,26 @@ test('all published connector manifests and template validate against the live M
   }
 });
 
+test('the Codex README pins the manifest scopes in its config example', () => {
+  // Codex never reads connector.json, so the scopes a user actually requests
+  // come from `mcp_servers.<name>.scopes` in config.toml (or --scopes on one
+  // login). The README example must pin exactly the manifest's scopes, or
+  // the server challenge / PRM fallback decides them instead.
+  const readme = readFileSync(
+    new URL('./codex/README.md', import.meta.url),
+    'utf8',
+  );
+  const manifest = JSON.parse(
+    readFileSync(new URL('./codex/connector.json', import.meta.url), 'utf8'),
+  );
+  const toml = readme.match(/```toml\n([\s\S]*?)```/);
+  assert.ok(toml, 'codex README has no TOML config example');
+  const scopes = toml[1].match(/^\s*scopes\s*=\s*\[([^\]]*)\]/m);
+  assert.ok(scopes, 'codex README config example does not pin scopes');
+  const pinned = [...scopes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(pinned), new Set(manifest.requested_scopes));
+});
+
 test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo, and endpoint drift', () => {
   assert.throws(
     () => validateConnectorManifest(makeManifest({ requested_scopes: ['admin:all'] }), ALLOWED_SCOPES),
