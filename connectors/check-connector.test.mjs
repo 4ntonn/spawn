@@ -104,11 +104,16 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://localhost./callback',
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
+    'https://0.1.2.3/callback',
+    'https://0.255.255.255/callback',
     'https://[::]/callback',
     // IPv4-mapped IPv6 forms: [::ffff:7f00:1] is how the URL parser
-    // serialises ::ffff:127.0.0.1, and [::ffff:0:0] is ::ffff:0.0.0.0.
+    // serialises ::ffff:127.0.0.1, [::ffff:0:0] is ::ffff:0.0.0.0, and
+    // [::ffff:1:203] is ::ffff:0.1.2.3 (the whole 0.0.0.0/8 range).
     'https://[::ffff:7f00:1]/callback',
     'https://[::ffff:0:0]/callback',
+    'https://[::ffff:1:203]/callback',
+    'https://[::ffff:0:102]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
