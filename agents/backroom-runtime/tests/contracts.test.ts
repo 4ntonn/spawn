@@ -335,6 +335,12 @@ test('canonicalJson sorts array-index keys lexicographically and rejects sparse 
   assert.throws(() => canonicalJson(sparse), /NATIVE_JSON_OBJECT/);
 });
 
+test('sha256 rejects lone surrogates instead of hashing them as U+FFFD', async () => {
+  await assert.rejects(sha256('\ud800'), /NATIVE_HASH_TEXT_INVALID/);
+  await assert.rejects(sha256('\udc00'), /NATIVE_HASH_TEXT_INVALID/);
+  assert.match(await sha256('\ufffd'), /^sha256:[a-f0-9]{64}$/);
+});
+
 test('prepareModelRequest rejects unknown roles, sparse or malformed message parts, and non-canonical tool parameters', async () => {
   const value = await setup('wire_validation');
 

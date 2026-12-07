@@ -250,6 +250,9 @@ export function canonicalJson(input: unknown): string {
 }
 
 export async function sha256(text: string): Promise<string> {
+  // TextEncoder replaces lone surrogates with U+FFFD, so distinct strings
+  // would hash alike; refuse text that has no UTF-8 encoding.
+  requireCondition(typeof text === 'string' && text.isWellFormed(), 'NATIVE_HASH_TEXT_INVALID');
   const bytes = new TextEncoder().encode(text);
   return 'sha256:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     byte => byte.toString(16).padStart(2, '0')).join('');
