@@ -188,6 +188,46 @@ class PolicyTest(unittest.TestCase):
             [(0, 8_000), (60_000, 68_000), (120_000, 128_000)],
         )
 
+    def test_transcript_windows_keep_the_tail_of_one_long_segment(self):
+        # One 90s segment used to suggest only (0, 60000): _window caps at
+        # MAX_CLIP_MS and the flush reset start, so the 60-90s tail was dropped
+        # without a trace. The same speech as three 30s segments suggested all
+        # three windows, so one long segment must too.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 90_000, "text": "Ninety seconds of speech"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        # 150s in one segment: three windows, nothing dropped.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 150_000, "text": "Two and a half minutes"}],
+            180_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 120_000), (120_000, 150_000)],
+        )
+        # One second past the cap: the tail is a 1s window, not lost.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 61_000, "text": "Just past the cap"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 61_000)],
+        )
+        # Exactly at the cap: unchanged, a single window.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 60_000, "text": "Exactly the cap"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips], [(0, 60_000)]
+        )
+
     def test_non_finite_transcript_timestamps_are_skipped_without_crashing(self):
         # Python's json.loads accepts Infinity/NaN by default, and an upstream
         # transcript can carry them. int(inf) raises OverflowError, which the

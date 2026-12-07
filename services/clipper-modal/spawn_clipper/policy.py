@@ -392,6 +392,35 @@ def refuse_publish_environment(env: dict[str, str] | None = None) -> None:
             raise PolicyError("SOCIAL_PUBLISH_DISABLED")
 
 
+def _split_long_segments(segments: list[dict]):
+    """Yield transcript segments, splitting any one segment longer than
+    MAX_CLIP_MS into consecutive chunks of at most that length.
+
+    A chunk keeps the segment's text: word-level timing is unknown, so no
+    chunk can claim only part of it. Without this, _window caps the first
+    window at MAX_CLIP_MS and the flush resets start, silently dropping the
+    rest of a long single segment.
+    """
+    for segment in segments:
+        if not isinstance(segment, dict):
+            yield segment
+            continue
+        try:
+            seg_start = int(segment.get("start_ms"))
+            seg_end = int(segment.get("end_ms"))
+        except (TypeError, ValueError, OverflowError):
+            yield segment
+            continue
+        if seg_end - seg_start <= MAX_CLIP_MS:
+            yield segment
+            continue
+        cursor = seg_start
+        while seg_end - cursor > MAX_CLIP_MS:
+            yield {**segment, "start_ms": cursor, "end_ms": cursor + MAX_CLIP_MS}
+            cursor += MAX_CLIP_MS
+        yield {**segment, "start_ms": cursor, "end_ms": seg_end}
+
+
 def windows_from_transcript(
     segments: list[dict],
     duration_ms: int,
@@ -410,7 +439,7 @@ def windows_from_transcript(
         if clip["out_ms"] - clip["in_ms"] >= 1000:
             clips.append(clip)
 
-    for segment in segments:
+    for segment in _split_long_segments(segments):
         # A transcript can carry a null/string entry among valid segments.
         # Skip it instead of aborting planning with AttributeError.
         if not isinstance(segment, dict):
