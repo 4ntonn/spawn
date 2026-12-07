@@ -259,6 +259,38 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   };
 }
 
+/** Parse a manifest, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a manifest carrying two
+ * "requested_scopes" fields would be validated as the second value while a
+ * reader that keeps the first sees different scopes. Same guard
+ * mods/check.mjs applies to mod manifests. */
+export function parseManifestJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 export async function readConnectorFileBounded(filePath) {
   const info = await lstat(filePath);
   if (!info.isFile()) throw new Error('file_not_regular');
@@ -283,7 +315,7 @@ export async function readConnectorFileBounded(filePath) {
     }
     try {
       const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(slice);
-      return JSON.parse(text);
+      return parseManifestJson(text);
     } catch {
       throw new Error('invalid_json');
     }
