@@ -363,18 +363,64 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
     return clips
 
 
+def _words_between(segment: dict, start: int, end: int) -> list[dict]:
+    """Words of one segment whose whole interval lies inside a clip.
+
+    A word straddling the clip boundary is spoken on both sides of the
+    cut, so neither clip can claim it. A segment without a usable words
+    list, or with one malformed word row, yields no words: the caller
+    omits the caption instead of guessing which words belong to the clip.
+    """
+    raw = segment.get("words")
+    if not isinstance(raw, list):
+        return []
+    words = []
+    for word in raw:
+        if not isinstance(word, dict):
+            return []
+        try:
+            word_start = int(word["start_ms"])
+            word_end = int(word["end_ms"])
+        except (TypeError, ValueError, OverflowError):
+            return []
+        text = str(word.get("text") or "").strip()
+        if word_end <= word_start or not text:
+            return []
+        if start <= word_start and word_end <= end:
+            words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
+    return words
+
+
 def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
     captions = []
     for segment in transcript.get("segments") or []:
         if segment["end_ms"] <= start or segment["start_ms"] >= end:
             continue
-        captions.append(
-            {
-                "start_ms": max(segment["start_ms"], start),
-                "end_ms": min(segment["end_ms"], end),
-                "text": segment["text"],
-            }
-        )
+        if segment["start_ms"] >= start and segment["end_ms"] <= end:
+            captions.append(
+                {
+                    "start_ms": segment["start_ms"],
+                    "end_ms": segment["end_ms"],
+                    "text": segment["text"],
+                }
+            )
+        else:
+            # The segment straddles the clip boundary: its sentence text
+            # is spoken partly outside this clip, and which words fall
+            # inside is unknown without word timing. Use the segment's
+            # verified word timings when it carries them; otherwise omit
+            # the caption rather than display opening speech in the tail
+            # clip (or vice versa). A long segment split into two clips
+            # by _split_long_segments reaches this branch in both.
+            words = _words_between(segment, start, end)
+            if words:
+                captions.append(
+                    {
+                        "start_ms": min(word["start_ms"] for word in words),
+                        "end_ms": max(word["end_ms"] for word in words),
+                        "text": " ".join(word["text"] for word in words),
+                    }
+                )
         if len(captions) >= 32:
             break
     return captions
