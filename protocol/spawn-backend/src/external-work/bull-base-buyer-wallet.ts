@@ -371,6 +371,7 @@ export class BullBaseBuyerWalletJournal {
     if (current.row.tx_hash) return current.row.tx_hash;
     this.current(current.order, current.request, null);
     check(current.request.request_id === request.request_id, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+    check(typeof mandate.signOnly === "function", "BULL_WALLET_MANDATE_REQUIRED");
     const raw = await mandate.signOnly(Object.freeze({ ...current.request }));
     return this.acceptSignature(orderId, step, raw, mandate, rpc);
   }
@@ -422,6 +423,7 @@ export class BullBaseBuyerWalletJournal {
     check(current.request.request_id === request.request_id && current.row.signed === row.signed &&
       current.row.tx_hash === row.tx_hash, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
     this.allowed(mandate, current.request);
+    check(typeof mandate.submitWithinFeeBound === "function", "BULL_WALLET_MANDATE_REQUIRED");
     const result = await mandate.submitWithinFeeBound(
       Object.freeze({ ...current.request }),
       row.signed,
