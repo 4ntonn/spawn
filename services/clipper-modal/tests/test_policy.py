@@ -8,6 +8,7 @@ from pathlib import Path
 from spawn_clipper.policy import (
     OPENSHORTS_COMMIT,
     PolicyError,
+    _split_long_segments,
     assert_core_checkout,
     assert_direct_source_url,
     moment_picker,
@@ -226,6 +227,45 @@ class PolicyTest(unittest.TestCase):
         )
         self.assertEqual(
             [(c["in_ms"], c["out_ms"]) for c in clips], [(0, 60_000)]
+        )
+
+    def test_splitter_validates_before_chunking_huge_end_ms(self):
+        # A corrupt segment with end_ms=10**12 used to make the splitter
+        # yield ~17 million chunks for the main loop to iterate and skip,
+        # where before the split it was a single skipped segment. The
+        # splitter must validate first, so it yields nothing for it.
+        huge = [{"start_ms": 0, "end_ms": 10**12, "text": "Corrupt timing"}]
+        self.assertEqual(list(_split_long_segments(huge, 120_000)), [])
+        self.assertEqual(windows_from_transcript(huge, 120_000, 4), [])
+        # Same for a merely large corrupt end: bounded, not thousands of
+        # chunks the loop then throws away.
+        large = [{"start_ms": 0, "end_ms": 10**9, "text": "Corrupt timing"}]
+        self.assertEqual(list(_split_long_segments(large, 120_000)), [])
+
+    def test_splitter_skips_whole_segment_running_past_duration(self):
+        # Before the split, a segment with end_ms past duration_ms was
+        # skipped whole by the main loop. Splitting first changed that:
+        # its in-range first chunk survived and suggested a clip. A long
+        # segment that overruns the media is still skipped whole. The
+        # segment must be longer than MAX_CLIP_MS, or no split happens.
+        overrun = [{"start_ms": 0, "end_ms": 150_000, "text": "Overruns"}]
+        self.assertEqual(list(_split_long_segments(overrun, 120_000)), [])
+        self.assertEqual(windows_from_transcript(overrun, 120_000, 4), [])
+        # Same when it overruns from the start: no in-range first chunk.
+        self.assertEqual(
+            windows_from_transcript(
+                [{"start_ms": 0, "end_ms": 90_000, "text": "Overruns"}],
+                60_000, 4,
+            ),
+            [],
+        )
+        # But a valid long segment inside the media still splits.
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in windows_from_transcript(
+                [{"start_ms": 0, "end_ms": 90_000, "text": "In range"}],
+                120_000, 4,
+            )],
+            [(0, 60_000), (60_000, 90_000)],
         )
 
     def test_non_finite_transcript_timestamps_are_skipped_without_crashing(self):
