@@ -85,12 +85,16 @@ function validateRedirectUri(raw, loopbackMode) {
     throw new Error('redirect_uri_components_forbidden');
   }
   if (url.protocol === 'https:') {
+    const host = url.hostname.endsWith('.') ? url.hostname.slice(0, -1) : url.hostname;
     if (
-      !url.hostname ||
-      url.hostname === 'localhost' ||
-      url.hostname === '127.0.0.1' ||
-      url.hostname === '[::1]' ||
-      url.hostname.endsWith('.invalid')
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      /^127\.\d+\.\d+\.\d+$/.test(host) ||
+      host === '0.0.0.0' ||
+      host === '[::1]' ||
+      host === '[::]' ||
+      host.endsWith('.invalid')
     ) {
       throw new Error('redirect_uri_https_host_invalid');
     }

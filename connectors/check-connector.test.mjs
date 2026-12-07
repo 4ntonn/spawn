@@ -85,6 +85,22 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
     /mcp_endpoint_invalid/,
   );
+  for (const uri of [
+    'https://foo.localhost/callback',
+    'https://localhost./callback',
+    'https://127.0.0.2/callback',
+    'https://0.0.0.0/callback',
+    'https://[::]/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
 });
 
 test('rejects client_secret, unknown keys, none/loopback mismatch, and unverified claims', () => {
