@@ -377,7 +377,10 @@ async function discoverConnectorFiles(connectorsDir) {
       throw err;
     }
     if (!stat.isFile()) throw new Error(`connector_manifest_not_regular:${entry.name}`);
-    files.push(candidate);
+    // Keep the folder name with each manifest so --all can check that a
+    // manifest sits in the folder of the host it claims. The template
+    // folder's example manifest is exempt: it names no real host folder.
+    files.push([candidate, entry.name === 'template' ? null : entry.name]);
   }
   return files;
 }
@@ -397,16 +400,25 @@ async function main() {
     throw new Error('contract_scopes_unavailable');
   }
 
-  const targets =
-    args.length === 1 && args[0] === '--all'
-      ? await discoverConnectorFiles(connectorsDir)
-      : args.map((p) => resolve(p));
+  const scanAll = args.length === 1 && args[0] === '--all';
+  const targets = scanAll
+    ? await discoverConnectorFiles(connectorsDir)
+    : args.map((p) => [resolve(p), null]);
   if (targets.length === 0) throw new Error('no_connector_manifests_found');
 
   const results = [];
-  for (const target of targets) {
+  const seenHostIds = new Set();
+  for (const [target, expectedHostId] of targets) {
     const manifest = await readConnectorFileBounded(target);
-    results.push(validateConnectorManifest(manifest, allowedScopes));
+    const result = validateConnectorManifest(manifest, allowedScopes);
+    if (scanAll && expectedHostId !== null && result.host_id !== expectedHostId) {
+      throw new Error(`connector_host_id_mismatch:${expectedHostId}`);
+    }
+    if (scanAll && seenHostIds.has(result.host_id)) {
+      throw new Error(`connector_host_id_duplicate:${result.host_id}`);
+    }
+    seenHostIds.add(result.host_id);
+    results.push(result);
   }
   console.log(JSON.stringify({ status: 'ok', count: results.length, connectors: results }, null, 2));
 }

@@ -238,6 +238,26 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
   assert.equal(linkedFolder.status, 1, linkedFolder.stdout);
   assert.match(linkedFolder.stderr, /connector_entry_symlink:new-host/);
 
+  const swappedManifest = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.json'),
+      JSON.stringify(makeManifest({ host_id: 'other-host' })),
+    );
+  });
+  assert.equal(swappedManifest.status, 1, swappedManifest.stdout);
+  assert.match(swappedManifest.stderr, /connector_host_id_mismatch:new-host/);
+
+  const duplicateHost = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'template'));
+    writeFileSync(
+      join(connectors, 'template', 'connector.example.json'),
+      JSON.stringify(makeManifest()),
+    );
+  });
+  assert.equal(duplicateHost.status, 1, duplicateHost.stdout);
+  assert.match(duplicateHost.stderr, /connector_host_id_duplicate:example-agent/);
+
   const danglingFolder = scanTree((connectors) => {
     symlinkSync(join(connectors, 'gone'), join(connectors, 'new-host'));
   });
