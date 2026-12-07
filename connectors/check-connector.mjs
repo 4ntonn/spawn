@@ -116,13 +116,13 @@ function validateRedirectUri(raw, loopbackMode) {
 // An IPv4-mapped IPv6 host names the same IPv4 host as the address it maps.
 // The URL parser serialises ::ffff:127.0.0.1 as [::ffff:7f00:1], so the
 // plain-IPv4 patterns below never see it; refuse the mapped 127.0.0.0/8 and
-// ::ffff:0.0.0.0 forms here. A mapped public address stays valid.
+// ::ffff:0.0.0.0/8 forms here. A mapped public address stays valid.
 function isMappedLoopbackOrUnspecified(host) {
   const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
   if (!match) return false;
   const high = Number.parseInt(match[1], 16);
   const low = Number.parseInt(match[2], 16);
-  if (high === 0 && low === 0) return true; // ::ffff:0.0.0.0
+  if ((high >> 8) === 0) return true; // ::ffff:0.0.0.0/8
   return (high >> 8) === 127; // ::ffff:127.0.0.0/8
 }
 
