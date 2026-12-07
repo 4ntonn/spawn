@@ -19,6 +19,7 @@ it('allows @ inside the URL path when authority has no userinfo',()=>expect(api.
  it('rejects symbol over 13 bytes',()=>expect(()=>api.validatePublicMetadata({...publicValue,symbol:'S'.repeat(14)})).toThrow(/SYMBOL/));
  it('does not coerce showName',()=>expect(()=>api.validatePublicMetadata({...publicValue,showName:'true'})).toThrow(/METADATA/));
  it('requires bounded description',()=>expect(()=>api.validatePublicMetadata({...publicValue,description:'x'.repeat(2049)})).toThrow(/DESCRIPTION/));
+ it.each(['SPWN\u202eNWPS','A\u0085B','A\u2066B'])('rejects C1 and bidi controls in token name %s',(name)=>expect(()=>api.validatePublicMetadata({...publicValue,name})).toThrow(/NAME/));
  it('canonicalizes object ordering for intent hashes',()=>expect(api.canonicalJson({b:1,a:{d:3,c:2}})).toBe('{"a":{"c":2,"d":3},"b":1}'));
  it('omits explicit undefined website so validated metadata stays canonicalizable',()=>{
   const { website: _omitted, ...withoutWebsite } = publicValue;
