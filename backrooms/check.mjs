@@ -284,6 +284,11 @@ async function jsonFiles(dir, errors) {
     // directory would pass the check without reading it. Report it instead.
     else if (entry.isDirectory())
       errors.push(`${relative(here, join(dir, entry.name))}: subdirectories are not checked; put proposal files directly in ${basename(dir)}/`);
+    // A regular file with any other name is never collected below either, so
+    // skipping it would pass the check without reading the proposal. Report
+    // it instead. README.md documents the directory itself.
+    else if (entry.isFile() && !entry.name.endsWith(".json") && entry.name !== "README.md")
+      errors.push(`${relative(here, join(dir, entry.name))}: only .json proposal files belong in ${basename(dir)}/`);
   }
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))

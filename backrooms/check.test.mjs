@@ -636,6 +636,26 @@ test("a symlinked proposal or example is reported instead of being skipped", () 
   }
 });
 
+test("a non-JSON file in proposals or examples is reported instead of being skipped", () => {
+  for (const folder of ["proposals", "examples"]) {
+    const dir = mkdtempSync(join(tmpdir(), "backrooms-check-nonjson-"));
+    try {
+      cpSync(here, dir, { recursive: true });
+      // A valid template under the wrong extension: the checker must not
+      // silently pass without reading it, like it already refuses to do
+      // for symlinks and subdirectories.
+      writeFileSync(join(dir, folder, "room.txt"), JSON.stringify(researchTemplate(["Q?"])));
+      writeFileSync(join(dir, folder, "ROOM.JSON"), JSON.stringify(researchTemplate(["Q?"])));
+      const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, new RegExp(`${folder}/room\\.txt: only \\.json proposal files belong in ${folder}/`));
+      assert.match(result.stderr, new RegExp(`${folder}/ROOM\\.JSON: only \\.json proposal files belong in ${folder}/`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("an explicitly named symlinked proposal is rejected like a scanned one", () => {
   const dir = mkdtempSync(join(tmpdir(), "backrooms-check-explicit-link-"));
   try {
