@@ -159,6 +159,12 @@ export class CreatorPipelineRecords {
   put(kind: string, room: string, id: string, value: unknown) {
     // A conditional SQL upsert alone is insufficient: a colliding foreign
     // run ID must not reach the globally keyed index or continuation rows.
+    // The body's own run_id must also be the storage id: continuations
+    // report the run_id from the body while the tables are keyed by the
+    // storage id, so a mismatch makes failure recording silently no-op
+    // (it looks the record up by the body's run_id and finds nothing).
+    // A missing run_id stays accepted: legacy rows predate the field, and
+    // the continuation reader already fails closed on those.
     const body = JSON.stringify(value);
     assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
     let runRecord:
@@ -180,9 +186,15 @@ export class CreatorPipelineRecords {
         422,
       );
       const run = candidate as {
+        run_id?: unknown;
         pipeline_id?: unknown;
         automation?: { next_attempt_at?: unknown };
       };
+      assert(
+        run.run_id === undefined || run.run_id === id,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
       assert(
         typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
         "CREATOR_RECORD_INVALID",
@@ -434,6 +446,26 @@ export class CreatorPipelineRecords {
       room,
     )[0];
     assert(live, "NOT_FOUND", 404);
+    // Same guard as put(): an archived run body that carries another run's
+    // id would disagree with its archive key. A missing run_id stays
+    // accepted, as in put().
+    if (kind === "run") {
+      const candidate =
+        value !== null && typeof value === "object"
+          ? (value as { run?: unknown }).run
+          : undefined;
+      const archivedRunId =
+        candidate !== null &&
+        typeof candidate === "object" &&
+        !Array.isArray(candidate)
+          ? (candidate as { run_id?: unknown }).run_id
+          : undefined;
+      assert(
+        archivedRunId === undefined || archivedRunId === id,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+    }
     const body = JSON.stringify(value);
     assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
     assert(

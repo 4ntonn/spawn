@@ -253,6 +253,66 @@ describe("creator-pipeline-records guards", () => {
     }
   });
 
+  it("rejects a run whose body run_id is not its storage id in put() and archive()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      // A body run_id that differs from the storage id must fail fast: the
+      // continuation rows are keyed by the storage id while
+      // creatorContinuations() reports the run_id from the body, so a
+      // mismatch makes recordCreatorContinuationFailure() silently no-op
+      // (it looks the record up by the body's run_id and finds nothing).
+      for (const badRunId of ["other-run", 42, null]) {
+        expect(() =>
+          records.put("run", "room-1", "r1", {
+            run: { run_id: badRunId, pipeline_id: "pipe-1" },
+          }),
+        ).toThrow(
+          expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+        );
+      }
+      expect(records.count("run", "room-1")).toBe(0);
+      expect(
+        db.prepare("SELECT COUNT(*) AS n FROM creator_run_continuations").get() as { n: number },
+      ).toEqual({ n: 0 });
+      expect(
+        db.prepare("SELECT COUNT(*) AS n FROM creator_run_index").get() as { n: number },
+      ).toEqual({ n: 0 });
+
+      // A body without run_id stays accepted (legacy rows predate the field;
+      // the continuation reader already fails closed on those).
+      records.put("run", "room-1", "r1", { run: { pipeline_id: "pipe-1" } });
+      expect(records.count("run", "room-1")).toBe(1);
+
+      // A matching run_id is accepted and reads back unchanged.
+      records.put("run", "room-1", "r2", {
+        run: { run_id: "r2", pipeline_id: "pipe-1" },
+      });
+      expect(
+        records.read<{ run: { run_id: string } }>("run", "room-1", "r2"),
+      ).toEqual({ run: { run_id: "r2", pipeline_id: "pipe-1" } });
+
+      // Archiving under a foreign body run_id is rejected the same way and
+      // leaves the live record intact.
+      expect(() =>
+        records.archive(
+          "run",
+          "room-1",
+          "r2",
+          { run: { run_id: "other-run", pipeline_id: "pipe-1" } },
+          "2026-12-02T00:00:00.000Z",
+        ),
+      ).toThrow(
+        expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+      );
+      expect(
+        records.read<{ run: { run_id: string } }>("run", "room-1", "r2"),
+      ).toEqual({ run: { run_id: "r2", pipeline_id: "pipe-1" } });
+    } finally {
+      db.close();
+    }
+  });
+
   it("reports a valid-JSON wrong-shape stored record as CREATOR_RECORD_CORRUPT", () => {
     const { db, sql } = makeDb();
     try {
