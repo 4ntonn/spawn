@@ -309,6 +309,9 @@ export const capability = z.object({
   reason: s.nullable(),
   execution_mode: z.enum(["none", "disabled", "injected_test", "live"]),
   requires_confirmation: z.boolean(),
+}).refine((value) => !value.available || value.reason === null, {
+  path: ["reason"],
+  message: "Available capability must not include a reason",
 });
 export const room = z
   .object({
