@@ -81,7 +81,12 @@ function validateRedirectUri(raw, loopbackMode) {
   } catch {
     throw new Error('redirect_uri_invalid');
   }
-  if (url.username || url.password || url.search || url.hash) {
+  // URL.search/hash are empty for a bare trailing "?" or "#", so check the
+  // raw string too: an empty query/fragment delimiter is still a component.
+  if (
+    url.username || url.password || url.search || url.hash ||
+    raw.includes('?') || raw.includes('#')
+  ) {
     throw new Error('redirect_uri_components_forbidden');
   }
   if (url.protocol === 'https:') {

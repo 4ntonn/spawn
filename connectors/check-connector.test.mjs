@@ -81,6 +81,20 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://agent.example/cb#frag'] }), ALLOWED_SCOPES),
     /redirect_uri_components_forbidden/,
   );
+  // A bare trailing "?" or "#" leaves URL.search/hash empty, but the empty
+  // query/fragment delimiter is still a forbidden component.
+  for (const uri of [
+    'https://agent.example/cb?',
+    'https://agent.example/cb#',
+    'http://127.0.0.1:27950/callback?',
+    'http://127.0.0.1:27950/callback#',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [uri] }), ALLOWED_SCOPES),
+      /redirect_uri_components_forbidden/,
+      uri,
+    );
+  }
   assert.throws(
     () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
     /mcp_endpoint_invalid/,
