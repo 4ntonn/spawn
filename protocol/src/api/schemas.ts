@@ -20,7 +20,16 @@ export const model = z.object({
   input_micro_usd_per_token: decimal.nullable(),
   output_micro_usd_per_token: decimal.nullable(),
   supported_output_schema: str.optional(),
-});
+}).refine(
+  (value) =>
+    value.available !== true ||
+    value.unavailable_reason === undefined ||
+    value.unavailable_reason === null,
+  {
+    path: ["unavailable_reason"],
+    message: "Available model must not include an unavailable_reason",
+  },
+);
 export const agent = z.object({
   agent_id: id,
   project_id: id,
