@@ -71,6 +71,21 @@ test("rejects control characters in name and description", () => {
   }
 });
 
+test("rejects lone surrogates in name and description", () => {
+  for (const [field, value] of [["name", "Neon\ud800Karaoke"], ["description", "Bad \udc00 description"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no lone surrogates")),
+      `expected a lone-surrogate error for ${field}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const m = structuredClone(validStyle);
+  m.name = "Neon \u{1F600} Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 for (const field of ["text_color", "highlight_color", "outline_color"]) {
   test(`rejects a one-element color array in ${field}`, () => {
     const m = structuredClone(validStyle);

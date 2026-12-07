@@ -46,6 +46,11 @@ function text(errors, at, value, max) {
   // character (NUL, BEL, a newline) has no place in them and can corrupt
   // or spoof the listing they are rendered into.
   if (/[\u0000-\u001f\u007f-\u009f]/u.test(value)) errors.push(`${at}: no control characters`);
+  // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+  // encoding writes it as U+FFFD, so the catalogue would display a different
+  // name than the manifest was validated with, and distinct lone surrogates
+  // would collide on the same replacement character.
+  if (!value.isWellFormed()) errors.push(`${at}: no lone surrogates`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
 
