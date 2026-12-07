@@ -286,7 +286,11 @@ export const taskLink = z.object({
   agent_version: pos,
   workflow_id: s.nullable(),
   state: attempt,
-  artifact_ids: z.array(id),
+  artifact_ids: z
+    .array(id)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Duplicate artifact_id in taskLink.artifact_ids",
+    }),
   created_at: s,
 });
 export const capability = z.object({
