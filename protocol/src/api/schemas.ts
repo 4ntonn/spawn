@@ -336,7 +336,12 @@ export const launch = z.object({
   signing: z
     .object({
       unsigned_message_base64: id,
-      required_signer_public_keys: z.array(id).min(1),
+      required_signer_public_keys: z
+        .array(id)
+        .min(1)
+        .refine((keys) => new Set(keys).size === keys.length, {
+          message: "Duplicate required_signer_public_keys in launch signing",
+        }),
       expires_at: str,
     })
     .nullable()
