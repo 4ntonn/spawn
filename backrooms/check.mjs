@@ -340,6 +340,21 @@ async function main() {
     check(errors, `${catalogueWhere}.catalogue_version`,
       Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
       "must be a whole number, 1 or more");
+    // The source pin is the provenance of the seeded rooms: a missing or
+    // malformed path/commit/hash would let the catalogue claim a source it
+    // was never checked against.
+    if (exactKeys(errors, `${catalogueWhere}.source`, catalogue.source,
+      ["path", "commit", "sha256"])) {
+      text(errors, `${catalogueWhere}.source.path`, catalogue.source.path, 512);
+      check(errors, `${catalogueWhere}.source.commit`,
+        typeof catalogue.source.commit === "string" &&
+          /^[0-9a-f]{40}$/.test(catalogue.source.commit),
+        "must be a 40-character lowercase Git commit");
+      check(errors, `${catalogueWhere}.source.sha256`,
+        typeof catalogue.source.sha256 === "string" &&
+          /^[0-9a-f]{64}$/.test(catalogue.source.sha256),
+        "must be a 64-character lowercase SHA-256 digest");
+    }
     const expectedPolicy = {
       initial_state: "idle",
       initial_visibility: "private",

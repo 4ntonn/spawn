@@ -113,6 +113,19 @@ test("catalogue with a duplicate name padded with whitespace fails", () => {
   assert.match(result.stderr, /the name "  vesper-04  " is already used/);
 });
 
+test("catalogue with a malformed source pin fails", () => {
+  for (const mutate of [
+    (catalogue) => { catalogue.source = null; },
+    (catalogue) => { catalogue.source.commit = "not-a-commit"; },
+    (catalogue) => { catalogue.source.sha256 = "abc123"; },
+    (catalogue) => { delete catalogue.source.path; },
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json\.source/);
+  }
+});
+
 test("catalogue with a distinct new room passes", () => {
   const result = runChecker((catalogue) => {
     const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "VESPER-99" };
