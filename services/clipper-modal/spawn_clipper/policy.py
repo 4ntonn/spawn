@@ -461,6 +461,48 @@ def _window(start: int, end: int, texts: list[str], duration_ms: int) -> dict:
     }
 
 
+def _is_local_host(host: str) -> bool:
+    """Whether a URL host names this machine, in any spelling resolvers accept.
+
+    ipaddress covers canonical forms but rejects the inet_aton shorthand
+    (127.1, 0x7f000001, a bare integer) that getaddrinfo still resolves to
+    loopback, so those are parsed by hand below.
+    """
+    host = host.removesuffix(".")
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        mapped = getattr(address, "ipv4_mapped", None)
+        if mapped is not None:
+            address = mapped
+        return address.is_loopback or address.is_unspecified
+    parts = host.split(".")
+    if len(parts) > 4:
+        return False
+    values = []
+    for part in parts:
+        lowered = part.lower()
+        if lowered.startswith("0x"):
+            digits, base, alphabet = part[2:], 16, "0123456789abcdefABCDEF"
+        elif len(part) > 1 and part.startswith("0"):
+            digits, base, alphabet = part, 8, "01234567"
+        else:
+            digits, base, alphabet = part, 10, "0123456789"
+        if not digits or any(char not in alphabet for char in digits):
+            return False
+        values.append(int(digits, base))
+    if any(value > 255 for value in values[:-1]):
+        return False
+    if values[-1] >= 256 ** (5 - len(values)):
+        return False
+    first_octet = values[0] if len(values) > 1 else values[0] >> 24
+    return first_octet == 127 or all(value == 0 for value in values)
+
+
 def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
     current = env if env is not None else dict(os.environ)
     if current.get("GEMINI_API_KEY"):
@@ -472,14 +514,11 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         except ValueError:
             return "transcript_windows_no_llm", False
         # Loopback has more spellings than 127.0.0.1 and ::1: the whole
-        # 127.0.0.0/8 range, expanded IPv6 forms, and localhost. with a
-        # trailing root dot all stay on this machine, so audio sent to
-        # them does not leave the infra.
-        try:
-            loopback = ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            loopback = host in ("localhost", "localhost.")
-        leaves = not loopback
+        # 127.0.0.0/8 range, IPv4-mapped IPv6, unspecified addresses,
+        # inet_aton shorthand such as 127.1, and localhost. with a trailing
+        # root dot all stay on this machine, so audio sent to them does not
+        # leave the infra.
+        leaves = not _is_local_host(host)
         return "local_llm", leaves
     return "transcript_windows_no_llm", False
 
