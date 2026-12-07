@@ -399,7 +399,11 @@ export const characterCapabilities = z
     (value) =>
       new Set(value.references.map((reference) => reference.artifact_id))
         .size === value.references.length,
-  );
+  )
+  .refine((value) => !value.available || value.reason === null, {
+    path: ["reason"],
+    message: "Available character capabilities must not include a reason",
+  });
 export const characterWorkflow = z
   .object({
     workflow_id: id,
