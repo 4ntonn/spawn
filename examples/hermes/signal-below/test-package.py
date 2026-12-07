@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory() as tmp:
     v=copy.deepcopy(qr);v['children'][0]['lifecycle']=[];cases.append(v)
     v=copy.deepcopy(qr);v['children'][0]['native']['pins']['origin']=[];signed_pins(v['children'][0]);cases.append(v)
     v=copy.deepcopy(qr);v['synthetic']=True;cases.append(v)
+    v=copy.deepcopy(qr);v['synthetic']=1;cases.append(v)
+    v=copy.deepcopy(qr);v['synthetic']='true';cases.append(v)
     # Missing/None/empty pin and reviewer fields must not pass None==None equality.
     for field, pin_key in [('allocation_id', None), ('commission_id', 'commission_id'), ('native_quote_hash', 'quote_hash')]:
         for bad_val in (None, ''):
