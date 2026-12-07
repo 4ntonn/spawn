@@ -459,6 +459,24 @@ test("video shot_id counts whitespace padding toward the 160-character limit", (
   );
 });
 
+test("video shot_id rejects control characters and lone surrogates", () => {
+  // The prose fields reject these through text(); a shot id is checked
+  // inline, so it needs the same guards here.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["s1\u0000x", "s1\u001b[31mx", "s1\u007fx", "s1\ud800x", "s1\udc00x"]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[0].shot_id")),
+      `expected shot_id error for ${JSON.stringify(bad)}: ${JSON.stringify(errors)}`,
+    );
+  }
+  // A plain id still passes.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
 test("video shot_id duplicates compare after trimming and NFC normalization", () => {
   const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
   for (const pair of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]]) {

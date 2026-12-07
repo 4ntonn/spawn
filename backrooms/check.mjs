@@ -159,6 +159,16 @@ function checkConfig(errors, where, kind, config) {
         const at = `${where}.shots[${i}]`;
         if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
         check(errors, at + ".shot_id", typeof shot.shot_id === "string" && Array.from(shot.shot_id.trim()).length >= 1 && Array.from(shot.shot_id).length <= 160, "must be 1-160 non-blank characters");
+        if (typeof shot.shot_id === "string") {
+          // A shot id is rendered in listings like template text, so the
+          // same controls template text rejects would corrupt or spoof it
+          // here; and a lone surrogate is stored as U+FFFD, a different id
+          // than the one validated. The prose fields get these guards
+          // through text(); a shot id is checked inline, so it needs them
+          // here.
+          check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(shot.shot_id), "must not contain control characters");
+          check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
+        }
         // Ids compare after trimming and NFC normalization, like room names:
         // "intro" and " intro " (or composed/decomposed spellings) are one id,
         // so two shots under them would be ambiguous to anything that trims.
