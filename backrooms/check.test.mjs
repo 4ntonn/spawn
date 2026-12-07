@@ -605,6 +605,7 @@ test("the checker runs through a symlinked directory alias", () => {
 test("fine-grained GitHub tokens and Bearer credentials are rejected like in mods/check.mjs", () => {
   for (const secret of [
     `github_pat_${"a".repeat(22)}_${"b".repeat(30)}`,
+    `${"ASIA"}${"ABCDEFGH23456789"}`,
     "Authorization: Bearer 0123456789abcdef",
     "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890",
   ]) {

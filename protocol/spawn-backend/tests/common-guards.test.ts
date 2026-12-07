@@ -23,6 +23,7 @@ describe("common.ts guards", () => {
     expect(noSecrets(`token gho_${"c3".repeat(18)}`)).toBe(false);
     expect(noSecrets(`token github_pat_${"d4".repeat(14)}`)).toBe(false);
     expect(noSecrets(`key AKIA${"E5".repeat(8)}`)).toBe(false);
+    expect(noSecrets(`key ASIA${"E5".repeat(8)}`)).toBe(false);
     // Short lookalikes and ordinary prose still pass.
     expect(noSecrets("sk_live_short and ghp_short ids")).toBe(true);
     expect(noSecrets("ordinary text about tokens and keys")).toBe(true);
