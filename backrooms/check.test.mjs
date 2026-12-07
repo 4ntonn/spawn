@@ -63,6 +63,20 @@ test("clean catalogue still passes", () => {
   assert.match(result.stdout, /6 rooms/);
 });
 
+test("catalogue with a duplicate key fails", () => {
+  const catalogue = readFileSync(join(here, "catalogue", "platform-rooms.v1.json"), "utf8");
+  // Duplicate "kind": the first value is bogus, the second valid. JSON.parse
+  // keeps only the last, so without the guard this catalogue passes while a
+  // first-wins reader sees a different room.
+  const text = catalogue.replace(
+    '"seed_id": "vesper-04",',
+    '"seed_id": "vesper-04",\n      "kind": "bogus",',
+  );
+  const result = runCheckerWithCatalogueText(text);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /duplicate key "kind"/);
+});
+
 test("catalogue with a duplicate seed_id fails", () => {
   const result = runChecker((catalogue) => {
     const copy = { ...catalogue.templates[0], name: "VESPER-99" };
