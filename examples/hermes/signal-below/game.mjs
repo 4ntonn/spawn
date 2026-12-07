@@ -26,7 +26,7 @@ import {maps,W,H} from './layout.mjs';
     if(x<1||x>=W-1||y<1||y>=H-1||maps[r][y][x]==='#'){stay();}
     if(r===2&&x===n.block.x&&y===n.block.y&&(dx||dy)){
       const bx=x+dx,by=y+dy;
-      if(bx<3||bx>14||by<2||by>10||maps[2][by][bx]==='#'){stay();}
+      if(bx<4||bx>13||by<3||by>9||maps[2][by][bx]==='#'){stay();}
       else n.block={x:bx,y:by};
     }
     if(r===2&&x===15&&y===6&&!n.hasKey){stay();n.message='Key required.';}
