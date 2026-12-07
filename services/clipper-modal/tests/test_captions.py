@@ -140,6 +140,12 @@ class RenderAdmissionTest(unittest.TestCase):
         for bad_captions in (
             "not-a-list",
             ["not-a-dict"],
+            [{}],
+            [{"text": "hi"}],
+            [{"from_ms": 0, "to_ms": 1000}],
+            [{"from_ms": 0, "to_ms": 1000, "text": ""}],
+            [{"from_ms": 0, "to_ms": 1000, "text": "   "}],
+            [{"from_ms": 0, "to_ms": 1000, "text": "hi", "extra": 1}],
             [{"text": "hi", "from_ms": "bad", "to_ms": 1000}],
             [{"text": "hi", "from_ms": True, "to_ms": 1000}],
             [{"text": "hi", "from_ms": math.nan, "to_ms": 1000}],

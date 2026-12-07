@@ -592,18 +592,14 @@ def validate_captions(captions: object) -> None:
     if not isinstance(captions, list) or len(captions) > 32:
         raise PolicyError("REQUEST_INVALID")
     for caption in captions:
-        if not isinstance(caption, dict) or not set(caption).issubset({"from_ms", "to_ms", "text"}):
+        if not isinstance(caption, dict) or set(caption) != {"from_ms", "to_ms", "text"}:
             raise PolicyError("REQUEST_INVALID")
-        text = caption.get("text")
-        if text is not None and (not isinstance(text, str) or not _utf8_text(text)):
+        text = caption["text"]
+        if not isinstance(text, str) or not _utf8_text(text) or not text.strip():
             raise PolicyError("REQUEST_INVALID")
-        for key in ("from_ms", "to_ms"):
-            value = caption.get(key)
-            if value is not None and (type(value) is not int or value < 0):
-                raise PolicyError("REQUEST_INVALID")
-        start = caption.get("from_ms")
-        end = caption.get("to_ms")
-        if start is not None and end is not None and start >= end:
+        start = caption["from_ms"]
+        end = caption["to_ms"]
+        if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end:
             raise PolicyError("REQUEST_INVALID")
 
 
