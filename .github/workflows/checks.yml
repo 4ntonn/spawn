@@ -96,7 +96,7 @@ jobs:
       - run: npx tsc --noEmit --ignoreConfig --strict --module nodenext --moduleResolution nodenext --target es2022 workbench/typecheck.mts
       - run: npm run test:knowledge
       - run: node --experimental-transform-types --test ../examples/bull-commission/*.test.mjs
-      - run: node --test verification/execution/cli-entry.test.mjs
+      - run: node --test verification/execution/cli-entry.test.mjs verification/execution/evaluate.test.mjs
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
       - run: node spawn-backend/tests/fixtures/host-exchange/export-vectors.mjs > "$RUNNER_TEMP/exchange-vectors.json"
