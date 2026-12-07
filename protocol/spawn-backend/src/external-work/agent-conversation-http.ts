@@ -152,6 +152,7 @@ export async function routeAgentConversations(
       url.searchParams.get("cursor") ?? undefined,
     );
     data = ports.store.list(await actorFor(await fresh()), cursor);
+    await fresh();
   } else if (request.method === "GET" && path.endsWith("/bull-order")) {
     const id = /^\/conversations\/([A-Za-z0-9_-]{1,128})\/bull-order$/.exec(
       path,
