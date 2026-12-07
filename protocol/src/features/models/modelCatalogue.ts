@@ -53,6 +53,14 @@ export const catalogueSchema = z
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
 const nonBlankString = z.string().trim().min(1);
+// A reason is display text, so keep it verbatim; only blankness is refused.
+// A whitespace-only reason is the same missing explanation as null, which
+// the availability consistency checks below already reject.
+const nonBlankReason = z
+  .string()
+  .refine((value) => value.trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
 export const modelRecommendationSchema = z
   .object({
     recommended_model_id: nonBlankString.nullable(),
@@ -89,9 +97,9 @@ export const modelOptionsSchema = z
     models: z.array(
       providerDisplaySchema.safeExtend({
         available: z.boolean(),
-        unavailable_reason: z.string().nullable(),
+        unavailable_reason: nonBlankReason.nullable(),
         coordinator_available: z.boolean().optional(),
-        coordinator_unavailable_reason: z.string().nullable().optional(),
+        coordinator_unavailable_reason: nonBlankReason.nullable().optional(),
         generation_routes: z
           .array(
             z.object({

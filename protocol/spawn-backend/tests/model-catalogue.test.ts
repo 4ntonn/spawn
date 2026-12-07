@@ -380,5 +380,24 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
         generation_routes: [],
       }),
     ).toBe(true);
+    // A whitespace-only reason explains nothing, exactly like null.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "   ",
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: "\t\n",
+        generation_routes: [],
+      }),
+    ).toBe(false);
   });
 });
