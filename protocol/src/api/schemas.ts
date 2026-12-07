@@ -60,6 +60,16 @@ export const run = z
           error_code: str.nullable(),
         }),
       )
+      .refine(
+        (items) =>
+          new Set(items.map((item) => item.attempt_id)).size === items.length,
+        { message: "Duplicate attempt_id in run.attempts" },
+      )
+      .refine(
+        (items) =>
+          new Set(items.map((item) => item.number)).size === items.length,
+        { message: "Duplicate attempt number in run.attempts" },
+      )
       .optional(),
     calls_used: nonneg.optional(),
     steps_used: nonneg.optional(),
