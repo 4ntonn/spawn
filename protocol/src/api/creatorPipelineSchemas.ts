@@ -398,6 +398,25 @@ export const creatorRun = z
     const definedNodes = new Map(
       value.review.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
+    // A completed artifact has exactly one producing node: the per-node
+    // refine above only rejects a repeat inside one node, so the same
+    // artifact could still be claimed by two different generate_video
+    // nodes and leave its producer ambiguous to later inputs.
+    const completedArtifacts = new Set<string>();
+    for (let i = 0; i < value.nodes.length; i++) {
+      const node = value.nodes[i];
+      if (node.state !== "completed") continue;
+      for (const artifactId of new Set(node.artifact_ids)) {
+        if (completedArtifacts.has(artifactId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["nodes", i, "artifact_ids"],
+            message: "Completed artifact ID claimed by more than one node",
+          });
+        }
+        completedArtifacts.add(artifactId);
+      }
+    }
     for (let i = 0; i < value.nodes.length; i++) {
       const node = value.nodes[i];
       const kind = definedNodes.get(node.node_id);
