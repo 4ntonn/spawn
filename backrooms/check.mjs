@@ -120,6 +120,15 @@ function text(errors, where, value, max, { required = true } = {}) {
   // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
   // the same reason mods/check.mjs rejects them in display text.
   check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value), "must not contain control characters");
+  // The bidi embedding, override and isolate controls (U+202A-U+202E,
+  // U+2066-U+2069) reorder displayed text, so a name like "\u202Eyalp"
+  // displays as "play": the same spoof mods/check.mjs rejects in display
+  // text. A lone surrogate is not a Unicode scalar value: UTF-8 encoding
+  // writes it as U+FFFD, so the listing would show a different name than
+  // the one validated. Plain RTL text (for example Hebrew) carries none of
+  // these code points and still passes.
+  check(errors, where, !/[\u202a-\u202e\u2066-\u2069]/u.test(value), "must not contain bidirectional controls");
+  check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {
@@ -171,6 +180,7 @@ function checkConfig(errors, where, kind, config) {
           // through text(); a shot id is checked inline, so it needs them
           // here.
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(shot.shot_id), "must not contain control characters");
+                    check(errors, at + ".shot_id", !/[\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain bidirectional controls");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
         }
         // Ids compare after trimming and NFC normalization, like room names:
