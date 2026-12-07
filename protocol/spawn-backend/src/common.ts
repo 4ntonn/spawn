@@ -43,7 +43,7 @@ export function remoteDomainError(
     typeof error?.code === "string" ? error.code.trim() : "";
   const code = trimmedCode.length > 0 ? trimmedCode : fallbackCode;
   const message =
-    typeof error?.message === "string" && error.message.length > 0
+    typeof error?.message === "string" && error.message.trim().length > 0
       ? error.message
       : undefined;
   const retryable =
