@@ -124,8 +124,11 @@ function text(errors, where, value, max, { required = true } = {}) {
   check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
   // Prose fields may carry tabs and newlines, but other C0/C1 controls
   // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
-  // the same reason mods/check.mjs rejects them in display text.
-  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value), "must not contain control characters");
+  // the same reason mods/check.mjs rejects them in display text. The bidi
+  // embedding, override and isolate controls (U+202A-U+202E, U+2066-U+2069)
+  // spoof it too: "\u202Eyalp" displays as "play". Same set mods/check.mjs
+  // refuses since #931.
+  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value), "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {

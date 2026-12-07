@@ -239,6 +239,19 @@ test("template text rejects control characters but keeps prose whitespace", () =
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("template text rejects bidi embedding, override and isolate controls", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Neon\u202ERoom";
+  template.description = "Neon\u202ARoom";
+  template.purpose = "Neon\u2066Room";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 3);
+  template.name = "Neon Room";
+  template.description = "A test room.";
+  template.purpose = "Answer questions.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("1-16")));
