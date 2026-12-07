@@ -127,7 +127,11 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   if (c.kind === "review") {
     const r = c.review;
     if (r.predecessor !== predecessor || r.epoch !== state.epoch) return refusal(state,"stale");
-    if (!state.accepted && state.epoch === 0 && (r.candidate !== state.initialCandidate || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
+    // The genesis check binds the first review to the recipient's genesis, as amended by
+    // authorized corrections: it must hold until the first acceptance, not just while the
+    // epoch is still 0. A correction bumps the epoch, so gating on epoch === 0 let a
+    // correction retire the guard and smuggle in any candidate and source pins.
+    if (!state.accepted && (r.candidate !== state.initialCandidate || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     return { next: { ...state, pending: r, known: union(state.known,r.sources) }, reply: { state: "reviewed", candidate: r.candidate } };
   }
@@ -144,7 +148,27 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   const active = state.accepted?.sources ?? state.initialSources;
   const newlyAffected = !intersects(state.blocked,[c.target]) && (intersects(active,[c.target]) || !!state.pending && intersects(state.pending.sources,[c.target]));
   if (newlyAffected && state.epoch === Number.MAX_SAFE_INTEGER) throw Error("RECIPIENT_EPOCH_EXHAUSTED");
-  const next = { ...state, blocked, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending };
+  // A pre-acceptance correction amends the genesis the guard above enforces: a superseded
+  // genesis source is replaced by its authorized replacement, a retracted one is dropped.
+  // Without this, the amended genesis could never be reviewed (the guard would demand the
+  // original pins, one of which is now blocked), so a legitimate supersede would brick the
+  // recipient. Post-acceptance the genesis guard is off and initialSources is never read
+  // (active comes from the accepted sources), so no update is needed there.
+  let initialSources = state.initialSources;
+  let known = state.known;
+  if (!state.accepted && intersects(state.initialSources,[c.target])) {
+    if (c.correction === "superseded" && c.replacement) {
+      initialSources = union(state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target)), [c.replacement]);
+      // The replacement is now part of the amended genesis, so it must also be
+      // known: otherwise a later correction retracting it is refused as
+      // unrelated, the pin is never blocked, and a review with it passes the
+      // genesis guard and can be accepted with a retracted pin.
+      known = union(state.known, [c.replacement]);
+    } else {
+      initialSources = state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target));
+    }
+  }
+  const next = { ...state, blocked, initialSources, known, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending };
   return { next, reply: { state: "correction_recorded", quarantined: recipientLocalReuse(next) === null } };
 }
 /** The durable port owns the original, not this process. Lost acknowledgements
