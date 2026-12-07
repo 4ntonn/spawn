@@ -359,7 +359,12 @@ async function main() {
     // Examples skip the file-name check, but their seed_id and name are
     // taken: a proposal that copies an example verbatim would otherwise
     // pass as a new room, even though README requires seed_id "not be taken".
-    const isExample = basename(dirname(path)) === "examples";
+    // Only this checker's own examples/ directory is exempt. Compare real
+    // paths so a symlinked directory alias still recognises examples/.
+    let isExample = false;
+    try {
+      isExample = realpathSync(dirname(path)) === realpathSync(join(here, "examples"));
+    } catch { /* unreadable paths were already reported above */ }
     if (typeof template.seed_id === "string") {
       if (!isExample) check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
       check(errors, where + ".seed_id", !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);

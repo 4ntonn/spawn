@@ -692,6 +692,22 @@ test("catalogue with a flipped safety policy fails", () => {
   }
 });
 
+test("an explicit proposal in an unrelated examples directory still gets proposal checks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-external-examples-"));
+  try {
+    mkdirSync(join(dir, "examples"));
+    const sample = join(dir, "examples", "sample.json");
+    writeFileSync(sample, readFileSync(join(here, "examples", "spool-21.json"), "utf8"));
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), sample], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /file name must be "spool-21\.json"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a proposal nested in a subdirectory is reported instead of skipped", () => {
   const dir = mkdtempSync(join(tmpdir(), "backrooms-check-nested-"));
   try {
