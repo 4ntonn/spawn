@@ -31,6 +31,7 @@ const FORBIDDEN_SECRET_PATTERNS = [
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}/,
   /\bsk-[A-Za-z0-9_-]{20,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
   /client_secret/i,
 ];
 
@@ -133,6 +134,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   if (typeof hostId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,31}$/.test(hostId)) {
     throw new Error('host_id_invalid');
   }
+  assertNoSecrets(hostId, 'host_id_contains_secret');
 
   const displayName = assertBoundedString(
     readOwn(manifest, 'display_name', 'display_name_invalid'),
@@ -140,6 +142,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     80,
     'display_name_invalid',
   );
+  assertNoSecrets(displayName, 'display_name_contains_secret');
 
   const transport = readOwn(manifest, 'transport', 'transport_invalid');
   if (transport !== 'streamable_http' && transport !== 'stdio_bridge') {
@@ -159,6 +162,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   ) {
     throw new Error('client_id_invalid');
   }
+  if (typeof clientId === 'string') assertNoSecrets(clientId, 'client_id_contains_secret');
 
   const loopbackMode = readOwn(manifest, 'loopback_port_mode', 'loopback_port_mode_invalid');
   if (loopbackMode !== 'none' && loopbackMode !== 'fixed' && loopbackMode !== 'rfc8252_ephemeral') {
@@ -178,6 +182,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     const uri = redirectUris[i];
     if (seenUris.has(uri)) throw new Error('redirect_uris_duplicate');
     seenUris.add(uri);
+    assertNoSecrets(uri, 'redirect_uri_contains_secret');
     if (validateRedirectUri(uri, loopbackMode)) loopbackCount += 1;
   }
   if ((loopbackMode === 'fixed' || loopbackMode === 'rfc8252_ephemeral') && loopbackCount === 0) {
@@ -215,6 +220,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
       120,
       'verified_host_version_invalid',
     );
+    assertNoSecrets(verifiedHostVersion, 'verified_host_version_contains_secret');
   }
   if (status === 'verified') {
     if (clientId === null) throw new Error('verified_requires_client_id');
@@ -258,6 +264,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   ) {
     throw new Error('docs_url_invalid');
   }
+  assertNoSecrets(docsUrlRaw, 'docs_url_contains_secret');
 
   return {
     host_id: hostId,
