@@ -549,14 +549,15 @@ test("the checker runs through a symlinked script", () => {
   }
 });
 
-test("a directory ending in .json inside proposals/ is ignored instead of throwing EISDIR", () => {
+test("a directory ending in .json inside proposals/ is reported instead of throwing EISDIR", () => {
   const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dir-"));
   try {
     cpSync(here, dir, { recursive: true });
     mkdirSync(join(dir, "proposals", "nested.json"));
     const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /proposal file\(s\) are valid/);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/nested\.json: subdirectories are not checked/);
+    assert.doesNotMatch(result.stderr, /EISDIR/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -675,5 +676,19 @@ test("fine-grained GitHub tokens and Bearer credentials are rejected like in mod
     const template = artTemplate(["art.image_generate"]);
     template.description = prose;
     assert.deepEqual(checkTemplate(template, "test", "proposed"), [], prose);
+  }
+});
+
+test("a proposal nested in a subdirectory is reported instead of skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-nested-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    mkdirSync(join(dir, "proposals", "nested"));
+    writeFileSync(join(dir, "proposals", "nested", "room.json"), "{}");
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/nested: subdirectories are not checked/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
