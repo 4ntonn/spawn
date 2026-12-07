@@ -118,8 +118,8 @@ function validCommand(c: RecipientCommand): boolean {
     const r = c.review;
     return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && r.sources.length > 0 && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
   }
-  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt;
-  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) &&
+  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt && c.acceptanceReceipt !== c.authorityReceipt && c.reviewReceipt !== c.authorityReceipt;
+  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) && c.noticeReceipt !== c.authorityReceipt &&
     (c.correction === "retracted" ? c.replacement === null : c.correction === "superseded" && c.replacement !== null && validPin(c.replacement) && pinKey(c.target) !== pinKey(c.replacement));
 }
 function transition(state: RecipientState, c: RecipientCommand): RecipientTransition {

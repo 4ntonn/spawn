@@ -59,6 +59,17 @@ function fixture(t) {
 async function accepted(f,s=a){f.init(s);assert.equal((await f.call(s,review())).state,'reviewed');assert.equal(recipientLocalReuse(f.read(s)),null);assert.equal((await f.call(s,accept())).state,'accepted');assert.equal(recipientLocalReuse(f.read(s)),revision);}
 
 test('critic review never commits; separate native acceptance is required',async t=>{const f=fixture(t);f.init(a);assert.equal((await f.call(a,review())).state,'reviewed');assert.equal(recipientLocalReuse(f.read(a)),null);assert.equal((await f.call(a,accept({acceptanceReceipt:hash('critic-1')}))).state,'refused');f.denyAcceptance();assert.deepEqual(await f.call(a,accept()),{state:'refused',reason:'not_authorized'});assert.equal(recipientLocalReuse(f.read(a)),null);});
+test('a receipt reused across roles is refused; each role needs its own receipt',async t=>{const f=fixture(t);f.init(a);await f.call(a,review());
+  // The acceptance receipt replayed as the authority receipt.
+  assert.deepEqual(await f.call(a,accept({id:'accept-reuse-1',acceptanceReceipt:hash('authority-1')})),{state:'refused',reason:'invalid'});
+  // The review receipt replayed as the authority receipt.
+  assert.deepEqual(await f.call(a,accept({id:'accept-reuse-2',authorityReceipt:hash('critic-1')})),{state:'refused',reason:'invalid'});
+  // Distinct receipts still accept, and the refusals left no state behind.
+  assert.equal((await f.call(a,accept())).state,'accepted');assert.equal(recipientLocalReuse(f.read(a)),revision);
+  // The donor notice receipt replayed as the authority receipt.
+  assert.deepEqual(await f.call(a,correction({id:'notice-reuse',noticeReceipt:hash('donor-authority')})),{state:'refused',reason:'invalid'});
+  assert.equal(recipientLocalReuse(f.read(a)),revision);
+  assert.deepEqual(await f.call(a,correction()),{state:'correction_recorded',quarantined:true});});
 test('exact original acceptance recovers after lost acknowledgement and database reopen',async t=>{const f=fixture(t);f.init(a);await f.call(a,review());f.lose();await assert.rejects(f.call(a,accept()),/lost acknowledgement/);f.restart();assert.deepEqual(await f.call(a,accept()),{state:'accepted',revision});assert.equal(f.history(a).length,2);assert.deepEqual(await f.call(a,accept({revision:hash('substitution')})),{state:'refused',reason:'changed_request'});});
 test('wrong candidate, review, epoch or predecessor refuses without advancing accepted state',async t=>{const f=fixture(t);f.init(a);await f.call(a,review());for(const [i,p] of [{candidate:hash('different')},{reviewReceipt:hash('wrong')},{epoch:1},{predecessor:hash('unrelated')}].entries()){assert.equal((await f.call(a,accept({id:`bad-${i}`,...p}))).state,'refused');}assert.equal(recipientLocalReuse(f.read(a)),null);assert.equal((await f.call(a,accept())).state,'accepted');});
 test('consumes a local predecessor once; another prepared candidate cannot overwrite it',async t=>{const f=fixture(t);await accepted(f);const r=review({candidate:hash('new'),predecessor:revision,reviewReceipt:hash('critic-2')});r.id='review-2';await f.call(a,r);const cmd=accept({id:'accept-2',candidate:r.review.candidate,predecessor:revision,reviewReceipt:r.review.reviewReceipt,revision:hash('r2')});assert.equal((await f.call(a,cmd)).state,'accepted');assert.equal((await f.call(a,{...cmd,id:'competing',revision:hash('r3')})).state,'refused');});
