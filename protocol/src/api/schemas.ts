@@ -293,13 +293,40 @@ export const publicAgent = z.object({
   published_at: str.optional(),
   public_tasks: z.array(publicTask).optional(),
 });
-export const publicRoom = z.object({
-  room_id: id,
-  name: str,
-  description: str,
-  agents: z.array(publicAgent),
-  tasks: z.array(publicTask),
-});
+export const publicRoom = z
+  .object({
+    room_id: id,
+    name: str,
+    description: str,
+    agents: z.array(publicAgent),
+    tasks: z.array(publicTask),
+  })
+  .superRefine((value, ctx) => {
+    const agentIds = new Set<string>();
+    for (let i = 0; i < value.agents.length; i++) {
+      const agentId = value.agents[i]!.agent_id;
+      if (agentIds.has(agentId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["agents", i, "agent_id"],
+          message: "Duplicate agent_id in publicRoom agents",
+        });
+      }
+      agentIds.add(agentId);
+    }
+    const taskIds = new Set<string>();
+    for (let i = 0; i < value.tasks.length; i++) {
+      const taskId = value.tasks[i]!.task_id;
+      if (taskIds.has(taskId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "task_id"],
+          message: "Duplicate task_id in publicRoom tasks",
+        });
+      }
+      taskIds.add(taskId);
+    }
+  });
 export const launchParameters = z.object({
   name: str,
   symbol: str,
