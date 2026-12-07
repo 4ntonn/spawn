@@ -99,6 +99,9 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       requireCondition(typeof message.toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(message.toolCallId),
         'NATIVE_TOOL_CALL_ID_INVALID');
       if (!declaredCallIds.has(message.toolCallId)) continue;
+      // One declared call takes one result; a duplicate result for the same
+      // id is an orphan, and the id may be declared again by a later turn.
+      declaredCallIds.delete(message.toolCallId);
       messages.push({ role: 'tool', tool_call_id: message.toolCallId, content: textContent(message.content) });
     } else if (message.role === 'assistant') {
       // A turn that ended in an error or an abort is not a reply. The provider
@@ -128,7 +131,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
             nameDesc !== undefined && 'value' in nameDesc && typeof nameDesc.value === 'string' &&
             argsDesc !== undefined && 'value' in argsDesc,
           'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value),
+          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value) && !declaredCallIds.has(idDesc.value),
             'NATIVE_TOOL_CALL_ID_INVALID');
           callIds.add(idDesc.value);
           requireCondition(TOOL_NAME_PATTERN.test(nameDesc.value), 'NATIVE_TOOL_NAME_INVALID');

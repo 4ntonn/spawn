@@ -136,3 +136,36 @@ test('prepareModelRequest fails closed with NATIVE_MESSAGE_ROLE_NOT_QUALIFIED on
     /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
   );
 });
+
+test('prepareModelRequest consumes a declared tool call id after its first result', async () => {
+    const { binding, hash } = await makeBinding();
+    const call = {
+    role: 'assistant',
+    content: [{ type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: {} }],
+    timestamp: 0,
+    };
+    const result = (text: string) => ({
+      role: 'toolResult', toolCallId: 'call_1', toolName: 'native_read_v1',
+      content: text, isError: false, timestamp: 0,
+    });
+    // A second result for the same declared call is dropped as an orphan, and
+    // the id can be declared again once the first call has been answered.
+    const ctx = {
+      messages: [
+        { role: 'user', content: 'Hi', timestamp: 0 },
+        call, result('first'), result('duplicate'), call, result('second'),
+      ],
+    } as unknown as TranscriptContext;
+    const req = await prepareModelRequest(binding, hash, 'root', model, ctx);
+    assert.ok(req.wire_text.includes('"first"'));
+    assert.ok(!req.wire_text.includes('"duplicate"'));
+    assert.ok(req.wire_text.includes('"second"'));
+    // Redeclaring an id whose call is still unanswered is ambiguous.
+    const pendingCtx = {
+      messages: [{ role: 'user', content: 'Hi', timestamp: 0 }, call, call],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model, pendingCtx),
+      /NATIVE_TOOL_CALL_ID_INVALID/,
+    );
+});
