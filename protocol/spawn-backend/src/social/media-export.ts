@@ -242,6 +242,14 @@ function jpeg(bytes: Uint8Array): Measurement {
       requireValue(
         [1, 3, 4].includes(components) && length === 8 + 3 * components,
       );
+      for (let i = 0; i < components; i++) {
+        const sampling = bytes[payload + 7 + 3 * i];
+        requireValue(
+          [1, 2, 3, 4].includes(sampling >> 4) &&
+            [1, 2, 3, 4].includes(sampling & 0x0f) &&
+            bytes[payload + 8 + 3 * i] <= 3,
+        );
+      }
       componentIds = Array.from(
         { length: components },
         (_, i) => bytes[payload + 6 + 3 * i],
