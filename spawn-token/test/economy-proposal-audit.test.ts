@@ -144,4 +144,10 @@ describe('recordEconomyProposal stored audit ledger shape', () => {
   expect(next.map(entry=>entry.proposal.proposal_id)).toEqual(['p1','p_old_empty_agent','p_new']);
   expect(recordEconomyProposal(next,storedAudit('p_new')[0]!)).toBe(next);
  });
+
+ it('rejects a duplicated eligible entry instead of counting its reservation twice',()=>{
+  const item=storedAudit('p1')[0]!;
+  expect(evaluate([item,item])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(record([item,item])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
 });

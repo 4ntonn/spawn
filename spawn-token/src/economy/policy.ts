@@ -106,12 +106,24 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
   requireCondition(requested<=lamports(context.policy.max_proposal_lamports),'INVALID_PROPOSAL_AUDIT');
  }
 }
+// recordEconomyProposal is idempotent by proposal_id, so a stored ledger can
+// never hold two eligible entries for one proposal. A duplicated eligible
+// entry would count its reservation twice toward the reserved budget and
+// veto legitimate proposals, so it is forged/corrupt like the entries above.
+function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
+ const seen=new Set<string>();
+ for(const item of audit){
+  if(item.status!=='eligible_human_review')continue;
+  requireCondition(!seen.has(item.proposal.proposal_id),'INVALID_PROPOSAL_AUDIT');
+  seen.add(item.proposal.proposal_id);
+ }
+}
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
  requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
  policy=normalizeEconomyPolicy(policy);
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i],{binding,policy});}
+ for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i],{binding,policy});}requireUniqueEligibleProposalIds(audit);
  onlyFields(proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
  validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON');const requested=lamports(proposal.requested_lamports);
  let reason=policyBlockReason(binding,policy);
@@ -126,7 +138,7 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
 }
 export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):readonly Readonly<EvaluatedEconomyProposal>[] {
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}
+ for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}requireUniqueEligibleProposalIds(audit);
  onlyFields(item,['proposal','status','reason','can_sign','can_execute'],'INVALID_EVALUATED_PROPOSAL');
  requireCondition(item.can_sign===false&&item.can_execute===false&&(item.status==='blocked'||item.status==='eligible_human_review'),'INVALID_EVALUATED_PROPOSAL');
  validateText(item.reason,160,'INVALID_EVALUATED_PROPOSAL');
