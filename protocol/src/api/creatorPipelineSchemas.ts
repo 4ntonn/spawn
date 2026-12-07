@@ -439,7 +439,13 @@ export const creatorRun = z
 export type CreatorRun = z.infer<typeof creatorRun>;
 export const creatorRunPage = z
   .object({
-    runs: z.array(creatorRun).max(50),
+    runs: z
+      .array(creatorRun)
+      .max(50)
+      .refine(
+        (items) => new Set(items.map((item) => item.run_id)).size === items.length,
+        "Duplicate run ID",
+      ),
     next_cursor: z.string().max(80).nullable(),
   })
   .strict();
