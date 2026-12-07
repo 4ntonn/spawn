@@ -248,6 +248,19 @@ function jpeg(bytes: Uint8Array): Measurement {
       );
       imageDimensions(width, height);
     }
+    if (marker === 0xdb) {
+      // A DQT segment carries one or more quantization tables, each a
+      // precision/identifier byte (precision 0 or 1, identifier 0 to 3)
+      // followed by 64 entries of that precision.
+      let at = payload;
+      requireValue(length > 2);
+      while (at < offset + length) {
+        const precision = bytes[at] >> 4;
+        requireValue(precision <= 1 && (bytes[at] & 0x0f) <= 3);
+        at += 1 + 64 * (precision + 1);
+      }
+      requireValue(at === offset + length);
+    }
     offset += length;
     if (marker === 0xda) {
       const count = bytes[payload];
