@@ -78,7 +78,9 @@ function validCalendarDate(value){
  return date.getUTCFullYear()===year&&date.getUTCMonth()===month-1&&date.getUTCDate()===day;
 }
 function validateObservation(o){
- check(o?.schema==='spawn.bull-acceptance-observation.v1'&&o.origin==='https://www.bull.family'&&validCalendarDate(o.observed_date),'observation identity');
+ // An observation cannot be dated in the future; allow one day for timezone skew.
+ const latestObserved=new Date(Date.now()+86400000).toISOString().slice(0,10);
+ check(o?.schema==='spawn.bull-acceptance-observation.v1'&&o.origin==='https://www.bull.family'&&validCalendarDate(o.observed_date)&&o.observed_date<=latestObserved,'observation identity');
  sameSet(o.sources?.map(s=>s.path),sourcePaths(),'source coverage');
  check(o.sources.every(s=>s.status===200&&digest.test(s.sha256)&&Number.isSafeInteger(s.bytes)&&s.bytes>0&&s.bytes<=262144),'source digest/size metadata');
  const catalog=checkRegistry(o.registry_input);
