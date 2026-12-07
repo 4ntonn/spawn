@@ -116,6 +116,12 @@ function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
+  // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+  // encoding writes it as U+FFFD, so the room would carry a different text
+  // than the template was validated with, and distinct lone surrogates
+  // would collide on the same replacement character. Same guard
+  // mods/check.mjs applies to mod display text.
+  check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
   // Prose fields may carry tabs and newlines, but other C0/C1 controls
   // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
   // the same reason mods/check.mjs rejects them in display text.

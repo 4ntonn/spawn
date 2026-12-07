@@ -217,6 +217,17 @@ function videoTemplate(shots) {
   };
 }
 
+test("template text must not contain lone surrogates", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Neon\ud800Room";
+  template.description = "Neon\udc00Room";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("lone surrogates")).length, 2);
+  template.name = "Neon Room";
+  template.description = "A test room.";
+    assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("template text rejects control characters but keeps prose whitespace", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "TEST\u0000-01";
