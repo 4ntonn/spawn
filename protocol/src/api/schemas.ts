@@ -326,6 +326,25 @@ export const publicRoom = z
       }
       taskIds.add(taskId);
     }
+    // A published task id is room-global, so the same id must not appear
+    // twice across agents' public_tasks either — whether listed twice by
+    // one agent or once by two different agents. (A public_tasks entry
+    // that mirrors a room-level task is the same task, not a duplicate.)
+    const publicTaskIds = new Set<string>();
+    for (let i = 0; i < value.agents.length; i++) {
+      const publicTasks = value.agents[i]!.public_tasks ?? [];
+      for (let j = 0; j < publicTasks.length; j++) {
+        const taskId = publicTasks[j]!.task_id;
+        if (publicTaskIds.has(taskId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "task_id"],
+            message: "Duplicate task_id in publicRoom public_tasks",
+          });
+        }
+        publicTaskIds.add(taskId);
+      }
+    }
   });
 export const launchParameters = z.object({
   name: str,
