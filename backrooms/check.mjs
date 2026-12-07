@@ -291,6 +291,31 @@ async function main() {
   ) {
     check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
       'must be "spawn.platform-room-seeds.v1"');
+    // The catalogue policy is the safety posture of every seeded room
+    // (private, idle, no automatic runs or provider calls). Validating only
+    // schema_version and templates would let a flipped policy pass unseen.
+    exactKeys(errors, catalogueWhere, catalogue,
+      ["schema_version", "catalogue_id", "catalogue_version", "source", "policy", "templates"]);
+    check(errors, `${catalogueWhere}.catalogue_id`,
+      typeof catalogue.catalogue_id === "string" && catalogue.catalogue_id.trim().length > 0,
+      "must be non-empty text");
+    check(errors, `${catalogueWhere}.catalogue_version`,
+      Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
+      "must be a whole number, 1 or more");
+    const expectedPolicy = {
+      initial_state: "idle",
+      initial_visibility: "private",
+      automatic_runs: false,
+      automatic_schedules: false,
+      automatic_provider_calls: false,
+      public_contact: "requires_core_and_s2_binding",
+      commissioning: "requires_current_offer_quote_and_authorization",
+      commercial_terms: null,
+    };
+    if (exactKeys(errors, `${catalogueWhere}.policy`, catalogue.policy, Object.keys(expectedPolicy)))
+      for (const [field, expected] of Object.entries(expectedPolicy))
+        check(errors, `${catalogueWhere}.policy.${field}`, catalogue.policy[field] === expected,
+          `must be ${JSON.stringify(expected)}`);
     catalogue.templates.forEach((template, i) => {
       errors.push(...checkTemplate(template, `${catalogueWhere} templates[${i}]`, "editable_proposed_default"));
       if (!template || typeof template !== "object" || Array.isArray(template)) return;
