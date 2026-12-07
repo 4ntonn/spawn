@@ -721,3 +721,18 @@ test("a proposal nested in a subdirectory is reported instead of skipped", () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a symlinked directory is reported instead of being skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-linkdir-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    mkdirSync(join(dir, "hidden"));
+    writeFileSync(join(dir, "hidden", "room.json"), "{}");
+    symlinkSync(join(dir, "hidden"), join(dir, "proposals", "linked-dir"), "dir");
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/linked-dir: symlinks are not allowed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
