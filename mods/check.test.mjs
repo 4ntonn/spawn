@@ -71,6 +71,27 @@ test("rejects control characters in name and description", () => {
   }
 });
 
+test("rejects bidi embedding, override and isolate controls in name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u202eekoaraK noeN"],
+    ["name", "Neon \u202aKaraoke\u202c"],
+    ["description", "Lyrics \u2066first\u2069 then the chorus"],
+    ["description", "Plays the \u2067left\u2069 track"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
+      `expected a control-character error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Right-to-left text itself is fine; only the invisible direction controls are refused.
+  const m = structuredClone(validStyle);
+  m.name = "Neon \u05e7\u05e8\u05d9\u05d5\u05e7\u05d9 Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects lone surrogates in name and description", () => {
   for (const [field, value] of [["name", "Neon\ud800Karaoke"], ["description", "Bad \udc00 description"]]) {
     const m = structuredClone(validStyle);

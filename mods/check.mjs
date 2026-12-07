@@ -44,8 +44,11 @@ function text(errors, at, value, max) {
   if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
   // Name and description are catalogue display text, not prose: a control
   // character (NUL, BEL, a newline) has no place in them and can corrupt
-  // or spoof the listing they are rendered into.
-  if (/[\u0000-\u001f\u007f-\u009f]/u.test(value)) errors.push(`${at}: no control characters`);
+  // or spoof the listing they are rendered into. The bidi embedding,
+  // override and isolate controls (U+202A-U+202E, U+2066-U+2069) spoof it
+  // too: "\u202Eyalp" displays as "play". Same set spawn-token's
+  // validateText refuses.
+  if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
   // name than the manifest was validated with, and distinct lone surrogates
