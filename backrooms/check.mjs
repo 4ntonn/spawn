@@ -313,6 +313,16 @@ async function main() {
     check(errors, `${catalogueWhere}.catalogue_id`,
       typeof catalogue.catalogue_id === "string" && catalogue.catalogue_id.trim().length > 0,
       "must be non-empty text");
+    if (typeof catalogue.catalogue_id === "string") {
+      // An id is rendered in listings like template text, so the same
+      // controls template text rejects would corrupt or spoof it here; and
+      // a lone surrogate is stored as U+FFFD, a different id than the one
+      // validated. The prose fields get these guards through text(); the
+      // catalogue id is checked inline in main(), like shot_id in
+      // checkTemplate, so it needs them here.
+      check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
+      check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
+    }
     check(errors, `${catalogueWhere}.catalogue_version`,
       Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
       "must be a whole number, 1 or more");

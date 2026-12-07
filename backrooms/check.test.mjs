@@ -161,6 +161,22 @@ test("catalogue with a wrong or missing schema_version fails", () => {
   }
 });
 
+test("catalogue_id rejects control characters and lone surrogates", () => {
+  for (const [mutate, message] of [
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u0000rooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u001b[31mrooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u202Erooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u2066rooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\ud800rooms"; }, /must not contain lone surrogates/],
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+  }
+  const clean = runChecker((catalogue) => { catalogue.catalogue_id = "spawn-demo-platform-rooms"; });
+  assert.equal(clean.status, 0, clean.stderr);
+});
+
 function researchTemplate(questions) {
   return {
     seed_id: "test-room",
