@@ -2,6 +2,18 @@ import { DomainError } from "../common";
 const ORIGIN="https://api.circle.com", DEADLINE_MS=15_000, MAX_RESPONSE_BYTES=32_768;
 export const credential=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=8192&&/^[\x21-\x7e]+$/.test(v);
 export type ObjectValue=Record<string,unknown>;
+// A plain prefix check let dot segments resolve outside /v1/w3s/ while
+// credentials stayed attached; require URL resolution to leave the
+// pathname unchanged and reject encoded separators a later layer
+// might decode into one.
+function isSafeCirclePath(path:string):boolean {
+  if (typeof path!=="string"||!path.startsWith("/v1/w3s/")||/[\\\x00-\x20\x7f#]/.test(path)) return false;
+  let resolved:URL;
+  try { resolved=new URL(ORIGIN+path); } catch { return false; }
+  const pathname=path.split("?")[0]!;
+  return resolved.origin===ORIGIN&&resolved.pathname===pathname&&
+    pathname.startsWith("/v1/w3s/")&&!/%(?:25|2f|5c|3f|23)/i.test(pathname);
+}
 export function object(v:unknown):ObjectValue|undefined {
   return v!==null&&typeof v==="object"&&!Array.isArray(v)?v as ObjectValue:undefined;
 }
@@ -14,7 +26,7 @@ export async function circleUserJson(host: CircleUserHttpHost, credentials: {api
   allowNotFound=false): Promise<ObjectValue|null> {
   const controller = new AbortController();
   const url = ORIGIN + path;
-  if (!path.startsWith("/v1/w3s/") || !credential(credentials.apiKey) ||
+  if (!isSafeCirclePath(path) || !credential(credentials.apiKey) ||
     (credentials.userToken !== undefined && !credential(credentials.userToken))) throw new DomainError(code,503);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const work = async () => {
