@@ -23,12 +23,15 @@ const receiptSchema = z.object({
   from: address, to: address, type: quantity, status: z.enum(["0x0", "0x1"]),
   logs: z.array(z.unknown()).max(100_000), gasUsed: quantity, effectiveGasPrice: quantity, l1Fee: quantity.optional(),
 });
+// JSON-RPC returns signature r and s as quantities, so a leading zero nibble is
+// omitted. Pad to 32 bytes; the rebuilt signed hash below still binds the value.
+const scalar = z.string().regex(/^0x[0-9a-fA-F]{1,64}$/).transform(v => "0x" + v.slice(2).toLowerCase().padStart(64, "0"));
 const header = z.object({ hash: digest, number: quantity });
 const blockSchema = header.extend({ baseFeePerGas: quantity, transactions: z.array(digest).max(100_000) });
 const transaction = baseBullTransaction.extend({
   blockNumber: quantity, transactionIndex: quantity, chainId: quantity, type: quantity,
   nonce: quantity, gas: quantity, maxFeePerGas: quantity, maxPriorityFeePerGas: quantity,
-  accessList: z.tuple([]), r: digest, s: digest, v: quantity.optional(), yParity: quantity.optional(),
+  accessList: z.tuple([]), r: scalar, s: scalar, v: quantity.optional(), yParity: quantity.optional(),
 });
 const wei = z.string().regex(/^(0|[1-9]\d{0,77})$/).transform(v => BigInt(v)).refine(n => n < (1n << 256n));
 const ref = z.string().regex(/^sha256:[0-9a-f]{64}$/);

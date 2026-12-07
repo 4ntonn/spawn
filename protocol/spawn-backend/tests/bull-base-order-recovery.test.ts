@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hash } from "../src/common";
 import type { BullBaseOrderRecovery, BullBaseRecoverySlot } from "../src/external-work/bull-base-order-recovery";
-import { id, permissionlessRefundFixture, revertedOriginal, walletFixture, word } from "./bull-base-order-recovery-fixture";
+import { id, permissionlessRefundFixture, q, revertedOriginal, walletFixture, word } from "./bull-base-order-recovery-fixture";
 
 const fixtures: ReturnType<typeof walletFixture>[] = [];
 function setup() { const f = walletFixture(); fixtures.push(f); return f; }
@@ -80,6 +80,18 @@ describe("durable exact-original Base recovery accounting", () => {
     expect(selected(refined, "approve").evidence_digests).toHaveLength(2);
     expect(await f.mounted.recovery.observe(id, "approve", incomplete)).toEqual(refined);
     expect(f.reopen().recovery.read(id)).toEqual(refined);
+  });
+
+  it("accepts the minimal r and s quantities that nodes return for a signature with a leading zero", async () => {
+    // This synthetic gas limit gives the approve signature an s value with a leading zero nibble.
+    const f = setup(); await f.buyerOriginal("approve", true, "400001");
+    const rpc = revertedOriginal(f.raw("approve"));
+    const minimal = { r: q(BigInt(rpc.mined.r)), s: q(BigInt(rpc.mined.s)) };
+    expect(minimal.s).not.toBe(rpc.mined.s);
+    const result = await f.mounted.recovery.observe(id, "approve", rpc.sources((method, _args, value) =>
+      method === "eth_getTransactionByHash" ? { ...(value as object), ...minimal } : value));
+    expect(selected(result, "approve")).toMatchObject({ state: "finalized_revert", nonce_consumed: true,
+      retained_fee_bound_wei: "402001", receipt_fee_lower_bound_wei: "30100" });
   });
 
   it("leaves unavailable, successful and disagreeing observations unresolved without changing holds", async () => {

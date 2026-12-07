@@ -59,8 +59,8 @@ export function walletFixture() {
   let mounted = open();
   let attestationChain: ReturnType<typeof attestationFixture> | null = null;
   mounted.orders.reserve(terms, approvals(terms));
-  async function buyerOriginal(step: "approve" | "fund", signed = true) {
-    const request = mounted.buyer.prepare(id, step, { ...gas, nonce: gas.nonce + (step === "fund" ? 1 : 0) },
+  async function buyerOriginal(step: "approve" | "fund", signed = true, gasLimit = gas.gas_limit) {
+    const request = mounted.buyer.prepare(id, step, { ...gas, nonce: gas.nonce + (step === "fund" ? 1 : 0), gas_limit: gasLimit },
       quote, step === "fund" ? "3000" : "2000", mandate);
     if (signed) await mounted.buyer.sign(id, step, mandate, async method => {
       if (method === "eth_chainId") return "0x2105";
