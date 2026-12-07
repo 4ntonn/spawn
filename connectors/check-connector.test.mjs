@@ -56,7 +56,7 @@ test('all published connector manifests and template validate against the live M
   }
 });
 
-test('the Codex README pins the manifest scopes in its config example', () => {
+test('the Codex README pins the manifest scopes in its config example and login command', () => {
   // Codex never reads connector.json, so the scopes a user actually requests
   // come from `mcp_servers.<name>.scopes` in config.toml (or --scopes on one
   // login). The README example must pin exactly the manifest's scopes, or
@@ -74,6 +74,16 @@ test('the Codex README pins the manifest scopes in its config example', () => {
   assert.ok(scopes, 'codex README config example does not pin scopes');
   const pinned = [...scopes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(new Set(pinned), new Set(manifest.requested_scopes));
+  // The step 2 login command is the path most users follow, so it must pin
+  // the same scopes instead of relying on the challenge/PRM fallback.
+  const login = readme.match(/codex mcp login spawn --scopes ([^\n`]+)/);
+  assert.ok(login, 'codex README login command does not pin scopes');
+  const loginScopes = login[1]
+    .replace(/"/g, '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.deepEqual(new Set(loginScopes), new Set(manifest.requested_scopes));
 });
 
 test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo, and endpoint drift', () => {
