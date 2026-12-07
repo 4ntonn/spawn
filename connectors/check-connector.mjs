@@ -340,12 +340,13 @@ async function discoverConnectorFiles(connectorsDir) {
   const entries = await readdir(connectorsDir, { withFileTypes: true });
   const files = [];
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-    // A skipped host folder would let --all pass without checking it, so a
-    // symlinked folder or a missing or non-regular manifest fails the scan.
+    // A skipped host folder would let --all pass without checking it, so only
+    // a symlink to a regular file is skipped; a symlinked folder, a dangling
+    // link, or a non-file target (device, FIFO, ...) fails the scan.
     if (entry.isSymbolicLink()) {
       const target = await statPath(join(connectorsDir, entry.name)).catch(() => undefined);
-      if (target?.isDirectory()) throw new Error(`connector_entry_symlink:${entry.name}`);
-      continue;
+      if (target?.isFile()) continue;
+      throw new Error(`connector_entry_symlink:${entry.name}`);
     }
     if (!entry.isDirectory()) continue;
     const candidate =
