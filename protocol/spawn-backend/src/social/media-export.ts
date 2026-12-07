@@ -283,7 +283,13 @@ function jpeg(bytes: Uint8Array): Measurement {
     if (marker === 0xcc) {
       // A DAC segment carries one or more arithmetic-conditioning tables
       // of two bytes each, so its payload length is even and non-empty.
+      // Each table's first byte is the same Tc/Tb encoding as DHT/DQT
+      // (class 0 DC or 1 AC, identifier 0 to 3).
       requireValue(length > 2 && (length - 2) % 2 === 0);
+      for (let at = payload; at < offset + length; at += 2) {
+        const table = bytes[at];
+        requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
+      }
     }
     if (marker === 0xdd) {
       // A DRI segment carries exactly one 2-byte restart interval.

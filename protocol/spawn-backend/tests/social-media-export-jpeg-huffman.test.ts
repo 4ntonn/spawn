@@ -82,11 +82,26 @@ describe("JPEG Huffman, arithmetic-conditioning, and restart-interval segments",
     expect(() =>
       inspectGeneratedMediaBytes(jpeg(segment(0xcc, []))),
     ).toThrow(SocialMediaError);
+    // A conditioning table whose first byte is an impossible
+    // class/identifier (class 0 DC or 1 AC, identifier 0 to 3).
+    expect(() =>
+      inspectGeneratedMediaBytes(jpeg(segment(0xcc, [0xff, 0x00]))),
+    ).toThrow(SocialMediaError);
   });
 
   it("accepts an arithmetic-conditioning segment of an even length", () => {
     expect(
       inspectGeneratedMediaBytes(jpeg(segment(0xcc, [0x00, 0x00]))),
+    ).toMatchObject({
+      mime_type: "image/jpeg",
+      width: 1,
+      height: 1,
+    });
+    // DC and AC conditioning tables are both valid.
+    expect(
+      inspectGeneratedMediaBytes(
+        jpeg(segment(0xcc, [0x00, 0x00, 0x11, 0x00])),
+      ),
     ).toMatchObject({
       mime_type: "image/jpeg",
       width: 1,
