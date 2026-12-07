@@ -54,6 +54,9 @@ export function reportBytes(captureBytes, draft) {
   const idPattern = /^[A-Za-z0-9_-]{1,128}$/;
   if (draft?.schema_version !== 'spawn.conversation-proposal-draft.v1' ||
       draft.agreement !== 'both_installations' ||
+      draft.status !== 'draft' || draft.funding !== 'owner_approval_required' ||
+      draft.submitted !== false || draft.spends !== false ||
+      draft.publishes !== false || draft.job_id !== null ||
       ![draft.draft_id, draft.conversation_id].every(id => typeof id === 'string' && idPattern.test(id)) ||
       typeof draft.transcript_hash !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(draft.transcript_hash)) {
     throw new Error('bilateral_draft_required');
