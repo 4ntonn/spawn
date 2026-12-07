@@ -69,8 +69,11 @@ export const config = z.discriminatedUnion("kind", [
             ),
         }),
       )
-      .min(1)
-      .max(32)
+      // No .min()/.max() here: this is the shared room-read parser, and
+      // CONTRIBUTING.md keeps empty video drafts valid and leaves retained
+      // over-limit rooms to the server's compatibility rules (#19). The
+      // 32-shot cap applies to new writes (spawn_create_room /
+      // spawn_configure_room) and to backrooms/check.mjs templates.
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {
@@ -106,13 +109,15 @@ export const config = z.discriminatedUnion("kind", [
             message: "Question must be at most 2048 bytes",
           }),
       )
-      .min(1)
-      .max(16)
+      // No .min()/.max() here either: empty research drafts stay valid
+      // and retained rooms with more than 16 questions must still decode
+      // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
+      // templates keep the 1-16 bound.
       .superRefine((questions, ctx) => {
         // Questions compare after NFC normalization, like shot ids:
         // composed/decomposed spellings of the same question are one
-        // question, and backrooms/check.mjs rejects the same list
-        // (1-16, no duplicates) for templates.
+        // question, and backrooms/check.mjs rejects duplicates in
+        // templates too.
         const seen = new Set<string>();
         for (let i = 0; i < questions.length; i++) {
           const key = questions[i]!.normalize("NFC");

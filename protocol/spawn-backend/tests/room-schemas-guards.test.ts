@@ -347,7 +347,7 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
     }
   });
 
-  it("rejects video configs with zero or more than 32 shots, and accepts 1-32 shots", () => {
+  it("accepts video configs with 1-32 shots", () => {
     const makeShot = (n: number) => ({
       shot_id: `shot-${n}`,
       description: "Shot",
@@ -358,25 +358,18 @@ describe("roomSchemas artifact-kind, uniqueness, and numeric guards", () => {
       storyboard: "Board",
       shots: Array.from({ length: count }, (_, i) => makeShot(i + 1)),
     });
-    expect(config.safeParse(videoConfig(0)).success).toBe(false);
-    expect(config.safeParse(videoConfig(33)).success).toBe(false);
+    // 0 and 33 shots are read-compatible; see room-config-read-compat.test.ts.
     expect(config.safeParse(videoConfig(1)).success).toBe(true);
     expect(config.safeParse(videoConfig(32)).success).toBe(true);
   });
 
-  it("rejects research configs with zero or more than 16 questions, blank questions, or duplicate questions", () => {
+  it("accepts 1-16 research questions and rejects blank or duplicate questions", () => {
     const researchConfig = (questions: string[]) => ({
       kind: "research" as const,
       questions,
       citation_policy: "provided_sources_only" as const,
     });
-    // Same 1-16 bound backrooms/check.mjs enforces for templates.
-    expect(config.safeParse(researchConfig([])).success).toBe(false);
-    expect(
-      config.safeParse(
-        researchConfig(Array.from({ length: 17 }, (_, i) => `q${i + 1}`)),
-      ).success,
-    ).toBe(false);
+    // 0 and 17 questions are read-compatible; see room-config-read-compat.test.ts.
     expect(config.safeParse(researchConfig(["q1"])).success).toBe(true);
     expect(
       config.safeParse(
