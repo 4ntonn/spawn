@@ -478,6 +478,15 @@ export const characterReview = z
   .refine((value) => value.workflow.kind === value.request.kind)
   .refine(
     (value) =>
+      new Set(value.context_snapshot.map((entry) => entry.context_id)).size ===
+      value.context_snapshot.length,
+    {
+      path: ["context_snapshot"],
+      message: "Duplicate context_id in context_snapshot",
+    },
+  )
+  .refine(
+    (value) =>
       new Set(value.input_artifact_ids).size ===
       value.input_artifact_ids.length,
   );
