@@ -154,7 +154,16 @@ const characterPrompt = z
 const characterRequestBase = z.discriminatedUnion("kind", [
   imageSettings.extend({
     prompt: characterPrompt,
-    input_references: z.array(imageReference).max(4).optional(),
+    input_references: z
+      .array(imageReference)
+      .max(4)
+      .refine(
+        (refs) =>
+          new Set(refs.map((ref) => ref.artifact.artifact_id)).size ===
+          refs.length,
+        { message: "Duplicate input reference artifact" },
+      )
+      .optional(),
   }),
   videoSettings
     .extend({
@@ -201,6 +210,19 @@ const characterRequestBase = z.discriminatedUnion("kind", [
         issue.addIssue({
           code: "custom",
           message: "Choose references or keyframes",
+        });
+      if (
+        value.input_references &&
+        new Set(
+          value.input_references.map(
+            (ref) => `${ref.type}:${ref.role}:${ref.artifact.artifact_id}`,
+          ),
+        ).size !== value.input_references.length
+      )
+        issue.addIssue({
+          code: "custom",
+          path: ["input_references"],
+          message: "Duplicate input reference artifact",
         });
       if (
         value.frame_images &&
