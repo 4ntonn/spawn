@@ -56,6 +56,10 @@ describe("plan output", () => {
   ])("rejects %s", (_name, value) => {
     expect(() => coordinatorPlanOutput(JSON.stringify(value), research())).toThrow();
   });
+  it("accepts a step brief that cites a real lower-case hostname", () => {
+    const cited = { ...plan, steps: [{ ...plan.steps[0], brief: "Cite S1 (https://asianamericanstudies.cornell.edu/about-us)." }, plan.steps[1]] };
+    expect(coordinatorPlanOutput(JSON.stringify(cited), research())).toEqual(cited);
+  });
   it("rejects text that is not one JSON object", () => {
     expect(() => coordinatorPlanOutput("Here is the plan: {}", research())).toThrow();
   });

@@ -29,6 +29,14 @@ describe("common.ts guards", () => {
     expect(noSecrets("ordinary text about tokens and keys")).toBe(true);
   });
 
+  it("noSecrets matches AWS key ids case-sensitively, like the mods/backrooms checkers", () => {
+    // AWS key ids are upper-case. Real lower-case hostnames such as
+    // asianamericanstudies.cornell.edu are four letters plus 16 more, and must pass.
+    expect(noSecrets("Source: https://asianamericanstudies.cornell.edu/about-us")).toBe(true);
+    expect(noSecrets("akiaexamplelowercase and asiaexamplelowercase")).toBe(true);
+    expect(noSecrets(`key ASIA${"E5".repeat(8)}`)).toBe(false);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
