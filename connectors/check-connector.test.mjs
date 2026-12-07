@@ -451,6 +451,27 @@ test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
   );
 });
 
+test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
+  // A display name is rendered in the connector listing, so the same
+  // spoof backrooms/check.mjs rejects in template text applies here:
+  // "Pay\u202Eyal" displays as a different name than the one validated.
+  for (const display_name of [
+    'Pay\u202Eyal',
+    'A\u2066gent',
+    'A\u0085gent',
+    'A\ud800gent',
+    'A\udc00gent',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+    );
+  }
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(makeManifest({ display_name: 'סוכן לדוגמה' }), ALLOWED_SCOPES),
+  );
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
