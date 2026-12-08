@@ -357,7 +357,13 @@ export const contentWorkflowCatalog = z
                   .strict(),
               )
               .min(1)
-              .max(5),
+              .max(5)
+              .refine(
+                (sources) =>
+                  new Set(sources.map((source) => source.url)).size ===
+                  sources.length,
+                { message: "Duplicate source URL in provider sources" },
+              ),
           })
           .strict(),
       )
