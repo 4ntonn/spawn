@@ -28,7 +28,7 @@ describe('createSolanaRpcAdapters getTransaction serialized message guard', () =
 
   it('throws LaunchError(MALFORMED_TRANSACTION_MESSAGE) for detached Uint8Array instead of raw TypeError', async () => {
     const detached = new Uint8Array([1, 2, 3, 4]);
-    detached.buffer.transfer();
+    structuredClone(detached.buffer, { transfer: [detached.buffer] });
     const { receipt } = createSolanaRpcAdapters(makeConnection(detached));
     await expect(receipt.getTransaction('sig1')).rejects.toSatisfy(
       (err: unknown) =>

@@ -37,7 +37,7 @@ describe('sha256 runtime input validation', () => {
     );
 
     const detached = new Uint8Array([1, 2, 3]);
-    detached.buffer.transfer();
+    structuredClone(detached.buffer, { transfer: [detached.buffer] });
     await expect(sha256(detached)).rejects.toSatisfy(
       (err: unknown) =>
         err instanceof LaunchError && err.code === 'INVALID_HASH_INPUT',
