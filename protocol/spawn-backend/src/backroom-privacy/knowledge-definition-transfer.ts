@@ -77,7 +77,8 @@ export function decodeRetainedDefinition<T extends TransferableCreator>(deps: De
  * current rights again and retain these exact bytes. Only definition bytes
  * leave, never the library entry or its run, review, output or payer metadata. */
 export async function captureWorkflowDefinition<T extends TransferableCreator>(readers: WorkflowSourceReaders<T>, deps: DefinitionCodec<T>, input: WorkflowSelection): Promise<{mediaType:'application/json';bytes:Uint8Array;sha256:string}> {
-  const s = structuredClone(input);
+  let s: WorkflowSelection;
+  try { s = structuredClone(input); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   requireImport(!!s && typeof s === 'object' && !!s.room && typeof s.room === 'object' && opaque(s.room.owner_id) && opaque(s.room.project_id) && opaque(s.room.room_id) && opaque(s.libraryId) && /^sha256:[a-f0-9]{64}$/.test(s.definitionHash));
   await readers.assertReleaseCurrent(structuredClone(s));
   const load = () => {
