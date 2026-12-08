@@ -201,6 +201,29 @@ describe("characterMediaSchemas validation guards", () => {
     };
     expect(characterReview.safeParse(validReview).success).toBe(true);
     expect(characterReview.safeParse({ ...validReview, input_artifact_ids: ["art_1", "art_1"] }).success).toBe(false);
+    const contextEntry = {
+      context_id: "ctx_1",
+      kind: "note" as const,
+      title: "Note",
+      text: "Body",
+      path: null,
+      url: null,
+      content_hash: `sha256:${"b".repeat(64)}`,
+      provenance: "owner_provided_unverified" as const,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    expect(
+      characterReview.safeParse({
+        ...validReview,
+        context_snapshot: [contextEntry],
+      }).success,
+    ).toBe(true);
+    expect(
+      characterReview.safeParse({
+        ...validReview,
+        context_snapshot: [contextEntry, { ...contextEntry, title: "Again" }],
+      }).success,
+    ).toBe(false);
 
     const validSharedBudget = {
       budget_id: "budget_1",
