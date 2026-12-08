@@ -92,9 +92,17 @@ test("rejects bidi embedding, override and isolate controls in name and descript
   assert.deepEqual(checkManifest(m), []);
 });
 
+test("permits U+200B word breaks in a visible Thai description", () => {
+  const m = structuredClone(validStyle);
+  m.description = "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u200b\u0e0a\u0e32\u0e27\u0e42\u0e25\u0e01";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects zero-width characters in name and description", () => {
   for (const [field, value] of [
     ["name", "\u200b"],
+    ["description", "\u200b"],
+    ["description", "Lyrics\u2060first"],
     ["name", "Neon\u2060Karaoke"],
     ["description", "Lyrics \ufefffirst"],
   ]) {
