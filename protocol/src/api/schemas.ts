@@ -258,7 +258,14 @@ export const task = z.object({
   run,
   title: str.optional(),
   output: str.nullable().optional(),
-});
+}).refine(
+  (value) =>
+    value.run.agent_id === undefined || value.run.agent_id === value.agent_id,
+  {
+    path: ["run", "agent_id"],
+    message: "task.run.agent_id must match task.agent_id",
+  },
+);
 export const event = z
   .object({
     event_id: id,
