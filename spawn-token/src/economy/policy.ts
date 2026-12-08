@@ -81,11 +81,15 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
- validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT');
+ // Stored text is read with the rule its writer applied: entries written
+ // before #1048 may hold U+200B/U+2060/U+FEFF in any text field, and one
+ // such entry must not make the whole ledger unreadable. New proposals are
+ // still checked strictly in evaluateEconomyProposal/recordEconomyProposal.
+ validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  requireCondition(entry.proposal!==null&&typeof entry.proposal==='object'&&!Array.isArray(entry.proposal),'INVALID_PROPOSAL_AUDIT');
  if(entry.status!=='eligible_human_review')return;
  onlyFields(entry.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'INVALID_PROPOSAL_AUDIT');
- for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
+ for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
  validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  let requested:bigint;

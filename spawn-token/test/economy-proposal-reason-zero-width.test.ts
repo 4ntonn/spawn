@@ -48,6 +48,46 @@ describe('economy proposal reason with zero-width characters', () => {
   expect(evaluateEconomyProposal(binding,policy,proposal('p_third','More hosting'),after).reason).toBe('RESERVED_BUDGET_EXCEEDED');
  });
 
+ // Ids the writer at ace7dfb stored (legacy-audit-ids.json), byte for byte.
+ const legacyIdEntry=(fields:Partial<EconomyProposal>):EvaluatedEconomyProposal=>({
+  proposal:{...proposal('p_legacy','Renew hosting'),...fields},status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false,
+ });
+ it.each([
+  ['only U+200B','\u200b'],
+  ['U+200B inside','p\u200bold'],
+  ['U+2060 and U+FEFF inside','p\u2060old\ufeff1'],
+ ])('a stored audit entry with a proposal_id of %s still loads and still reserves budget',(_label,proposal_id)=>{
+  const audit=[legacyIdEntry({proposal_id})];
+  const next=evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit);
+  expect(next.status).toBe('eligible_human_review');
+  const after=recordEconomyProposal(audit,next);
+  expect(after).toHaveLength(2);
+  expect(evaluateEconomyProposal(binding,policy,proposal('p_third','More hosting'),after).reason).toBe('RESERVED_BUDGET_EXCEEDED');
+ });
+
+ it.each([
+  ['zero-width characters inside',{economy_id:'economy\u200b02',agent_id:'agent\u206002',owner_id:'owner\ufeff02',proposal_id:'p_other'}],
+  ['only zero-width characters',{economy_id:'\u200b',agent_id:'\u2060',owner_id:'\u200b\u200b',proposal_id:'p_other2'}],
+ ])('a stored entry of another economy with ids of %s still loads and is not counted here',(_label,fields)=>{
+  const audit=[legacyIdEntry(fields)];
+  const next=evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit);
+  expect(next.status).toBe('eligible_human_review');
+  const after=recordEconomyProposal(audit,next);
+  expect(after).toHaveLength(2);
+  // Only this economy's 4 lamports are reserved: a 4-lamport request still fits.
+  expect(evaluateEconomyProposal(binding,policy,proposal('p_third','More hosting'),after).status).toBe('eligible_human_review');
+ });
+
+ it('still refuses zero-width characters in ids of a new proposal or a new item',()=>{
+  const item=evaluateEconomyProposal(binding,policy,proposal('p_new','Renew hosting'),[]);
+  expect(()=>recordEconomyProposal([],{...item,proposal:{...item.proposal,proposal_id:'p\u200bnew'}})).toThrow(
+   expect.objectContaining({name:'LaunchError',code:'INVALID_PROPOSAL_ID'}),
+  );
+  expect(()=>recordEconomyProposal([],{...item,proposal:{...item.proposal,agent_id:'agent\u206001'}})).toThrow(
+   expect.objectContaining({name:'LaunchError',code:'INVALID_EVALUATED_PROPOSAL'}),
+  );
+ });
+
  it('accepts a new Thai reason with U+200B and reads it back from the stored audit',()=>{
   const item=evaluateEconomyProposal(binding,policy,proposal('p_thai',thai),[]);
   expect(item.status).toBe('eligible_human_review');
