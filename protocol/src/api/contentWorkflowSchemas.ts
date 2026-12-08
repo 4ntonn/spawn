@@ -264,7 +264,13 @@ export const comfyGraphInspection = z
           .strict(),
       )
       .max(CONTENT_WORKFLOW_LIMITS.graphIssues),
-    limitations: z.array(z.string().max(500)).min(1).max(10),
+    limitations: z
+      .array(z.string().max(500))
+      .min(1)
+      .max(10)
+      .refine((items) => new Set(items).size === items.length, {
+        message: "Duplicate limitation entry in comfyGraphInspection",
+      }),
   })
   .strict()
   .superRefine((inspection, ctx) => {
