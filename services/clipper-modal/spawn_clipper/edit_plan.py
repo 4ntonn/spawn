@@ -64,6 +64,14 @@ def _cues(values: object, duration: int, words: bool = False) -> None:
             _invalid()
         if not isinstance(text, str) or not text or text != text.strip():
             _invalid()
+        if any(
+            (ord(char) < 0x20 and ord(char) not in (9, 10, 13))
+            or 0x7F <= ord(char) <= 0x9F
+            or 0x202A <= ord(char) <= 0x202E
+            or 0x2066 <= ord(char) <= 0x2069
+            for char in text
+        ):
+            _invalid()
         try:
             if len(text.encode("utf-16-le")) // 2 > (MAX_CAPTION_WORD_TEXT if words else 240):
                 _invalid()
