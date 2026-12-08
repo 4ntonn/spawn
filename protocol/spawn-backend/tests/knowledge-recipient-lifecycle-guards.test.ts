@@ -207,16 +207,21 @@ test("a pre-acceptance supersede amends the genesis instead of bricking the reci
   expect(read().epoch).toBe(1);
   expect(read().initialSources).toEqual([PIN_B]);
 
-  // The authorized replacement is reviewable; the superseded pin mismatches the
-  // amended genesis and is refused (the genesis guard runs before the quarantine check).
+  // The authorized replacement is reviewable with a candidate rebuilt from it (HEX_D);
+  // the superseded pin mismatches the amended genesis and is refused (the genesis
+  // guard runs before the quarantine check). The candidate built from the superseded
+  // genesis (HEX_A) is stale and is refused too.
   await expect(
-    applyRecipientCommand(port, SCOPE, reviewCmd("review-1", HEX_A, 1, [PIN_B])),
-  ).resolves.toEqual({ state: "reviewed", candidate: HEX_A });
-  await expect(
-    applyRecipientCommand(port, SCOPE, reviewCmd("review-2", HEX_A, 1, [PIN_A])),
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-stale", HEX_A, 1, [PIN_B])),
   ).resolves.toEqual({ state: "refused", reason: "invalid" });
   await expect(
-    applyRecipientCommand(port, SCOPE, acceptCmd("accept-1", HEX_A, 1, HEX_D)),
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-1", HEX_D, 1, [PIN_B])),
+  ).resolves.toEqual({ state: "reviewed", candidate: HEX_D });
+  await expect(
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-2", HEX_D, 1, [PIN_A])),
+  ).resolves.toEqual({ state: "refused", reason: "invalid" });
+  await expect(
+    applyRecipientCommand(port, SCOPE, acceptCmd("accept-1", HEX_D, 1, HEX_D)),
   ).resolves.toEqual({ state: "accepted", revision: HEX_D });
   expect(recipientLocalReuse(read())).toBe(HEX_D);
 });
@@ -260,5 +265,29 @@ test("a pre-acceptance retraction of one genesis source leaves the rest reviewab
   expect(read().initialSources).toEqual([PIN_B]);
   await expect(
     applyRecipientCommand(port, SCOPE, reviewCmd("review-1", HEX_A, 1, [PIN_B])),
-  ).resolves.toEqual({ state: "reviewed", candidate: HEX_A });
+  ).resolves.toEqual({ state: "refused", reason: "invalid" });
+  // The candidate built from [PIN_A, PIN_B] is stale; one rebuilt from [PIN_B] is reviewable.
+  await expect(
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-2", HEX_D, 1, [PIN_B])),
+  ).resolves.toEqual({ state: "reviewed", candidate: HEX_D });
+});
+
+test("a candidate fenced by a second pre-acceptance supersede stays refused", async () => {
+  const { port, read } = memoryPort(initialRecipientState(HEX_A, [PIN_A]));
+  await applyRecipientCommand(port, SCOPE, correctionCmd("notice-1", PIN_A, "superseded", PIN_B));
+  await expect(
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-1", HEX_D, 1, [PIN_B])),
+  ).resolves.toEqual({ state: "reviewed", candidate: HEX_D });
+  await expect(
+    applyRecipientCommand(port, SCOPE, correctionCmd("notice-2", PIN_B, "superseded", PIN_C)),
+  ).resolves.toEqual({ state: "correction_recorded", quarantined: true });
+  expect(read().retiredCandidates).toEqual([HEX_A, HEX_D]);
+  for (const [id, stale] of [["review-a", HEX_A], ["review-d", HEX_D]] as const) {
+    await expect(
+      applyRecipientCommand(port, SCOPE, reviewCmd(id, stale, 2, [PIN_C])),
+    ).resolves.toEqual({ state: "refused", reason: "invalid" });
+  }
+  await expect(
+    applyRecipientCommand(port, SCOPE, reviewCmd("review-c", HEX_C, 2, [PIN_C])),
+  ).resolves.toEqual({ state: "reviewed", candidate: HEX_C });
 });
