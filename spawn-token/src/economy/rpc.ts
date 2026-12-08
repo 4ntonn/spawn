@@ -7,6 +7,11 @@ const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 function safe(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
 function decodeInnerData(value:unknown):string{requireCondition(typeof value==='string','MALFORMED_INNER_INSTRUCTION_DATA');try{return Buffer.from(bs58.decode(value)).toString('base64');}catch{throw new LaunchError('MALFORMED_INNER_INSTRUCTION_DATA');}}
+// instanceof Uint8Array fails for a Uint8Array from another realm, and a
+// detached one silently encodes as empty base64 below; mirror the launch
+// receipt adapter and check the intrinsic toStringTag instead.
+const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
+function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
 function denseArray<T>(value:unknown,code:string):T[]{
  requireCondition(Array.isArray(value),code);
  const out:T[]=[];
@@ -38,9 +43,11 @@ export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc
    requireCondition(preBalances.length===keys.length&&postBalances.length===keys.length,'INCOMPLETE_TRANSACTION_BALANCES');
    const compiled=denseArray<{programIdIndex:number;accountKeyIndexes:unknown;data:Uint8Array}>(message.compiledInstructions,'MALFORMED_TRANSACTION_MESSAGE');
    const instructions:InstructionDto[]=compiled.map(ix=>{
-    requireCondition(ix!==null&&typeof ix==='object'&&ix.data instanceof Uint8Array,'MALFORMED_TRANSACTION_MESSAGE');
+    requireCondition(ix!==null&&typeof ix==='object'&&isUint8Array(ix.data),'MALFORMED_TRANSACTION_MESSAGE');
     const accountIndexes=denseArray<number>(ix.accountKeyIndexes,'MALFORMED_TRANSACTION_MESSAGE');
-    return {program_id:account(ix.programIdIndex),accounts:accountIndexes.map(index=>({public_key:account(index),is_signer:flag(message.isAccountSigner(index)),is_writable:flag(message.isAccountWritable(index))})),data_base64:Buffer.from(ix.data).toString('base64')};
+    let data_base64:string;
+    try{data_base64=Buffer.from(Uint8Array.from(ix.data)).toString('base64');}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+    return {program_id:account(ix.programIdIndex),accounts:accountIndexes.map(index=>({public_key:account(index),is_signer:flag(message.isAccountSigner(index)),is_writable:flag(message.isAccountWritable(index))})),data_base64};
    });
    let inner_instructions=null;
    if(result.meta.innerInstructions!=null){
