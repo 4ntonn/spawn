@@ -96,12 +96,79 @@ export function hashResearchPreregistration(value: unknown): string {
 }
 
 export function hashResearchAssignmentManifest(record: Pick<ResearchExperimentRecord, "assignments" | "attempts">): string {
+  let assignmentsRaw: unknown[];
+  let attemptsRaw: unknown[];
+  try {
+    assert(record !== null && typeof record === "object" && !Array.isArray(record), "RESEARCH_RECORD_INVALID", 422);
+    assert(Array.isArray(record.assignments) && Array.isArray(record.attempts), "RESEARCH_RECORD_INVALID", 422);
+    assignmentsRaw = record.assignments;
+    attemptsRaw = record.attempts;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("RESEARCH_RECORD_INVALID", 422);
+  }
+  const assignments: Array<{
+    assignment_id: string;
+    unit_id: string;
+    lineage_id: string;
+    condition_id: string;
+    attempt_ids: string[];
+  }> = [];
+  for (let i = 0; i < assignmentsRaw.length; i++) {
+    try {
+      assert(Object.hasOwn(assignmentsRaw, i), "RESEARCH_RECORD_INVALID", 422);
+      const item = assignmentsRaw[i];
+      assert(item !== null && typeof item === "object" && !Array.isArray(item), "RESEARCH_RECORD_INVALID", 422);
+      const { assignment_id, unit_id, lineage_id, condition_id, attempt_ids } = item as Record<string, unknown>;
+      assert(
+        typeof assignment_id === "string" &&
+          typeof unit_id === "string" &&
+          typeof lineage_id === "string" &&
+          typeof condition_id === "string" &&
+          Array.isArray(attempt_ids),
+        "RESEARCH_RECORD_INVALID",
+        422,
+      );
+      const normalizedIds: string[] = [];
+      for (let j = 0; j < attempt_ids.length; j++) {
+        assert(Object.hasOwn(attempt_ids, j) && typeof attempt_ids[j] === "string", "RESEARCH_RECORD_INVALID", 422);
+        normalizedIds.push(attempt_ids[j] as string);
+      }
+      assignments.push({
+        assignment_id,
+        unit_id,
+        lineage_id,
+        condition_id,
+        attempt_ids: normalizedIds.sort(),
+      });
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("RESEARCH_RECORD_INVALID", 422);
+    }
+  }
+  const attempts: Array<{ attempt_id: string; assignment_id: string; task_id: string }> = [];
+  for (let i = 0; i < attemptsRaw.length; i++) {
+    try {
+      assert(Object.hasOwn(attemptsRaw, i), "RESEARCH_RECORD_INVALID", 422);
+      const item = attemptsRaw[i];
+      assert(item !== null && typeof item === "object" && !Array.isArray(item), "RESEARCH_RECORD_INVALID", 422);
+      const { attempt_id, assignment_id, task_id } = item as Record<string, unknown>;
+      assert(
+        typeof attempt_id === "string" &&
+          typeof assignment_id === "string" &&
+          typeof task_id === "string",
+        "RESEARCH_RECORD_INVALID",
+        422,
+      );
+      attempts.push({ attempt_id, assignment_id, task_id });
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("RESEARCH_RECORD_INVALID", 422);
+    }
+  }
   return hash({
-    assignments: record.assignments.map(({ assignment_id, unit_id, lineage_id, condition_id, attempt_ids }) => ({
-      assignment_id, unit_id, lineage_id, condition_id, attempt_ids: [...attempt_ids].sort(),
-    })).sort((a, b) => compareIds(a.assignment_id, b.assignment_id)),
-    attempts: record.attempts.map(({ attempt_id, assignment_id, task_id }) => ({ attempt_id, assignment_id, task_id }))
-      .sort((a, b) => compareIds(a.attempt_id, b.attempt_id)),
+    assignments: assignments.sort((a, b) => compareIds(a.assignment_id, b.assignment_id)),
+    attempts: attempts.sort((a, b) => compareIds(a.attempt_id, b.attempt_id)),
   });
 }
 
