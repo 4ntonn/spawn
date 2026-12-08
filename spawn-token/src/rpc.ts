@@ -91,8 +91,12 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       requireCondition(message!=null&&typeof message==='object'&&typeof message.serialize==='function','MALFORMED_TRANSACTION_MESSAGE');
       let serialized:unknown;
       try{serialized=message.serialize();}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
-      requireCondition(serialized instanceof Uint8Array,'MALFORMED_TRANSACTION_MESSAGE');
-      return {message_base64:Buffer.from(serialized).toString('base64'),signatures,meta_err:result.meta.err,slot};
+      const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
+      requireCondition(typedArrayTag?.call(serialized)==='Uint8Array','MALFORMED_TRANSACTION_MESSAGE');
+      let message_base64:string;
+      try{message_base64=Buffer.from(Uint8Array.from(serialized as Uint8Array)).toString('base64');}
+      catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+      return {message_base64,signatures,meta_err:result.meta.err,slot};
     },
     async getAccount(address,minimum_slot){
       requireCondition(Number.isSafeInteger(minimum_slot)&&minimum_slot>=0,'STALE_ACCOUNT_CONTEXT');
