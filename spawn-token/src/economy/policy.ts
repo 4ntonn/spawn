@@ -87,7 +87,7 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
  onlyFields(entry.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'INVALID_PROPOSAL_AUDIT');
  for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
- validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT',{freeText:true});
+ validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  let requested:bigint;
  try{requested=lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
  // The writer only ever produces eligible entries for a real action, and a
@@ -125,7 +125,7 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i],{binding,policy});}requireUniqueEligibleProposalIds(audit);
  onlyFields(proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
- validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON',{freeText:true});const requested=lamports(proposal.requested_lamports);
+ validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(proposal.requested_lamports);
  let reason=policyBlockReason(binding,policy);
  if(!reason&&(proposal.economy_id!==binding.economy_id||proposal.agent_id!==binding.agent_id||proposal.owner_id!==binding.owner_id))reason='PROPOSAL_IDENTITY_MISMATCH';
  if(!reason&&proposal.policy_version!==policy.version)reason='POLICY_VERSION_MISMATCH';
@@ -143,7 +143,7 @@ export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],
  requireCondition(item.can_sign===false&&item.can_execute===false&&(item.status==='blocked'||item.status==='eligible_human_review'),'INVALID_EVALUATED_PROPOSAL');
  validateText(item.reason,160,'INVALID_EVALUATED_PROPOSAL');
  onlyFields(item.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
- validateText(item.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(item.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(item.proposal.policy_version)&&item.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{freeText:true});const requested=lamports(item.proposal.requested_lamports);
+ validateText(item.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(item.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(item.proposal.policy_version)&&item.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(item.proposal.requested_lamports);
  if(item.status==='eligible_human_review'){
   requireCondition(actions.includes(item.proposal.action),'INVALID_EVALUATED_PROPOSAL');
   requireCondition(item.proposal.action!=='report'||requested===0n,'INVALID_EVALUATED_PROPOSAL');

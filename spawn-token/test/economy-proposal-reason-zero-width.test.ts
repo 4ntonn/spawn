@@ -23,7 +23,7 @@ const proposal=(proposal_id:string,reason:string):EconomyProposal=>({
  proposal_id,agent_id:binding.agent_id,owner_id:binding.owner_id,economy_id:binding.economy_id,
  policy_version:1,action:'propose_treasury_spend',requested_lamports:'4',reason,
 });
-// Written by recordEconomyProposal at fb13626^ (before #1048), byte for byte.
+// Written by recordEconomyProposal at fb13626^ (ace7dfb, before #1048), byte for byte.
 const legacyEntry=(proposal_id:string,reason:string):EvaluatedEconomyProposal=>({
  proposal:proposal(proposal_id,reason),status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false,
 });
@@ -32,6 +32,9 @@ const legacy:[string,string][]=[
  ['U+200B word breaks (Thai)',thai],
  ['U+FEFF inside pasted text','Pay hosting\ufeff invoice'],
  ['U+2060 word joiner','Pay\u2060hosting'],
+ // The old writer also stored reasons with no visible text at all.
+ ['only U+200B','\u200b'],
+ ['only zero-width characters','\u200b\u2060\u200b'],
 ];
 
 describe('economy proposal reason with zero-width characters', () => {
@@ -52,7 +55,7 @@ describe('economy proposal reason with zero-width characters', () => {
   expect(evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit).status).toBe('eligible_human_review');
  });
 
- it('still refuses a reason with no visible text',()=>{
+ it('still refuses a new reason with no visible text',()=>{
   for(const reason of ['\u200b','\u200b\u2060\u200b','\ufeff\u2060'])
    expect(()=>evaluateEconomyProposal(binding,policy,proposal('p_blank',reason),[])).toThrow(
     expect.objectContaining({name:'LaunchError',code:'INVALID_PROPOSAL_REASON'}),
