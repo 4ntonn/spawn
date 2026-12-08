@@ -117,13 +117,24 @@ export const contentWorkflowSource = z
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
-const storedWorkflowTags = z.array(z.string().trim().min(1).max(32)).max(8);
-const workflowTags = storedWorkflowTags.refine(
-  (tags) => new Set(tags).size === tags.length,
-  { message: "Duplicate tag" },
-);
+const workflowTags = z
+  .array(z.string().trim().min(1).max(32))
+  .max(8)
+  .refine((tags) => new Set(tags).size === tags.length, {
+    message: "Duplicate tag",
+  });
+// The tag rule before #773, as a check only: a stored tag is returned as it
+// was stored, so the returned entry keeps its hash and replays.
+const storedWorkflowTags = z
+  .array(
+    z.string().refine((tag) => {
+      const length = tag.trim().length;
+      return length >= 1 && length <= 32;
+    }),
+  )
+  .max(8);
 
-const workflowEntry = (tags: typeof storedWorkflowTags) => z
+const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags) => z
   .object({
     record_version: z.literal(1),
     workflow_id: id,
@@ -165,7 +176,8 @@ const workflowEntry = (tags: typeof storedWorkflowTags) => z
   });
 export const contentWorkflowEntry = workflowEntry(workflowTags);
 /** Reads an entry that is already stored. Entries saved before the
- * repeated-tag rule may repeat a tag; a new entry must not. */
+ * repeated-tag rule may repeat a tag; a new entry must not. Stored tags are
+ * returned byte for byte. */
 export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags);
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z

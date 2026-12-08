@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { SqlLike } from "../../src/common";
+import { hash, type SqlLike } from "../../src/common";
 import { ContentWorkflowRecords } from "../../src/core/content-workflow-records";
 import { contentWorkflowEntry } from "../../../src/api/contentWorkflowSchemas";
 
@@ -44,11 +44,21 @@ describe("ContentWorkflowRecords workflows stored before the repeated-tag rule",
     expect(knowledge.get(room, "tagged")).toEqual(tagged);
     expect(knowledge.list(room).map((entry) => [entry.workflow_id, entry.tags])).toEqual([
       ["full", Array(8).fill("x".repeat(32))],
-      ["padded", ["promo", "promo", "promo"]],
+      ["padded", [" promo ", "promo", "promo\t"]],
       ["other", ["promo", "launch"]],
       ["tagged", ["promo", "promo"]],
     ]);
     expect(knowledge.evaluations(room, "tagged").map((item) => item.evaluation_id)).toEqual(["evaluation"]);
+  });
+
+  it("answers a replay of each stored workflow as read, with the stored hash", () => {
+    const knowledge = store();
+    for (const row of stored.filter((item) => item.kind === "workflow")) {
+      const read = knowledge.get(room, row.id);
+      expect(hash(read)).toBe(row.body_hash);
+      expect(() => knowledge.add(read)).not.toThrow();
+    }
+    expect(knowledge.list(room)).toHaveLength(4);
   });
 
   it("answers a replay of the stored workflow and still refuses a new repeated tag", () => {
