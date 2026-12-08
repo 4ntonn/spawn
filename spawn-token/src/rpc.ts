@@ -39,9 +39,9 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       return result.value===null?null:numberLamports(result.value);
     },
     async simulateAndQuote(transaction){
+      requireCondition(transaction!=null&&typeof transaction==='object'&&transaction.feePayer!=null,'MISSING_PAYER');
       const message=transaction.compileMessage();
       const addresses=message.accountKeys.filter((_,i)=>message.isAccountWritable(i));
-      requireCondition(transaction.feePayer!=null,'MISSING_PAYER');
       const payerIndex=addresses.findIndex(key=>key.equals(transaction.feePayer!));
       requireCondition(payerIndex>=0,'MISSING_PAYER');
       const before=await connection.getMultipleAccountsInfoAndContext(addresses,{commitment:'confirmed'});
