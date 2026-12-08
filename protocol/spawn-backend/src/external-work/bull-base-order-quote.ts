@@ -57,6 +57,11 @@ export function acceptBaseBullOrderQuote(
   raw: unknown,
   nowSeconds = Math.floor(Date.now() / 1000),
 ) {
+  assert(
+    Number.isSafeInteger(nowSeconds) && nowSeconds > 0,
+    "INVALID_EXTERNAL_REQUEST",
+    422,
+  );
   const parsedInput = bullOrderQuoteInput.safeParse(input);
   assert(parsedInput.success, "INVALID_EXTERNAL_REQUEST", 422);
   const { selected } = selectBullOrderQuote(conversation, parsedInput.data);
