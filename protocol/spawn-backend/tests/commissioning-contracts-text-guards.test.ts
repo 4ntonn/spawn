@@ -150,6 +150,30 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
     }
   });
 
+  it("accepts ZWNJ/ZWJ script shaping in boundedText (Persian labels, ZWJ emoji)", () => {
+    // U+200C (ZWNJ) and U+200D (ZWJ) are Cf, but they are ordinary script
+    // shaping in Persian/Arabic writing and inside emoji sequences — not
+    // direction overrides or invisible spoofing. A Persian brief, service
+    // name or review reason carrying them must parse.
+    const persian = "گزارش پژوهش‌گران را تحلیل کن.";
+    expect(termsSchema.safeParse({ ...baseTerms, brief: persian }).success).toBe(true);
+    expect(
+      serviceCardSchema.safeParse({ ...baseCard, name: "گزارش پژوهش‌گران" }).success,
+    ).toBe(true);
+    expect(
+      reviewSchema.safeParse({
+        review_id: "rev_1",
+        order_id: "order_1",
+        manifest_hash: HASH,
+        reviewer_agent_id: "rev_agent",
+        reviewer_agent_version: 1,
+        decision: "approve",
+        evidence_hash: HASH,
+        reason: "Reviewed by 👩‍💻",
+      }).success,
+    ).toBe(true);
+  });
+
   it("validates RFC 9110 media-type syntax on artifactManifestSchema items[].mime_type", () => {
     for (const good of [
       "text/markdown",

@@ -99,6 +99,16 @@ describe("generated conversation descriptors served by the negotiation state mac
     } finally { store.close(); }
   });
 
+  it("accepts ZWNJ script shaping in the participation terms purpose", () => {
+    // U+200C (ZWNJ) is Cf, but ordinary script shaping in Persian writing,
+    // not a direction override: a Persian purpose must be accepted.
+    const { store, conv } = openHost();
+    try {
+      const tools = new ConversationTools(conv, catalog(), { terms: { purpose: "گفت‌وگوی پژوهش‌گران." } });
+      expect((tools as unknown as { terms: { purpose: string } }).terms.purpose).toBe("گفت‌وگوی پژوهش‌گران.");
+    } finally { store.close(); }
+  });
+
   it("runs discovery, invitation, reply, agreement and an unfunded draft between two projects", () => {
     const { store, conv, tools } = openHost();
     try {
