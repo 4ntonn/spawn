@@ -12,6 +12,7 @@ from spawn_clipper.policy import (
     assert_core_checkout,
     assert_direct_source_url,
     moment_picker,
+    parse_import_request,
     parse_job_request,
     parse_render_request,
     refuse_publish_environment,
@@ -344,6 +345,38 @@ class PolicyTest(unittest.TestCase):
                 b"https://account.r2.cloudflarestorage.com/bucket/source",
                 b"https://youtu.be/abc",
             ))
+
+    def test_duplicate_keys_are_rejected_in_request_bodies(self):
+        with self.assertRaises(PolicyError):
+            parse_import_request(
+                b'{"job_id": "srcimport_abc", "job_id": "srcimport_xyz",'
+                b' "source_url": "https://example.com/a.mp4",'
+                b' "put_url": "https://account.r2.cloudflarestorage.com/b/x?X-Amz-Signature=abc",'
+                b' "max_bytes": 1, "max_bytes": 2048, "max_duration_ms": 30000}'
+            )
+        body = _job()
+        with self.assertRaises(PolicyError):
+            parse_job_request(body[:-1] + b', "max_clips": 1}')
+        render = json.dumps({
+            "job_id": "render_clipjob_abc",
+            "source_get_url": "https://account.r2.cloudflarestorage.com/bucket/source",
+            "source_sha256": "ab" * 32,
+            "source_bytes": 2048,
+            "duration_ms": 30_000,
+            "openshorts_commit": OPENSHORTS_COMMIT,
+            "clips": [{
+                "in_ms": 0,
+                "out_ms": 8_000,
+                "aspect": "9:16",
+                "put_url": "https://account.r2.cloudflarestorage.com/bucket/clip",
+            }],
+        })
+        with self.assertRaises(PolicyError):
+            parse_render_request((render[:-1] + ', "job_id": "render_clipjob_xyz"}').encode())
+        with self.assertRaises(PolicyError):
+            parse_render_request(
+                render.replace('"out_ms": 8000', '"out_ms": 8000, "out_ms": 9000').encode()
+            )
 
     def test_duplicate_clip_put_urls_are_rejected(self):
         put_url = "https://account.r2.cloudflarestorage.com/bucket/clip?X-Amz-Signature=abc"
