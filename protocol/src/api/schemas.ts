@@ -454,7 +454,17 @@ export const launch = z.object({
     message:
       "launch.verified_receipt.mint_address must match launch.verified_mint_address",
   },
-);
+).refine(
+    (value) =>
+          !value.verified_receipt ||
+          value.verified_receipt.wallet_public_key ===
+            value.expected_wallet_public_key,
+  {
+        path: ["verified_receipt", "wallet_public_key"],
+        message:
+                "launch.verified_receipt.wallet_public_key must match launch.expected_wallet_public_key",
+  },
+  );
 export const session = z.object({
   authenticated: z.boolean(),
   project_id: str.nullable(),
