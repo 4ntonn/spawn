@@ -454,7 +454,15 @@ export const launch = z.object({
     message:
       "launch.verified_receipt.mint_address must match launch.verified_mint_address",
   },
-);
+).refine(
+    (value) =>
+          !value.verified_receipt ||
+          value.verified_receipt.network === value.network,
+  {
+        path: ["verified_receipt", "network"],
+        message: "launch.verified_receipt.network must match launch.network",
+  },
+  );
 export const session = z.object({
   authenticated: z.boolean(),
   project_id: str.nullable(),
