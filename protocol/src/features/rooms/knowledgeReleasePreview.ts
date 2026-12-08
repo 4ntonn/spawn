@@ -69,12 +69,15 @@ const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
 const label = (x: unknown): x is string => typeof x === "string" &&
-  // Nonblank means visible content: strip the allowed joiners from the
-  // validation copy only, so a label of only U+200C/U+200D (or joiners
-  // wrapped in spaces) is blank — it would render as nothing in the
-  // recipient's review display — while Persian/Arabic shaping inside
-  // visible text keeps working. Same rule as commissioning's bounded text.
-  x.replace(/[\u200C\u200D]/g, "").trim().length > 0 && x.length <= 160 &&
+  // Nonblank means visible content: strip the blank-rendering characters
+  // from the validation copy only — the allowed joiners U+200C/U+200D (via
+  // the default-ignorable property, which also covers them) plus the blank
+  // fillers outside that property (U+2800 Braille blank, U+115F/U+3164/
+  // U+FFA0 Hangul fillers): a label made only of them is blank, so it would
+  // render as nothing in the recipient's review display — while Persian/
+  // Arabic shaping inside visible text keeps working. Same rule as
+  // commissioning's bounded text and the model catalogue's reason guard.
+  x.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115F\u3164\uFFA0]/gu, "").trim().length > 0 && x.length <= 160 &&
   !LONE_SURROGATE.test(x) && !FORBIDDEN_TEXT_CHARS.test(x);
 const instant = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
 function isPlainObject(x: unknown): x is Record<string, unknown> {

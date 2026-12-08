@@ -162,4 +162,29 @@ describe("knowledgeReleasePreview joiner-only labels", () => {
       ),
     ).not.toThrow();
   });
+
+  it("rejects a release item label made only of blank filler characters", () => {
+    // U+2800, U+115F, U+3164 and U+FFA0 are not format characters, so the
+    // forbidden-text check lets them through, and trim() does not strip
+    // them — yet each renders as nothing in the recipient's review display.
+    for (const blank of ["\u2800", "\u115F", "\u3164", "\uFFA0"]) {
+      expect(() =>
+        readReleaseCatalog(
+          {
+            ...makeCatalog(),
+            offers: [
+              {
+                ...makeCatalog().offers[0],
+                items: [
+                  { ...makeCatalog().offers[0].items[0], label: blank },
+                ],
+              },
+            ],
+          },
+          SOURCE,
+          1_000,
+        ),
+      ).toThrow();
+    }
+  });
 });
