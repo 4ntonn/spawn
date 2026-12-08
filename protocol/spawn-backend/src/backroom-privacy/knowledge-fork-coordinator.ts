@@ -126,7 +126,8 @@ export async function coordinateKnowledgeFork(
   }
   if (result.state !== "reserved" || !record(result.reservation) ||
       !record(result.reservation.recipient)) return { state: "pending" };
-  const r = structuredClone(result.reservation);
+  let r: ForkReservation;
+  try { r = structuredClone(result.reservation); } catch { throw Error("FORK_RESERVATION_INVALID"); }
   if (!sameScope(r.recipient, recipient) || r.releaseId !== original.releaseId ||
       r.manifestSha256 !== original.manifestSha256) return refused("changed_request");
   if (!opaque(r.operationId) || !opaque(r.fence)) throw Error("FORK_RESERVATION_INVALID");
