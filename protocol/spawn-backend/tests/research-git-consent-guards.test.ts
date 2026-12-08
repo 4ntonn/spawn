@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error -- untyped ESM helper module
+import { researchGitConsent } from "../src/core/research-git-handoff.mjs";
+import * as wire from "../src/core/research-exchange.mjs";
+
+const sha256Hex = (data: string) =>
+  "sha256:" + createHash("sha256").update(data).digest("hex");
+
+function makeContext() {
+  const db = new DatabaseSync(":memory:");
+  const sql = { exec: (q: string, ...p: unknown[]) => db.prepare(q).all(...(p as never[])) };
+  const author = { owner_id: "owner-a", project_id: "proj-a", room_id: "room-a" };
+  const recipient = { owner_id: "owner-b", project_id: "proj-b", room_id: "room-b" };
+  const assignment = { agenda_id: "ag-1", question_id: "q-1", assignment_id: "as-1" };
+  const exchangeId = sha256Hex("exchange-1");
+  const root = {
+    exchange_id: exchangeId,
+    acceptance_sha256: sha256Hex("accept-1"),
+    assignment,
+    author,
+    recipient,
+    expires_at_ms: 50_000,
+    active: true,
+  };
+  const validSpec = {
+    version: "spawn.research.git-grant.v1",
+    exchange_id: exchangeId,
+    assignment,
+    author,
+    recipient,
+    candidate_sha256: sha256Hex("cand-1"),
+    source: {
+      kind: "git",
+      repo_ref: "repo-1",
+      base: "1".repeat(40),
+      commit: "2".repeat(40),
+      tree: "3".repeat(40),
+      files: [{ path: "notes.txt", sha256: sha256Hex("hello"), size_bytes: 5 }],
+    },
+    expires_at_ms: 40_000,
+  };
+  const ctx = {
+    sql,
+    canonicalJson: wire.canonicalJson,
+    hash: sha256Hex,
+    now: () => 1_000,
+    principal: { owner_id: "owner-a", project_id: "proj-a" },
+    root,
+  };
+  return { db, ctx, validSpec };
+}
+
+describe("researchGitConsent command and selection canonicalization guards", () => {
+  it("normalizes non-canonical spec.assignment/author/recipient and throwing/revoked spec to RESEARCH_GIT_SELECTION", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      const throwingField = Object.defineProperty({}, "agenda_id", {
+        enumerable: true,
+        get() {
+          throw new TypeError("getter failed");
+        },
+      });
+      const revocable = Proxy.revocable({}, {});
+      revocable.revoke();
+
+      for (const badSpec of [
+        { ...validSpec, assignment: { agenda_id: undefined, question_id: "q-1", assignment_id: "as-1" } },
+        { ...validSpec, assignment: { agenda_id: Number.NaN, question_id: "q-1", assignment_id: "as-1" } },
+        { ...validSpec, assignment: circular },
+        { ...validSpec, author: throwingField },
+        { ...validSpec, recipient: revocable.proxy },
+        { ...validSpec, assignment: { agenda_id: "\ud800", question_id: "q-1", assignment_id: "as-1" } },
+        revocable.proxy,
+      ]) {
+        expect(() => researchGitConsent(ctx, { operation: "offer", spec: badSpec })).toThrow(
+          "RESEARCH_GIT_SELECTION",
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("normalizes revoked proxy or throwing-getter commands to RESEARCH_GIT_COMMAND and reads cmd fields once", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      const revocable = Proxy.revocable({}, {});
+      revocable.revoke();
+      const throwingCmd = Object.defineProperty(
+        { spec: validSpec },
+        "operation",
+        {
+          enumerable: true,
+          get() {
+            throw new TypeError("op getter failed");
+          },
+        },
+      );
+
+      expect(() => researchGitConsent(ctx, revocable.proxy)).toThrow("RESEARCH_GIT_COMMAND");
+      expect(() => researchGitConsent(ctx, throwingCmd)).toThrow("RESEARCH_GIT_COMMAND");
+
+      let opReads = 0;
+      let specReads = 0;
+      const singleReadCmd = {
+        get operation() {
+          opReads++;
+          if (opReads > 1) throw new Error("operation read twice");
+          return "offer";
+        },
+        get spec() {
+          specReads++;
+          if (specReads > 1) throw new Error("spec read twice");
+          return validSpec;
+        },
+      };
+      const res = researchGitConsent(ctx, singleReadCmd);
+      expect(res.state).toBe("pending");
+      expect(opReads).toBe(1);
+      expect(specReads).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+});

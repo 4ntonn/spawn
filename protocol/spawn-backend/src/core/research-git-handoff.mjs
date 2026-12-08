@@ -164,16 +164,31 @@ const firstRow = (sql,query,...params) => [...sql.exec(query,...params)][0];
 export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},cmd) {
   need(root!==null&&typeof root==='object'&&!Array.isArray(root)&&dig(root.exchange_id) && dig(root.acceptance_sha256) && assignment(root.assignment) &&
     nat(root.expires_at_ms) && !tenant(root.author,root.recipient), 'RESEARCH_GIT_ROOT');
-  const same = (x,y) => canonicalJson(x) === canonicalJson(y);
+  const same = (x,y) => {
+    try { return canonicalJson(x) === canonicalJson(y); }
+    catch { return false; }
+  };
   const author = tenant(root.author,principal), recipient = tenant(root.recipient,principal);
   need(author || recipient, 'RESEARCH_GIT_SUBJECT');
-  need(shape(cmd,['operation','spec']) && ['offer','accept','capture','read','revoke'].includes(cmd.operation),
-    'RESEARCH_GIT_COMMAND');
-  const {spec,operation} = cmd;
-  need(shape(spec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']) &&
-    spec.version === GRANT && spec.exchange_id === root.exchange_id && same(spec.assignment,root.assignment) &&
-    same(spec.author,root.author) && same(spec.recipient,root.recipient) && dig(spec.candidate_sha256) &&
-    nat(spec.expires_at_ms) && spec.expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
+  let spec, operation;
+  try {
+    need(shape(cmd,['operation','spec']), 'RESEARCH_GIT_COMMAND');
+    operation = cmd.operation;
+    spec = cmd.spec;
+    need(['offer','accept','capture','read','revoke'].includes(operation), 'RESEARCH_GIT_COMMAND');
+  } catch (error) {
+    if (error?.message === 'RESEARCH_GIT_COMMAND') throw error;
+    throw Error('RESEARCH_GIT_COMMAND');
+  }
+  try {
+    need(shape(spec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']) &&
+      spec.version === GRANT && spec.exchange_id === root.exchange_id && same(spec.assignment,root.assignment) &&
+      same(spec.author,root.author) && same(spec.recipient,root.recipient) && dig(spec.candidate_sha256) &&
+      nat(spec.expires_at_ms) && spec.expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
+  } catch (error) {
+    if (error?.message === 'RESEARCH_GIT_SELECTION') throw error;
+    throw Error('RESEARCH_GIT_SELECTION');
+  }
   source(spec.source);
   const ref = hash(canonicalJson([spec,root.acceptance_sha256]));
   need(dig(ref),'RESEARCH_GIT_DIGEST');
