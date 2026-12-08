@@ -25,6 +25,14 @@ describe("hashResearchAssignmentManifest runtime input guards", () => {
     });
     const revocable = Proxy.revocable({}, {});
     revocable.revoke();
+    const throwingLengthArray = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === "length") throw new TypeError("length failed");
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const revocableArray = Proxy.revocable([], {});
+    revocableArray.revoke();
 
     const validAssignment = {
       assignment_id: "a1",
@@ -52,9 +60,34 @@ describe("hashResearchAssignmentManifest runtime input guards", () => {
       { assignments: [validAssignment], attempts: [{ attempt_id: "t1", assignment_id: "a1", task_id: 99 }] },
       throwingGetter,
       revocable.proxy,
+      { assignments: throwingLengthArray, attempts: [] },
+      { assignments: [], attempts: throwingLengthArray },
+      { assignments: revocableArray.proxy, attempts: [] },
+      { assignments: [], attempts: revocableArray.proxy },
     ]) {
       expectInvalid(bad);
     }
+  });
+
+  it("reads record.assignments and record.attempts only once per call", () => {
+    let assignmentReads = 0;
+    let attemptReads = 0;
+    const record = {
+      get assignments() {
+        assignmentReads++;
+        if (assignmentReads > 1) throw new Error("assignments read twice");
+        return [{ assignment_id: "a1", unit_id: "u1", lineage_id: "l1", condition_id: "c1", attempt_ids: ["t1"] }];
+      },
+      get attempts() {
+        attemptReads++;
+        if (attemptReads > 1) throw new Error("attempts read twice");
+        return [{ attempt_id: "t1", assignment_id: "a1", task_id: "k1" }];
+      },
+    };
+    const digest = hashResearchAssignmentManifest(record as never);
+    expect(digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(assignmentReads).toBe(1);
+    expect(attemptReads).toBe(1);
   });
 
   it("produces a deterministic order-independent hash for valid manifests", () => {
