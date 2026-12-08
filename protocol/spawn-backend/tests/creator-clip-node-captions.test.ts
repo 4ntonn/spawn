@@ -41,4 +41,23 @@ describe("creatorClipNode.captions time range", () => {
       expect(inverted.error.issues[0]?.path).toEqual(["captions", 0, "to_ms"]);
     }
   });
+
+  it("accepts a caption ending exactly at the clip duration", () => {
+    expect(
+      creatorClipNode.safeParse(
+        makeClipNode([{ from_ms: 0, to_ms: 5000, text: "Full clip" }]),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("rejects a caption whose to_ms exceeds the clip duration", () => {
+    const pastEnd = creatorClipNode.safeParse(
+      makeClipNode([{ from_ms: 0, to_ms: 6000, text: "Too long" }]),
+    );
+    expect(pastEnd.success).toBe(false);
+    if (!pastEnd.success) {
+      expect(pastEnd.error.issues[0]?.path).toEqual(["captions"]);
+    }
+  });
 });
+

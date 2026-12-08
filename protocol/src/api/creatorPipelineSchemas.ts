@@ -99,6 +99,14 @@ export const creatorClipNode = z
       path: ["out_ms"],
       message: "Clip duration must be between zero and 60 seconds",
     },
+  )
+  .refine(
+    (node) =>
+      node.captions.every((c) => c.to_ms <= node.out_ms - node.in_ms),
+    {
+      path: ["captions"],
+      message: "Caption exceeds clip bounds",
+    },
   );
 export const creatorGenerationNode = z
   .object({
