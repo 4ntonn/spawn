@@ -21,7 +21,7 @@ describe('sha256 runtime input validation', () => {
 
   it('accepts Uint8Array subclasses with custom Symbol.toStringTag and rejects spoofed tags or detached buffers', async () => {
     class TaggedBytes extends Uint8Array {
-      get [Symbol.toStringTag]() {
+      get [Symbol.toStringTag](): any {
         return 'CustomDiagnosticBytes';
       }
     }
