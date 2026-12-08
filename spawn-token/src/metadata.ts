@@ -90,6 +90,12 @@ export function canonicalJson(value: unknown): string {
   return serializeCanonical(value, new Set<object>());
 }
 export async function sha256(value: string | Uint8Array): Promise<string> {
+  requireCondition(
+    typeof value === 'string' ||
+      value instanceof Uint8Array ||
+      Object.prototype.toString.call(value) === '[object Uint8Array]',
+    'INVALID_HASH_INPUT',
+  );
   const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : Uint8Array.from(value);
   const digest = await globalThis.crypto.subtle.digest('SHA-256',bytes);
   return `sha256:${Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('')}`;
