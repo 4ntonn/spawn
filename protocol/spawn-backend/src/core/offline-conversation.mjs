@@ -16,7 +16,7 @@ const keys = (x,k) => x && typeof x==='object' && !Array.isArray(x) && Object.ke
 const endpoint = x => keys(x,['project_ref','room_ref'])&&id(x.project_ref)&&id(x.room_ref);
 const referenceKeys = ['version','source','target','actor','thread','original_key','grant','expires_at_ms','original_id','request_sha256'];
 const requestKeys = referenceKeys.slice(0,-2).concat(['text','reply_to']);
-const clean = raw => JSON.parse(canonicalJson(raw));
+const clean = (raw, code = 'OFFLINE_INVALID') => { try { return JSON.parse(canonicalJson(raw)); } catch { throw Error(code); } };
 function parseJson(raw,code='OFFLINE_CORRUPT'){try{return JSON.parse(raw);}catch{throw Error(code);}}
 function leaseId(lease){const orig=lease?.packet?.reference?.original_id;require(digest(orig),'OFFLINE_LEASE_STALE');return orig;}
 const originalId = r => hash([CONVERSATION_VERSION,r.source,r.actor,r.original_key]);
