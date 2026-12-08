@@ -311,7 +311,7 @@ function projectedOfficialName(raw: string): string {
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
-    .map((value) => value.trim())
+    .map((value) => value.trim().toLowerCase())
     .filter((value) => value.length > 0);
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
