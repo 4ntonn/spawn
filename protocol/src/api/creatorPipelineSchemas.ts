@@ -112,7 +112,7 @@ export const creatorGenerationNode = z
   .object({
     node_id: id,
     kind: z.literal("generate_video"),
-    prompt: z.string().max(4000),
+    prompt: z.string().trim().min(1).max(4000),
     recipe_id: externalId.nullable(),
     role_id: externalId.nullable(),
     reference_artifact_id: externalId.nullable(),
