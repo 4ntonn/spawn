@@ -119,7 +119,8 @@ export const modelOptionsSchema = z
   });
 export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
-export function friendlyModelName(value: string): string {
+export function friendlyModelName(value: unknown): string {
+  if (typeof value !== "string") return "Model name unavailable";
   return (
     value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim() ||
     "Model name unavailable"
