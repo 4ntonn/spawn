@@ -59,7 +59,7 @@ export function createSyntheticService(source = fixtureSource, now = Date.now): 
       );
       require(state.phase === 'selection' && current() && releaseSourceKey(expected) === releaseSourceKey(source));
       const nowMs = readClock();
-      const workflow = {selectionId:'workflow-1',kind:'workflow' as const,label:'Evidence review workflow',revision:'7',bindingDigest:digest('b'),dependencies:[],libraryId:'fixture-saved-workflow',definitionHash:'sha256:'+digest('a')};
+      const workflow = {selectionId:'workflow-1',kind:'workflow' as const,label:'Evidence review workflow',revision:'7',bindingDigest:digest('b'),dependencies:[],libraryId:source.workflow?.libraryId ?? 'fixture-saved-workflow',definitionHash:source.workflow?.definitionHash ?? 'sha256:'+digest('a')};
       const recipient = {ownerId:'fixture-recipient-owner',projectId:'fixture-recipient-project',label:'Recipient research'};
       catalog = readReleaseCatalog({source,catalogId:'fixture-catalog-'+(++serial),expiresAt:nowMs+120000,offers:[
         {offerId:'knowledge',recipient,mode:'accepted_knowledge',purpose:'derive',items:[workflow,{selectionId:'knowledge-1',kind:'knowledge',label:'Verified extraction rule',revision:'3',bindingDigest:digest('c'),dependencies:['workflow-1']}]},
