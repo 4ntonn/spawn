@@ -3,6 +3,7 @@ import {
   CONTENT_WORKFLOW_LIMITS,
   contentWorkflowEntry,
   contentWorkflowEvaluation,
+  storedContentWorkflowEntry,
   type ContentWorkflowEntry,
   type ContentWorkflowEvaluation,
 } from "../../../src/api/contentWorkflowSchemas";
@@ -61,7 +62,10 @@ export class ContentWorkflowRecords {
   }
 
   private entry(row: RecordRow, refusal: Refusal = CORRUPT): ContentWorkflowEntry {
-    const value = this.decode(contentWorkflowEntry, row, refusal);
+    // A new entry meets the current rules. A stored entry may predate the
+    // repeated-tag rule; it stays readable so it cannot block its room.
+    const schema = refusal === INVALID ? contentWorkflowEntry : storedContentWorkflowEntry;
+    const value = this.decode(schema, row, refusal);
     assert(
       value.workflow_id === row.id &&
         value.workflow_id === row.workflow &&

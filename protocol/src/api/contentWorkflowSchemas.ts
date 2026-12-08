@@ -117,21 +117,20 @@ export const contentWorkflowSource = z
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
-const workflowTags = z
-  .array(z.string().trim().min(1).max(32))
-  .max(8)
-  .refine((tags) => new Set(tags).size === tags.length, {
-    message: "Duplicate tag",
-  });
+const storedWorkflowTags = z.array(z.string().trim().min(1).max(32)).max(8);
+const workflowTags = storedWorkflowTags.refine(
+  (tags) => new Set(tags).size === tags.length,
+  { message: "Duplicate tag" },
+);
 
-export const contentWorkflowEntry = z
+const workflowEntry = (tags: typeof storedWorkflowTags) => z
   .object({
     record_version: z.literal(1),
     workflow_id: id,
     room_id: id,
     name: z.string().trim().min(1).max(100),
     summary: z.string().trim().max(2_000),
-    tags: workflowTags,
+    tags,
     definition: creatorDefinition,
     definition_hash: digest,
     source: contentWorkflowSource,
@@ -164,6 +163,10 @@ export const contentWorkflowEntry = z
       }
     }
   });
+export const contentWorkflowEntry = workflowEntry(workflowTags);
+/** Reads an entry that is already stored. Entries saved before the
+ * repeated-tag rule may repeat a tag; a new entry must not. */
+export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags);
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z
   .object({
