@@ -59,10 +59,14 @@ export const CONVERSATION_CONFORMANCE_CASES = Object.freeze([
       must(invites.length === 1 && invites[0].conversation_id === id && invites[0].membership === 'invited', 'b sees one invitation');
       const reply = h.call('b', 'spawn_open_conversation', {idempotency_key: 'b-open', target: h.targets.a, message: 'Hello from B'});
       must(reply.conversation_id === id && reply.message.seq === 1, 'b joins the same conversation and its reply is message 1');
+      const joined = read(h, 'a', id);
+      must(same(joined.messages.map(m => [m.author.project_ref, m.body]), [['project-b', 'Hello from B']]), 'the reply keeps its real author');
       const sent = send(h, 'a', id, 'a-1', 'Hello from A');
       const view = read(h, 'b', id);
       must(view.state === 'active' && view.message_count === 2 && view.transcript_hash === sent.transcript_hash, 'b reads the active conversation');
-      must(same(view.messages.map(m => [m.author.project_ref, m.body]), [['project-b', 'Hello from B'], ['project-a', 'Hello from A']]), 'messages keep order and their real authors');
+      // A read returns only the newest page, so a host whose page holds one
+      // message shows only the newest of the two.
+      must(same(view.messages.map(m => [m.author.project_ref, m.body]), [['project-b', 'Hello from B'], ['project-a', 'Hello from A']].slice(-h.pageSize)), 'messages keep order and their real authors');
       must(agree(h, 'a', id, sent.transcript_hash).agreed === false, 'one agreement is not yet mutual');
       must(agree(h, 'b', id, sent.transcript_hash).agreed === true, 'both members agreed to the same transcript');
       const saved = draft(h, 'a', id, 'd-1', sent.transcript_hash);
@@ -224,7 +228,7 @@ export const CONVERSATION_CONFORMANCE_CASES = Object.freeze([
       refuses(() => h.call('b', 'spawn_open_conversation', {idempotency_key: 'b-open', target: h.targets.a, message: 'A changed reply'}), 'CONVERSATION_ORIGINAL_CONFLICT', 'the same open key with another message');
       refuses(() => h.call('b', 'spawn_open_conversation', {idempotency_key: 'b-open', target: h.targets.a}), 'CONVERSATION_ORIGINAL_CONFLICT', 'the same open key without its message');
       const view = read(h, 'a', id);
-      must(view.message_count === 2 && view.transcript_hash === first.transcript_hash && view.messages[1].body === 'The original body', 'the original is unchanged');
+      must(view.message_count === 2 && view.transcript_hash === first.transcript_hash && view.messages.at(-1)?.body === 'The original body', 'the original is unchanged');
     },
   },
   {
@@ -241,8 +245,8 @@ export const CONVERSATION_CONFORMANCE_CASES = Object.freeze([
       h.restart();
       const retried = send(h, 'a', id, 'a-1', 'Sent once');
       const view = read(h, 'a', id);
-      must(retried.seq === 2 && view.message_count === 2 && view.messages[1].message_id === retried.message_id, 'the send retry returns the original receipt');
-      must(same(view.messages.map(m => m.body), ['Hello from B', 'Sent once']), 'no message is duplicated');
+      must(retried.seq === 2 && view.message_count === 2 && view.messages.at(-1)?.message_id === retried.message_id, 'the send retry returns the original receipt');
+      must(same(view.messages.map(m => m.body), ['Hello from B', 'Sent once'].slice(-h.pageSize)), 'no message is duplicated');
       agree(h, 'a', id, view.transcript_hash); agree(h, 'b', id, view.transcript_hash);
       const saved = draft(h, 'a', id, 'd-1', view.transcript_hash);
       h.restart();

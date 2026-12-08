@@ -62,6 +62,11 @@ describe("conversation adapter conformance", () => {
     expect(new Set(results.map((r) => r.covers)).size).toBe(results.length);
   });
 
+  it("passes every case on a host whose history page holds one message", { timeout: 60_000 }, () => {
+    const results: Result[] = runConversationConformance(() => openConversationHost(storeFile(), { pageSize: 1 }));
+    expect(results.map((r) => [r.id, r.detail])).toEqual(CONVERSATION_CONFORMANCE_CASES.map((c: { id: string }) => [c.id, null]));
+  });
+
   it("catches an adapter with one planted defect, in the case that names it", { timeout: 60_000 }, () => {
     // Revocation that the access port never sees.
     expect(failed(runConversationConformance(withDefect(() => ({ revoke: () => {}, revokeAfterNextCheck: () => {} }))))).toEqual(["revoked-scope", "descriptor-scopes", "recheck-after-access", "revocation-waits-for-its-scope"]);
