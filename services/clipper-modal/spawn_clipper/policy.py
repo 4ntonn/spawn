@@ -33,6 +33,7 @@ MAX_RENDER_REQUEST_BYTES = 262_144
 MAX_SUGGESTION_BYTES = 2 * 1024 * 1024
 MAX_CAPTION_WORDS = 256
 MAX_CAPTION_WORD_TEXT = 64
+MAX_CAPTION_TEXT = 240
 # Keep aligned with creatorCaptionStyle in the shared Worker/frontend schema.
 # A chosen style is a complete snapshot, never a partial patch to render defaults.
 DEFAULT_CAPTION_STYLE = {
@@ -688,7 +689,10 @@ def validate_captions(captions: object) -> None:
         if not isinstance(caption, dict) or set(caption) != {"from_ms", "to_ms", "text"}:
             raise PolicyError("REQUEST_INVALID")
         text = caption["text"]
-        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip():
+        # The ASS generator truncates sentence text to 240 UTF-16 units
+        # (as do the Creator schema and the edit manifest), so admitting
+        # longer text silently dropped its tail instead of rejecting it.
+        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip() or len(text.encode("utf-16-le")) // 2 > MAX_CAPTION_TEXT:
             raise PolicyError("REQUEST_INVALID")
         start = caption["from_ms"]
         end = caption["to_ms"]
