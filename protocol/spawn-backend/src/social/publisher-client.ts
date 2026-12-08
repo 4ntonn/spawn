@@ -331,12 +331,12 @@ export class PublisherClient {
                 failureCategory = "admission_unavailable";
             }
             const errorCode =
-              typeof structured?.code === "string" && structured.code.length > 0
+              typeof structured?.code === "string" && structured.code.trim().length > 0
                 ? structured.code
                 : "PUBLISHER_UNAVAILABLE";
             const errorMessage =
               typeof structured?.message === "string" &&
-              structured.message.length > 0
+              structured.message.trim().length > 0
                 ? structured.message
                 : "Publisher unavailable.";
             throw new PublisherFailure(
