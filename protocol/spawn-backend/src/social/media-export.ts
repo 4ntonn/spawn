@@ -254,6 +254,10 @@ function jpeg(bytes: Uint8Array): Measurement {
         { length: components },
         (_, i) => bytes[payload + 6 + 3 * i],
       );
+      // A frame's component identifiers must be distinct (ITU-T T.81
+      // Annex B.2.2): a scan selector names its component by id, so a
+      // repeated id leaves the scan ambiguous.
+      requireValue(new Set(componentIds).size === components);
       imageDimensions(width, height);
     }
     if (marker === 0xdb) {
