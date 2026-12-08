@@ -301,6 +301,24 @@ test("template text rejects bidi embedding, override and isolate controls", () =
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("template text rejects zero-width format characters", () => {
+  // trim() does not remove U+200B, so a name of only U+200B passed the
+  // non-empty check yet displayed blank, and "SPOOL\u200B-21" rendered as
+  // the taken name "SPOOL-21" while roomNameKey kept them distinct.
+  // U+2060 and U+FEFF are likewise invisible. U+200C/U+200D stay allowed:
+  // real scripts and emoji sequences need them.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "\u200B";
+  template.description = "Neon\u2060Room";
+  template.purpose = "Neon\uFEFFRoom";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 3);
+  template.name = "Neon\u200DRoom";
+  template.description = "A test room.";
+  template.purpose = "Answer questions.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("1-16")));
