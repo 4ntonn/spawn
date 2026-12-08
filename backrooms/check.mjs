@@ -292,7 +292,7 @@ async function jsonFiles(dir, errors) {
   // A symlink is neither a file nor a directory here, so skipping it would
   // pass the check without reading the proposal. Report it, like mods/check.mjs.
   for (const entry of entries) {
-    if (entry.isSymbolicLink() && entry.name.endsWith(".json"))
+    if (entry.isSymbolicLink())
       errors.push(`${relative(here, join(dir, entry.name))}: symlinks are not allowed`);
     // A proposal in a subdirectory is never collected below, so skipping the
     // directory would pass the check without reading it. Report it instead.
