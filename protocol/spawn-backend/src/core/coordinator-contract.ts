@@ -602,10 +602,18 @@ export function coordinatorPlanningPrompt(
   );
   const contract = coordinatorPlanningContract(roomKind, parentCap, perCallCap);
   if (outputContract !== undefined) {
-    const parsedContract =
-      coordinatorPlanOutputContractSchema.safeParse(outputContract);
+    let parsedContract:
+      | ReturnType<typeof coordinatorPlanOutputContractSchema.safeParse>
+      | undefined;
+    try {
+      parsedContract =
+        coordinatorPlanOutputContractSchema.safeParse(outputContract);
+    } catch {
+      parsedContract = undefined;
+    }
     assert(
-      parsedContract.success && hash(parsedContract.data) === hash(contract),
+      parsedContract?.success === true &&
+        hash(parsedContract.data) === hash(contract),
       "COORDINATOR_PLAN_INVALID",
       422,
     );

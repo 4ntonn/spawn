@@ -15,6 +15,15 @@ describe("coordinatorPlanningPrompt outputContract validation", () => {
     };
     circular.self = circular;
 
+    const throwingGetter = Object.defineProperty({}, "kind", {
+      enumerable: true,
+      get() {
+        throw new TypeError("getter failed");
+      },
+    });
+    const revocable = Proxy.revocable({}, {});
+    revocable.revoke();
+
     const invalidContracts = [
       null,
       false,
@@ -26,6 +35,8 @@ describe("coordinatorPlanningPrompt outputContract validation", () => {
         max_steps: 2n,
       },
       circular,
+      throwingGetter,
+      revocable.proxy,
     ];
 
     for (const bad of invalidContracts) {
