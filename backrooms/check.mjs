@@ -303,6 +303,11 @@ async function jsonFiles(dir, errors) {
     // it instead. README.md documents the directory itself.
     else if (entry.isFile() && !entry.name.endsWith(".json") && entry.name !== "README.md")
       errors.push(`${relative(here, join(dir, entry.name))}: only .json proposal files belong in ${basename(dir)}/`);
+    // A FIFO, socket or device is none of the above and is never collected
+    // below either, so skipping it would pass the check without reading it
+    // (a FIFO named like a proposal would even block a reader). Report it.
+    else if (!entry.isFile())
+      errors.push(`${relative(here, join(dir, entry.name))}: only regular .json proposal files belong in ${basename(dir)}/`);
   }
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
@@ -409,7 +414,13 @@ async function main() {
       errors.push(`${where}: symlinks are not allowed`);
       continue;
     }
-    let template;
+    // Explicit paths bypass jsonFiles(), so apply its regular-file rule
+  // here too: readFile() on a FIFO would block instead of validating.
+  if (stat && !stat.isFile()) {
+    errors.push(`${where}: proposal must be a regular file`);
+    continue;
+  }
+  let template;
     try {
       template = await json(path);
     } catch (error) {
