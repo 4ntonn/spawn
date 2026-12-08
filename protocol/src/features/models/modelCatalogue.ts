@@ -56,9 +56,18 @@ const nonBlankString = z.string().trim().min(1);
 // A reason is display text, so keep it verbatim; only blankness is refused.
 // A whitespace-only reason is the same missing explanation as null, which
 // the availability consistency checks below already reject.
+// Blank-rendering means no visible content: strip the joiners, zero-widths
+// and blank filler chars from the validation copy only, so a reason of only
+// U+200C/U+200D/U+200B/U+FEFF/U+2060/U+180E/U+2800/U+3164/U+115F/U+FE0F
+// (or those wrapped in spaces) is still blank — it would render as nothing
+// where the model is listed. Shaping joiners inside visible words are
+// returned verbatim. Same rule as commissioning's boundedText and the
+// provider display-name guard.
+const BLANK_RENDERING =
+  /[\u200B\u200C\u200D\u2060\uFEFF\u180E\u2800\u3164\u115F\uFE0F]/g;
 const nonBlankReason = z
   .string()
-  .refine((value) => value.trim().length > 0, {
+  .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
     message: "Must not be empty or whitespace-only",
   });
 export const modelRecommendationSchema = z

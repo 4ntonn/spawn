@@ -451,5 +451,59 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
       }),
     ).toBe(false);
   });
+
+  it("rejects a joiner-only or blank-rendering unavailable reason", async () => {
+    const { modelOptionsSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const baseDisplay = makeModel().display;
+    const parseOptions = (model: Record<string, unknown>) =>
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [model],
+      }).success;
+    // A reason of only joiners, zero-widths or blank filler renders as
+    // nothing where the model is listed — the snapshot claims the model is
+    // down but shows no explanation, exactly like a whitespace-only reason.
+    for (const blank of ["\u200C", "\u200B", "\u2800", "\u3164", " \u200C "]) {
+      expect(
+        parseOptions({
+          ...baseDisplay,
+          available: false,
+          unavailable_reason: blank,
+          generation_routes: [],
+        }),
+      ).toBe(false);
+      expect(
+        parseOptions({
+          ...baseDisplay,
+          available: true,
+          unavailable_reason: null,
+          coordinator_available: false,
+          coordinator_unavailable_reason: blank,
+          generation_routes: [],
+        }),
+      ).toBe(false);
+    }
+    // A visible reason still parses, including shaping joiners inside words.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "provider quota exceeded",
+        generation_routes: [],
+      }),
+    ).toBe(true);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "می‌خواهم", // ZWNJ inside a Persian word: visible, must pass
+        generation_routes: [],
+      }),
+    ).toBe(true);
+  });
 });
 
