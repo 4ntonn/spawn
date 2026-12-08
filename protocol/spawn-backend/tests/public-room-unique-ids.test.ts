@@ -19,6 +19,13 @@ function makeTask(taskId: string, agentId: string) {
   };
 }
 
+function makeAgentWithTasks(agentId: string, taskIds: string[]) {
+  return {
+    ...makeAgent(agentId),
+    public_tasks: taskIds.map((taskId) => makeTask(taskId, agentId)),
+  };
+}
+
 describe("schemas publicRoom uniqueness", () => {
   it("accepts distinct agent_ids and task_ids", () => {
     const parsed = publicRoom.safeParse({
@@ -71,5 +78,61 @@ describe("schemas publicRoom uniqueness", () => {
         ]),
       );
     }
+  });
+
+  it("rejects a duplicate task_id inside one agent's public_tasks", () => {
+    const parsed = publicRoom.safeParse({
+      room_id: "room-1",
+      name: "Room",
+      description: "Public room",
+      agents: [makeAgentWithTasks("a-1", ["t-9", "t-9"])],
+      tasks: [makeTask("t-1", "a-1")],
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["agents", 0, "public_tasks", 1, "task_id"],
+            message: "Duplicate task_id in publicRoom public_tasks",
+          }),
+        ]),
+      );
+    }
+  });
+
+  it("rejects the same task_id under two agents' public_tasks", () => {
+    const parsed = publicRoom.safeParse({
+      room_id: "room-1",
+      name: "Room",
+      description: "Public room",
+      agents: [
+        makeAgentWithTasks("a-1", ["t-9"]),
+        makeAgentWithTasks("a-2", ["t-9"]),
+      ],
+      tasks: [makeTask("t-1", "a-1")],
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["agents", 1, "public_tasks", 0, "task_id"],
+            message: "Duplicate task_id in publicRoom public_tasks",
+          }),
+        ]),
+      );
+    }
+  });
+
+  it("accepts a public_tasks entry that mirrors a room-level task", () => {
+    const parsed = publicRoom.safeParse({
+      room_id: "room-1",
+      name: "Room",
+      description: "Public room",
+      agents: [makeAgentWithTasks("a-1", ["t-1"])],
+      tasks: [makeTask("t-1", "a-1")],
+    });
+    expect(parsed.success).toBe(true);
   });
 });
