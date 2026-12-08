@@ -67,7 +67,12 @@ export const creatorClipNode = z
         width: z.number().positive().max(1),
         height: z.number().positive().max(1),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (crop) =>
+          crop.x + crop.width <= 1.000001 && crop.y + crop.height <= 1.000001,
+        { message: "Crop exceeds source bounds" },
+      ),
     captions: z
       .array(
         z
