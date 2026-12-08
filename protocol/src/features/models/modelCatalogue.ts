@@ -240,13 +240,22 @@ export function executionRoute(
   const modelOutputPrice = knownBasePrice(
     model.display.output_usd_per_million_tokens,
   );
+  // Modalities arrive as plain strings, so surrounding whitespace must not
+  // decide availability: outputPriceSummary already trims them and treats
+  // " text " as a text model, and a configured route must agree.
+  const inputModalities = model.architecture.input_modalities.map((value) =>
+    value.trim(),
+  );
+  const outputModalities = model.architecture.output_modalities.map((value) =>
+    value.trim(),
+  );
   if (
     model.display.token_price_status !== "known" ||
     modelInputPrice === null ||
     modelOutputPrice === null ||
-    !model.architecture.input_modalities.includes("text") ||
-    model.architecture.output_modalities.length !== 1 ||
-    model.architecture.output_modalities[0] !== "text"
+    !inputModalities.includes("text") ||
+    outputModalities.length !== 1 ||
+    outputModalities[0] !== "text"
   )
     return null;
   return (

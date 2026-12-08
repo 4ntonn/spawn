@@ -65,6 +65,28 @@ describe("modelCatalogue executionRoute and outputPriceSummary", () => {
     expect(modelAvailability(model, [route])).toBe("Configured in SPAWN");
   });
 
+  it("matches an enabled route when modalities carry surrounding whitespace", () => {
+    // outputPriceSummary already trims modalities, so a " text " model shows
+    // its token base price; executionRoute must agree instead of reporting
+    // the same model as Not enabled.
+    const model = makeModel({
+      architecture: {
+        input_modalities: [" text "],
+        output_modalities: [" text "],
+      },
+      display: {
+        ...makeModel().display,
+        output_modalities: [" text "],
+      },
+    });
+    const route = makeRoute();
+    expect(outputPriceSummary(model)).toEqual([
+      { label: "Token output base / 1M", price: "$10.00", unit: null },
+    ]);
+    expect(executionRoute(model, [route])).toBe(route);
+    expect(modelAvailability(model, [route])).toBe("Configured in SPAWN");
+  });
+
   it("does not match routes when both sides format to Variable or Unavailable sentinels", () => {
     const variableModel = makeModel({
       display: {
