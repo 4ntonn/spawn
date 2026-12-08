@@ -512,11 +512,22 @@ export type CreatorProposal = z.infer<typeof creatorProposal>;
 export const creatorSaveCommand = z
   .object({
     pipeline_id: externalId.nullable(),
-    expected_revision: z.number().int().min(0),
+    expected_revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     expected_room_revision: revision,
     definition: creatorDefinition,
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.pipeline_id === null
+        ? value.expected_revision === 0
+        : value.expected_revision >= 1,
+    {
+      path: ["expected_revision"],
+      message:
+        "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
+    },
+  );
 export const creatorRevisionCommand = z
   .object({ expected_revision: revision })
   .strict();
