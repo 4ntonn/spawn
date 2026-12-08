@@ -571,6 +571,25 @@ test("video shot_id rejects control characters and lone surrogates", () => {
   );
 });
 
+test("video shot_id rejects bidi embedding, override and isolate controls", () => {
+  // text() and catalogue_id reject these since #960/#961: a shot id is
+  // rendered in listings like template text, so the same controls would
+  // spoof it here — but the inline shot_id check only rejects C0/C1.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["s1\u202ax", "s1\u202bx", "s1\u202ex", "s1\u2066x", "s1\u2069x"]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[0].shot_id")),
+      `expected shot_id error for ${JSON.stringify(bad)}: ${JSON.stringify(errors)}`,
+    );
+  }
+  // A plain id still passes.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
 test("video shot_id duplicates compare after trimming and NFC normalization", () => {
   const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
   for (const pair of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]]) {
