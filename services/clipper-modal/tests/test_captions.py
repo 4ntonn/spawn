@@ -169,10 +169,16 @@ class RenderAdmissionTest(unittest.TestCase):
             [{"text": 123, "from_ms": 0, "to_ms": 1000}],
             [{"text": "hi", "from_ms": 5000, "to_ms": 1000}],
             [{"text": "hi", "from_ms": 1000, "to_ms": 1000}],
+            [{"text": "x" * 241, "from_ms": 0, "to_ms": 1000}],
+            [{"text": "\U0001F600" * 121, "from_ms": 0, "to_ms": 1000}],
         ):
             with self.subTest(captions=bad_captions):
                 with self.assertRaises(PolicyError):
                     parse_render_request(json.dumps(render_request(captions=bad_captions)).encode())
+        for text in ("x" * 240, "\U0001F600" * 120):
+            accepted = parse_render_request(json.dumps(render_request(
+                captions=[{"text": text, "from_ms": 0, "to_ms": 1000}])).encode())
+            self.assertEqual(accepted["clips"][0]["captions"][0]["text"], text)
 
     def test_rejects_more_sentence_captions_than_the_renderer_emits(self):
         # The ASS generator emits at most 32 sentence captions (as do the
