@@ -24,7 +24,12 @@ const sides = ['coordinator','participant'];
 
 export async function crossWorkspaceResearchExchange(authority, binding, raw) {
   const {sql,auth,hash,noSecrets,observeRoom,observeDestinationReceipt,now = Date.now} = authority;
-  const cmd = JSON.parse(wire.canonicalJson(raw));
+  let cmd;
+  try {
+    cmd = JSON.parse(wire.canonicalJson(raw));
+  } catch {
+    throw Error('RESEARCH_CROSS_COMMAND');
+  }
   require(cmd !== null && typeof cmd === 'object' && !Array.isArray(cmd), 'RESEARCH_CROSS_COMMAND');
   const H = x => hash(wire.canonicalJson(x));
   const checked = fn => current => {
