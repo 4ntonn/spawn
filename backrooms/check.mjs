@@ -192,6 +192,7 @@ function checkConfig(errors, where, kind, config) {
           // here.
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
+          check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
         }
         // Ids compare after trimming and NFC normalization, like room names:
         // "intro" and " intro " (or composed/decomposed spellings) are one id,
@@ -352,6 +353,7 @@ async function main() {
       // checkTemplate, so it needs them here.
       check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
+      check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
     }
     check(errors, `${catalogueWhere}.catalogue_version`,
       Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
