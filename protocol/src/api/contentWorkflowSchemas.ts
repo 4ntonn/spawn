@@ -277,10 +277,10 @@ export const comfyGraphInspection = z
         z
           .object({
             severity: z.enum(["error", "warning"]),
-            code: z.string().max(80),
+            code: z.string().trim().min(1).max(80),
             node_id: z.string().max(160).optional(),
             input: z.string().max(160).optional(),
-            message: z.string().max(500),
+            message: z.string().trim().min(1).max(500),
           })
           .strict(),
       )
