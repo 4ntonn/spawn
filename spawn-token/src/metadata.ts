@@ -7,7 +7,12 @@ export function cloneStructured<T>(value: T, code: string): T {
 // TextEncoder, and so the on-chain borsh string, writes a lone surrogate as U+FFFD.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 export function validateText(value: unknown, maxBytes: number, code: string): asserts value is string {
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && !LONE_SURROGATE.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
+  // Zero-width format characters are invisible, and trim() does not remove
+  // U+200B, so a name of only U+200B passes the non-empty check above yet
+  // displays blank; U+2060 and U+FEFF likewise let distinct names render as
+  // the same name. Same gap mods/check.mjs fixed for mod names (#1046).
+  // (U+200C/U+200D stay allowed: real scripts and emoji sequences need them.)
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && !/[\u200b\u2060\ufeff]/u.test(value) && !LONE_SURROGATE.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
@@ -94,8 +99,27 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
 export function canonicalJson(value: unknown): string {
   return serializeCanonical(value, new Set<object>());
 }
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+)?.get;
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  return typedArrayToStringTag?.call(value) === 'Uint8Array';
+}
+
 export async function sha256(value: string | Uint8Array): Promise<string> {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : Uint8Array.from(value);
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (typeof value === 'string') {
+    bytes = new TextEncoder().encode(value);
+  } else {
+    requireCondition(isUint8Array(value), 'INVALID_HASH_INPUT');
+    try {
+      bytes = Uint8Array.from(value);
+    } catch {
+      throw new LaunchError('INVALID_HASH_INPUT');
+    }
+  }
   const digest = await globalThis.crypto.subtle.digest('SHA-256',bytes);
   return `sha256:${Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('')}`;
 }

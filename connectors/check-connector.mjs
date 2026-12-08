@@ -57,10 +57,15 @@ function hasControlChars(s) {
     // C0/C1 controls plus the bidi embedding, override and isolate controls
     // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
     // rejects in template text — a display name like "Pay\u202Eyal" would
-    // render as a different name in the connector listing.
+    // render as a different name in the connector listing. The zero-width
+    // format characters (U+200B, U+2060, U+FEFF) spoof it too: a name of
+    // only U+200B passes the non-empty check yet displays blank, and
+    // "Claude\u200BCode" renders as a different, existing name. U+200C and
+    // U+200D stay allowed — real scripts and emoji sequences need them.
     if (
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
-      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
+      code === 0x200b || code === 0x2060 || code === 0xfeff
     ) return true;
   }
   return false;
@@ -136,6 +141,34 @@ function isMappedLoopbackOrUnspecified(host) {
   return (high >> 8) === 127; // ::ffff:127.0.0.0/8
 }
 
+// Private, link-local and CGNAT IPv4 ranges, plus IPv6 unique-local and
+// link-local literals, are not public hosts either.
+function isPrivateIpv4(first, second) {
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    (first === 169 && second === 254) ||
+    (first === 100 && second >= 64 && second <= 127)
+  );
+}
+function isPrivateIpv4Host(host) {
+  const match = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  return match !== null && isPrivateIpv4(Number(match[1]), Number(match[2]));
+}
+function isMappedPrivateIpv4(host) {
+  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = Number.parseInt(match[1], 16);
+  return isPrivateIpv4(high >> 8, high & 0xff);
+}
+function isPrivateIpv6Host(host) {
+  const match = /^\[([0-9a-f]{1,4}):/.exec(host);
+  if (!match) return false;
+  const first = Number.parseInt(match[1], 16);
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+}
+
 // An https URL in a manifest must name a public host. A trailing root dot is
 // the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
 // whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
@@ -149,6 +182,9 @@ function isReservedHttpsHost(hostname) {
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
     /^0\.\d+\.\d+\.\d+$/.test(host) ||
     isMappedLoopbackOrUnspecified(host) ||
+    isPrivateIpv4Host(host) ||
+    isMappedPrivateIpv4(host) ||
+    isPrivateIpv6Host(host) ||
     host === '[::1]' ||
     host === '[::]' ||
     host.endsWith('.invalid')

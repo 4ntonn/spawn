@@ -99,6 +99,19 @@ class TranscriptWordsTest(unittest.TestCase):
 
 
 class RenderAdmissionTest(unittest.TestCase):
+    def test_rejects_sentence_captions_past_the_clip_bounds(self):
+        for row in (
+            {"from_ms": 300, "to_ms": 4001, "text": "Late"},
+            {"from_ms": 4000, "to_ms": 4100, "text": "Late"},
+        ):
+            with self.subTest(row=row), self.assertRaises(PolicyError):
+                parse_render_request(json.dumps(render_request(captions=[row])).encode())
+        parse_render_request(
+            json.dumps(
+                render_request(captions=[{"from_ms": 300, "to_ms": 4000, "text": "On time"}])
+            ).encode()
+        )
+
     def test_valid_word_times_and_legacy_requests_remain_accepted(self):
         self.assertEqual(parse_render_request(json.dumps(render_request()).encode())["clips"][0]["caption_words"], timed_words())
         legacy = render_request()

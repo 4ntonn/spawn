@@ -220,6 +220,12 @@ test("catalogue_id rejects control characters and lone surrogates", () => {
   assert.equal(clean.status, 0, clean.stderr);
 });
 
+test("catalogue_id rejects secret-shaped text", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_id = "ghp_" + "A".repeat(36); });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_id: looks like it contains a secret/);
+});
+
 function researchTemplate(questions) {
   return {
     seed_id: "test-room",
@@ -590,6 +596,23 @@ test("video shot_id rejects bidi embedding, override and isolate controls", () =
   );
 });
 
+test("video shot_id rejects secret-shaped text", () => {
+  // text() rejects secrets in prose fields; a shot id is checked inline,
+  // so it needs the same guard here.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["ghp_" + "A".repeat(36), "sk_live_" + "A".repeat(24), "AKIA" + "A".repeat(16)]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.includes("test.config.shots[0].shot_id: looks like it contains a secret"),
+      `expected secret error for ${bad}: ${JSON.stringify(errors)}`,
+    );
+  }
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
 test("video shot_id duplicates compare after trimming and NFC normalization", () => {
   const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
   for (const pair of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]]) {
@@ -883,6 +906,28 @@ test("a symlinked directory is reported instead of being skipped", () => {
     const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /proposals\/linked-dir: symlinks are not allowed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("a FIFO proposal is reported instead of being skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-fifo-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const fifo = join(dir, "proposals", "fifo-room.json");
+    // mkfifo is POSIX-only; where it is unavailable there is nothing to pin.
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return;
+    const scanned = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(scanned.status, 1, scanned.stdout);
+    assert.match(scanned.stderr, /proposals\/fifo-room\.json: only regular \.json proposal files/);
+    const explicit = spawnSync(process.execPath, [join(dir, "check.mjs"), fifo], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.equal(explicit.status, 1, explicit.stdout);
+    assert.match(explicit.stderr, /proposal must be a regular file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

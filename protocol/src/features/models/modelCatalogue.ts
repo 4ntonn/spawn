@@ -189,7 +189,8 @@ export const modelOptionsSchema = z
   });
 export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
-export function friendlyModelName(value: string): string {
+export function friendlyModelName(value: unknown): string {
+  if (typeof value !== "string") return "Model name unavailable";
   return (
     value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim() ||
     "Model name unavailable"
@@ -240,13 +241,21 @@ export function executionRoute(
   const modelOutputPrice = knownBasePrice(
     model.display.output_usd_per_million_tokens,
   );
+  // Modality spellings vary by source ("Text", "IMAGE"); compare
+  // case-insensitively, mirroring outputPriceSummary's normalization.
+  const inputModalities = model.architecture.input_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
+  const outputModalities = model.architecture.output_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
   if (
     model.display.token_price_status !== "known" ||
     modelInputPrice === null ||
     modelOutputPrice === null ||
-    !model.architecture.input_modalities.includes("text") ||
-    model.architecture.output_modalities.length !== 1 ||
-    model.architecture.output_modalities[0] !== "text"
+    !inputModalities.includes("text") ||
+    outputModalities.length !== 1 ||
+    outputModalities[0] !== "text"
   )
     return null;
   return (
@@ -310,7 +319,7 @@ function projectedOfficialName(raw: string): string {
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
-    .map((value) => value.trim())
+    .map((value) => value.trim().toLowerCase())
     .filter((value) => value.length > 0);
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
@@ -333,3 +342,4 @@ export function outputPriceSummary(model: CatalogueModel) {
       : []),
   ];
 }
+

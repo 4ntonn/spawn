@@ -36,7 +36,7 @@ function exact(errors, at, value, keys) {
 }
 const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
-function text(errors, at, value, max) {
+function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   if (typeof value !== "string" || !value.trim()) return errors.push(`${at}: must be non-empty text`);
   // A limit in characters counts code points, like backrooms/check.mjs and the
   // zod schemas SPAWN validates with: an emoji is one character, not two.
@@ -49,6 +49,16 @@ function text(errors, at, value, max) {
   // too: "\u202Eyalp" displays as "play". Same set spawn-token's
   // validateText refuses.
   if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
+  // Zero-width format characters are invisible in the catalogue too, and
+  // trim() removes neither U+200B nor U+2060, so a name of only those
+  // passes the non-empty check above yet displays blank; U+FEFF likewise
+  // lets distinct manifests render as the same name. (U+200C/U+200D stay
+  // allowed: real scripts and emoji sequences need them.) Exception: in a
+  // visible description, U+200B is a word-break hint for scripts written
+  // without spaces (Thai, Myanmar, Khmer, Japanese; Unicode 23.2), so it
+  // is permitted there if visible text remains.
+  const zeroWidth = allowWordBreak ? /[\u2060\ufeff]/u : /[\u200b\u2060\ufeff]/u;
+  if (zeroWidth.test(value) || (allowWordBreak && !value.replaceAll("\u200b", "").trim())) errors.push(`${at}: no zero-width characters`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
   // name than the manifest was validated with, and distinct lone surrogates
@@ -132,7 +142,7 @@ export function checkManifest(m, at = "mod.json") {
   if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number, 1 or more`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
-  text(errors, `${at}.description`, m.description, 200);
+  text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
   if (!LICENSES.includes(m.license)) errors.push(`${at}.license: one of ${LICENSES.join(", ")}`);
   if (m.kind === "caption-style") captionStyle(errors, `${at}.content`, m.content);

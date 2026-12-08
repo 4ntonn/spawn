@@ -192,6 +192,7 @@ function checkConfig(errors, where, kind, config) {
           // here.
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
+          check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
         }
         // Ids compare after trimming and NFC normalization, like room names:
         // "intro" and " intro " (or composed/decomposed spellings) are one id,
@@ -303,6 +304,11 @@ async function jsonFiles(dir, errors) {
     // it instead. README.md documents the directory itself.
     else if (entry.isFile() && !entry.name.endsWith(".json") && entry.name !== "README.md")
       errors.push(`${relative(here, join(dir, entry.name))}: only .json proposal files belong in ${basename(dir)}/`);
+    // A FIFO, socket or device is none of the above and is never collected
+    // below either, so skipping it would pass the check without reading it
+    // (a FIFO named like a proposal would even block a reader). Report it.
+    else if (!entry.isFile())
+      errors.push(`${relative(here, join(dir, entry.name))}: only regular .json proposal files belong in ${basename(dir)}/`);
   }
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
@@ -347,6 +353,7 @@ async function main() {
       // checkTemplate, so it needs them here.
       check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
+      check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
     }
     check(errors, `${catalogueWhere}.catalogue_version`,
       Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
@@ -409,7 +416,13 @@ async function main() {
       errors.push(`${where}: symlinks are not allowed`);
       continue;
     }
-    let template;
+    // Explicit paths bypass jsonFiles(), so apply its regular-file rule
+  // here too: readFile() on a FIFO would block instead of validating.
+  if (stat && !stat.isFile()) {
+    errors.push(`${where}: proposal must be a regular file`);
+    continue;
+  }
+  let template;
     try {
       template = await json(path);
     } catch (error) {
