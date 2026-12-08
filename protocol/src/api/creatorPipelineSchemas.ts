@@ -90,7 +90,16 @@ export const creatorClipNode = z
       .max(CREATOR_LIMITS.captions),
     audio: z.enum(["source", "muted"]),
   })
-  .strict();
+  .strict()
+  .refine(
+    (node) =>
+      node.out_ms > node.in_ms &&
+      node.out_ms - node.in_ms <= CREATOR_LIMITS.clipDurationMs,
+    {
+      path: ["out_ms"],
+      message: "Clip duration must be between zero and 60 seconds",
+    },
+  );
 export const creatorGenerationNode = z
   .object({
     node_id: id,
