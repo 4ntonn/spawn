@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error untyped .mjs fixture host module
 import { openConversationHost } from "../../workbench/conversation-host.mjs";
+import { SqliteWorkbenchStore } from "../src/core/offline-workbench.mjs";
 // @ts-expect-error untyped .mjs conformance module
 import { CONVERSATION_CONFORMANCE_CASES, runConversationConformance } from "../../workbench/conversation-conformance.mjs";
 
@@ -59,6 +60,11 @@ describe("conversation adapter conformance", () => {
       "recheck-after-access", "revocation-waits-for-its-scope", "discovery-hides-private",
     ]);
     expect(new Set(results.map((r) => r.covers)).size).toBe(results.length);
+  });
+
+  it("passes every case on a host whose history page holds one message", { timeout: 60_000 }, () => {
+    const results: Result[] = runConversationConformance(() => openConversationHost(storeFile(), { pageSize: 1 }));
+    expect(results.map((r) => [r.id, r.detail])).toEqual(CONVERSATION_CONFORMANCE_CASES.map((c: { id: string }) => [c.id, null]));
   });
 
   it("catches an adapter with one planted defect, in the case that names it", { timeout: 60_000 }, () => {
@@ -160,6 +166,56 @@ describe("conversation fixture host", () => {
       ]);
     } finally { host.close(); }
     host.close();
+  });
+
+  it("leaves a fresh store unused when its first open is refused", () => {
+    const path = storeFile();
+    expect(codeOf(() => openConversationHost(path, { pageSize: 101 }))).toBe("CONVERSATION_INVALID");
+    // The corrected open is still a first open: every target is registered.
+    const host = openConversationHost(path, { pageSize: 4 });
+    try {
+      expect(host.call("a", "spawn_list_conversation_targets", {}).targets).toEqual([
+        { target: host.targets.backroom, label: "AL1C3" }, { target: host.targets.a, label: "Project A" }, { target: host.targets.b, label: "Project B" },
+      ]);
+      expect(host.call("a", "spawn_open_conversation", { idempotency_key: "a-open", target: host.targets.b }).conversation_id).toMatch(/^conv_/);
+    } finally { host.close(); }
+  });
+
+  it("refuses an earlier incomplete store without changing it and reopens a complete one", () => {
+    const valid = storeFile(), host = openConversationHost(valid);
+    const grants = host.store.getMeta("fixture-conversation-grants");
+    host.restart();
+    expect(host.call("a", "spawn_list_conversation_targets", {}).targets).toHaveLength(3);
+    host.close();
+    const reopened = openConversationHost(valid);
+    expect(reopened.call("a", "spawn_list_conversation_targets", {}).targets).toHaveLength(3);
+    reopened.close();
+
+    // The state an earlier refused first open left: the grant record only.
+    const legacy = storeFile(), raw = new SqliteWorkbenchStore(legacy, { project_ref: "conversation-host", room_ref: "host" }, () => 1_800_000_000_000);
+    raw.atomic(() => raw.setMeta("fixture-conversation-grants", grants));
+    raw.close();
+    expect(codeOf(() => openConversationHost(legacy))).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    const after = new SqliteWorkbenchStore(legacy, { project_ref: "conversation-host", room_ref: "host" }, () => 1_800_000_000_000);
+    expect(after.getMeta("fixture-conversation-grants")).toBe(grants);
+    after.close();
+
+    // The same store after a later open had created empty tables.
+    const emptiedPath = storeFile(), emptied = openConversationHost(emptiedPath);
+    emptied.store.atomic(() => emptied.store.sql.exec("DELETE FROM conversation_targets_v1"));
+    expect(codeOf(() => emptied.restart())).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    expect(codeOf(() => openConversationHost(emptiedPath))).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+
+    // The earlier code committed each target alone: a first open stopped
+    // after the first two targets left a partial set.
+    const partialPath = storeFile(), partial = openConversationHost(partialPath);
+    partial.store.atomic(() => partial.store.sql.exec("DELETE FROM conversation_targets_v1 WHERE target_ref IN ('inst-b-private','backroom-al1c3')"));
+    expect(codeOf(() => partial.restart())).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    expect(codeOf(() => openConversationHost(partialPath))).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    const kept = new SqliteWorkbenchStore(partialPath, { project_ref: "conversation-host", room_ref: "host" }, () => 1_800_000_000_000);
+    expect(Array.from(kept.sql.exec("SELECT target_ref FROM conversation_targets_v1 ORDER BY target_ref")).map((r) => (r as { target_ref: string }).target_ref)).toEqual(["inst-a", "inst-b"]);
+    expect(kept.getMeta("fixture-conversation-grants")).toBe(grants);
+    kept.close();
   });
 
   it("refuses a store whose grant record is missing or damaged instead of granting afresh", () => {

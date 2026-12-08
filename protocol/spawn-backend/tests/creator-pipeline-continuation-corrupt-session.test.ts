@@ -115,6 +115,7 @@ describe("creatorContinuations: damaged stored continuation_session", () => {
           room_id: "room-1",
           session: VALID_SESSION,
           next_at: 1_000,
+          attempts: 0,
         },
       ]);
     } finally {
