@@ -114,4 +114,9 @@ test('readReleaseCatalog rejects labels carrying lone surrogates, control charac
   assert.equal(
     readReleaseCatalog(catalogWith('Verified extraction rule', 'Recipient research'), fixtureSource, clock).catalogId,
     'label-guard-catalog');
+  // A Persian label uses U+200C ZWNJ for ordinary script shaping
+  // (e.g. پژوهش‌گران), not a direction override: it must be accepted.
+  assert.equal(
+    readReleaseCatalog(catalogWith('گزارش پژوهش‌گران', 'گروه پژوهش‌گران'), fixtureSource, clock).catalogId,
+    'label-guard-catalog');
 });
