@@ -136,6 +136,34 @@ function isMappedLoopbackOrUnspecified(host) {
   return (high >> 8) === 127; // ::ffff:127.0.0.0/8
 }
 
+// Private, link-local and CGNAT IPv4 ranges, plus IPv6 unique-local and
+// link-local literals, are not public hosts either.
+function isPrivateIpv4(first, second) {
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    (first === 169 && second === 254) ||
+    (first === 100 && second >= 64 && second <= 127)
+  );
+}
+function isPrivateIpv4Host(host) {
+  const match = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  return match !== null && isPrivateIpv4(Number(match[1]), Number(match[2]));
+}
+function isMappedPrivateIpv4(host) {
+  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = Number.parseInt(match[1], 16);
+  return isPrivateIpv4(high >> 8, high & 0xff);
+}
+function isPrivateIpv6Host(host) {
+  const match = /^\[([0-9a-f]{1,4}):/.exec(host);
+  if (!match) return false;
+  const first = Number.parseInt(match[1], 16);
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+}
+
 // An https URL in a manifest must name a public host. A trailing root dot is
 // the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
 // whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
@@ -149,6 +177,9 @@ function isReservedHttpsHost(hostname) {
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
     /^0\.\d+\.\d+\.\d+$/.test(host) ||
     isMappedLoopbackOrUnspecified(host) ||
+    isPrivateIpv4Host(host) ||
+    isMappedPrivateIpv4(host) ||
+    isPrivateIpv6Host(host) ||
     host === '[::1]' ||
     host === '[::]' ||
     host.endsWith('.invalid')

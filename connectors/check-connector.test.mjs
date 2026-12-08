@@ -144,6 +144,13 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::ffff:0:0]/callback',
     'https://[::ffff:1:203]/callback',
     'https://[::ffff:0:102]/callback',
+      'https://192.168.1.1/callback',
+      'https://10.0.0.5/callback',
+      'https://172.16.0.5/callback',
+      'https://169.254.169.254/callback',
+      'https://[fd00::1]/callback',
+      'https://[fe80::1]/callback',
+      'https://[::ffff:c0a8:101]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -534,6 +541,13 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://[::ffff:0:0]/docs',
     'https://[::ffff:1:203]/docs',
     'https://[::ffff:0:102]/docs',
+      'https://192.168.1.1/docs',
+      'https://10.0.0.5/docs',
+      'https://172.16.0.5/docs',
+      'https://169.254.169.254/docs',
+      'https://[fd00::1]/docs',
+      'https://[fe80::1]/docs',
+      'https://[::ffff:c0a8:101]/docs',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
