@@ -95,15 +95,25 @@ export function openConversationHost(path, options = {}) {
     try {
       subjects = new Map(); identities = new Map(); armed = new Map(); observed = new Map();
       for (const [who, p] of Object.entries(PARTICIPANTS)) { const s = Object.freeze({}); subjects.set(who, s); identities.set(s, p); }
-      const fresh = store.getMeta(GRANTS) === null;
-      if (fresh) {
-        const retained = Array.from(store.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'conversation_%'")).length > 0;
-        if (retained) fail('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
-        store.atomic(() => store.setMeta(GRANTS, JSON.stringify(Object.fromEntries(Object.values(PARTICIPANTS).map(p => [principalKey(p), [...CONVERSATION_SCOPES]])))));
-      }
-      negotiation = new ConversationNegotiation(store, access, limits);
-      tools = new ConversationTools(negotiation, catalog, {backrooms: {al1c3: 'backroom-al1c3'}});
-      if (fresh) for (const [who, target] of REGISTERED) negotiation.registerTarget(target, subjects.get(who));
+      // A first open commits its grants and targets together, so a refused
+      // first open leaves no grant record that would hide the missing targets.
+      store.atomic(() => {
+        const fresh = store.getMeta(GRANTS) === null;
+        if (fresh) {
+          const retained = Array.from(store.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'conversation_%'")).length > 0;
+          if (retained) fail('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
+          store.setMeta(GRANTS, JSON.stringify(Object.fromEntries(Object.values(PARTICIPANTS).map(p => [principalKey(p), [...CONVERSATION_SCOPES]]))));
+        } else {
+          // A store left by an earlier interrupted first open holds grants but
+          // misses some or all targets. It is refused, not repaired: open a
+          // new database path.
+          const table = Array.from(store.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='conversation_targets_v1'")).length > 0;
+          if (!table || REGISTERED.some(([, t]) => Array.from(store.sql.exec('SELECT 1 FROM conversation_targets_v1 WHERE target_ref=?', t.target_ref)).length === 0)) fail('FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED');
+        }
+        negotiation = new ConversationNegotiation(store, access, limits);
+        tools = new ConversationTools(negotiation, catalog, {backrooms: {al1c3: 'backroom-al1c3'}});
+        if (fresh) for (const [who, target] of REGISTERED) negotiation.registerTarget(target, subjects.get(who));
+      });
     } catch (error) { store.close(); store = undefined; throw error; }
   }
   const close = () => { if (store) { store.close(); store = undefined; } };
