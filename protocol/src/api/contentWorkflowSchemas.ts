@@ -337,7 +337,7 @@ export const contentWorkflowCatalog = z
               .array(
                 z
                   .object({
-                    label: z.string().max(100),
+                    label: z.string().trim().min(1).max(100),
                     url: z
                       .url({ protocol: /^https$/ })
                       .max(500)
