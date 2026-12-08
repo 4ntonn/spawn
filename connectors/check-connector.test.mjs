@@ -496,6 +496,10 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
     'A\u0085gent',
     'A\ud800gent',
     'A\udc00gent',
+    '\u200b',
+    'A\u200bgent',
+    'A\u2060gent',
+    'A\ufeffgent',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),

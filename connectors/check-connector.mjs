@@ -57,10 +57,15 @@ function hasControlChars(s) {
     // C0/C1 controls plus the bidi embedding, override and isolate controls
     // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
     // rejects in template text — a display name like "Pay\u202Eyal" would
-    // render as a different name in the connector listing.
+    // render as a different name in the connector listing. The zero-width
+    // format characters (U+200B, U+2060, U+FEFF) spoof it too: a name of
+    // only U+200B passes the non-empty check yet displays blank, and
+    // "Claude\u200BCode" renders as a different, existing name. U+200C and
+    // U+200D stay allowed — real scripts and emoji sequences need them.
     if (
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
-      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
+      code === 0x200b || code === 0x2060 || code === 0xfeff
     ) return true;
   }
   return false;
