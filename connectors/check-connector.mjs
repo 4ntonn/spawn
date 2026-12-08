@@ -54,13 +54,23 @@ function readOwn(obj, key, reason) {
 function hasControlChars(s) {
   for (let i = 0; i < s.length; i += 1) {
     const code = s.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
+    // C0/C1 controls plus the bidi embedding, override and isolate controls
+    // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
+    // rejects in template text — a display name like "Pay\u202Eyal" would
+    // render as a different name in the connector listing.
+    if (
+      code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+    ) return true;
   }
   return false;
 }
 
 function assertBoundedString(v, minLen, maxLen, reason) {
-  if (typeof v !== 'string' || hasControlChars(v)) throw new Error(reason);
+  // A lone surrogate is not a Unicode scalar value: UTF-8 encoding writes
+  // it as U+FFFD, so the listing would show a different name than the one
+  // validated — the same reason backrooms/check.mjs rejects them.
+  if (typeof v !== 'string' || hasControlChars(v) || !v.isWellFormed()) throw new Error(reason);
   const trimmed = v.trim();
   if (trimmed.length < minLen || v.length > maxLen) throw new Error(reason);
   return v;
