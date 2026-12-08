@@ -241,13 +241,21 @@ export function executionRoute(
   const modelOutputPrice = knownBasePrice(
     model.display.output_usd_per_million_tokens,
   );
+  // Modality spellings vary by source ("Text", "IMAGE"); compare
+  // case-insensitively, mirroring outputPriceSummary's normalization.
+  const inputModalities = model.architecture.input_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
+  const outputModalities = model.architecture.output_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
   if (
     model.display.token_price_status !== "known" ||
     modelInputPrice === null ||
     modelOutputPrice === null ||
-    !model.architecture.input_modalities.includes("text") ||
-    model.architecture.output_modalities.length !== 1 ||
-    model.architecture.output_modalities[0] !== "text"
+    !inputModalities.includes("text") ||
+    outputModalities.length !== 1 ||
+    outputModalities[0] !== "text"
   )
     return null;
   return (
@@ -334,3 +342,4 @@ export function outputPriceSummary(model: CatalogueModel) {
       : []),
   ];
 }
+
