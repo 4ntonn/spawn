@@ -41,6 +41,17 @@ class EditManifestTest(unittest.TestCase):
         self.assertEqual(compiled_render_clip(clip)["caption_words"], plan["caption_words"])
         self.assertEqual(plan["caption_words"][1], {"from_ms": 800, "to_ms": 1100, "text": "complete"})
 
+    def test_cue_text_rejects_control_and_bidi_characters(self):
+        for text in ("pay \u202eevil", "pay \x7fevil", "pay \x00evil"):
+            plan = read_edit_manifest(fixture())
+            plan["caption_words"][0]["text"] = text
+            with self.subTest(text=text), self.assertRaises(PolicyError):
+                read_edit_manifest(envelope(plan))
+        plan = read_edit_manifest(fixture())
+        plan["caption_words"][0]["text"] = "pay\nevil"
+        parsed = read_edit_manifest(envelope(plan))
+        self.assertEqual(parsed["caption_words"][0]["text"], "pay\nevil")
+
     def test_rejects_changed_original_source_and_conflicting_outer_values(self):
         manifest = fixture()
         with self.assertRaises(PolicyError):
