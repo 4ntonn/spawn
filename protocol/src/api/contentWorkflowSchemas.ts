@@ -359,10 +359,10 @@ export const contentWorkflowCatalog = z
       .array(
         z
           .object({
-            id: z.string().max(40),
-            title: z.string().max(100),
-            deliverable: z.string().max(1_000),
-            acceptance: z.string().max(1_000),
+            id: z.string().trim().min(1).max(40),
+            title: z.string().trim().min(1).max(100),
+            deliverable: z.string().trim().min(1).max(1_000),
+            acceptance: z.string().trim().min(1).max(1_000),
             status: z.literal("not_evaluated"),
           })
           .strict(),
