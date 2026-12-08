@@ -81,6 +81,18 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
     expect(local.records.read("run", room, "run")).toMatchObject({run:{automation:{state:"outcome_unknown",next_attempt_at:null}}});
   });
+  it("schedules a ready retry when the run was saved without a next attempt during the attempt", () => {
+    const f = database(); const local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    // put() with no next attempt removes the continuation row.
+    local.atomic(() => local.records.put("run", room, "run", stored("running", "running", null)));
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, {code:"TEMPORARY"}, now + 1));
+    expect(local.records.read("run", room, "run")).toMatchObject({run:{automation:{state:"ready",next_attempt_at:now+30001}}});
+    expect(creatorContinuationNextAt(local.sql, scope)).toBe(now + 30001);
+    expect(creatorContinuations(local.sql, scope, now + 30001).map((c) => c.run_id)).toEqual(["run"]);
+  });
   it("does not reschedule a terminal cancellation or allow a foreign run ID to alter its schedule", () => {
     const f = database(); const local = f.reopen();
     local.atomic(() => local.records.put("run", room, "run", stored()));

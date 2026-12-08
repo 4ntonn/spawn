@@ -244,12 +244,14 @@ export function recordCreatorContinuationFailure(
       scope.project_id,
     );
   else
+    // The run body now says "ready" at next_attempt_at, so the schedule row
+    // must exist even if put() removed it during the attempt.
     sql.exec(
-      "UPDATE creator_run_continuations SET due_at=?,lease_until=0,attempts=? WHERE run_id=? AND owner=? AND project=?",
-      next,
-      attempts,
+      "INSERT INTO creator_run_continuations(run_id,owner,project,due_at,lease_until,attempts) VALUES(?,?,?,?,0,?) ON CONFLICT(run_id) DO UPDATE SET due_at=excluded.due_at,lease_until=0,attempts=excluded.attempts WHERE creator_run_continuations.owner=excluded.owner AND creator_run_continuations.project=excluded.project",
       original.run_id,
       scope.owner_id,
       scope.project_id,
+      next,
+      attempts,
     );
 }
