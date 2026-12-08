@@ -56,15 +56,17 @@ const nonBlankString = z.string().trim().min(1);
 // A reason is display text, so keep it verbatim; only blankness is refused.
 // A whitespace-only reason is the same missing explanation as null, which
 // the availability consistency checks below already reject.
-// Blank-rendering means no visible content: strip the joiners, zero-widths
-// and blank filler chars from the validation copy only, so a reason of only
-// U+200C/U+200D/U+200B/U+FEFF/U+2060/U+180E/U+2800/U+3164/U+115F/U+FE0F
-// (or those wrapped in spaces) is still blank — it would render as nothing
-// where the model is listed. Shaping joiners inside visible words are
-// returned verbatim. Same rule as commissioning's boundedText and the
-// provider display-name guard.
-const BLANK_RENDERING =
-  /[\u200B\u200C\u200D\u2060\uFEFF\u180E\u2800\u3164\u115F\uFE0F]/g;
+// Blank-rendering means no visible content: strip the Unicode
+// default-ignorable code points (zero-widths and joiners, invisible
+// operators and separators, soft hyphen, Arabic letter mark, variation
+// selectors, and the rest of that property) plus the two blank/filler
+// chars outside it (U+2800 braille blank, U+115F Hangul choseong filler)
+// from the validation copy only, so a reason of only such chars (or those
+// wrapped in spaces) is still blank — it would render as nothing where
+// the model is listed. The property carries the list, so no hand-kept set
+// can drift from the display-name and commissioning guards that use the
+// same rule. Shaping joiners inside visible words are returned verbatim.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
 const nonBlankReason = z
   .string()
   .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {

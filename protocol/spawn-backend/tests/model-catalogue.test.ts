@@ -467,7 +467,24 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
     // A reason of only joiners, zero-widths or blank filler renders as
     // nothing where the model is listed — the snapshot claims the model is
     // down but shows no explanation, exactly like a whitespace-only reason.
-    for (const blank of ["\u200C", "\u200B", "\u2800", "\u3164", " \u200C "]) {
+    // The set covers the default-ignorable code points (left-to-right
+    // mark, variation selectors, invisible operators/separators, soft
+    // hyphen, Arabic letter mark, combining grapheme joiner) plus the
+    // braille blank and Hangul filler.
+    for (const blank of [
+      "\u200C",
+      "\u200B",
+      "\u2800",
+      "\u3164",
+      " \u200C ",
+      "\u200E",
+      "\uFE0E",
+      "\u2063",
+      "\u2061",
+      "\u00AD",
+      "\u061C",
+      "\u034F",
+    ]) {
       expect(
         parseOptions({
           ...baseDisplay,
