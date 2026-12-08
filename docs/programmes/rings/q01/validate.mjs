@@ -28,6 +28,41 @@ function parseUtcTimestamp(value) {
   return ms;
 }
 
+export function parseProjectionJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length) {
+        if (text.charCodeAt(j) === 92) { j += 2; continue; }
+        if (text[j] === '"') break;
+        j++;
+      }
+      const key = JSON.parse(text.slice(i, j + 1));
+      const top = stack.at(-1);
+      if (top?.kind === 'object' && top.expectingKey) {
+        if (top.keys.has(key)) throw new Error('duplicate key "' + key + '"');
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (ch === '{') stack.push({ kind: 'object', keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ kind: 'array' });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack.at(-1);
+      if (top?.kind === 'object') top.expectingKey = true;
+    }
+    i++;
+  }
+  return value;
+}
+
 function shape(value, rule, path, errors) {
   if (rule.$ref) return shape(value, schema.$defs[rule.$ref.split('/').at(-1)], path, errors);
   if ('const' in rule && !same(value, rule.const)) errors.push(`${path}: unexpected constant`);
@@ -164,7 +199,7 @@ if (isCliEntry(process.argv[1])) {
       let text;
       try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(files[0] ?? join(directory, 'baseline.json'))); }
       catch (error) { throw error?.code === 'ERR_ENCODING_INVALID_ENCODED_DATA' ? new Error('not valid UTF-8') : error; }
-      const data = JSON.parse(text);
+      const data = parseProjectionJson(text);
       const result = validateProjection(data, { requireReconciled });
       process.stdout.write(JSON.stringify(result, null, 2) + '\n'); process.exitCode = result.valid ? 0 : 1;
     } catch (error) { process.stderr.write(`Invalid projection: ${error.message}\n`); process.exitCode = 1; }
