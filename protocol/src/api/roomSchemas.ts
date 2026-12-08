@@ -553,7 +553,9 @@ export const association = z
     (v) =>
       v.association.task_id === v.task.task_id &&
       v.association.run_id === v.task.run.run_id &&
-      v.association.agent_id === v.task.agent_id,
+      v.association.agent_id === v.task.agent_id &&
+      (v.task.run.agent_version === undefined ||
+        v.association.agent_version === v.task.run.agent_version),
   );
 export const workflowResponse = z
   .object({ room, workflow })
