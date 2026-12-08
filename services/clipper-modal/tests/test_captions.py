@@ -120,6 +120,16 @@ class RenderAdmissionTest(unittest.TestCase):
                 with self.assertRaises(PolicyError):
                     parse_render_request(json.dumps(render_request(caption_words=words)).encode())
 
+    def test_rejects_control_and_bidi_characters_in_caption_text(self):
+        for text in ("pay \u202eevil", "pay \x00evil", "pay \x7fevil", "pay \x85evil"):
+            with self.subTest(text=text):
+                rows = [{"from_ms": 300, "to_ms": 2900, "text": text}]
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(captions=rows)).encode())
+                words = [{"from_ms": 300, "to_ms": 700, "text": text}]
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(caption_words=words)).encode())
+
     def test_rejects_malformed_crop_and_captions_at_admission(self):
         valid = render_request(crop={"x": 0.3, "y": 0, "width": 0.4, "height": 1})
         self.assertEqual(parse_render_request(json.dumps(valid).encode())["clips"][0]["crop"]["width"], 0.4)

@@ -668,6 +668,16 @@ def _utf8_text(text: str) -> bool:
     return True
 
 
+def _caption_text_invalid(text: str) -> bool:
+    # Caption text is burned into the render; a bidi override can make the
+    # displayed caption read differently from the reviewed request. The ASS
+    # literal collapses tab/newline/CR, so those stay allowed.
+    return any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text)
+
+
 def validate_captions(captions: object) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
     if not isinstance(captions, list) or len(captions) > 32:
@@ -676,7 +686,7 @@ def validate_captions(captions: object) -> None:
         if not isinstance(caption, dict) or set(caption) != {"from_ms", "to_ms", "text"}:
             raise PolicyError("REQUEST_INVALID")
         text = caption["text"]
-        if not isinstance(text, str) or not _utf8_text(text) or not text.strip():
+        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip():
             raise PolicyError("REQUEST_INVALID")
         start = caption["from_ms"]
         end = caption["to_ms"]
@@ -741,6 +751,7 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or not previous_end <= start < end <= duration_ms
             or not isinstance(text, str)
             or not _utf8_text(text)
+            or _caption_text_invalid(text)
             or not text.strip()
             or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT
         ):
