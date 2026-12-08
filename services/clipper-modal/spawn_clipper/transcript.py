@@ -56,6 +56,10 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         language = raw_language.strip()
     else:
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # The language is an identifier-like label in the evidence document;
+    # refuse control/bidi characters, matching the label guards elsewhere.
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in language):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     try:
         language_units = _text_units(language)
     except PolicyError as error:
