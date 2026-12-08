@@ -4,8 +4,13 @@ import { launch } from "../../src/api/schemas";
 function makeLaunch(overrides: {
   signers?: string[] | null;
   includeSigning?: boolean;
+  verifiedMint?: string | null;
 } = {}) {
-  const { signers = ["wallet-1", "mint-1"], includeSigning = true } = overrides;
+  const {
+    signers = ["wallet-1", "mint-1"],
+    includeSigning = true,
+    verifiedMint = "mint-1",
+  } = overrides;
   return {
     intent_id: "intent-1",
     agent_id: "agent-1",
@@ -15,7 +20,7 @@ function makeLaunch(overrides: {
     network: "mainnet-beta",
     parameters_hash: "sha256:abc",
     transaction_signature: "sig-1",
-    verified_mint_address: "mint-1",
+    verified_mint_address: verifiedMint,
     ...(includeSigning
       ? {
           signing:
@@ -75,5 +80,47 @@ describe("launch signing required_signer_public_keys consistency", () => {
         ]),
       );
     }
+  });
+
+  it("rejects signing whose required signers omit the known mint", () => {
+    const parsed = launch.safeParse(makeLaunch({ signers: ["wallet-1"] }));
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["signing", "required_signer_public_keys"],
+            message:
+              "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+          }),
+        ]),
+      );
+    }
+  });
+
+  it("rejects signing whose required signers name a stranger instead of the known mint", () => {
+    const parsed = launch.safeParse(
+      makeLaunch({ signers: ["wallet-1", "someone-else"] }),
+    );
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["signing", "required_signer_public_keys"],
+            message:
+              "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+          }),
+        ]),
+      );
+    }
+  });
+
+  it("accepts wallet-only signing when the mint is not yet known", () => {
+    expect(
+      launch.safeParse(
+        makeLaunch({ signers: ["wallet-1"], verifiedMint: null }),
+      ).success,
+    ).toBe(true);
   });
 });

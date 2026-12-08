@@ -465,6 +465,18 @@ export const launch = z.object({
     message:
       "launch.signing.required_signer_public_keys must include launch.expected_wallet_public_key",
   },
+).refine(
+  (value) =>
+    !value.signing ||
+    value.verified_mint_address === null ||
+    value.signing.required_signer_public_keys.includes(
+      value.verified_mint_address,
+    ),
+  {
+    path: ["signing", "required_signer_public_keys"],
+    message:
+      "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+  },
 );
 export const session = z.object({
   authenticated: z.boolean(),
