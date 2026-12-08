@@ -133,6 +133,7 @@ class RenderAdmissionTest(unittest.TestCase):
             {"x": 0, "y": 0.8, "width": 1, "height": 0.3},
             {"x": 1, "y": 0, "width": 0.5, "height": 1},
             {"x": 0.333334, "y": 0, "width": 0.666668, "height": 1},
+            {"x": 10 ** 500, "y": 0, "width": 0.4, "height": 1},
         ):
             with self.subTest(crop=bad_crop):
                 with self.assertRaises(PolicyError):
