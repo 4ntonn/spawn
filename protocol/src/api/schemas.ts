@@ -531,6 +531,33 @@ export const launch = z.object({
         "launch.verified_receipt.creator_public_key must match launch.expected_wallet_public_key",
     });
   }
+  if (
+    value.signing &&
+    !value.signing.required_signer_public_keys.includes(
+      value.expected_wallet_public_key,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.signing &&
+    value.verified_mint_address !== null &&
+    !value.signing.required_signer_public_keys.includes(
+      value.verified_mint_address,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+    });
+  }
 });
 export const session = z.object({
   authenticated: z.boolean(),
