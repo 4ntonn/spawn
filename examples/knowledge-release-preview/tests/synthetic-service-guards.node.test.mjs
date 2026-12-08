@@ -81,3 +81,42 @@ test('port.list and preview bind the workflow item to a custom source workflow',
   service.act('release', preview);
   assert.equal(service.snapshot().phase, 'released');
 });
+
+test('readReleaseCatalog rejects labels carrying lone surrogates, control characters, or bidi controls', () => {
+  const clock = 1000;
+  const digest = (char) => char.repeat(64);
+  const catalogWith = (itemLabel, recipientLabel) => ({
+    source: fixtureSource,
+    catalogId: 'label-guard-catalog',
+    expiresAt: clock + 120000,
+    offers: [{
+      offerId: 'knowledge',
+      recipient: { ownerId: 'fixture-recipient-owner', projectId: 'fixture-recipient-project', label: recipientLabel },
+      mode: 'accepted_knowledge',
+      purpose: 'derive',
+      items: [
+        { selectionId: 'workflow-1', kind: 'workflow', label: 'Evidence review workflow', revision: '7',
+          bindingDigest: digest('b'), dependencies: [], libraryId: 'fixture-saved-workflow',
+          definitionHash: 'sha256:' + digest('a') },
+        { selectionId: 'knowledge-1', kind: 'knowledge', label: itemLabel, revision: '3',
+          bindingDigest: digest('c'), dependencies: ['workflow-1'] },
+      ],
+    }],
+  });
+  // A label is shown to the recipient when they review what is being released:
+  // a lone surrogate breaks the text downstream, and a control or bidi
+  // character can spoof what the item is. All three are refused, like the
+  // same characters in template text and catalogue ids elsewhere.
+  for (const bad of ['Verified\uD800 rule', 'Verified\u0007 rule', 'Verified\u202E rule', 'Verified\u200B rule', 'Verified\t rule', 'Verified\n rule', 'Verified\r rule']) {
+    assert.throws(() => readReleaseCatalog(catalogWith(bad, 'Recipient research'), fixtureSource, clock));
+    assert.throws(() => readReleaseCatalog(catalogWith('Verified extraction rule', bad), fixtureSource, clock));
+  }
+  assert.equal(
+    readReleaseCatalog(catalogWith('Verified extraction rule', 'Recipient research'), fixtureSource, clock).catalogId,
+    'label-guard-catalog');
+  // A Persian label uses U+200C ZWNJ for ordinary script shaping
+  // (e.g. پژوهش‌گران), not a direction override: it must be accepted.
+  assert.equal(
+    readReleaseCatalog(catalogWith('گزارش پژوهش‌گران', 'گروه پژوهش‌گران'), fixtureSource, clock).catalogId,
+    'label-guard-catalog');
+});

@@ -56,7 +56,20 @@ const id = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9][A
 const digest = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{64}$/.test(x);
 // Native library hashes are domain-prefixed; portable binding/manifest digests are bare hex.
 const libraryDigest = (x: unknown): x is string => typeof x === "string" && /^sha256:[a-f0-9]{64}$/.test(x);
-const label = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0 && x.length <= 160;
+// A label is shown to the recipient when they review what is being released:
+// a lone surrogate has no UTF-8 encoding, and a format or control character
+// (bidi overrides and isolates, zero-width marks, other Cf/Cc) can spoof what
+// the item is. The same rule as commissioning's bounded text — except
+// U+200C (ZWNJ) and U+200D (ZWJ), ordinary script shaping in Persian
+// and Arabic writing, not direction overrides. The C0 range is whole
+// (\x00-\x1f): a label is a single-line display string, so tab,
+// newline and CR have no legitimate use in it and could fake an
+// extra line in the recipient's review display.
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
+const label = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0 && x.length <= 160 &&
+  !LONE_SURROGATE.test(x) && !FORBIDDEN_TEXT_CHARS.test(x);
 const instant = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
 function isPlainObject(x: unknown): x is Record<string, unknown> {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false;
