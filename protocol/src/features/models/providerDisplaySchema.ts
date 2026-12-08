@@ -1,9 +1,23 @@
 import { z } from "zod";
 
+/**
+ * Characters that render as nothing on their own: joiners (U+200C/U+200D),
+ * zero-widths (U+200B, U+FEFF, U+2060, U+180E), blank/filler (U+2800,
+ * U+3164, U+115F) and the variation selector (U+FE0F). Stripping them from
+ * the validation copy only — visible text keeps its shaping, so Persian
+ * text with ZWNJ still parses. `name` is deliberately NOT guarded by this:
+ * a blank-rendering display name must not reject the whole catalogue (or
+ * the model-options list); it renders as the "Model name unavailable"
+ * fallback instead (see friendlyModelName in modelCatalogue.ts).
+ */
+const BLANK_RENDERING = /[\u200B\u200C\u200D\u2060\uFEFF\u180E\u2800\u3164\u115F\uFE0F]/g;
+export const hasVisibleContent = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+
 const nonBlank = z
   .string()
   .min(1)
-  .refine((value) => value.replace(/[\u200C\u200D]/g, "").trim().length > 0, {
+  .refine(hasVisibleContent, {
     message: "Must not be empty or whitespace-only",
   });
 const rate = z
@@ -22,7 +36,7 @@ const units: Record<string, string> = {
 export const providerDisplaySchema = z
   .object({
     model_selection_id: nonBlank,
-    name: nonBlank,
+    name: z.string().min(1),
     output_modalities: z.array(z.string()),
     input_usd_per_million_tokens: rate.nullable(),
     output_usd_per_million_tokens: rate.nullable(),

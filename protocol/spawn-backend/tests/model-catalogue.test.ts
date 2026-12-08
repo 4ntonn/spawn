@@ -3,6 +3,7 @@ import {
   basePrice,
   catalogueSchema,
   executionRoute,
+  friendlyModelName,
   modelAvailability,
   outputPriceSummary,
   type CatalogueModel,
@@ -55,6 +56,35 @@ function makeRoute(overrides: Partial<ModelRoute> = {}): ModelRoute {
 }
 
 describe("modelCatalogue executionRoute and outputPriceSummary", () => {
+  it("keeps both provider rows readable when one name needs a display fallback", () => {
+    // One provider's display name is only U+200C, which renders as nothing.
+    // The catalogue must still read — both models — and the blank name must
+    // render as the fallback, not reject the whole list (the head of #1078
+    // rejected the catalogue at the second display name instead).
+    const good = makeModel();
+    const name = "\u200C";
+    const other = makeModel({
+      id: "vendor/other",
+      name,
+      display: { ...good.display, model_selection_id: "vendor/other", name },
+    });
+    const result = catalogueSchema.safeParse({
+      schema_version: "spawn.model-catalogue.v1",
+      fetched_at: "2026-12-01T00:00:00Z",
+      source_catalogue_sha256: "a".repeat(64),
+      total_count: 2,
+      complete: true,
+      links: { next: null },
+      models: [good, other],
+    });
+    const outcome = result.success
+      ? result.data.models.map((m) => m.id)
+      : result.error.issues.map((i) => i.path.join("."));
+    expect(outcome).toEqual([good.id, other.id]);
+    expect(friendlyModelName(other.display.name)).toBe("Model name unavailable");
+    expect(friendlyModelName(good.display.name)).toBe("GPT-5");
+  });
+
   it("matches an enabled route when numeric input and output rates agree", () => {
     const model = makeModel();
     const route = makeRoute({

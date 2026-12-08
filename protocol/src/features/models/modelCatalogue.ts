@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ModelRoute } from "../../api/types";
-import { providerDisplaySchema } from "./providerDisplaySchema";
+import { hasVisibleContent, providerDisplaySchema } from "./providerDisplaySchema";
 
 const modelSchema = z
   .object({
@@ -191,10 +191,12 @@ export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
 export function friendlyModelName(value: unknown): string {
   if (typeof value !== "string") return "Model name unavailable";
-  return (
-    value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim() ||
-    "Model name unavailable"
-  );
+  const shown = value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim();
+  // A name of only joiners, zero-widths or blank/filler chars renders as
+  // nothing wherever the model is listed, so it reads as the fallback.
+  // The check runs on the shown copy only, so visible Persian shaping
+  // (ZWNJ inside words) is returned verbatim.
+  return hasVisibleContent(shown) ? shown : "Model name unavailable";
 }
 export function friendlyRouteName(
   model: Pick<ModelRoute, "model">,

@@ -21,18 +21,11 @@ function baseDisplay() {
 }
 
 describe("providerDisplaySchema string, modality, and path invariants", () => {
-  it("rejects whitespace-only model_selection_id, name, and empty or blank price dimensions", () => {
+  it("rejects whitespace-only model_selection_id and empty or blank price dimensions", () => {
     expect(
       providerDisplaySchema.safeParse({
         ...baseDisplay(),
         model_selection_id: "   ",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      providerDisplaySchema.safeParse({
-        ...baseDisplay(),
-        name: " \t ",
       }).success,
     ).toBe(false);
 
@@ -54,22 +47,55 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
     }
   });
 
-  it("rejects joiner-only model_selection_id and name, and keeps Persian shaping", () => {
-    // U+200C/U+200D are not whitespace, so trim() alone lets a value of only
-    // joiners through as a display name that renders blank — the same hole
-    // fixed for release labels in #1069/#1076.
-    for (const joinerOnly of ["\u200C\u200D", " \u200C \u200D "]) {
+  it("rejects blank-rendering model_selection_id and dimensions, and keeps names readable", () => {
+    // U+200C/U+200D are not whitespace, and neither are U+2800 (Braille
+    // blank), U+3164 (Hangul filler), U+115F (Hangul choseong filler),
+    // U+FE0F (variation selector) or U+200B (zero-width space): a value of
+    // only such characters renders as nothing. An id or dimension made of
+    // them is unusable, so it is refused — the same hole the release-label
+    // fix #1076 closed for labels, extended here to blank/filler chars.
+    for (const blankOnly of [
+      "\u200C\u200D",
+      " \u200C \u200D ",
+      "\u2800",
+      "\u200B",
+      "\u3164\u115F\uFE0F",
+    ]) {
       expect(
-        providerDisplaySchema.safeParse({ ...baseDisplay(), name: joinerOnly }).success,
-      ).toBe(false);
-      expect(
-        providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: joinerOnly })
+        providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: blankOnly })
           .success,
       ).toBe(false);
+      expect(
+        providerDisplaySchema.safeParse({
+          ...baseDisplay(),
+          additional_price_dimensions: [blankOnly],
+          additional_prices: [
+            {
+              dimension: blankOnly,
+              unit: null,
+              usd_per_unit: null,
+              status: "price_unavailable" as const,
+            },
+          ],
+        }).success,
+      ).toBe(false);
+    }
+    // A display name is different: rejecting it would reject the whole
+    // catalogue (and the model-options list) for one bad label, so a
+    // blank-rendering name parses here and renders as the
+    // "Model name unavailable" fallback (see friendlyModelName).
+    for (const blankOnly of ["\u200C\u200D", " \u200C \u200D ", "\u2800", "   "]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...baseDisplay(), name: blankOnly }).success,
+      ).toBe(true);
     }
     // ZWNJ inside visible Persian text is script shaping, not blankness.
     expect(
       providerDisplaySchema.safeParse({ ...baseDisplay(), name: "گزارش پژوهش‌گران" }).success,
+    ).toBe(true);
+    expect(
+      providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: "vendor/گزارش" })
+        .success,
     ).toBe(true);
   });
 
