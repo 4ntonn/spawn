@@ -272,7 +272,7 @@ export const comfyGraphInspection = z
       )
       .max(CONTENT_WORKFLOW_LIMITS.graphIssues),
     limitations: z
-      .array(z.string().max(500))
+      .array(z.string().trim().min(1).max(500))
       .min(1)
       .max(10)
       .refine((items) => new Set(items).size === items.length, {
