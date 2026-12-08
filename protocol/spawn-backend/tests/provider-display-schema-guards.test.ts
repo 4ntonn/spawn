@@ -54,6 +54,25 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
     }
   });
 
+  it("rejects joiner-only model_selection_id and name, and keeps Persian shaping", () => {
+    // U+200C/U+200D are not whitespace, so trim() alone lets a value of only
+    // joiners through as a display name that renders blank — the same hole
+    // fixed for release labels in #1069/#1076.
+    for (const joinerOnly of ["\u200C\u200D", " \u200C \u200D "]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...baseDisplay(), name: joinerOnly }).success,
+      ).toBe(false);
+      expect(
+        providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: joinerOnly })
+          .success,
+      ).toBe(false);
+    }
+    // ZWNJ inside visible Persian text is script shaping, not blankness.
+    expect(
+      providerDisplaySchema.safeParse({ ...baseDisplay(), name: "گزارش پژوهش‌گران" }).success,
+    ).toBe(true);
+  });
+
   it("preserves empty output_modalities compatibility while rejecting blank dimensions", () => {
     expect(
       providerDisplaySchema.safeParse({

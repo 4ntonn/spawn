@@ -3,7 +3,7 @@ import { z } from "zod";
 const nonBlank = z
   .string()
   .min(1)
-  .refine((value) => value.trim().length > 0, {
+  .refine((value) => value.replace(/[\u200C\u200D]/g, "").trim().length > 0, {
     message: "Must not be empty or whitespace-only",
   });
 const rate = z
