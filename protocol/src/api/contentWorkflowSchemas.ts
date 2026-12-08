@@ -333,7 +333,7 @@ export const contentWorkflowCatalog = z
   .object({
     catalog_version: z.literal("content-workflows-v1"),
     checked_at: z.string(),
-    native_presets: z.array(z.string().min(1).max(80)).max(6),
+    native_presets: z.array(z.string().trim().min(1).max(80)).max(6),
     providers: z
       .array(
         z
