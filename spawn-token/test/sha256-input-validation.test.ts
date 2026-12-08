@@ -18,4 +18,29 @@ describe('sha256 runtime input validation', () => {
       );
     }
   });
+
+  it('accepts Uint8Array subclasses with custom Symbol.toStringTag and rejects spoofed tags or detached buffers', async () => {
+    class TaggedBytes extends Uint8Array {
+      get [Symbol.toStringTag]() {
+        return 'CustomDiagnosticBytes';
+      }
+    }
+    const tagged = new TaggedBytes([115, 112, 97, 119, 110]);
+    expect(await sha256(tagged)).toBe(await sha256('spawn'));
+
+    const spoofed = { [Symbol.toStringTag]: 'Uint8Array', length: 0 };
+    await expect(
+      sha256(spoofed as unknown as Uint8Array),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof LaunchError && err.code === 'INVALID_HASH_INPUT',
+    );
+
+    const detached = new Uint8Array([1, 2, 3]);
+    detached.buffer.transfer();
+    await expect(sha256(detached)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof LaunchError && err.code === 'INVALID_HASH_INPUT',
+    );
+  });
 });

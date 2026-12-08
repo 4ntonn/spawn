@@ -89,14 +89,27 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
 export function canonicalJson(value: unknown): string {
   return serializeCanonical(value, new Set<object>());
 }
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+)?.get;
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  return typedArrayToStringTag?.call(value) === 'Uint8Array';
+}
+
 export async function sha256(value: string | Uint8Array): Promise<string> {
-  requireCondition(
-    typeof value === 'string' ||
-      value instanceof Uint8Array ||
-      Object.prototype.toString.call(value) === '[object Uint8Array]',
-    'INVALID_HASH_INPUT',
-  );
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : Uint8Array.from(value);
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (typeof value === 'string') {
+    bytes = new TextEncoder().encode(value);
+  } else {
+    requireCondition(isUint8Array(value), 'INVALID_HASH_INPUT');
+    try {
+      bytes = Uint8Array.from(value);
+    } catch {
+      throw new LaunchError('INVALID_HASH_INPUT');
+    }
+  }
   const digest = await globalThis.crypto.subtle.digest('SHA-256',bytes);
   return `sha256:${Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,'0')).join('')}`;
 }
