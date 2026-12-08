@@ -49,6 +49,12 @@ function text(errors, at, value, max) {
   // too: "\u202Eyalp" displays as "play". Same set spawn-token's
   // validateText refuses.
   if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
+  // Zero-width format characters are invisible in the catalogue too, and
+  // trim() does not remove U+200B, so a name of only U+200B passes the
+  // non-empty check above yet displays blank. U+2060 and U+FEFF likewise
+  // let distinct manifests render as the same name. (U+200C/U+200D stay
+  // allowed: real scripts and emoji sequences need them.)
+  if (/[\u200b\u2060\ufeff]/u.test(value)) errors.push(`${at}: no zero-width characters`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
   // name than the manifest was validated with, and distinct lone surrogates
