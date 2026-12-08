@@ -177,6 +177,25 @@ test('removing serving evidence cannot bypass the full reconciliation gate', () 
   assert.match(result.errors.join('\n'), /handoffs: missing records/);
 });
 
+test('CLI rejects a duplicate object key instead of keeping the last value', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'q01-dup-'));
+  try {
+    const text = readFileSync(join(directory, 'baseline.json'), 'utf8');
+    const dup = text.replace(
+      '"schema_version": "spawn.q01.public-projection.v1",',
+      '"schema_version": "bogus",' + String.fromCharCode(10) + '  "schema_version": "spawn.q01.public-projection.v1",',
+    );
+    assert.notEqual(dup, text);
+    const file = join(dir, 'dup.json');
+    writeFileSync(file, dup);
+    const result = spawnSync(process.execPath, [join(directory, 'validate.mjs'), file], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /duplicate key "schema_version"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the CLI still validates when it is reached through a symlinked directory', (t) => {
   // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, as for a
   // macOS TMPDIR or a linked worktree, so a lexical entry check skipped the CLI body.
