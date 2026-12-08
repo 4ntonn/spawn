@@ -57,6 +57,7 @@ for (const [label, mutate] of [
   ['Arc pay/gas substitution', f => { f.registry.supportedChains.find(c => c.key === 'arc').stable = 'USDG'; }],
   ['NEAR incorrectly enabled', f => { f.registry.connectivity.chains.find(c => c.key === 'near').agreements = true; }],
   ['duplicate chain', f => { f.registry.supportedChains.push(f.registry.supportedChains[0]); }],
+  ['duplicate live network name', f => { f.registry.chains[1].name = f.registry.chains[0].name; }],
   ['new deal chain', f => { f.registry.supportedChains.push({ key: 'ethereum', status: 'live' }); }],
   ['Solana case-sensitive program change', f => { f.registry.supportedChains.find(c => c.key === 'solana').contracts.agreement = chainPins.solana.agreement.toLowerCase(); }],
   ['missing template', f => { f.catalogs.base.templates.pop(); }],

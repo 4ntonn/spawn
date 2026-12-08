@@ -392,6 +392,48 @@ def refuse_publish_environment(env: dict[str, str] | None = None) -> None:
             raise PolicyError("SOCIAL_PUBLISH_DISABLED")
 
 
+def _split_long_segments(segments: list[dict], duration_ms: int):
+    """Yield transcript segments, splitting any one segment longer than
+    MAX_CLIP_MS into consecutive chunks of at most that length.
+
+    A chunk keeps the segment's text: word-level timing is unknown, so no
+    chunk can claim only part of it. Without this, _window caps the first
+    window at MAX_CLIP_MS and the flush resets start, silently dropping the
+    rest of a long single segment.
+
+    Validation mirrors the main loop's skip rules and runs BEFORE chunking:
+    a corrupt or out-of-range segment is one skip, not millions of chunks
+    the loop then throws away (a corrupt end_ms of 10**12 would yield
+    ~17 million), and a segment running past duration_ms is skipped whole,
+    as it was before splitting, instead of yielding an in-range first chunk.
+    """
+    for segment in segments:
+        if not isinstance(segment, dict):
+            yield segment
+            continue
+        try:
+            seg_start = int(segment.get("start_ms"))
+            seg_end = int(segment.get("end_ms"))
+        except (TypeError, ValueError, OverflowError):
+            yield segment
+            continue
+        if (
+            seg_end <= seg_start
+            or seg_start < 0
+            or seg_end > duration_ms
+            or not str(segment.get("text") or "").strip()
+        ):
+            continue
+        if seg_end - seg_start <= MAX_CLIP_MS:
+            yield segment
+            continue
+        cursor = seg_start
+        while seg_end - cursor > MAX_CLIP_MS:
+            yield {**segment, "start_ms": cursor, "end_ms": cursor + MAX_CLIP_MS}
+            cursor += MAX_CLIP_MS
+        yield {**segment, "start_ms": cursor, "end_ms": seg_end}
+
+
 def windows_from_transcript(
     segments: list[dict],
     duration_ms: int,
@@ -410,7 +452,7 @@ def windows_from_transcript(
         if clip["out_ms"] - clip["in_ms"] >= 1000:
             clips.append(clip)
 
-    for segment in segments:
+    for segment in _split_long_segments(segments, duration_ms):
         # A transcript can carry a null/string entry among valid segments.
         # Skip it instead of aborting planning with AttributeError.
         if not isinstance(segment, dict):
@@ -603,7 +645,9 @@ def validate_crop(crop: object) -> None:
         raise PolicyError("REQUEST_INVALID")
     for key in ("x", "y", "width", "height"):
         value = crop[key]
-        if type(value) not in (int, float) or not math.isfinite(value):
+        # Range first: math.isfinite(10**500) raises OverflowError, and a
+        # huge JSON integer must be a clean REQUEST_INVALID, not a 500.
+        if type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value):
             raise PolicyError("REQUEST_INVALID")
     if not (
         0 <= crop["x"] <= 1
@@ -626,6 +670,16 @@ def _utf8_text(text: str) -> bool:
     return True
 
 
+def _caption_text_invalid(text: str) -> bool:
+    # Caption text is burned into the render; a bidi override can make the
+    # displayed caption read differently from the reviewed request. The ASS
+    # literal collapses tab/newline/CR, so those stay allowed.
+    return any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text)
+
+
 def validate_captions(captions: object) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
     if not isinstance(captions, list) or len(captions) > 32:
@@ -634,7 +688,7 @@ def validate_captions(captions: object) -> None:
         if not isinstance(caption, dict) or set(caption) != {"from_ms", "to_ms", "text"}:
             raise PolicyError("REQUEST_INVALID")
         text = caption["text"]
-        if not isinstance(text, str) or not _utf8_text(text) or not text.strip():
+        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip():
             raise PolicyError("REQUEST_INVALID")
         start = caption["from_ms"]
         end = caption["to_ms"]
@@ -699,6 +753,7 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or not previous_end <= start < end <= duration_ms
             or not isinstance(text, str)
             or not _utf8_text(text)
+            or _caption_text_invalid(text)
             or not text.strip()
             or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT
         ):

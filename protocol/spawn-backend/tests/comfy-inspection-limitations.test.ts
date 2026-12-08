@@ -41,4 +41,13 @@ describe("comfyGraphInspection.limitations uniqueness", () => {
       expect(parsed.error.issues[0]?.path).toEqual(["limitations"]);
     }
   });
+    it("rejects empty or whitespace-only limitations", () => {
+      for (const blank of ["", "   "]) {
+        const parsed = comfyGraphInspection.safeParse(makeInspection([blank]));
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.issues[0]?.path).toEqual(["limitations", 0]);
+        }
+      }
+    });
 });

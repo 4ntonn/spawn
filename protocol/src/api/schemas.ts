@@ -259,6 +259,27 @@ export const chat = z
       path: ["messages"],
       message: "Duplicate message_id in chat.messages",
     },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run_id === undefined ||
+      value.active_run_id === null ||
+      value.active_run.run_id === value.active_run_id,
+    {
+      path: ["active_run_id"],
+      message: "chat.active_run_id must match chat.active_run.run_id",
+    },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run.agent_id === undefined ||
+      value.active_run.agent_id === value.agent_id,
+    {
+      path: ["active_run", "agent_id"],
+      message: "chat.active_run.agent_id must match chat.agent_id",
+    },
   );
 export const task = z.object({
   task_id: id,
@@ -362,6 +383,25 @@ export const publicRoom = z
       }
       taskIds.add(taskId);
     }
+    // A published task id is room-global, so the same id must not appear
+    // twice across agents' public_tasks either — whether listed twice by
+    // one agent or once by two different agents. (A public_tasks entry
+    // that mirrors a room-level task is the same task, not a duplicate.)
+    const publicTaskIds = new Set<string>();
+    for (let i = 0; i < value.agents.length; i++) {
+      const publicTasks = value.agents[i]!.public_tasks ?? [];
+      for (let j = 0; j < publicTasks.length; j++) {
+        const taskId = publicTasks[j]!.task_id;
+        if (publicTaskIds.has(taskId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "task_id"],
+            message: "Duplicate task_id in publicRoom public_tasks",
+          });
+        }
+        publicTaskIds.add(taskId);
+      }
+    }
   });
 export const launchParameters = z.object({
   name: str,
@@ -444,17 +484,81 @@ export const launch = z.object({
       }),
     )
     .optional(),
-}).refine(
-  (value) =>
-    !value.verified_receipt ||
-    value.verified_mint_address === null ||
-    value.verified_receipt.mint_address === value.verified_mint_address,
-  {
-    path: ["verified_receipt", "mint_address"],
-    message:
-      "launch.verified_receipt.mint_address must match launch.verified_mint_address",
-  },
-);
+}).superRefine((value, ctx) => {
+  if (
+    value.verified_receipt &&
+    value.verified_mint_address !== null &&
+    value.verified_receipt.mint_address !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "mint_address"],
+      message:
+        "launch.verified_receipt.mint_address must match launch.verified_mint_address",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.wallet_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "wallet_public_key"],
+      message:
+        "launch.verified_receipt.wallet_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.network !== value.network
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "network"],
+      message: "launch.verified_receipt.network must match launch.network",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.creator_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "creator_public_key"],
+      message:
+        "launch.verified_receipt.creator_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.signing &&
+    !value.signing.required_signer_public_keys.includes(
+      value.expected_wallet_public_key,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.signing &&
+    value.verified_mint_address !== null &&
+    !value.signing.required_signer_public_keys.includes(
+      value.verified_mint_address,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+    });
+  }
+});
 export const session = z.object({
   authenticated: z.boolean(),
   project_id: str.nullable(),

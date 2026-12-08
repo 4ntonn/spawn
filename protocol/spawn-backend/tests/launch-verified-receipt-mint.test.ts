@@ -20,7 +20,10 @@ function makeLaunch(
           verified_receipt: {
             slot: 123,
             network: "mainnet-beta",
-            creator_public_key: "creator-1",
+            // A genuine verified receipt always has creator == wallet
+            // (spawn-token/src/receipt.ts requires creator_public_key to
+            // equal wallet_public_key when the receipt is verified).
+            creator_public_key: "wallet-1",
             mint_address: receiptMintAddress,
             wallet_public_key: "wallet-1",
             status: "finalized" as const,

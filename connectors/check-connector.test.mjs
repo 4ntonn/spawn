@@ -56,6 +56,36 @@ test('all published connector manifests and template validate against the live M
   }
 });
 
+test('the Codex README pins the manifest scopes in its config example and login command', () => {
+  // Codex never reads connector.json, so the scopes a user actually requests
+  // come from `mcp_servers.<name>.scopes` in config.toml (or --scopes on one
+  // login). The README example must pin exactly the manifest's scopes, or
+  // the server challenge / PRM fallback decides them instead.
+  const readme = readFileSync(
+    new URL('./codex/README.md', import.meta.url),
+    'utf8',
+  );
+  const manifest = JSON.parse(
+    readFileSync(new URL('./codex/connector.json', import.meta.url), 'utf8'),
+  );
+  const toml = readme.match(/```toml\n([\s\S]*?)```/);
+  assert.ok(toml, 'codex README has no TOML config example');
+  const scopes = toml[1].match(/^\s*scopes\s*=\s*\[([^\]]*)\]/m);
+  assert.ok(scopes, 'codex README config example does not pin scopes');
+  const pinned = [...scopes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(pinned), new Set(manifest.requested_scopes));
+  // The step 2 login command is the path most users follow, so it must pin
+  // the same scopes instead of relying on the challenge/PRM fallback.
+  const login = readme.match(/codex mcp login spawn --scopes ([^\n`]+)/);
+  assert.ok(login, 'codex README login command does not pin scopes');
+  const loginScopes = login[1]
+    .replace(/"/g, '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.deepEqual(new Set(loginScopes), new Set(manifest.requested_scopes));
+});
+
 test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo, and endpoint drift', () => {
   assert.throws(
     () => validateConnectorManifest(makeManifest({ requested_scopes: ['admin:all'] }), ALLOWED_SCOPES),
@@ -104,11 +134,16 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://localhost./callback',
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
+    'https://0.1.2.3/callback',
+    'https://0.255.255.255/callback',
     'https://[::]/callback',
     // IPv4-mapped IPv6 forms: [::ffff:7f00:1] is how the URL parser
-    // serialises ::ffff:127.0.0.1, and [::ffff:0:0] is ::ffff:0.0.0.0.
+    // serialises ::ffff:127.0.0.1, [::ffff:0:0] is ::ffff:0.0.0.0, and
+    // [::ffff:1:203] is ::ffff:0.1.2.3 (the whole 0.0.0.0/8 range).
     'https://[::ffff:7f00:1]/callback',
     'https://[::ffff:0:0]/callback',
+    'https://[::ffff:1:203]/callback',
+    'https://[::ffff:0:102]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -451,6 +486,27 @@ test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
   );
 });
 
+test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
+  // A display name is rendered in the connector listing, so the same
+  // spoof backrooms/check.mjs rejects in template text applies here:
+  // "Pay\u202Eyal" displays as a different name than the one validated.
+  for (const display_name of [
+    'Pay\u202Eyal',
+    'A\u2066gent',
+    'A\u0085gent',
+    'A\ud800gent',
+    'A\udc00gent',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+    );
+  }
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(makeManifest({ display_name: 'סוכן לדוגמה' }), ALLOWED_SCOPES),
+  );
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
@@ -461,19 +517,23 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://foo.invalid/docs',
     'https://example.com/a b',
     // The same reserved hosts redirect_uris refuse: all of 127.0.0.0/8, the
-    // unspecified addresses, and reserved names with a trailing root dot.
+    // whole 0.0.0.0/8 range, and reserved names with a trailing root dot.
     'https://127.0.0.2/docs',
     'https://127.1.2.3/docs',
     'https://0.0.0.0/docs',
+    'https://0.1.2.3/docs',
+    'https://0.255.255.255/docs',
     'https://[::]/docs',
     'https://foo.localhost./docs',
     'https://foo.invalid./docs',
-    // IPv4-mapped IPv6 forms of 127.0.0.0/8 and 0.0.0.0, in the canonical
+    // IPv4-mapped IPv6 forms of 127.0.0.0/8 and 0.0.0.0/8, in the canonical
     // serialisation the URL parser produces (::ffff:127.0.0.1 -> 7f00:1).
     'https://[::ffff:7f00:1]/docs',
     'https://[::ffff:7f00:2]/docs',
     'https://[::ffff:7fff:ffff]/docs',
     'https://[::ffff:0:0]/docs',
+    'https://[::ffff:1:203]/docs',
+    'https://[::ffff:0:102]/docs',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),

@@ -54,13 +54,23 @@ function readOwn(obj, key, reason) {
 function hasControlChars(s) {
   for (let i = 0; i < s.length; i += 1) {
     const code = s.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
+    // C0/C1 controls plus the bidi embedding, override and isolate controls
+    // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
+    // rejects in template text — a display name like "Pay\u202Eyal" would
+    // render as a different name in the connector listing.
+    if (
+      code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+    ) return true;
   }
   return false;
 }
 
 function assertBoundedString(v, minLen, maxLen, reason) {
-  if (typeof v !== 'string' || hasControlChars(v)) throw new Error(reason);
+  // A lone surrogate is not a Unicode scalar value: UTF-8 encoding writes
+  // it as U+FFFD, so the listing would show a different name than the one
+  // validated — the same reason backrooms/check.mjs rejects them.
+  if (typeof v !== 'string' || hasControlChars(v) || !v.isWellFormed()) throw new Error(reason);
   const trimmed = v.trim();
   if (trimmed.length < minLen || v.length > maxLen) throw new Error(reason);
   return v;
@@ -116,19 +126,19 @@ function validateRedirectUri(raw, loopbackMode) {
 // An IPv4-mapped IPv6 host names the same IPv4 host as the address it maps.
 // The URL parser serialises ::ffff:127.0.0.1 as [::ffff:7f00:1], so the
 // plain-IPv4 patterns below never see it; refuse the mapped 127.0.0.0/8 and
-// ::ffff:0.0.0.0 forms here. A mapped public address stays valid.
+// ::ffff:0.0.0.0/8 forms here. A mapped public address stays valid.
 function isMappedLoopbackOrUnspecified(host) {
   const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
   if (!match) return false;
   const high = Number.parseInt(match[1], 16);
   const low = Number.parseInt(match[2], 16);
-  if (high === 0 && low === 0) return true; // ::ffff:0.0.0.0
+  if ((high >> 8) === 0) return true; // ::ffff:0.0.0.0/8
   return (high >> 8) === 127; // ::ffff:127.0.0.0/8
 }
 
 // An https URL in a manifest must name a public host. A trailing root dot is
 // the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
-// unspecified addresses (and their IPv4-mapped IPv6 forms), so redirect_uris
+// whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
 // and docs_url share this list.
 function isReservedHttpsHost(hostname) {
   const host = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
@@ -137,7 +147,7 @@ function isReservedHttpsHost(hostname) {
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
-    host === '0.0.0.0' ||
+    /^0\.\d+\.\d+\.\d+$/.test(host) ||
     isMappedLoopbackOrUnspecified(host) ||
     host === '[::1]' ||
     host === '[::]' ||

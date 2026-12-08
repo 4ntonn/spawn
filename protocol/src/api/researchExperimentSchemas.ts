@@ -123,7 +123,52 @@ export const researchPreregistration = z.object({
   ]),
   analysis_plan: researchArtifactReference,
   missing_outcomes_rule: researchArtifactReference,
-}).strict();
+})
+  .strict()
+  .superRefine((value, ctx) => {
+    // A preregistration is the frozen roster an experiment is judged
+    // against: every id it names must identify one entry. The domain
+    // validator in spawn-backend/src/core/research-experiment-record.ts
+    // enforces the same RESEARCH_DUPLICATE_* invariants, but a record
+    // parsed through this schema alone must not accept them either.
+    // controls/matching stay out on purpose: a duplicate there is a
+    // coverage failure the domain validator reports with its dedicated
+    // RESEARCH_CONTROL_COVERAGE / RESEARCH_MATCHING_COVERAGE errors.
+    const checkUnique = <T>(
+      items: readonly T[],
+      keyOf: (item: T) => string,
+      collection: string,
+      field: string,
+    ) => {
+      const seen = new Set<string>();
+      for (let i = 0; i < items.length; i++) {
+        const key = keyOf(items[i]!);
+        if (seen.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [collection, i, field],
+            message: `Duplicate ${field} in ${collection}`,
+          });
+        }
+        seen.add(key);
+      }
+    };
+    checkUnique(value.models, (item) => item.id, "models", "id");
+    checkUnique(value.tools, (item) => item.id, "tools", "id");
+    checkUnique(
+      value.conditions,
+      (item) => item.condition_id,
+      "conditions",
+      "condition_id",
+    );
+    checkUnique(value.tasks, (item) => item.task_id, "tasks", "task_id");
+    checkUnique(
+      value.endpoints,
+      (item) => item.endpoint_id,
+      "endpoints",
+      "endpoint_id",
+    );
+  });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 
 const assignment = z.object({
@@ -217,6 +262,12 @@ export const researchExperimentRecord = z.object({
     entries: z.array(resourceEntry).max(RESEARCH_EXPERIMENT_LIMITS.resources),
   }).strict(),
   analyses: z.array(analysis).max(RESEARCH_EXPERIMENT_LIMITS.endpoints),
-  limitations: z.array(text).min(1).max(64),
+  limitations: z
+    .array(text)
+    .min(1)
+    .max(64)
+    .refine((items) => new Set(items).size === items.length, {
+      message: "Duplicate limitation entry in researchExperimentRecord",
+    }),
 }).strict();
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;

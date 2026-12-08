@@ -56,14 +56,14 @@ describe("conversation adapter conformance", () => {
     expect(results.map((r) => r.id)).toEqual([
       "two-project-flow", "invitation-delivers-nothing", "unagreed-access-denied", "cross-project-denied", "stale-revision",
       "revoked-membership", "revoked-scope", "descriptor-scopes", "forged-identity", "changed-payload", "lost-acknowledgement", "history-bounds",
-      "recheck-after-access", "discovery-hides-private",
+      "recheck-after-access", "revocation-waits-for-its-scope", "discovery-hides-private",
     ]);
     expect(new Set(results.map((r) => r.covers)).size).toBe(results.length);
   });
 
   it("catches an adapter with one planted defect, in the case that names it", { timeout: 60_000 }, () => {
     // Revocation that the access port never sees.
-    expect(failed(runConversationConformance(withDefect(() => ({ revoke: () => {}, revokeAfterNextCheck: () => {} }))))).toEqual(["revoked-scope", "descriptor-scopes", "recheck-after-access"]);
+    expect(failed(runConversationConformance(withDefect(() => ({ revoke: () => {}, revokeAfterNextCheck: () => {} }))))).toEqual(["revoked-scope", "descriptor-scopes", "recheck-after-access", "revocation-waits-for-its-scope"]);
     // Revocation that is applied late, only after the interrupted call.
     expect(failed(runConversationConformance(withDefect((h) => ({ revokeAfterNextCheck: () => {}, call: (who: string, name: string, args: unknown) => {
       const out = h.call(who, name, args);

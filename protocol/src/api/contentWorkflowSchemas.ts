@@ -272,7 +272,7 @@ export const comfyGraphInspection = z
       )
       .max(CONTENT_WORKFLOW_LIMITS.graphIssues),
     limitations: z
-      .array(z.string().max(500))
+      .array(z.string().trim().min(1).max(500))
       .min(1)
       .max(10)
       .refine((items) => new Set(items).size === items.length, {
@@ -337,7 +337,7 @@ export const contentWorkflowCatalog = z
               .array(
                 z
                   .object({
-                    label: z.string().max(100),
+                    label: z.string().trim().min(1).max(100),
                     url: z
                       .url({ protocol: /^https$/ })
                       .max(500)

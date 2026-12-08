@@ -62,3 +62,22 @@ test('port.preview and act(release) read the clock once per operation so monoton
   assert.doesNotThrow(() => stepService.act('release', p2));
   assert.equal(stepService.snapshot().phase, 'released');
 });
+
+test('port.list and preview bind the workflow item to a custom source workflow', async () => {
+  const customSource = {
+    ...fixtureSource,
+    workflow: { libraryId: 'custom-saved-workflow', definitionHash: 'sha256:' + 'e'.repeat(64) },
+  };
+  let clock = 1000;
+  const service = createSyntheticService(customSource, () => clock);
+
+  const catalog = readReleaseCatalog(await service.port.list(customSource, signal), customSource, clock);
+  const workflow = catalog.offers[0].items.find(item => item.kind === 'workflow');
+  assert.equal(workflow.libraryId, 'custom-saved-workflow');
+  assert.equal(workflow.definitionHash, customSource.workflow.definitionHash);
+
+  const request = makeReleasePreviewRequest(catalog, 'knowledge', ['workflow-1', 'knowledge-1'], clock);
+  const preview = await service.port.preview(request, signal);
+  service.act('release', preview);
+  assert.equal(service.snapshot().phase, 'released');
+});
