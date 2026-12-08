@@ -128,10 +128,13 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
     const r = c.review;
     if (r.predecessor !== predecessor || r.epoch !== state.epoch) return refusal(state,"stale");
     // The genesis check binds the first review to the recipient's genesis, as amended by
-    // authorized corrections: it must hold until the first acceptance, not just while the
-    // epoch is still 0. A correction bumps the epoch, so gating on epoch === 0 let a
-    // correction retire the guard and smuggle in any candidate and source pins.
-    if (!state.accepted && (r.candidate !== state.initialCandidate || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
+    // authorized corrections. The source pins stay bound until the first acceptance: a
+    // correction bumps the epoch, so gating them on epoch === 0 let a correction retire
+    // the guard and smuggle in any source pins. The candidate is bound only while the
+    // genesis is unamended (epoch 0): a pre-acceptance correction changes the genesis
+    // sources, so the candidate built from them (for example the exact bytes of a
+    // superseded source) must be rebuilt, or a supersede bricks the recipient.
+    if (!state.accepted && ((state.epoch === 0 && r.candidate !== state.initialCandidate) || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     return { next: { ...state, pending: r, known: union(state.known,r.sources) }, reply: { state: "reviewed", candidate: r.candidate } };
   }
