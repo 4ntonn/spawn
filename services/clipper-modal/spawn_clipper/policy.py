@@ -603,7 +603,9 @@ def validate_crop(crop: object) -> None:
         raise PolicyError("REQUEST_INVALID")
     for key in ("x", "y", "width", "height"):
         value = crop[key]
-        if type(value) not in (int, float) or not math.isfinite(value):
+        # Range first: math.isfinite(10**500) raises OverflowError, and a
+        # huge JSON integer must be a clean REQUEST_INVALID, not a 500.
+        if type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value):
             raise PolicyError("REQUEST_INVALID")
     if not (
         0 <= crop["x"] <= 1
