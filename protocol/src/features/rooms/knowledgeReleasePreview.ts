@@ -68,7 +68,13 @@ const libraryDigest = (x: unknown): x is string => typeof x === "string" && /^sh
 const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
-const label = (x: unknown): x is string => typeof x === "string" && x.trim().length > 0 && x.length <= 160 &&
+const label = (x: unknown): x is string => typeof x === "string" &&
+  // Nonblank means visible content: strip the allowed joiners from the
+  // validation copy only, so a label of only U+200C/U+200D (or joiners
+  // wrapped in spaces) is blank — it would render as nothing in the
+  // recipient's review display — while Persian/Arabic shaping inside
+  // visible text keeps working. Same rule as commissioning's bounded text.
+  x.replace(/[\u200C\u200D]/g, "").trim().length > 0 && x.length <= 160 &&
   !LONE_SURROGATE.test(x) && !FORBIDDEN_TEXT_CHARS.test(x);
 const instant = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
 function isPlainObject(x: unknown): x is Record<string, unknown> {
