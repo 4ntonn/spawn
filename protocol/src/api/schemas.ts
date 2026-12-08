@@ -259,6 +259,27 @@ export const chat = z
       path: ["messages"],
       message: "Duplicate message_id in chat.messages",
     },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run_id === undefined ||
+      value.active_run_id === null ||
+      value.active_run.run_id === value.active_run_id,
+    {
+      path: ["active_run_id"],
+      message: "chat.active_run_id must match chat.active_run.run_id",
+    },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run.agent_id === undefined ||
+      value.active_run.agent_id === value.agent_id,
+    {
+      path: ["active_run", "agent_id"],
+      message: "chat.active_run.agent_id must match chat.agent_id",
+    },
   );
 export const task = z.object({
   task_id: id,
