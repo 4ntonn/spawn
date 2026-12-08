@@ -84,11 +84,21 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     requireCondition(!curveAccount.executable && ownerBase58(curveAccount.owner)===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
-    requireCondition(clock!==null&&typeof clock==='object'&&typeof clock.now==='function','INVALID_VERIFICATION_CLOCK');
+    requireCondition(clock!==null&&typeof clock==='object'&&!Array.isArray(clock),'INVALID_VERIFICATION_CLOCK');
     // Like prepareLaunch's quoteTime: duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm.
-    const verifiedAt:unknown=clock.now();
-    requireCondition(verifiedAt !== null && typeof verifiedAt === 'object' && typeof (verifiedAt as Date).getTime === 'function' && typeof (verifiedAt as Date).toISOString === 'function' && Number.isFinite((verifiedAt as Date).getTime()),'INVALID_VERIFICATION_CLOCK');
-    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:(verifiedAt as Date).toISOString(),wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
+    const nowFn=clock.now;
+    requireCondition(typeof nowFn==='function','INVALID_VERIFICATION_CLOCK');
+    const verifiedAt:unknown=nowFn.call(clock);
+    requireCondition(verifiedAt !== null && typeof verifiedAt === 'object' && !Array.isArray(verifiedAt),'INVALID_VERIFICATION_CLOCK');
+    const getTimeFn=(verifiedAt as Date).getTime;
+    const toIsoFn=(verifiedAt as Date).toISOString;
+    requireCondition(typeof getTimeFn === 'function' && typeof toIsoFn === 'function','INVALID_VERIFICATION_CLOCK');
+    const ms=getTimeFn.call(verifiedAt);
+    requireCondition(typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15,'INVALID_VERIFICATION_CLOCK');
+    const expectedIso=new Date(ms).toISOString();
+    const iso=toIsoFn.call(verifiedAt);
+    requireCondition(typeof iso === 'string' && iso === expectedIso,'INVALID_VERIFICATION_CLOCK');
+    return {status:'finalized',receipt:{intent_id:launch.intent_id,parameters_hash:launch.parameters_hash,message_hash:launch.message_hash,transaction_signature:signature,network:launch.network,genesis_hash:genesis,slot:observation.slot,verified_at:expectedIso,wallet_public_key:launch.wallet_public_key,creator_public_key:launch.wallet_public_key,mint_address:launch.mint_address,metadata_uri:launch.metadata_uri,metadata_hash:launch.metadata_hash,pump_program:OFFICIAL_PUMP_PROGRAM,token_program:TOKEN_PROGRAM,decimals:6,bonding_curve_address:curveAddress,status:'finalized'}};
   }catch(error){
     if(error instanceof RpcReadError) return {status:'inconclusive',reason:error.message};
     return {status:'rejected',reason:error instanceof LaunchError?error.code:'MALFORMED_TRANSACTION_OR_ACCOUNT'};
