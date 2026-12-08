@@ -227,7 +227,21 @@ export type ContentWorkflowEvaluation = z.infer<
 export const contentWorkflowInspectCommand = z
   .object({
     format: z.literal("api"),
-    graph_json: z.string().min(1).max(CONTENT_WORKFLOW_LIMITS.graphBytes),
+    graph_json: z
+      .string()
+      .min(1)
+      .max(CONTENT_WORKFLOW_LIMITS.graphBytes)
+      .refine((value) => value.trim().length > 0, {
+        message: "graph_json must not be empty",
+      })
+      .refine(
+        (value) =>
+          new TextEncoder().encode(value).length <=
+          CONTENT_WORKFLOW_LIMITS.graphBytes,
+        {
+          message: "graph_json exceeds byte limit",
+        },
+      ),
   })
   .strict();
 export const comfyGraphInspection = z
