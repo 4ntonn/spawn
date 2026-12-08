@@ -92,6 +92,22 @@ test("rejects bidi embedding, override and isolate controls in name and descript
   assert.deepEqual(checkManifest(m), []);
 });
 
+test("rejects zero-width characters in name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u200b"],
+    ["name", "Neon\u2060Karaoke"],
+    ["description", "Lyrics \ufefffirst"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no zero-width characters")),
+      `expected a zero-width error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
 test("rejects lone surrogates in name and description", () => {
   for (const [field, value] of [["name", "Neon\ud800Karaoke"], ["description", "Bad \udc00 description"]]) {
     const m = structuredClone(validStyle);
