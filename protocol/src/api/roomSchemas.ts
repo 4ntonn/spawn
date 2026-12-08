@@ -178,12 +178,17 @@ export const content = z.discriminatedUnion("type", [
       }),
     ),
   }),
-  z.object({
-    type: z.literal("code_diff_review"),
-    diff_artifact_id: id,
-    review_artifact_id: id,
-    verdict,
-  }),
+  z
+    .object({
+      type: z.literal("code_diff_review"),
+      diff_artifact_id: id,
+      review_artifact_id: id,
+      verdict,
+    })
+    .refine((value) => value.diff_artifact_id !== value.review_artifact_id, {
+      path: ["review_artifact_id"],
+      message: "review_artifact_id must differ from diff_artifact_id",
+    }),
   z.object({
     type: z.literal("research_findings"),
     summary: s,
