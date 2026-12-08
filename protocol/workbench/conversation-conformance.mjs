@@ -280,6 +280,24 @@ export const CONVERSATION_CONFORMANCE_CASES = Object.freeze([
     },
   },
   {
+    id: 'revocation-waits-for-its-scope',
+    covers: 'a pending revocation fires only on a check of its own scope',
+    run(h) {
+      const id = negotiated(h);
+      h.revokeAfterNextCheck('b', WRITE);
+      // A read-only call answers yes for READ, not WRITE: it must not
+      // consume the pending WRITE revocation, and it must not lose the grant.
+      must(h.call('b', 'spawn_list_conversations', {}).conversations.length === 1, 'a read-only call still lists the conversation');
+      must(read(h, 'b', id).message_count === 1, 'a read still succeeds while the WRITE revocation waits');
+      // The grant is intact again, so the next write is the one the pending
+      // revocation lands on: entry check passes, recheck fails, write rolls back.
+      h.grant('b', WRITE);
+      refuses(() => send(h, 'b', id, 'b-1', 'Revoked mid-write'), DENIED, 'the pending WRITE revocation still fires on the next write after read-only calls');
+      must(read(h, 'a', id).message_count === 1, 'the interrupted write rolled back');
+      refuses(() => send(h, 'b', id, 'b-1', 'Revoked mid-write'), DENIED, 'the revocation is kept after the call');
+    },
+  },
+  {
     id: 'discovery-hides-private',
     covers: 'discovery exposes no hidden target or private history',
     run(h) {

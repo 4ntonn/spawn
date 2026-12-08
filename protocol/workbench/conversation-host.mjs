@@ -80,9 +80,11 @@ export function openConversationHost(path, options = {}) {
     authorize(capability, _action, p) {
       if (!CONVERSATION_SCOPES.includes(capability) || !granted(p, capability)) return false;
       // A revocation that lands during a call is observed at once and stored
-      // after the call, outside the transaction it interrupted.
-      const key = principalKey(p), pending = armed.get(key);
-      if (pending) { armed.delete(key); observed.set(key + ' ' + pending.scope, pending); }
+      // after the call, outside the transaction it interrupted. A pending
+      // revocation is keyed by (principal, scope): a read-only call answers
+      // yes for READ, not for the armed scope, so it must not consume it.
+      const key = principalKey(p) + ' ' + capability, pending = armed.get(key);
+      if (pending) { armed.delete(key); observed.set(key, pending); }
       return true;
     },
   };
@@ -121,7 +123,7 @@ export function openConversationHost(path, options = {}) {
     grant: (who, s) => setGrant(who, s, true),
     /** Revoke a scope right after the host next answers yes for that
      * participant: between the entry check and the recheck after the write. */
-    revokeAfterNextCheck(who, s) { armed.set(principalKey(principal(who)), {who, scope: scope(s)}); },
+    revokeAfterNextCheck(who, s) { armed.set(principalKey(principal(who)) + ' ' + scope(s), {who, scope: scope(s)}); },
     /** Host-side membership revocation: the participant leaves the conversation. */
     leave: (who, conversationId) => run(() => negotiation.leave(conversationId, (principal(who), subjects.get(who)))),
     /** Close every handle and open the same file again, as after a restart. */
