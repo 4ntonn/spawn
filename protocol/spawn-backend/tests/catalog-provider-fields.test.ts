@@ -39,4 +39,18 @@ describe("contentWorkflowCatalog provider non-empty field validation", () => {
       }
     }
   });
+    it("rejects providers with empty or whitespace-only source labels", () => {
+      for (const blank of ["", "   "]) {
+        const result = contentWorkflowCatalog.safeParse({
+          ...baseCatalog,
+          providers: [
+            {
+              ...validProvider,
+              sources: [{ ...validProvider.sources[0], label: blank }],
+            },
+            ],
+        });
+        expect(result.success).toBe(false);
+      }
+    });
 });
