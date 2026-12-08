@@ -3,8 +3,13 @@ import math
 import unittest
 from copy import deepcopy
 
-from spawn_clipper.policy import OPENSHORTS_COMMIT, PolicyError, parse_render_request
-from spawn_clipper.runner import _ass, _transcript
+from spawn_clipper.policy import (
+    OPENSHORTS_COMMIT,
+    PolicyError,
+    parse_render_request,
+    windows_from_transcript,
+)
+from spawn_clipper.runner import _ass, _captions_between, _transcript
 
 
 def timed_words():
@@ -227,6 +232,124 @@ class KaraokeAssTest(unittest.TestCase):
 
     def test_empty_captions_stay_empty(self):
         self.assertEqual(events(_ass([])), [])
+
+
+def _word_timed_segment(start_ms=0, end_ms=90_000, words=None):
+    words = words if words is not None else [
+        {"start_ms": start, "end_ms": start + 10_000, "text": text}
+        for start, text in zip(
+            range(0, 90_000, 10_000),
+            ("alpha", "bravo", "charlie", "delta", "echo",
+             "foxtrot", "golf", "hotel", "india"),
+        )
+    ]
+    return {
+        "start_ms": start_ms,
+        "end_ms": end_ms,
+        "text": " ".join(word["text"] for word in words),
+        "words": words,
+    }
+
+
+class RunnerFinalCaptionsTest(unittest.TestCase):
+    """The runner's FINAL captions, not just the window bounds.
+
+    windows_from_transcript keeps the clip ranges for one 90s segment,
+    but run_job() then rebuilds each clip's captions from the original
+    segment via _captions_between. Before this fix both clips carried the
+    segment's full opening and closing text, each labeled with that
+    clip's timestamps, so the retained tail displayed speech from the
+    opening. A boundary-crossing caption keeps only the words verified
+    inside the clip, and is omitted when the segment has no word timing.
+    """
+
+    def _final_clips(self, segments, duration_ms=120_000, max_clips=4):
+        # Exactly the composition run_job() performs: windows first, then
+        # _captions_between overwrites each clip's captions.
+        clips = windows_from_transcript(segments, duration_ms, max_clips)
+        for clip in clips:
+            clip["captions"] = _captions_between(
+                {"segments": segments}, clip["in_ms"], clip["out_ms"]
+            )
+        return clips
+
+    def test_long_segment_without_word_timing_has_no_captions(self):
+        clips = self._final_clips(
+            [{"start_ms": 0, "end_ms": 90_000,
+              "text": "Opening words here and closing words there"}]
+        )
+        # The clip ranges are kept: the tail is still suggested.
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        # But neither clip may display the full text: its timing across
+        # the 60s boundary is unknown.
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+
+    def test_long_segment_with_word_timing_keeps_only_in_clip_words(self):
+        clips = self._final_clips([_word_timed_segment()])
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 60_000,
+            "text": "alpha bravo charlie delta echo foxtrot",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 60_000, "end_ms": 90_000,
+            "text": "golf hotel india",
+        }])
+
+    def test_word_straddling_the_boundary_belongs_to_neither_clip(self):
+        words = [
+            {"start_ms": 0, "end_ms": 10_000, "text": "alpha"},
+            {"start_ms": 10_000, "end_ms": 20_000, "text": "bravo"},
+            {"start_ms": 20_000, "end_ms": 30_000, "text": "charlie"},
+            {"start_ms": 30_000, "end_ms": 40_000, "text": "delta"},
+            {"start_ms": 40_000, "end_ms": 50_000, "text": "echo"},
+            # Spoken across the 60s cut: neither clip can claim it whole.
+            {"start_ms": 55_000, "end_ms": 65_000, "text": "foxtrot"},
+            {"start_ms": 65_000, "end_ms": 75_000, "text": "golf"},
+            {"start_ms": 75_000, "end_ms": 85_000, "text": "hotel"},
+            {"start_ms": 85_000, "end_ms": 90_000, "text": "india"},
+        ]
+        clips = self._final_clips([_word_timed_segment(words=words)])
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 50_000,
+            "text": "alpha bravo charlie delta echo",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 65_000, "end_ms": 90_000,
+            "text": "golf hotel india",
+        }])
+
+    def test_malformed_word_timing_omits_the_caption_instead_of_crashing(self):
+        broken = _word_timed_segment()
+        broken["words"] = [{"start_ms": "soon", "end_ms": 10_000, "text": "alpha"}]
+        clips = self._final_clips([broken])
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+        unlisted = _word_timed_segment()
+        unlisted["words"] = "not a list"
+        clips = self._final_clips([unlisted])
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+
+    def test_segments_fully_inside_a_clip_keep_their_caption(self):
+        clips = self._final_clips([
+            {"start_ms": 0, "end_ms": 30_000, "text": "First half"},
+            {"start_ms": 65_000, "end_ms": 90_000, "text": "Second half"},
+        ])
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 30_000), (65_000, 90_000)],
+        )
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 30_000, "text": "First half",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 65_000, "end_ms": 90_000, "text": "Second half",
+        }])
 
 
 if __name__ == "__main__":
