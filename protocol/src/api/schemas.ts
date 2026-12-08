@@ -444,17 +444,54 @@ export const launch = z.object({
       }),
     )
     .optional(),
-}).refine(
-  (value) =>
-    !value.verified_receipt ||
-    value.verified_mint_address === null ||
-    value.verified_receipt.mint_address === value.verified_mint_address,
-  {
-    path: ["verified_receipt", "mint_address"],
-    message:
-      "launch.verified_receipt.mint_address must match launch.verified_mint_address",
-  },
-);
+}).superRefine((value, ctx) => {
+  if (
+    value.verified_receipt &&
+    value.verified_mint_address !== null &&
+    value.verified_receipt.mint_address !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "mint_address"],
+      message:
+        "launch.verified_receipt.mint_address must match launch.verified_mint_address",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.wallet_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "wallet_public_key"],
+      message:
+        "launch.verified_receipt.wallet_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.network !== value.network
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "network"],
+      message: "launch.verified_receipt.network must match launch.network",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.creator_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "creator_public_key"],
+      message:
+        "launch.verified_receipt.creator_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+});
 export const session = z.object({
   authenticated: z.boolean(),
   project_id: str.nullable(),
