@@ -85,6 +85,11 @@ test('a preference superseded before acceptance can be reviewed, accepted and pi
   assert.deepEqual(await applyRecipientCommand(port, scope, { kind: 'review', id: 'critic-other', review: {
     candidate: replacementView.objectSha256, predecessor: null, epoch: 1, sources: [other], reviewReceipt: hash('review'), verdict: 'supports',
   } }), { state: 'refused', reason: 'invalid' });
+  // The candidate built from the superseded text is stale and is not accepted or reused.
+  assert.deepEqual(await applyRecipientCommand(port, scope, { kind: 'review', id: 'critic-stale', review: {
+    candidate: view.objectSha256, predecessor: null, epoch: 1, sources: [replacement], reviewReceipt: hash('review'), verdict: 'supports',
+  } }), { state: 'refused', reason: 'invalid' });
+  assert.equal(state.pending, null);
   // The replacement text is a new candidate (its own SHA-256), reviewed against the replacement pin.
   assert.deepEqual(await applyRecipientCommand(port, scope, { kind: 'review', id: 'critic', review: {
     candidate: replacementView.objectSha256, predecessor: null, epoch: 1, sources: [replacement], reviewReceipt: hash('review'), verdict: 'supports',

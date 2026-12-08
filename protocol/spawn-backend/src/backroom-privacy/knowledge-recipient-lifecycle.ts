@@ -18,6 +18,8 @@ export type RecipientState = Readonly<{
   blocked: readonly SourcePin[];
   pending: Review | null;
   accepted: Accepted | null;
+  /** Candidates built from a genesis that a pre-acceptance correction amended. Absent until then. */
+  retiredCandidates?: readonly string[];
 }>;
 export type RecipientCommand =
   | { kind: "review"; id: string; review: Review }
@@ -101,6 +103,8 @@ export function recipientLocalReuse(state: RecipientState): string | null {
   }
   return !intersects(clonedSources.value, blocked) ? revision : null;
 }
+const retired = (state: RecipientState): readonly string[] =>
+  Array.isArray(state.retiredCandidates) ? state.retiredCandidates : [];
 function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
   return { next: state, reply: { state: "refused", reason } };
 }
@@ -134,7 +138,10 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
     // genesis is unamended (epoch 0): a pre-acceptance correction changes the genesis
     // sources, so the candidate built from them (for example the exact bytes of a
     // superseded source) must be rebuilt, or a supersede bricks the recipient.
-    if (!state.accepted && ((state.epoch === 0 && r.candidate !== state.initialCandidate) || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
+    // A candidate built from the genesis before such a correction (the original one, or
+    // a reviewed one the correction fenced) is stale and stays refused.
+    if (!state.accepted && ((state.epoch === 0 && r.candidate !== state.initialCandidate) ||
+      retired(state).includes(r.candidate) || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     return { next: { ...state, pending: r, known: union(state.known,r.sources) }, reply: { state: "reviewed", candidate: r.candidate } };
   }
@@ -171,7 +178,13 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
       initialSources = state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target));
     }
   }
-  const next = { ...state, blocked, initialSources, known, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending };
+  // Before acceptance, a correction that affects the genesis or the pending review makes
+  // the candidates built from those sources stale: the rebuilt candidate must differ.
+  const retiredCandidates = !state.accepted && newlyAffected
+    ? [...new Set([...retired(state), state.initialCandidate, ...(state.pending ? [state.pending.candidate] : [])])].sort()
+    : state.retiredCandidates;
+  const next = { ...state, blocked, initialSources, known, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending,
+    ...(retiredCandidates ? { retiredCandidates } : {}) };
   return { next, reply: { state: "correction_recorded", quarantined: recipientLocalReuse(next) === null } };
 }
 /** The durable port owns the original, not this process. Lost acknowledgements
