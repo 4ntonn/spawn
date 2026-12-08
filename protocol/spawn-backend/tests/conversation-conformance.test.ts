@@ -162,6 +162,19 @@ describe("conversation fixture host", () => {
     host.close();
   });
 
+  it("leaves a fresh store unused when its first open is refused", () => {
+    const path = storeFile();
+    expect(codeOf(() => openConversationHost(path, { pageSize: 101 }))).toBe("CONVERSATION_INVALID");
+    // The corrected open is still a first open: every target is registered.
+    const host = openConversationHost(path, { pageSize: 4 });
+    try {
+      expect(host.call("a", "spawn_list_conversation_targets", {}).targets).toEqual([
+        { target: host.targets.backroom, label: "AL1C3" }, { target: host.targets.a, label: "Project A" }, { target: host.targets.b, label: "Project B" },
+      ]);
+      expect(host.call("a", "spawn_open_conversation", { idempotency_key: "a-open", target: host.targets.b }).conversation_id).toMatch(/^conv_/);
+    } finally { host.close(); }
+  });
+
   it("refuses a store whose grant record is missing or damaged instead of granting afresh", () => {
     const path = storeFile();
     const host = openConversationHost(path);
