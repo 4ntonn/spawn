@@ -98,6 +98,16 @@ export const run = z
       })
       .optional(),
   })
+  .refine(
+    (value) =>
+      value.attempt_count === undefined ||
+      value.attempts === undefined ||
+      value.attempt_count >= value.attempts.length,
+    {
+      path: ["attempt_count"],
+      message: "run.attempt_count must be at least run.attempts.length",
+    },
+  )
   .transform((value) => {
     const attempt = value.attempts?.length
       ? value.attempts.reduce((latest, item) =>
