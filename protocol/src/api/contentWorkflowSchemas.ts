@@ -234,7 +234,21 @@ export type ContentWorkflowEvaluation = z.infer<
 export const contentWorkflowInspectCommand = z
   .object({
     format: z.literal("api"),
-    graph_json: z.string().min(1).max(CONTENT_WORKFLOW_LIMITS.graphBytes),
+    graph_json: z
+      .string()
+      .min(1)
+      .max(CONTENT_WORKFLOW_LIMITS.graphBytes)
+      .refine((value) => value.trim().length > 0, {
+        message: "graph_json must not be empty",
+      })
+      .refine(
+        (value) =>
+          new TextEncoder().encode(value).length <=
+          CONTENT_WORKFLOW_LIMITS.graphBytes,
+        {
+          message: "graph_json exceeds byte limit",
+        },
+      ),
   })
   .strict();
 export const comfyGraphInspection = z
@@ -263,10 +277,10 @@ export const comfyGraphInspection = z
         z
           .object({
             severity: z.enum(["error", "warning"]),
-            code: z.string().max(80),
+            code: z.string().trim().min(1).max(80),
             node_id: z.string().max(160).optional(),
             input: z.string().max(160).optional(),
-            message: z.string().max(500),
+            message: z.string().trim().min(1).max(500),
           })
           .strict(),
       )
@@ -319,7 +333,7 @@ export const contentWorkflowCatalog = z
   .object({
     catalog_version: z.literal("content-workflows-v1"),
     checked_at: z.string(),
-    native_presets: z.array(z.string().min(1).max(80)).max(6),
+    native_presets: z.array(z.string().trim().min(1).max(80)).max(6),
     providers: z
       .array(
         z

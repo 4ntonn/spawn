@@ -190,7 +190,7 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
-          check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(shot.shot_id), "must not contain control characters");
+          check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
         }
         // Ids compare after trimming and NFC normalization, like room names:

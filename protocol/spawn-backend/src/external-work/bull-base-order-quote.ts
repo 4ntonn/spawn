@@ -25,7 +25,7 @@ const planner = z.object({
       z.object({
         name: z.string(),
         transaction: z.object({
-          chainId: z.number(),
+          chainId: z.literal(8453),
           from: z.string(),
           to: z.string(),
           value: z.string(),
