@@ -174,6 +174,39 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
     ).toBe(true);
   });
 
+  it("rejects a boundedText value with no visible content once joiners are stripped", () => {
+    // A review reason of only U+200C/U+200D (or joiners wrapped in spaces)
+    // has no visible content: the nonblank requirement must still hold with
+    // the allowed joiners removed from the validation copy only.
+    for (const reason of ["\u200C", "\u200D", " \u200C ", "\u200C\u200D"]) {
+      expect(
+        reviewSchema.safeParse({
+          review_id: "rev_1",
+          order_id: "order_1",
+          manifest_hash: HASH,
+          reviewer_agent_id: "rev_agent",
+          reviewer_agent_version: 1,
+          decision: "approve",
+          evidence_hash: HASH,
+          reason,
+        }).success,
+      ).toBe(false);
+    }
+    // The original text is stored unchanged when it does parse.
+    const parsed = reviewSchema.safeParse({
+      review_id: "rev_1",
+      order_id: "order_1",
+      manifest_hash: HASH,
+      reviewer_agent_id: "rev_agent",
+      reviewer_agent_version: 1,
+      decision: "approve",
+      evidence_hash: HASH,
+      reason: "گزارش پژوهش‌گران",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.reason).toBe("گزارش پژوهش‌گران");
+  });
+
   it("validates RFC 9110 media-type syntax on artifactManifestSchema items[].mime_type", () => {
     for (const good of [
       "text/markdown",

@@ -109,6 +109,18 @@ describe("generated conversation descriptors served by the negotiation state mac
     } finally { store.close(); }
   });
 
+  it("rejects a participation terms purpose with no visible content once joiners are stripped", () => {
+    // A purpose of only U+200C/U+200D (or joiners wrapped in spaces) has no
+    // visible content: the nonblank requirement must still hold with the
+    // allowed joiners removed from the validation copy only.
+    const { store, conv } = openHost();
+    try {
+      for (const purpose of ["\u200C", "\u200D", " \u200C "]) {
+        expect(errorOf(() => new ConversationTools(conv, catalog(), { terms: { purpose } }))).toBe("CONVERSATION_INVALID");
+      }
+    } finally { store.close(); }
+  });
+
   it("runs discovery, invitation, reply, agreement and an unfunded draft between two projects", () => {
     const { store, conv, tools } = openHost();
     try {

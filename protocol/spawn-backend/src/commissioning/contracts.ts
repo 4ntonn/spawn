@@ -23,7 +23,11 @@ const boundedText = (max: number) =>
     .min(1)
     .refine(
       (v) =>
-        v.trim().length > 0 &&
+        // Nonblank means visible content: strip the allowed joiners from the
+        // validation copy only, so a value of only U+200C/U+200D (or joiners
+        // wrapped in spaces) is still blank. The original text is returned
+        // and stored unchanged.
+        v.replace(/[\u200C\u200D]/g, "").trim().length > 0 &&
         !LONE_SURROGATE.test(v) &&
         !FORBIDDEN_TEXT_CHARS.test(v) &&
         bytes(v) <= max,
