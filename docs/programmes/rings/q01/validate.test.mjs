@@ -196,7 +196,7 @@ test('CLI rejects a duplicate object key instead of keeping the last value', () 
   }
 });
 
-test('CLI accepts a projection file path that needs URL encoding', () => {
+test('the CLI still validates when it is reached through a symlinked directory', (t) => {
   // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, as for a
   // macOS TMPDIR or a linked worktree, so a lexical entry check skipped the CLI body.
   const home = mkdtempSync(join(tmpdir(), 'q01-validate-'));
