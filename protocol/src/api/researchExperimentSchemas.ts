@@ -262,6 +262,12 @@ export const researchExperimentRecord = z.object({
     entries: z.array(resourceEntry).max(RESEARCH_EXPERIMENT_LIMITS.resources),
   }).strict(),
   analyses: z.array(analysis).max(RESEARCH_EXPERIMENT_LIMITS.endpoints),
-  limitations: z.array(text).min(1).max(64),
+  limitations: z
+    .array(text)
+    .min(1)
+    .max(64)
+    .refine((items) => new Set(items).size === items.length, {
+      message: "Duplicate limitation entry in researchExperimentRecord",
+    }),
 }).strict();
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;
