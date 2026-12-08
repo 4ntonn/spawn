@@ -632,7 +632,7 @@ def parse_render_request(raw: bytes) -> dict:
         if "crop" in clip and clip["crop"] is not None:
             validate_crop(clip["crop"])
         if "captions" in clip and clip["captions"] is not None:
-            validate_captions(clip["captions"])
+            validate_captions(clip["captions"], end - start)
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
         if "caption_style" in clip:
@@ -681,7 +681,7 @@ def _caption_text_invalid(text: str) -> bool:
                or 0x2066 <= ord(char) <= 0x2069 for char in text)
 
 
-def validate_captions(captions: object) -> None:
+def validate_captions(captions: object, duration_ms: int) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
     if not isinstance(captions, list) or len(captions) > 32:
         raise PolicyError("REQUEST_INVALID")
@@ -696,7 +696,10 @@ def validate_captions(captions: object) -> None:
             raise PolicyError("REQUEST_INVALID")
         start = caption["from_ms"]
         end = caption["to_ms"]
-        if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end:
+        # Caption times are relative to the clip, like caption words and edit
+        # cues; the Creator schema rejects rows past the clip bounds, and the
+        # ASS generator would otherwise silently clamp or drop them.
+        if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end or end > duration_ms:
             raise PolicyError("REQUEST_INVALID")
 
 
