@@ -434,7 +434,17 @@ export const launch = z.object({
       }),
     )
     .optional(),
-});
+}).refine(
+  (value) =>
+    !value.verified_receipt ||
+    value.verified_mint_address === null ||
+    value.verified_receipt.mint_address === value.verified_mint_address,
+  {
+    path: ["verified_receipt", "mint_address"],
+    message:
+      "launch.verified_receipt.mint_address must match launch.verified_mint_address",
+  },
+);
 export const session = z.object({
   authenticated: z.boolean(),
   project_id: str.nullable(),
