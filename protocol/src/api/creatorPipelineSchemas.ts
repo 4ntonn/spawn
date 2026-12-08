@@ -81,7 +81,11 @@ export const creatorClipNode = z
             to_ms: z.number().int().positive(),
             text: z.string().trim().min(1).max(240),
           })
-          .strict(),
+          .strict()
+          .refine((caption) => caption.to_ms > caption.from_ms, {
+            path: ["to_ms"],
+            message: "Caption to_ms must exceed from_ms",
+          }),
       )
       .max(CREATOR_LIMITS.captions),
     audio: z.enum(["source", "muted"]),
