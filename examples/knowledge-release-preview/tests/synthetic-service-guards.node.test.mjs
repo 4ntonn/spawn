@@ -107,7 +107,7 @@ test('readReleaseCatalog rejects labels carrying lone surrogates, control charac
   // a lone surrogate breaks the text downstream, and a control or bidi
   // character can spoof what the item is. All three are refused, like the
   // same characters in template text and catalogue ids elsewhere.
-  for (const bad of ['Verified\uD800 rule', 'Verified\u0007 rule', 'Verified\u202E rule', 'Verified\u200B rule']) {
+  for (const bad of ['Verified\uD800 rule', 'Verified\u0007 rule', 'Verified\u202E rule', 'Verified\u200B rule', 'Verified\t rule', 'Verified\n rule', 'Verified\r rule']) {
     assert.throws(() => readReleaseCatalog(catalogWith(bad, 'Recipient research'), fixtureSource, clock));
     assert.throws(() => readReleaseCatalog(catalogWith('Verified extraction rule', bad), fixtureSource, clock));
   }
