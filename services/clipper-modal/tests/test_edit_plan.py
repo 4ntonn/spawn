@@ -42,15 +42,25 @@ class EditManifestTest(unittest.TestCase):
         self.assertEqual(plan["caption_words"][1], {"from_ms": 800, "to_ms": 1100, "text": "complete"})
 
     def test_cue_text_rejects_control_and_bidi_characters(self):
-        for text in ("pay \u202eevil", "pay \x7fevil", "pay \x00evil"):
+        # Captions and words must agree, so both change together: the refusal
+        # can only come from the character itself.
+        def with_word(text):
             plan = read_edit_manifest(fixture())
             plan["caption_words"][0]["text"] = text
+            plan["captions"] = [{
+                "from_ms": plan["caption_words"][0]["from_ms"],
+                "to_ms": plan["caption_words"][-1]["to_ms"],
+                "text": " ".join(word["text"] for word in plan["caption_words"]),
+            }]
+            return envelope(plan)
+
+        for text in ("pay\nevil", "pay evil"):
+            with self.subTest(text=text):
+                parsed = read_edit_manifest(with_word(text))
+                self.assertEqual(parsed["caption_words"][0]["text"], text)
+        for text in ("pay \u202eevil", "pay \x7fevil", "pay \x00evil"):
             with self.subTest(text=text), self.assertRaises(PolicyError):
-                read_edit_manifest(envelope(plan))
-        plan = read_edit_manifest(fixture())
-        plan["caption_words"][0]["text"] = "pay\nevil"
-        parsed = read_edit_manifest(envelope(plan))
-        self.assertEqual(parsed["caption_words"][0]["text"], "pay\nevil")
+                read_edit_manifest(with_word(text))
 
     def test_rejects_changed_original_source_and_conflicting_outer_values(self):
         manifest = fixture()
