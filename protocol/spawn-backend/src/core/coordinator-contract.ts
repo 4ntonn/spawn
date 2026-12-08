@@ -601,11 +601,15 @@ export function coordinatorPlanningPrompt(
     422,
   );
   const contract = coordinatorPlanningContract(roomKind, parentCap, perCallCap);
-  assert(
-    !outputContract || hash(outputContract) === hash(contract),
-    "COORDINATOR_PLAN_INVALID",
-    422,
-  );
+  if (outputContract !== undefined) {
+    const parsedContract =
+      coordinatorPlanOutputContractSchema.safeParse(outputContract);
+    assert(
+      parsedContract.success && hash(parsedContract.data) === hash(contract),
+      "COORDINATOR_PLAN_INVALID",
+      422,
+    );
+  }
   const schema = coordinatorPlanJsonSchema(contract);
   return [
     outputContract
