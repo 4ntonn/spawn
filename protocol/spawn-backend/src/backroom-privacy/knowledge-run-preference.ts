@@ -21,6 +21,8 @@ export interface RetrievedWorkPreference {
 export function buildAcceptedPreferencePin(scope: RecipientScope, state: RecipientState, view: RetrievedWorkPreference) {
   if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
       !state || typeof state !== 'object' || Array.isArray(state) ||
+      !state.accepted || typeof state.accepted !== 'object' || Array.isArray(state.accepted) ||
+      !Array.isArray(state.accepted.sources) ||
       !view || typeof view !== 'object' || Array.isArray(view) ||
       !view.recipient || typeof view.recipient !== 'object' || Array.isArray(view.recipient) ||
       !view.source || typeof view.source !== 'object' || Array.isArray(view.source)) {

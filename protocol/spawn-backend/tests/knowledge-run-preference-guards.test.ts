@@ -104,6 +104,16 @@ describe('buildAcceptedPreferencePin runtime input guards', () => {
         }),
       ).toThrowError('WORK_PREFERENCE_NOT_ACCEPTED');
     }
+
+    for (const badAccepted of [{}, 'bad', [], { sources: 'bad' }, { sources: null }]) {
+      expect(() =>
+        buildAcceptedPreferencePin(
+          scope,
+          { ...state, accepted: badAccepted } as unknown as RecipientState,
+          view,
+        ),
+      ).toThrowError('WORK_PREFERENCE_NOT_ACCEPTED');
+    }
   });
 
   it('still builds a pin for valid accepted state and projection', async () => {
