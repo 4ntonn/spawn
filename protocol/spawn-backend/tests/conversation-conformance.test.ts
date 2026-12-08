@@ -200,6 +200,17 @@ describe("conversation fixture host", () => {
     emptied.store.atomic(() => emptied.store.sql.exec("DELETE FROM conversation_targets_v1"));
     expect(codeOf(() => emptied.restart())).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
     expect(codeOf(() => openConversationHost(emptiedPath))).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+
+    // The earlier code committed each target alone: a first open stopped
+    // after the first two targets left a partial set.
+    const partialPath = storeFile(), partial = openConversationHost(partialPath);
+    partial.store.atomic(() => partial.store.sql.exec("DELETE FROM conversation_targets_v1 WHERE target_ref IN ('inst-b-private','backroom-al1c3')"));
+    expect(codeOf(() => partial.restart())).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    expect(codeOf(() => openConversationHost(partialPath))).toBe("FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED");
+    const kept = new SqliteWorkbenchStore(partialPath, { project_ref: "conversation-host", room_ref: "host" }, () => 1_800_000_000_000);
+    expect(Array.from(kept.sql.exec("SELECT target_ref FROM conversation_targets_v1 ORDER BY target_ref")).map((r) => (r as { target_ref: string }).target_ref)).toEqual(["inst-a", "inst-b"]);
+    expect(kept.getMeta("fixture-conversation-grants")).toBe(grants);
+    kept.close();
   });
 
   it("refuses a store whose grant record is missing or damaged instead of granting afresh", () => {

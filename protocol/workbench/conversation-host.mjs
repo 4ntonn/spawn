@@ -104,10 +104,11 @@ export function openConversationHost(path, options = {}) {
           if (retained) fail('FIXTURE_AUTHORITY_STATE_UNAVAILABLE');
           store.setMeta(GRANTS, JSON.stringify(Object.fromEntries(Object.values(PARTICIPANTS).map(p => [principalKey(p), [...CONVERSATION_SCOPES]]))));
         } else {
-          // A store left by an earlier refused first open holds grants but no
-          // targets. It is refused, not repaired: open a new database path.
+          // A store left by an earlier interrupted first open holds grants but
+          // misses some or all targets. It is refused, not repaired: open a
+          // new database path.
           const table = Array.from(store.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='conversation_targets_v1'")).length > 0;
-          if (!table || Array.from(store.sql.exec('SELECT 1 FROM conversation_targets_v1 LIMIT 1')).length === 0) fail('FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED');
+          if (!table || REGISTERED.some(([, t]) => Array.from(store.sql.exec('SELECT 1 FROM conversation_targets_v1 WHERE target_ref=?', t.target_ref)).length === 0)) fail('FIXTURE_INCOMPLETE_STORE_NEW_PATH_REQUIRED');
         }
         negotiation = new ConversationNegotiation(store, access, limits);
         tools = new ConversationTools(negotiation, catalog, {backrooms: {al1c3: 'backroom-al1c3'}});
