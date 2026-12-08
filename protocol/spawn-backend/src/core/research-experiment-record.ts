@@ -124,8 +124,10 @@ export function hashResearchAssignmentManifest(record: Pick<ResearchExperimentRe
       );
       const normalizedIds: string[] = [];
       for (let j = 0; j < attempt_ids.length; j++) {
-        assert(Object.hasOwn(attempt_ids, j) && typeof attempt_ids[j] === "string", "RESEARCH_RECORD_INVALID", 422);
-        normalizedIds.push(attempt_ids[j] as string);
+        assert(Object.hasOwn(attempt_ids, j), "RESEARCH_RECORD_INVALID", 422);
+        const attemptId = attempt_ids[j];
+        assert(typeof attemptId === "string", "RESEARCH_RECORD_INVALID", 422);
+        normalizedIds.push(attemptId);
       }
       assignments.push({
         assignment_id,

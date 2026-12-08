@@ -69,14 +69,25 @@ describe("hashResearchAssignmentManifest runtime input guards", () => {
     }
   });
 
-  it("reads record.assignments and record.attempts only once per call", () => {
+  it("reads record.assignments, record.attempts, and nested attempt_ids slots only once per call", () => {
     let assignmentReads = 0;
     let attemptReads = 0;
+    let nestedSlotReads = 0;
+    const attemptIds: unknown[] = ["t1"];
+    Object.defineProperty(attemptIds, 0, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        nestedSlotReads++;
+        if (nestedSlotReads > 1) throw new Error("attempt_ids[0] read twice");
+        return "t1";
+      },
+    });
     const record = {
       get assignments() {
         assignmentReads++;
         if (assignmentReads > 1) throw new Error("assignments read twice");
-        return [{ assignment_id: "a1", unit_id: "u1", lineage_id: "l1", condition_id: "c1", attempt_ids: ["t1"] }];
+        return [{ assignment_id: "a1", unit_id: "u1", lineage_id: "l1", condition_id: "c1", attempt_ids: attemptIds }];
       },
       get attempts() {
         attemptReads++;
@@ -88,6 +99,7 @@ describe("hashResearchAssignmentManifest runtime input guards", () => {
     expect(digest).toMatch(/^sha256:[a-f0-9]{64}$/);
     expect(assignmentReads).toBe(1);
     expect(attemptReads).toBe(1);
+    expect(nestedSlotReads).toBe(1);
   });
 
   it("produces a deterministic order-independent hash for valid manifests", () => {
