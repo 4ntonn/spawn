@@ -11,7 +11,9 @@ const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const LONE_SURROGATE =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
-const FORBIDDEN_TEXT_CHARS = /[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+// U+200C (ZWNJ) and U+200D (ZWJ) are Cf, but ordinary script shaping
+// in Persian/Arabic writing and inside emoji sequences — not spoofing.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 const MIME_TYPE_PATTERN =
   /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
 
@@ -21,7 +23,11 @@ const boundedText = (max: number) =>
     .min(1)
     .refine(
       (v) =>
-        v.trim().length > 0 &&
+        // Nonblank means visible content: strip the allowed joiners from the
+        // validation copy only, so a value of only U+200C/U+200D (or joiners
+        // wrapped in spaces) is still blank. The original text is returned
+        // and stored unchanged.
+        v.replace(/[\u200C\u200D]/g, "").trim().length > 0 &&
         !LONE_SURROGATE.test(v) &&
         !FORBIDDEN_TEXT_CHARS.test(v) &&
         bytes(v) <= max,

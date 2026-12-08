@@ -138,7 +138,7 @@ export class ConversationTools {
     check(contract.sha256 === CONVERSATION_CONTRACT_SHA256, 'CONVERSATION_CONTRACT_CHANGED');
     for (const t of contract.tools) check(Array.isArray(t.required_scopes) && t.required_scopes.length === 1 && t.required_scopes[0] === CONVERSATION_TOOL_SCOPES[t.name], 'CONVERSATION_CONTRACT_CHANGED');
     this.terms = opts.terms ?? {purpose: 'Ordinary Backroom conversation. Grants no execution, funding or publication authority.'};
-    check(plain(this.terms) && Object.keys(this.terms).join() === 'purpose' && typeof this.terms.purpose === 'string' && this.terms.purpose.trim().length > 0 && !/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(this.terms.purpose) && codePoints(this.terms.purpose) <= 1000);
+    check(plain(this.terms) && Object.keys(this.terms).join() === 'purpose' && typeof this.terms.purpose === 'string' && this.terms.purpose.replace(/[\u200C\u200D]/g, '').trim().length > 0 && !/(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(this.terms.purpose) && codePoints(this.terms.purpose) <= 1000);
     const aliases = schemas.get('spawn_open_conversation').properties.target.oneOf.find(s => s.properties.kind.const === 'backroom').properties.alias.enum;
     const backrooms = opts.backrooms ?? {};
     check(plain(backrooms) && Object.entries(backrooms).every(([alias, ref]) => aliases.includes(alias) && typeof ref === 'string' && REF.test(ref)));
