@@ -82,6 +82,17 @@ class PolicyError(ValueError):
         self.code = code
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    """One key, one value: a repeated key in a request body is rejected,
+    not silently resolved to its last value (same rule as edit_plan.py)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise PolicyError("REQUEST_INVALID")
+        result[key] = value
+    return result
+
+
 def assert_core_checkout(root: str | os.PathLike[str]) -> None:
     path = Path(root)
     if (path / "cloud").exists() or (path / "requirements-billing.txt").exists():
@@ -292,7 +303,7 @@ def parse_import_request(raw: bytes) -> dict:
     if len(raw) > MAX_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict) or set(payload) != {
@@ -329,7 +340,7 @@ def parse_job_request(raw: bytes) -> dict:
     if len(raw) > MAX_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
@@ -571,7 +582,7 @@ def parse_render_request(raw: bytes) -> dict:
     if len(raw) > MAX_RENDER_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
