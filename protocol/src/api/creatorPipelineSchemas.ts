@@ -112,7 +112,7 @@ export const creatorGenerationNode = z
   .object({
     node_id: id,
     kind: z.literal("generate_video"),
-    prompt: z.string().trim().min(1).max(4000),
+    prompt: z.string().max(4000),
     recipe_id: externalId.nullable(),
     role_id: externalId.nullable(),
     reference_artifact_id: externalId.nullable(),
@@ -544,17 +544,32 @@ export const creatorSaveCommand = z
     definition: creatorDefinition,
   })
   .strict()
-  .refine(
-    (value) =>
+  .superRefine((value, ctx) => {
+    if (
       value.pipeline_id === null
-        ? value.expected_revision === 0
-        : value.expected_revision >= 1,
-    {
-      path: ["expected_revision"],
-      message:
-        "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
-    },
-  );
+        ? value.expected_revision !== 0
+        : value.expected_revision < 1
+    ) {
+            ctx.addIssue({
+                      code: "custom",
+        path: ["expected_revision"],
+        message:
+          "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
+    });
+    }
+        value.definition.nodes.forEach((node, index) => {
+                if (
+                          node.kind === "generate_video" &&
+                          node.prompt.trim().length === 0
+                        ) {
+                          ctx.addIssue({
+                                      code: "custom",
+                                      path: ["definition", "nodes", index, "prompt"],
+                                      message: "generate_video prompt must not be empty",
+                          });
+                }
+        });
+    });
 export const creatorRevisionCommand = z
   .object({ expected_revision: revision })
   .strict();
