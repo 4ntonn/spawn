@@ -69,7 +69,10 @@ export class PrivateResearchSource {
       this.#init();if(this.#load(o))return null;
       fail(same(privateReleaseOffer(record),o,this.hash));const t=this.now(),policy_sha256=qualify(this.ports,o,t);
       fail(o.expires_at_ms>t&&shape(permit,['offer_sha256','policy_sha256','permit_sha256','issued_at_ms','valid_until_ms'])&&permit.offer_sha256===this.hash(o)&&permit.policy_sha256===policy_sha256&&nat(permit.issued_at_ms)&&nat(permit.valid_until_ms)&&permit.issued_at_ms<=t&&t<permit.valid_until_ms&&permit.valid_until_ms-permit.issued_at_ms<=LEASE&&permit.valid_until_ms<=o.expires_at_ms&&permit.permit_sha256===this.hash([V,permit.offer_sha256,policy_sha256,permit.issued_at_ms,permit.valid_until_ms]),'PRIVATE_RELEASE_PERMIT');bytes(text,o,this.hash);
-      const count=Array.from(this.sql.exec('SELECT COUNT(*) n FROM research_private_issued_v1 WHERE owner=? AND project=?',o.source.owner_id,o.source.project_id))[0].n;fail(count<LIMIT,'PRIVATE_RELEASE_CAPACITY');
+      // Admission counts issued originals whose delivery is still unknown. A
+      // recorded original has its destination receipt and frees its slot; its
+      // row stays so a repeat send returns that receipt. An unreadable row counts.
+      const count=Array.from(this.sql.exec("SELECT COUNT(*) n FROM research_private_issued_v1 WHERE owner=? AND project=? AND NOT (CASE WHEN json_valid(body) THEN COALESCE(json_extract(body,'$.state')='recorded',0) ELSE 0 END)",o.source.owner_id,o.source.project_id))[0].n;fail(count<LIMIT,'PRIVATE_RELEASE_CAPACITY');
       const r={offer:o,offer_sha256:this.hash(o),permit:copy(permit),state:'issued_unknown',receipt:null};this.sql.exec('INSERT INTO research_private_issued_v1 VALUES(?,?,?,?)',r.offer_sha256,o.source.owner_id,o.source.project_id,JSON.stringify(r));return {text};
     });
     if(!issued)return this.reconcile(o,subject);
