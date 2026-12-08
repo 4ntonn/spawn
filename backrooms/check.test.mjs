@@ -887,3 +887,25 @@ test("a symlinked directory is reported instead of being skipped", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("a FIFO proposal is reported instead of being skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-fifo-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const fifo = join(dir, "proposals", "fifo-room.json");
+    // mkfifo is POSIX-only; where it is unavailable there is nothing to pin.
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return;
+    const scanned = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(scanned.status, 1, scanned.stdout);
+    assert.match(scanned.stderr, /proposals\/fifo-room\.json: only regular \.json proposal files/);
+    const explicit = spawnSync(process.execPath, [join(dir, "check.mjs"), fifo], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.equal(explicit.status, 1, explicit.stdout);
+    assert.match(explicit.stderr, /proposal must be a regular file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
