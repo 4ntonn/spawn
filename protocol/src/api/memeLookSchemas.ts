@@ -12,10 +12,15 @@ export type MemeProduct = z.infer<typeof memeProduct>;
 // strip them: Default_Ignorable_Code_Point covers the Hangul fillers
 // (U+115F/U+1160/U+3164/U+FFA0) and the joiners (U+200C/U+200D); U+2800
 // (Braille blank) is not in that property and is listed explicitly.
+// \p{White_Space} is also stripped in this validation-only check because
+// JavaScript trim() does not remove U+0085 (NEXT LINE): a look named only
+// U+2800 + U+0085 otherwise survived both the strict guard and the
+// retained-room normalizer below (same hole the DasRasyo review on #1157
+// found in the affiliate creative guard).
 // U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
 const visibleText = (max: number) =>
   z
     .string()

@@ -31,6 +31,12 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       "\uFFA0",
       " \u2800 ",
       "\u2800\u115F",
+      // U+0085 (NEXT LINE) is Unicode White_Space but JavaScript trim()
+      // does not strip it, so a filler + NEL name survived the guard
+      // (same hole the DasRasyo review on #1157 found in the affiliate
+      // creative guard).
+      "\u2800\u0085",
+      "\u0085",
     ];
     for (const bad of blankOnly) {
       expect(

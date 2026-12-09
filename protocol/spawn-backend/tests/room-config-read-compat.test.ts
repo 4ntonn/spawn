@@ -116,5 +116,22 @@ describe("room config read compatibility", () => {
     expect(
       memeLookCatalogue.safeParse(retainedLooks("\u2800", "\u115F")).success,
     ).toBe(false);
+    // The same hole the affiliate guard had (#1157): a label of only
+    // U+2800 + U+0085 (NEXT LINE, which trim() does not strip) must also
+    // normalize on read, not survive as a blank label.
+    const nelParsed = room.safeParse(retainedRoom("\u2800\u0085", "\u0085"));
+    expect(nelParsed.success).toBe(true);
+    if (nelParsed.success) {
+      const looks = (
+        nelParsed.data.config as {
+          meme_looks?: { looks: { name: string; sample: { alt: string } | null }[] };
+        }
+      ).meme_looks?.looks;
+      expect(looks?.[0].name).toBe("Untitled look");
+      expect(looks?.[0].sample?.alt).toBe("Untitled look");
+    }
+    expect(
+      memeLookCatalogue.safeParse(retainedLooks("\u2800\u0085", "\u0085")).success,
+    ).toBe(false);
   });
 });
