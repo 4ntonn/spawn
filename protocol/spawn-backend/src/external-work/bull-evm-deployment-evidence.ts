@@ -119,8 +119,8 @@ export async function observeBullEvmDeployment(
   if (finalized.number === otherFinalized.number) check(sameHeader(finalized, otherFinalized));
   const common = finalized.number < otherFinalized.number ? finalized.number : otherFinalized.number;
   const number = replay ? BigInt(replay.block_number) : common;
-  if (number > common) return null;
   check(!replay || replay.genesis_hash === genesis.hash);
+  if (number > common) return null;
   const tag = "0x" + number.toString(16);
   const [block, otherBlock] = await Promise.all(ports.map(p => header(p, tag)));
   check(sameHeader(block, otherBlock) &&

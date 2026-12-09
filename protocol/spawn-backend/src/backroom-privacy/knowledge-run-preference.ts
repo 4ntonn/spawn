@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { recipientLocalReuse, type RecipientScope, type RecipientState } from './knowledge-recipient-lifecycle.ts';
 
 /** Only the receiving host supplies this projection, from its current authenticated Rings readPreference operation. */
@@ -19,11 +20,22 @@ export interface RetrievedWorkPreference {
  * preference (candidate = its exact UTF-8 bytes), rather than a procedure derived from several sources.
  * The caller reads state under the recipient's authorization for this child. A pin never grants retrieval. */
 export function buildAcceptedPreferencePin(scope: RecipientScope, state: RecipientState, view: RetrievedWorkPreference) {
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
+      !state || typeof state !== 'object' || Array.isArray(state) ||
+      !state.accepted || typeof state.accepted !== 'object' || Array.isArray(state.accepted) ||
+      !Array.isArray(state.accepted.sources) ||
+      !view || typeof view !== 'object' || Array.isArray(view) ||
+      !view.recipient || typeof view.recipient !== 'object' || Array.isArray(view.recipient) ||
+      !view.source || typeof view.source !== 'object' || Array.isArray(view.source)) {
+    throw Error('WORK_PREFERENCE_NOT_ACCEPTED');
+  }
   const accepted = state.accepted;
   const source = accepted?.sources[0];
   if (!accepted || recipientLocalReuse(state) !== accepted.revision || view.purpose !== 'retrieve' ||
       view.mediaType !== 'text/plain' || view.recipient.ownerId !== scope.ownerId ||
       view.recipient.projectId !== scope.projectId || accepted.candidate !== view.objectSha256 ||
+      typeof view.text !== 'string' ||
+      createHash('sha256').update(view.text, 'utf8').digest('hex') !== view.objectSha256 ||
       accepted.sources.length !== 1 || !source || source.releaseDigest !== view.manifestSha256 ||
       source.revisionDigest !== view.revisionBindingDigest) {
     throw Error('WORK_PREFERENCE_NOT_ACCEPTED');

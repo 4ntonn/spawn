@@ -1,9 +1,9 @@
 import {start,step,active,powered,maps,spikes,plate,keyAt,exit,W,H,PLAYING} from "./game.mjs";
   const $=selector=>document.querySelector(selector),canvas=$('canvas'),ctx=canvas.getContext('2d'),T=32;
-  const status=$('#status'),inventory=$('#inventory');
+  const status=$('#status'),inventory=$('#inventory'),startButton=$('#start');
   const art=window.SIGNAL_ART,frames=Object.fromEntries(art.frames.map(f=>[f.id,f]));
   let state=null,last=performance.now(),held=null;
-  function sprite(id,x,y){const f=frames[id];x*=T;y*=T;f.pixels.forEach((v,i)=>{ctx.fillStyle=art.palette[v];ctx.fillRect(x+(i%f.width)*T/f.width,y+Math.floor(i/f.width)*T/f.height,T/f.width,T/f.height);});}
+  function sprite(id,x,y){const f=frames[id];x*=T;y*=T;f.pixels.forEach((v,i)=>{ctx.fillStyle=art.palette[v];ctx.fillRect(x+(i%f.width)*T/f.width,y+(i/f.width|0)*T/f.height,T/f.width,T/f.height);});}
   function draw(){
     if(!state)return;
     ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -21,11 +21,11 @@ import {start,step,active,powered,maps,spikes,plate,keyAt,exit,W,H,PLAYING} from
     inventory.textContent=state.hasKey?'KEY ✓':'KEY —';
   }
   function act(action){if(state)state=step(state,action,0);draw();}
-  function restart(){held=null;state=start();last=performance.now();$('#start').textContent='Retry';canvas.focus();draw();}
-  $('#start').onclick=restart;
-  for(const b of document.querySelectorAll('[data-move]')){b.onpointerdown=()=>{held=b.dataset.move;act(held);};b.onclick=()=>act(b.dataset.move);}
+  function restart(){held=null;state=start();last=performance.now();startButton.textContent='Retry';canvas.focus();draw();}
+  startButton.onclick=restart;
+  for(const b of document.querySelectorAll('[data-move]')){const move=b.dataset.move;b.onpointerdown=()=>act(held=move);b.onclick=()=>act(move);}
   const dirs={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right'};
-  document.onkeydown=e=>{const k=e.key.toLowerCase();if(k==='enter'&&(!state||state.phase!==PLAYING)){e.preventDefault();restart();}else if(dirs[k]){e.preventDefault();held=dirs[k];act(held);}else if(k===' '){e.preventDefault();held=null;}};
+  document.onkeydown=e=>{const k=e.altKey||e.ctrlKey||e.metaKey?'':e.key.toLowerCase();if(k==='enter'&&(!state||state.phase!==PLAYING)){e.preventDefault();restart();}else if(dirs[k]){e.preventDefault();act(held=dirs[k]);}else if(k===' '){e.preventDefault();held=null;}};
   document.onkeyup=e=>{if(dirs[e.key.toLowerCase()]===held)held=null;};
   window.onpointerup=window.onpointercancel=window.onblur=()=>held=null;
   document.onvisibilitychange=()=>{held=null;last=performance.now();};

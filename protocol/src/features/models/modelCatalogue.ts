@@ -52,10 +52,19 @@ export const catalogueSchema = z
       });
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
+const nonBlankString = z.string().trim().min(1);
+// A reason is display text, so keep it verbatim; only blankness is refused.
+// A whitespace-only reason is the same missing explanation as null, which
+// the availability consistency checks below already reject.
+const nonBlankReason = z
+  .string()
+  .refine((value) => value.trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
 export const modelRecommendationSchema = z
   .object({
-    recommended_model_id: z.string().nullable(),
-    alternative_model_ids: z.array(z.string()).max(4),
+    recommended_model_id: nonBlankString.nullable(),
+    alternative_model_ids: z.array(nonBlankString).max(4),
   })
   .superRefine((value, context) => {
     if (
@@ -83,17 +92,20 @@ export type ModelRecommendation = z.infer<typeof modelRecommendationSchema>;
 export const modelOptionsSchema = z
   .object({
     schema_version: z.literal("spawn.model-options.v1"),
-    snapshot_sha256: z.string(),
-    observed_at: z.string(),
+    snapshot_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    observed_at: z.string().datetime(),
     models: z.array(
       providerDisplaySchema.safeExtend({
         available: z.boolean(),
-        unavailable_reason: z.string().nullable(),
+        unavailable_reason: nonBlankReason.nullable(),
         coordinator_available: z.boolean().optional(),
-        coordinator_unavailable_reason: z.string().nullable().optional(),
+        coordinator_unavailable_reason: nonBlankReason.nullable().optional(),
         generation_routes: z
           .array(
-            z.object({ route_id: z.string(), pricing_version: z.string() }),
+            z.object({
+              route_id: nonBlankString,
+              pricing_version: nonBlankString,
+            }),
           )
           .refine(
             (routes) =>
@@ -106,20 +118,79 @@ export const modelOptionsSchema = z
     recommendations: z.record(z.string(), modelRecommendationSchema).optional(),
   })
   .superRefine((value, context) => {
-    if (
-      new Set(value.models.map((model) => model.model_selection_id)).size !==
-      value.models.length
-    ) {
+    const modelIds = new Set(value.models.map((model) => model.model_selection_id));
+    if (modelIds.size !== value.models.length) {
       context.addIssue({
         code: "custom",
         path: ["models"],
         message: "Duplicate model_selection_id in model options",
       });
     }
+    for (let i = 0; i < value.models.length; i++) {
+      const model = value.models[i];
+      if (model.available && model.unavailable_reason !== null) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "unavailable_reason"],
+          message: "Available model cannot have an unavailable_reason",
+        });
+      }
+      if (!model.available && model.unavailable_reason === null) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "unavailable_reason"],
+          message: "Unavailable model must have an unavailable_reason",
+        });
+      }
+      if (
+        model.coordinator_available &&
+        model.coordinator_unavailable_reason != null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "Coordinator-available model cannot have a coordinator_unavailable_reason",
+        });
+      }
+      if (
+        model.coordinator_available === false &&
+        model.coordinator_unavailable_reason == null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "Coordinator-unavailable model must have a coordinator_unavailable_reason",
+        });
+      }
+    }
+    for (const [key, rec] of Object.entries(value.recommendations ?? {})) {
+      if (
+        rec.recommended_model_id !== null &&
+        !modelIds.has(rec.recommended_model_id)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["recommendations", key, "recommended_model_id"],
+          message: "recommended_model_id must reference a model in models",
+        });
+      }
+      for (let i = 0; i < rec.alternative_model_ids.length; i++) {
+        if (!modelIds.has(rec.alternative_model_ids[i])) {
+          context.addIssue({
+            code: "custom",
+            path: ["recommendations", key, "alternative_model_ids", i],
+            message: "alternative_model_ids entry must reference a model in models",
+          });
+        }
+      }
+    }
   });
 export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
-export function friendlyModelName(value: string): string {
+export function friendlyModelName(value: unknown): string {
+  if (typeof value !== "string") return "Model name unavailable";
   return (
     value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim() ||
     "Model name unavailable"
@@ -170,13 +241,21 @@ export function executionRoute(
   const modelOutputPrice = knownBasePrice(
     model.display.output_usd_per_million_tokens,
   );
+  // Modality spellings vary by source ("Text", "IMAGE"); compare
+  // case-insensitively, mirroring outputPriceSummary's normalization.
+  const inputModalities = model.architecture.input_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
+  const outputModalities = model.architecture.output_modalities.map((value) =>
+    value.trim().toLowerCase(),
+  );
   if (
     model.display.token_price_status !== "known" ||
     modelInputPrice === null ||
     modelOutputPrice === null ||
-    !model.architecture.input_modalities.includes("text") ||
-    model.architecture.output_modalities.length !== 1 ||
-    model.architecture.output_modalities[0] !== "text"
+    !inputModalities.includes("text") ||
+    outputModalities.length !== 1 ||
+    outputModalities[0] !== "text"
   )
     return null;
   return (
@@ -240,7 +319,7 @@ function projectedOfficialName(raw: string): string {
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
-    .map((value) => value.trim())
+    .map((value) => value.trim().toLowerCase())
     .filter((value) => value.length > 0);
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
@@ -263,3 +342,4 @@ export function outputPriceSummary(model: CatalogueModel) {
       : []),
   ];
 }
+

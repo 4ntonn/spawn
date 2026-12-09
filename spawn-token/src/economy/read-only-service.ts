@@ -21,7 +21,66 @@ function binding(value:unknown):EconomyBinding {
  publicKey(input.mint_address);publicKey(input.creator_public_key);
  requireCondition((input.network==='devnet'||input.network==='mainnet-beta')&&Number.isSafeInteger(input.launch_slot)&&input.launch_slot>=0,'INVALID_ECONOMY_READ_REQUEST');return input;
 }
-function failure(status:number,code:string):Response {return Response.json({error:{code}},{status});}
+const noStoreHeaders={headers:{'cache-control':'no-store'}};
+function failure(status:number,code:string):Response {return Response.json({error:{code}},{status,headers:{'cache-control':'no-store'}});}
+function parseStrictJson(source:string):unknown {
+ let offset=0;
+ const invalid=():never=>{throw new Error('INVALID_ECONOMY_READ_REQUEST');};
+ const ws=()=>{while(offset<source.length&&/[\t\n\r ]/.test(source[offset]!))offset++;};
+ const readString=():string=>{
+  const start=offset++;
+  while(offset<source.length) {
+   const ch=source[offset++]!;
+   if(ch==='"') {
+    try{return JSON.parse(source.slice(start,offset)) as string;}catch{return invalid();}
+   }
+   if(ch.charCodeAt(0)<0x20)invalid();
+   if(ch==='\\') {
+    const esc=source[offset++];
+    if(esc==='u'){if(!/^[a-fA-F0-9]{4}$/.test(source.slice(offset,offset+4)))invalid();offset+=4;}
+    else if(!esc||!'"\\/bfnrt'.includes(esc))invalid();
+   }
+  }
+  return invalid();
+ };
+ const numRe=/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+ const readValue=(depth:number):void=>{
+  if(depth>32)invalid();
+  ws();
+  const ch=source[offset];
+  if(ch==='{'||ch==='[') {
+   if(depth>=32)invalid();
+   const isObj=ch==='{',close=isObj?'}':']',keys=isObj?new Set<string>():null;
+   offset++;ws();
+   if(source[offset]===close){offset++;return;}
+   for(;;) {
+    ws();
+    if(isObj) {
+     if(source[offset]!=='"')invalid();
+     const key=readString();
+     if(keys!.has(key))invalid();
+     keys!.add(key);
+     ws();
+     if(source[offset++]!==':')invalid();
+    }
+    readValue(depth+1);
+    ws();
+    const next=source[offset++];
+    if(next===close)return;
+    if(next!==',')invalid();
+   }
+  }
+  if(ch==='"'){readString();return;}
+  for(const lit of ['true','false','null']){if(source.startsWith(lit,offset)){offset+=lit.length;return;}}
+  numRe.lastIndex=offset;
+  const m=numRe.exec(source);
+  if(!m)invalid();
+  offset=numRe.lastIndex;
+ };
+ readValue(0);ws();
+ if(offset!==source.length)invalid();
+ return JSON.parse(source);
+}
 async function body(request:Request):Promise<Record<string,unknown>> {
  const reader=request.body?.getReader();requireCondition(reader,'INVALID_ECONOMY_READ_REQUEST');
  const chunks:Uint8Array[]=[];let length=0;
@@ -34,7 +93,7 @@ async function body(request:Request):Promise<Record<string,unknown>> {
    chunks.push(item.value);
   }
  }finally{reader.releaseLock();}
- return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as Record<string,unknown>;
+ return parseStrictJson(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as Record<string,unknown>;
 }
 
 /**
@@ -48,9 +107,11 @@ export function createEconomyReadOnlyService(connection:EconomyReadOnlyConnectio
  return {
   async fetch(request:Request):Promise<Response> {
    if(!request||typeof request!=='object'||typeof request.url!=='string')return failure(404,'NOT_FOUND');
-   let path:string;
-   try {path=new URL(request.url).pathname;}catch{return failure(404,'NOT_FOUND');}
+   let parsedUrl:URL;
+   try {parsedUrl=new URL(request.url);}catch{return failure(404,'NOT_FOUND');}
+   const path=parsedUrl.pathname;
    if(request.method!=='POST'||!paths.has(path))return failure(404,'NOT_FOUND');
+   if(parsedUrl.search!==''||request.url.includes('?'))return failure(422,'INVALID_ECONOMY_READ_REQUEST');
    let inputSignature:string|undefined,inputBinding:EconomyBinding|undefined;
    try {
     const input=await body(request);
@@ -63,7 +124,7 @@ export function createEconomyReadOnlyService(connection:EconomyReadOnlyConnectio
      :path==='/economy/signature-status'?await rpc.getSignatureStatus(inputSignature!)
      :path==='/economy/transaction'?await rpc.getFeeTransaction(inputSignature!)
      :await resolver.getEconomyChainState(inputBinding!);
-    return Response.json({data});
+    return Response.json({data},noStoreHeaders);
    }catch{return failure(503,'ECONOMY_RPC_READ_UNAVAILABLE');}
   }
  };

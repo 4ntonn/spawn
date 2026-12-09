@@ -3,9 +3,12 @@ import {
   CONTENT_WORKFLOW_LIMITS,
   contentWorkflowEntry,
   contentWorkflowEvaluation,
+  storedContentWorkflowEntry,
+  storedContentWorkflowEvaluation,
   type ContentWorkflowEntry,
   type ContentWorkflowEvaluation,
 } from "../../../src/api/contentWorkflowSchemas";
+import type { CreatorDefinition } from "../../../src/api/creatorPipelineSchemas";
 import { assert, bytes, hash, rows, type SqlLike } from "../common";
 
 type Scope = { owner_id: string; project_id: string };
@@ -60,7 +63,10 @@ export class ContentWorkflowRecords {
   }
 
   private entry(row: RecordRow, refusal: Refusal = CORRUPT): ContentWorkflowEntry {
-    const value = this.decode(contentWorkflowEntry, row, refusal);
+    // A new entry meets the current rules. A stored entry may predate the
+    // repeated-tag rule; it stays readable so it cannot block its room.
+    const schema = refusal === INVALID ? contentWorkflowEntry : storedContentWorkflowEntry;
+    const value = this.decode(schema, row, refusal);
     assert(
       value.workflow_id === row.id &&
         value.workflow_id === row.workflow &&
@@ -73,18 +79,41 @@ export class ContentWorkflowRecords {
 
   private evaluation(
     row: RecordRow,
+    definition: CreatorDefinition,
     refusal: Refusal = CORRUPT,
   ): ContentWorkflowEvaluation {
-    const value = this.decode(contentWorkflowEvaluation, row, refusal);
+    // A new evaluation meets the current rubric rule. A stored evaluation
+    // may predate the manual_pass rule; it stays readable so it cannot
+    // block its workflow's evaluations.
+    const schema = refusal === INVALID ? contentWorkflowEvaluation : storedContentWorkflowEvaluation;
+    const value = this.decode(schema, row, refusal);
     // The schema alone decides result against scores: manual_pass needs every
     // dimension at 3 or more, while needs_revision is valid at any score.
+    // The schema cannot see the workflow definition, so the store also checks
+    // the source outputs against it here, mirroring the entry's own guard:
+    // every output must reference a definition node of the matching kind
+    // (generated_artifacts from a generate_video node, browser_reported_local
+    // from a render_clip node). An evaluation that vouches for outputs the
+    // workflow never defined would otherwise be stored as reviewed evidence.
+    const nodeKinds = new Map(
+      definition.nodes.map((node) => [node.node_id, node.kind] as const),
+    );
+    const outputsMatchDefinition = value.source.outputs.every((output) => {
+      const nodeKind = nodeKinds.get(output.node_id);
+      if (!nodeKind) return false;
+      const expectedKind =
+        output.kind === "generated_artifacts" ? "generate_video" : "render_clip";
+      return nodeKind === expectedKind;
+    });
     assert(
       value.evaluation_id === row.id &&
         value.workflow_id === row.workflow &&
         value.room_id === row.room &&
+        value.definition_hash === hash(definition) &&
         value.run_id === value.source.run_id &&
         value.run_revision === value.source.run_revision &&
-        value.reviewer.owner_id === this.scope.owner_id,
+        value.reviewer.owner_id === this.scope.owner_id &&
+        outputsMatchDefinition,
       ...refusal,
     );
     return value;
@@ -115,7 +144,7 @@ export class ContentWorkflowRecords {
   }
 
   evaluations(room: string, workflow: string): ContentWorkflowEvaluation[] {
-    this.get(room, workflow);
+    const entry = this.get(room, workflow);
     return rows<RecordRow>(
       this.sql,
       "SELECT id,room,workflow,body,body_hash FROM content_workflow_records WHERE owner=? AND project=? AND room=? AND kind='evaluation' AND workflow=? ORDER BY rowid DESC LIMIT ?",
@@ -124,7 +153,7 @@ export class ContentWorkflowRecords {
       room,
       workflow,
       CONTENT_WORKFLOW_LIMITS.evaluationsPerWorkflow,
-    ).map((row) => this.evaluation(row));
+    ).map((row) => this.evaluation(row, entry.definition));
   }
 
   private count(room: string, kind: string, workflow?: string): number {
@@ -173,6 +202,7 @@ export class ContentWorkflowRecords {
     room: string,
     workflow: string,
     value: unknown,
+    definition?: CreatorDefinition,
   ) {
     const body = JSON.stringify(value);
     assert(
@@ -185,7 +215,7 @@ export class ContentWorkflowRecords {
     // store would later report as corrupt is ever written.
     const record: RecordRow = { id, room, workflow, body, body_hash };
     if (kind === "workflow") this.entry(record, INVALID);
-    else this.evaluation(record, INVALID);
+    else this.evaluation(record, definition!, INVALID);
     // No UPDATE or replacement path: source evidence and reviews remain exact.
     this.sql.exec(
       "INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)",
@@ -228,7 +258,7 @@ export class ContentWorkflowRecords {
 
   addEvaluation(evaluation: ContentWorkflowEvaluation): void {
     const room = evaluation.room_id;
-    this.get(room, evaluation.workflow_id);
+    const workflow = this.get(room, evaluation.workflow_id);
     if (
       this.replayed(
         "evaluation",
@@ -253,6 +283,7 @@ export class ContentWorkflowRecords {
       room,
       evaluation.workflow_id,
       evaluation,
+      workflow.definition,
     );
   }
 }

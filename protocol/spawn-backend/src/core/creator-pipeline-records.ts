@@ -59,9 +59,60 @@ export class CreatorPipelineRecords {
         "SELECT 1 FROM creator_storage_migrations WHERE name='run-index-v1'",
       ).length
     ) {
-      sql.exec(
-        "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) SELECT id,owner,project,room,json_extract(body,'$.run.pipeline_id'),0 FROM creator_records WHERE kind='run' ORDER BY rowid",
+      const legacyRuns = rows<{
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        body: string;
+        body_hash: string;
+      }>(
+        sql,
+        "SELECT id,owner,project,room,body,body_hash FROM creator_records WHERE kind='run' ORDER BY rowid",
       );
+      const parsed: {
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        pipeline: string;
+      }[] = [];
+      for (const row of legacyRuns) {
+        let value: unknown;
+        try {
+          value = JSON.parse(row.body);
+        } catch {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        assert(hash(value) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+        const pipeline = (value as { run?: { pipeline_id?: unknown } }).run
+          ?.pipeline_id;
+        assert(
+          typeof pipeline === "string" && pipeline.length > 0,
+          "CREATOR_RECORD_CORRUPT",
+          500,
+        );
+        parsed.push({
+          id: row.id,
+          owner: row.owner,
+          project: row.project,
+          room: row.room,
+          pipeline,
+        });
+      }
+      for (const item of parsed) {
+        sql.exec(
+          "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) VALUES(?,?,?,?,?,0)",
+          item.id,
+          item.owner,
+          item.project,
+          item.room,
+          item.pipeline,
+        );
+      }
       sql.exec("INSERT INTO creator_storage_migrations VALUES('run-index-v1')");
     }
   }
@@ -108,6 +159,12 @@ export class CreatorPipelineRecords {
   put(kind: string, room: string, id: string, value: unknown) {
     // A conditional SQL upsert alone is insufficient: a colliding foreign
     // run ID must not reach the globally keyed index or continuation rows.
+    // The body's own run_id must also be the storage id: continuations
+    // report the run_id from the body while the tables are keyed by the
+    // storage id, so a mismatch makes failure recording silently no-op
+    // (it looks the record up by the body's run_id and finds nothing).
+    // A missing run_id stays accepted: legacy rows predate the field, and
+    // the continuation reader already fails closed on those.
     const body = JSON.stringify(value);
     assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
     let runRecord:
@@ -129,9 +186,15 @@ export class CreatorPipelineRecords {
         422,
       );
       const run = candidate as {
+        run_id?: unknown;
         pipeline_id?: unknown;
         automation?: { next_attempt_at?: unknown };
       };
+      assert(
+        run.run_id === undefined || run.run_id === id,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
       assert(
         typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
         "CREATOR_RECORD_INVALID",
@@ -141,7 +204,8 @@ export class CreatorPipelineRecords {
       assert(
         next === undefined ||
           next === null ||
-          (typeof next === "number" && Number.isSafeInteger(next) && next >= 0),
+          // The schema requires a positive integer (.positive()): 0 is not a valid next attempt.
+          (typeof next === "number" && Number.isSafeInteger(next) && next > 0),
         "CREATOR_RECORD_INVALID",
         422,
       );
@@ -383,6 +447,26 @@ export class CreatorPipelineRecords {
       room,
     )[0];
     assert(live, "NOT_FOUND", 404);
+    // Same guard as put(): an archived run body that carries another run's
+    // id would disagree with its archive key. A missing run_id stays
+    // accepted, as in put().
+    if (kind === "run") {
+      const candidate =
+        value !== null && typeof value === "object"
+          ? (value as { run?: unknown }).run
+          : undefined;
+      const archivedRunId =
+        candidate !== null &&
+        typeof candidate === "object" &&
+        !Array.isArray(candidate)
+          ? (candidate as { run_id?: unknown }).run_id
+          : undefined;
+      assert(
+        archivedRunId === undefined || archivedRunId === id,
+        "CREATOR_RECORD_INVALID",
+        422,
+      );
+    }
     const body = JSON.stringify(value);
     assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
     assert(

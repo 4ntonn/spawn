@@ -66,4 +66,12 @@ runInContext(scripts[0],createContext({document:alphaDocument,window:{SIGNAL_ART
 alphaNodes['#start'].onclick();assert.equal(pixel,'#ffffffff');
 alphaDocument.onkeydown({key:'ArrowUp',preventDefault(){}});alphaDocument.onkeyup({key:'ArrowUp'});
 assert.equal(pixel,null,'redraw clears a departed hero over a valid transparent floor');
-console.log(JSON.stringify({status:'pass',checks:['compiled runtime parses','keyboard and WASD complete route','start focus','pressure plate and key','victory','Enter retry','pointer-only full route and retry','key persists after plate release','transparent art redraw'],scripted_elapsed_seconds:Number(elapsed.toFixed(3)),rendered_browser:false}));
+// Alt+Arrow (Back/Forward), Ctrl/Cmd+S, D, A and similar shortcuts belong to the
+// browser: the game must neither cancel them nor move the hero.
+alphaNodes['#start'].onclick();assert.equal(pixel,'#ffffffff');
+for(const modifier of ['altKey','ctrlKey','metaKey'])for(const key of ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','a','d','w','s',' ']){
+  let cancelled=false;alphaDocument.onkeydown({key,[modifier]:true,preventDefault(){cancelled=true;}});alphaDocument.onkeyup({key});
+  assert.equal(cancelled,false,modifier+' '+key+' is left to the browser');
+}
+assert.equal(pixel,'#ffffffff','modifier shortcuts leave the hero in place');
+console.log(JSON.stringify({status:'pass',checks:['compiled runtime parses','keyboard and WASD complete route','start focus','pressure plate and key','victory','Enter retry','pointer-only full route and retry','key persists after plate release','transparent art redraw','modifier shortcuts left to the browser'],scripted_elapsed_seconds:Number(elapsed.toFixed(3)),rendered_browser:false}));

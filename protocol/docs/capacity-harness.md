@@ -88,6 +88,12 @@ There is no committed baseline and no gate. To compare a candidate:
 
 Choose thresholds only after you have measured a baseline for the workload you care about.
 
+## A change measured with it
+
+The first run of this harness showed that `counts()` and the worker's fair selection read every retained row of the conversation outbox, so an admission round trip slowed down as resolved history accumulated. The journal now keeps two partial indexes over unresolved originals only (`offline_conversation_unresolved_v1` and `offline_conversation_unresolved_thread_v1`), and admission, `claim` and `nextObservation` read those instead of the retained packet rows. The `retained` count is still exact: it is a bare `count(*)` that SQLite takes from the primary-key index, over at most `retention` entries. The counts, the limit and the service order are unchanged, and `functional_sha256` is the same before and after. `spawn-backend/tests/offline-conversation-admission-cost.test.ts` asserts the counts, the order and the query plans, with no timing value. An existing store gains the indexes the next time it is opened.
+
+The research queue's own count and selection over `research_outbox_v1` are not changed.
+
 ## Not covered yet
 
 The following remain open in #69:

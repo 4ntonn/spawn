@@ -35,6 +35,29 @@ test('the coverage register prints when the CLI is reached through a symlinked f
   assert.match(usage.stderr, /Usage: atlas-coverage\.mjs/);
 });
 
+test('projection rejects duplicate residents and unknown stage roles', t => {
+  const home = mkdtempSync(join(tmpdir(), 'bull-atlas-roles-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const importer = join(home, 'importer.mjs');
+  const room = residents => ({
+    id: 'room-1', residents, brief: 'brief', output: 'output',
+    acceptance: 'acceptance',
+    workflow: [{ id: 'stage-1', roleId: 'resident-1' }], exchanges: [],
+  });
+  for (const [residents, pattern] of [
+    [[{ id: 'resident-1', kind: 'agent' }, { id: 'resident-1', kind: 'human' }],
+      /Duplicate resident resident-1/],
+    [[{ id: 'other', kind: 'agent' }], /Unknown resident resident-1/],
+  ]) {
+    writeFileSync(importer,
+      `const { projectBullCatalogue } = await import(${JSON.stringify(new URL('./atlas-coverage.mjs', import.meta.url).href)});\n` +
+      `projectBullCatalogue([${JSON.stringify(room(residents))}], []);\n`);
+    const result = run(importer);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, pattern);
+  }
+});
+
 test('importing the module for its projection does not run the CLI', t => {
   const home = mkdtempSync(join(tmpdir(), 'bull-atlas-import-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

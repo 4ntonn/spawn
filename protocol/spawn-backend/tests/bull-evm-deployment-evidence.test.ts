@@ -130,6 +130,9 @@ describe("non-Base EVM deployment evidence (synthetic RPC)", () => {
     const chain="arc", a=fixture(chain),b=fixture(chain);
     const seen=await observeBullEvmDeployment({chain},a.rpc,b.rpc);
     expect(await observeBullEvmDeployment({chain,replay:{...replayOf(seen!),block_number:11}},a.rpc,b.rpc)).toBeNull();
+    await expect(
+      observeBullEvmDeployment({chain,replay:{...replayOf(seen!),genesis_hash:wrong,block_number:11}},a.rpc,b.rpc),
+    ).rejects.toMatchObject({code:"BULL_EVM_DEPLOYMENT_EVIDENCE_MISMATCH"});
     let roots=0;
     expect(await observeBullEvmDeployment({chain},a.rpc,async(m,p)=>{
       if(m==="eth_getBlockByNumber"&&p[0]==="finalized"&&++roots>1) return head("0x9",wrong);

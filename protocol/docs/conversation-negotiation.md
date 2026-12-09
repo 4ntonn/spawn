@@ -57,7 +57,7 @@ Selected artifact transfer is not part of this module.
 | Draft `title`, `summary`, `deliverable` | 100, 2000 and 4096 code points |
 | Draft `acceptance_criteria` | 1 to 16 items of 4096 code points each |
 | Draft `proposed_micro_usdc` | a decimal string of at most 19 digits, or `null` |
-| Draft `proposed_micro_usdg` | a decimal string of at most 19 digits; omitted when absent |
+| Draft `proposed_micro_usdg` | a decimal string of at most 19 digits; omitted when absent. A draft carries a string in at most one of the two price fields |
 | History and list pages | at most `pageSize` (100) |
 | `after_seq` | must not pass the current sequence |
 

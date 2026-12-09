@@ -282,6 +282,22 @@ class ImporterHelpersTest(unittest.TestCase):
             _duration_ms({"format": {"duration": "0.0004"}})
         self.assertEqual(caught.exception.code, "IMPORT_FORMAT_UNSUPPORTED")
 
+    def test_huge_probe_and_platform_durations_are_policy_errors(self):
+        from spawn_clipper.importer import _duration_ms, check_platform_info
+
+        # float(10**400) and round(1e308 * 1000) raise OverflowError, and
+        # math.isfinite(10**400) does too. Malformed or absurd durations must
+        # surface as PolicyError, not crash the import worker.
+        for raw in ("1e308", 10**400):
+            with self.subTest(duration=raw):
+                with self.assertRaises(PolicyError) as caught:
+                    _duration_ms({"format": {"duration": raw}})
+                self.assertEqual(caught.exception.code, "IMPORT_FORMAT_UNSUPPORTED")
+        with self.assertRaises(PolicyError) as caught:
+            check_platform_info({"duration": 10**400}, MAX_DURATION_MS)
+        self.assertEqual(caught.exception.code, "IMPORT_TOO_LONG")
+        self.assertEqual(_duration_ms({"format": {"duration": "2.5"}}), 2500)
+
     def test_live_playlists_and_overlong_videos_are_refused(self):
         from spawn_clipper.importer import _platform_error, check_platform_info
 

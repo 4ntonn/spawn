@@ -51,6 +51,7 @@ describe("commissioning raw-json guards", () => {
       "application/json; charset=unicode-1-1-utf-8",
       'application/json; charset="UTF-8"',
       "application/json; version=1; charset=utf-8",
+      'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",

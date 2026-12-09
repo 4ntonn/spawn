@@ -206,6 +206,7 @@ function jpeg(bytes: Uint8Array): Measurement {
   let frames = 0;
   let scans = 0;
   let components = 0;
+  let componentIds: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -241,7 +242,70 @@ function jpeg(bytes: Uint8Array): Measurement {
       requireValue(
         [1, 3, 4].includes(components) && length === 8 + 3 * components,
       );
+      for (let i = 0; i < components; i++) {
+        const sampling = bytes[payload + 7 + 3 * i];
+        requireValue(
+          [1, 2, 3, 4].includes(sampling >> 4) &&
+            [1, 2, 3, 4].includes(sampling & 0x0f) &&
+            bytes[payload + 8 + 3 * i] <= 3,
+        );
+      }
+      componentIds = Array.from(
+        { length: components },
+        (_, i) => bytes[payload + 6 + 3 * i],
+      );
+      // A frame's component identifiers must be distinct (ITU-T T.81
+      // Annex B.2.2): a scan selector names its component by id, so a
+      // repeated id leaves the scan ambiguous.
+      requireValue(new Set(componentIds).size === components);
       imageDimensions(width, height);
+    }
+    if (marker === 0xdb) {
+      // A DQT segment carries one or more quantization tables, each a
+      // precision/identifier byte (precision 0 or 1, identifier 0 to 3)
+      // followed by 64 entries of that precision.
+      let at = payload;
+      requireValue(length > 2);
+      while (at < offset + length) {
+        const precision = bytes[at] >> 4;
+        requireValue(precision <= 1 && (bytes[at] & 0x0f) <= 3);
+        at += 1 + 64 * (precision + 1);
+      }
+      requireValue(at === offset + length);
+    }
+    if (marker === 0xc4) {
+      // A DHT segment carries one or more Huffman tables, each a
+      // class/identifier byte (class 0 DC or 1 AC, identifier 0 to 3)
+      // followed by 16 count bytes and exactly sum(counts) symbols.
+      let at = payload;
+      let tables = 0;
+      requireValue(length > 2);
+      while (at < offset + length) {
+        const table = bytes[at];
+        requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
+        requireValue(at + 17 <= offset + length);
+        let symbols = 0;
+        for (let i = 0; i < 16; i++) symbols += bytes[at + 1 + i];
+        at += 17 + symbols;
+        requireValue(at <= offset + length);
+        tables++;
+      }
+      requireValue(tables > 0 && at === offset + length);
+    }
+    if (marker === 0xcc) {
+      // A DAC segment carries one or more arithmetic-conditioning tables
+      // of two bytes each, so its payload length is even and non-empty.
+      // Each table's first byte is the same Tc/Tb encoding as DHT/DQT
+      // (class 0 DC or 1 AC, identifier 0 to 3).
+      requireValue(length > 2 && (length - 2) % 2 === 0);
+      for (let at = payload; at < offset + length; at += 2) {
+        const table = bytes[at];
+        requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
+      }
+    }
+    if (marker === 0xdd) {
+      // A DRI segment carries exactly one 2-byte restart interval.
+      requireValue(length === 4);
     }
     offset += length;
     if (marker === 0xda) {
@@ -251,6 +315,15 @@ function jpeg(bytes: Uint8Array): Measurement {
           count > 0 &&
           count <= components &&
           length === 6 + 2 * count,
+      );
+      // Each scan selector must name a distinct frame component.
+      const selectors = Array.from(
+        { length: count },
+        (_, i) => bytes[payload + 1 + 2 * i],
+      );
+      requireValue(
+        new Set(selectors).size === count &&
+          selectors.every((id) => componentIds.includes(id)),
       );
       scans++;
       let entropy = 0;
@@ -655,7 +728,7 @@ class Mp4Inspection {
       const ctts = this.one(stbl, "ctts");
       const entries = this.table(ctts, 8);
       requireValue(this.u32(ctts.data) === 0 && entries > 0);
-      const presentation: { start: number; end: number }[] = [];
+      const presentation: number[] = [];
       let sample = 0,
         decode = 0;
       for (let i = 0; i < entries; i++) {
@@ -663,24 +736,29 @@ class Mp4Inspection {
         const offset = this.u32(ctts.data + 12 + i * 8);
         requireValue(count > 0 && sample + count <= samples);
         for (let j = 0; j < count; j++) {
-          const delta = durations[sample++];
-          const start = decode + offset,
-            end = start + delta;
-          requireValue(Number.isSafeInteger(end));
-          presentation.push({ start, end });
-          decode += delta;
+          const start = decode + offset;
+          requireValue(Number.isSafeInteger(start));
+          presentation.push(start);
+          decode += durations[sample++];
         }
       }
       requireValue(sample === samples);
-      presentation.sort((a, b) => a.start - b.start);
-      let next = editStart;
-      for (const interval of presentation) {
-        requireValue(interval.start === next);
-        next = interval.end;
-      }
-      requireValue(
-        Number.isSafeInteger(next) && next === editStart + mdhdTicks,
+      // A sample presents from its composition time until the next one in
+      // presentation order. Its own stts delta is a decode-order step: with
+      // B-frames that step belongs to another presentation slot whenever the
+      // steps are uneven (29.97 fps on a 600 clock, or a held frame in
+      // variable frame rate). So tile the sorted composition times from the
+      // edit start to its end, and require the slots to use exactly the
+      // stts durations, in any order.
+      presentation.sort((a, b) => a - b);
+      const end = editStart + mdhdTicks;
+      requireValue(Number.isSafeInteger(end) && presentation[0] === editStart);
+      const slots = presentation.map((start, i) =>
+        (i + 1 < presentation.length ? presentation[i + 1] : end) - start,
       );
+      const steps = [...durations].sort((a, b) => a - b);
+      slots.sort((a, b) => a - b);
+      requireValue(slots.every((slot, i) => slot === steps[i]));
     }
     if (trimmedAudio) {
       // A trimmed AAC track presents its samples as they decode: the edit
@@ -694,8 +772,18 @@ class Mp4Inspection {
         const ctts = cttsBoxes[0];
         const entries = this.table(ctts, 8);
         requireValue(this.u32(ctts.data) === 0 && entries > 0);
-        for (let i = 0; i < entries; i++)
-          requireValue(this.u32(ctts.data + 12 + i * 8) === 0);
+        // Like the video branch above, the counts must tile exactly every
+        // sample: a table claiming 1 of 88 samples, none of them, or 200 of
+        // them is not a composition table for this track. Offsets alone say
+        // nothing about coverage.
+        let covered = 0;
+        for (let i = 0; i < entries; i++) {
+          const count = this.u32(ctts.data + 8 + i * 8);
+          requireValue(count > 0 && this.u32(ctts.data + 12 + i * 8) === 0);
+          covered += count;
+          requireValue(covered <= samples);
+        }
+        requireValue(covered === samples);
       }
     }
     const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
@@ -964,12 +1052,13 @@ class Mp4Inspection {
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
-      // a video delay.
+      // a video delay. A track without an edit list presents from media time
+      // 0 (editStart stays 0), like a zero-delay edit, so it is tiled too.
       this.samples(
         tables,
         mediaTime.ticks,
         mdats,
-        edit && !trimmedAudio ? editStart : undefined,
+        trimmedAudio ? undefined : editStart,
         frameSamples,
         trimmedAudio,
       );
@@ -1005,15 +1094,14 @@ export const inspectGeneratedMediaBytes = measure;
  * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
   if (!/^bytes=[^,]*$/.test(header)) return undefined;
-  const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
+  // Positions are any digit string (RFC 9110 section 14.1.1). A value past the
+  // safe-integer range is still past the snapshot size, which is a safe integer:
+  // a first-pos there is unsatisfiable, while a last-pos or suffix-length there
+  // selects the rest or the whole snapshot (section 14.1.2), as a smaller one does.
   const start = match[1] ? Number(match[1]) : null;
   const end = match[2] ? Number(match[2]) : null;
-  if (
-    (start !== null && !Number.isSafeInteger(start)) ||
-    (end !== null && !Number.isSafeInteger(end))
-  )
-    return null;
   if (start === null) {
     if (!end || end < 1) return null;
     return { start: Math.max(0, size - end), end: size - 1 };

@@ -161,3 +161,65 @@ describe("leased social media serve: Range on HEAD", () => {
     expect(await fetchMedia("bytes=16-")).toMatchObject({ status: 416 });
   });
 });
+
+describe("leased social media serve: positions past the safe-integer range", () => {
+  // RFC 9110 section 14.1.2: a last-pos at or past the representation length
+  // selects the remainder, and a suffix-length longer than the representation
+  // selects all of it. Both stay satisfiable however many digits they have.
+  const UINT64_MAX = "18446744073709551615";
+
+  it("serves the remainder for a last-pos past the safe-integer range", async () => {
+    expect(await fetchMedia(`bytes=2-${UINT64_MAX}`)).toEqual({
+      status: 206,
+      contentRange: "bytes 2-15/16",
+      contentLength: "14",
+      body: [...BYTES.slice(2)],
+    });
+    expect(await fetchMedia("bytes=0-9007199254740992")).toEqual({
+      status: 206,
+      contentRange: "bytes 0-15/16",
+      contentLength: "16",
+      body: [...BYTES],
+    });
+  });
+
+  it("serves the whole snapshot for a suffix-length past the safe-integer range", async () => {
+    expect(await fetchMedia(`bytes=-${UINT64_MAX}`)).toEqual({
+      status: 206,
+      contentRange: "bytes 0-15/16",
+      contentLength: "16",
+      body: [...BYTES],
+    });
+  });
+
+  it("stays satisfiable when a suffix-length or last-pos has far more than 128 digits", async () => {
+    const LONG = "9".repeat(200);
+    expect(await fetchMedia(`bytes=-${LONG}`)).toEqual({
+      status: 206,
+      contentRange: "bytes 0-15/16",
+      contentLength: "16",
+      body: [...BYTES],
+    });
+    expect(await fetchMedia(`bytes=2-${LONG}`)).toEqual({
+      status: 206,
+      contentRange: "bytes 2-15/16",
+      contentLength: "14",
+      body: [...BYTES.slice(2)],
+    });
+  });
+
+  it("still answers 416 for a first-pos past the safe-integer range", async () => {
+    expect(await fetchMedia(`bytes=${UINT64_MAX}-`)).toMatchObject({
+      status: 416,
+      contentRange: "bytes */16",
+    });
+    expect(await fetchMedia(`bytes=${UINT64_MAX}-${UINT64_MAX}`)).toMatchObject({
+      status: 416,
+      contentRange: "bytes */16",
+    });
+    expect(await fetchMedia(`bytes=${"9".repeat(200)}-`)).toMatchObject({
+      status: 416,
+      contentRange: "bytes */16",
+    });
+  });
+});

@@ -12,6 +12,13 @@ class RpcReadError extends Error{}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
 function key(value:unknown):string {requireCondition(value instanceof PublicKey,'MALFORMED_EVENT_PUBLIC_KEY');return value.toBase58();}
 const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
+const STRICT_BASE64=/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+function decodeStrictBase64(value:unknown):Buffer{
+ requireCondition(typeof value==='string'&&STRICT_BASE64.test(value),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+ const decoded=Buffer.from(value,'base64');
+ requireCondition(decoded.toString('base64')===value,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+ return decoded;
+}
 function assertValidSignature(signature:unknown):asserts signature is string {
  requireCondition(typeof signature==='string'&&signature.length>0,'INVALID_TRANSACTION_SIGNATURE');
  let decoded:Uint8Array;
@@ -31,8 +38,9 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   const recipients=policyRecipients(policy);requireCondition(canonicalJson(plan.recipient_shares)===canonicalJson(recipients),'PLAN_SHARE_MISMATCH');
   const expected=await distributionInstructions(binding.mint_address,plan.fee_payer,plan.phase,recipients);requireCondition(canonicalJson(expected)===canonicalJson(plan.instructions),'PLAN_INSTRUCTION_MISMATCH');
   requireCondition(await read(()=>rpc.getGenesisHash())===binding.genesis_hash,'NETWORK_GENESIS_MISMATCH');
-  const status=await read(()=>rpc.getSignatureStatus(signature));if(!status)return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
-  requireCondition(typeof status==='object'&&!Array.isArray(status),'FINALITY_SLOT_MISMATCH');
+  const rawStatus=await read(()=>rpc.getSignatureStatus(signature));if(rawStatus===null||rawStatus===undefined)return {status:'inconclusive',reason:'SIGNATURE_HISTORY_UNKNOWN'};
+  requireCondition(typeof rawStatus==='object'&&!Array.isArray(rawStatus),'FINALITY_SLOT_MISMATCH');
+  const status=structuredClone(rawStatus);
   const statusSlot=status.slot;
   requireCondition(Number.isSafeInteger(statusSlot)&&statusSlot>=plan.observed_slot,'FINALITY_SLOT_MISMATCH');
   requireCondition(Object.hasOwn(status,'err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
@@ -44,26 +52,41 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
    return confirmationStatus==='confirmed'?{status:'confirmed',reason:'AWAITING_FINALITY'}:{status:'inconclusive',reason:'AWAITING_FINALITY'};
   }
   if(statusErr!==null)return {status:'failed',reason:'FINALIZED_CHAIN_ERROR'};
-  const transaction=await read(()=>rpc.getFeeTransaction(signature));if(!transaction)return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
-  requireCondition(typeof transaction==='object'&&!Array.isArray(transaction),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const rawTransaction=await read(()=>rpc.getFeeTransaction(signature));if(rawTransaction===null||rawTransaction===undefined)return {status:'inconclusive',reason:'FINALIZED_TRANSACTION_UNAVAILABLE'};
+  requireCondition(typeof rawTransaction==='object'&&!Array.isArray(rawTransaction),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const transaction=structuredClone(rawTransaction);
   const transactionSlot=transaction.slot;requireCondition(Number.isSafeInteger(transactionSlot)&&transactionSlot===statusSlot,'FINALITY_SLOT_MISMATCH');
   requireCondition(Object.hasOwn(transaction,'meta_err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   const metaErr=transaction.meta_err;requireCondition(metaErr!==undefined,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   if(metaErr!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
   requireCondition(Array.isArray(transaction.signatures)&&transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
   requireCondition(canonicalJson(transaction.instructions)===canonicalJson(expected),'TRANSACTION_INSTRUCTION_MISMATCH');
-  if(!transaction.inner_instructions)return {status:'inconclusive',reason:'INNER_INSTRUCTIONS_UNAVAILABLE'};
+  if(transaction.inner_instructions===null||transaction.inner_instructions===undefined)return {status:'inconclusive',reason:'INNER_INSTRUCTIONS_UNAVAILABLE'};
+  requireCondition(Array.isArray(transaction.inner_instructions),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   const decoder=new BorshEventCoder(pumpIdl as Idl);
-  const events=transaction.inner_instructions.flatMap((instruction,index)=>{
-   if(instruction.program_id!==PUMP_PROGRAM_ID.toBase58()||instruction.top_level_index!==expected.length-1||instruction.accounts[0]!==PUMP_EVENT_AUTHORITY_PDA.toBase58())return [];
-   const data=Buffer.from(instruction.data_base64,'base64');if(data.length<=16||!data.subarray(0,8).equals(eventTag))return [];
-   const decoded=decoder.decode(data.subarray(8).toString('base64'));return decoded?.name==='DistributeCreatorFeesEvent'?[{event:decoded.data,index}]:[];
-  });
+  const events:{event:Record<string,unknown>;index:number}[]=[];
+  for(let index=0;index<transaction.inner_instructions.length;index++){
+   requireCondition(Object.hasOwn(transaction.inner_instructions,index),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+   const instruction=transaction.inner_instructions[index];
+   requireCondition(instruction!==null&&typeof instruction==='object'&&!Array.isArray(instruction)&&Array.isArray(instruction.accounts),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+   if(instruction.program_id!==PUMP_PROGRAM_ID.toBase58()||instruction.top_level_index!==expected.length-1||instruction.accounts[0]!==PUMP_EVENT_AUTHORITY_PDA.toBase58())continue;
+   const data=decodeStrictBase64(instruction.data_base64);if(data.length<=16||!data.subarray(0,8).equals(eventTag))continue;
+   const decoded=decoder.decode(data.subarray(8).toString('base64'));if(decoded?.name==='DistributeCreatorFeesEvent')events.push({event:decoded.data as Record<string,unknown>,index});
+  }
   requireCondition(events.length===1,'OFFICIAL_DISTRIBUTION_EVENT_REQUIRED');const {event,index}=events[0]!;
   requireCondition(key(event.mint)===binding.mint_address&&key(event.bonding_curve)===bondingCurvePda(new PublicKey(binding.mint_address)).toBase58()&&key(event.sharing_config)===plan.sharing_config_address&&key(event.quote_mint)===NATIVE_MINT.toBase58(),'FEE_EVENT_IDENTITY_MISMATCH');
   const shares=(event.shareholders as {address:PublicKey;share_bps:number}[]).map(item=>({address:key(item.address),share_bps:item.share_bps})) satisfies FeeRecipient[];
   requireCondition(canonicalJson(shares)===canonicalJson(recipients),'FEE_EVENT_SHARE_MISMATCH');
-  const distributed=lamports(String(event.distributed));requireCondition(new Set(transaction.balances.map(balance=>balance.address)).size===transaction.balances.length,'DUPLICATE_BALANCE_ACCOUNT');
+  const distributed=lamports(String(event.distributed));
+  requireCondition(Array.isArray(transaction.balances),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+  const seenBalances=new Set<string>();
+  for(let i=0;i<transaction.balances.length;i++){
+   requireCondition(Object.hasOwn(transaction.balances,i),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+   const balance=transaction.balances[i];
+   requireCondition(balance!==null&&typeof balance==='object'&&!Array.isArray(balance)&&typeof balance.address==='string'&&balance.address.length>0,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
+   requireCondition(!seenBalances.has(balance.address),'DUPLICATE_BALANCE_ACCOUNT');
+   seenBalances.add(balance.address);
+  }
   let eligible=0n,platform=0n;const fee=lamports(transaction.network_fee_lamports);
   for(const recipient of recipients){const balance=transaction.balances.find(item=>item.address===recipient.address);requireCondition(balance,'RECIPIENT_BALANCE_UNAVAILABLE');const credit=lamports(balance.post_lamports)-lamports(balance.pre_lamports)+(recipient.address===transaction.fee_payer?fee:0n);requireCondition(credit>=0n,'UNEXPLAINED_RECIPIENT_DEBIT');eligible+=credit;if(recipient.address===policy.platform_recipient)platform=credit;}
   requireCondition(eligible<=distributed,'RECEIPTS_EXCEED_SOURCE_DISTRIBUTION');

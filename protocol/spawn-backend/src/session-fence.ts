@@ -112,6 +112,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 export const sessionBinding = (v: unknown) => parse(bindingSchema, v);
+const sessionScope = (v: unknown) => parse(scopeSchema, v);
 export const enrollmentIntent = (v: unknown) => parse(enrollmentSchema, v);
 export const enrollmentAck = (v: unknown) => parse(enrollmentAckSchema, v);
 export const revocationIntent = (v: unknown) => parse(revocationSchema, v);
@@ -238,7 +239,7 @@ export class WorkspaceSessionFence {
     if (raw.state === "active") {
       assert(
         raw.epoch === binding.session_epoch &&
-          typeof raw.activation_id === "string" &&
+          identifier.safeParse(raw.activation_id).success &&
           raw.revocation === null,
         "SESSION_FENCE_CORRUPT",
         500,
@@ -247,7 +248,9 @@ export class WorkspaceSessionFence {
       const intent = storedValue(() => revocationIntent(raw.revocation));
       assert(
         hash(intent.binding) === hash(binding) &&
-          raw.epoch === intent.successor_epoch,
+          raw.epoch === intent.successor_epoch &&
+          (raw.activation_id === null ||
+            identifier.safeParse(raw.activation_id).success),
         "SESSION_FENCE_CORRUPT",
         500,
       );
@@ -262,10 +265,12 @@ export class WorkspaceSessionFence {
     );
   }
   install(
-    intent: SessionEnrollmentIntent,
-    scope: CoreSessionBinding["scope"],
+    rawIntent: SessionEnrollmentIntent,
+    rawScope: CoreSessionBinding["scope"],
     now: number,
   ): SessionEnrollmentAck {
+    const intent = enrollmentIntent(rawIntent);
+    const scope = sessionScope(rawScope);
     assert(
       hash(intent.binding.scope) === hash(scope),
       "SESSION_SCOPE_MISMATCH",
@@ -317,9 +322,11 @@ export class WorkspaceSessionFence {
     return ack;
   }
   revoke(
-    intent: SessionRevocationIntent,
-    scope: CoreSessionBinding["scope"],
+    rawIntent: SessionRevocationIntent,
+    rawScope: CoreSessionBinding["scope"],
   ): SessionRevocationAck {
+    const intent = revocationIntent(rawIntent);
+    const scope = sessionScope(rawScope);
     assert(
       hash(intent.binding.scope) === hash(scope),
       "SESSION_SCOPE_MISMATCH",
@@ -369,10 +376,12 @@ export class WorkspaceSessionFence {
     return ack;
   }
   assertCurrent(
-    binding: CoreSessionBinding,
-    scope: CoreSessionBinding["scope"],
+    rawBinding: CoreSessionBinding,
+    rawScope: CoreSessionBinding["scope"],
     now: number,
   ): void {
+    const binding = sessionBinding(rawBinding);
+    const scope = sessionScope(rawScope);
     assert(hash(binding.scope) === hash(scope), "SESSION_SCOPE_MISMATCH", 403);
     assert(
       Number.isSafeInteger(now) && now >= 0,
@@ -384,9 +393,11 @@ export class WorkspaceSessionFence {
   }
   /** Publicity-only durable grant check. Does not restore login or execution. */
   assertUnrevoked(
-    binding: CoreSessionBinding,
-    scope: CoreSessionBinding["scope"],
+    rawBinding: CoreSessionBinding,
+    rawScope: CoreSessionBinding["scope"],
   ): void {
+    const binding = sessionBinding(rawBinding);
+    const scope = sessionScope(rawScope);
     assert(hash(binding.scope) === hash(scope), "SESSION_SCOPE_MISMATCH", 403);
     const current = this.read(binding.session_ref);
     assert(current, "SESSION_FENCE_REQUIRED", 401);

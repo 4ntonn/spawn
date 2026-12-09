@@ -48,7 +48,7 @@ def source_export():
 
 def receipt(path, contract):
     value = load_json(path)
-    require(isinstance(value,dict) and value.get('synthetic') is not True, 'synthetic receipt cannot be used for candidate')
+    require(isinstance(value,dict) and value.get('synthetic', False) is False, 'synthetic receipt cannot be used for candidate')
     require(value.get('schema_version') == 'spawn.external-job-children.v1' and isinstance(value.get('children'),list), 'expected native child draft export')
     matches = [c for c in value['children'] if isinstance(c,dict) and c.get('result_contract') == contract]
     require(len(matches) == 1, 'expected one child of the requested result contract')

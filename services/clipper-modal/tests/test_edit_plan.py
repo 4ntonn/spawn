@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from spawn_clipper.edit_plan import compiled_render_clip, read_edit_manifest
 from spawn_clipper.policy import OPENSHORTS_COMMIT, PolicyError, parse_render_request
-from spawn_clipper.runner import render_chosen
+from spawn_clipper.runner import _ass, render_chosen
 
 
 def fixture():
@@ -40,6 +40,27 @@ class EditManifestTest(unittest.TestCase):
         clip = render_clip(manifest)
         self.assertEqual(compiled_render_clip(clip)["caption_words"], plan["caption_words"])
         self.assertEqual(plan["caption_words"][1], {"from_ms": 800, "to_ms": 1100, "text": "complete"})
+
+    def test_cue_text_rejects_control_and_bidi_characters(self):
+        # Captions and words must agree, so both change together: the refusal
+        # can only come from the character itself.
+        def with_word(text):
+            plan = read_edit_manifest(fixture())
+            plan["caption_words"][0]["text"] = text
+            plan["captions"] = [{
+                "from_ms": plan["caption_words"][0]["from_ms"],
+                "to_ms": plan["caption_words"][-1]["to_ms"],
+                "text": " ".join(word["text"] for word in plan["caption_words"]),
+            }]
+            return envelope(plan)
+
+        for text in ("pay\nevil", "pay evil"):
+            with self.subTest(text=text):
+                parsed = read_edit_manifest(with_word(text))
+                self.assertEqual(parsed["caption_words"][0]["text"], text)
+        for text in ("pay \u202eevil", "pay \x7fevil", "pay \x00evil"):
+            with self.subTest(text=text), self.assertRaises(PolicyError):
+                read_edit_manifest(with_word(text))
 
     def test_rejects_changed_original_source_and_conflicting_outer_values(self):
         manifest = fixture()
@@ -78,6 +99,31 @@ class EditManifestTest(unittest.TestCase):
             read_edit_manifest({"version": "spawn.clip-edit.v2", "canonical_json": encoded,
                                 "sha256": hashlib.sha256(encoded.encode()).hexdigest()})
 
+    def test_caption_words_match_captions_under_caseless_folding(self):
+        plan = read_edit_manifest(fixture())
+        plan["captions"] = [{"from_ms": 0, "to_ms": 3000, "text": "STRASSE ΟΔΟΣ"}]
+        plan["caption_words"] = [
+            {"from_ms": 0, "to_ms": 1400, "text": "straße"},
+            {"from_ms": 1500, "to_ms": 3000, "text": "οδοσ"},
+        ]
+        parsed = read_edit_manifest(envelope(plan))
+        self.assertEqual(parsed["caption_words"], plan["caption_words"])
+
+    def test_caseless_caption_words_admitted_by_the_manifest_render_as_karaoke(self):
+        plan = read_edit_manifest(fixture())
+        plan["captions"] = [{"from_ms": 0, "to_ms": 3000, "text": "STRASSE ΟΔΟΣ"}]
+        plan["caption_words"] = [
+            {"from_ms": 0, "to_ms": 1400, "text": "straße"},
+            {"from_ms": 1500, "to_ms": 3000, "text": "οδοσ"},
+        ]
+        clip = compiled_render_clip(render_clip(envelope(plan)))
+        document = _ass(clip["captions"], clip["caption_words"], duration_ms=clip["out_ms"] - clip["in_ms"],
+                        caption_style=clip["caption_style"])
+        # The sentence fallback would draw both words without a highlight.
+        green = r"{\c&HA9FF4C&}"
+        self.assertIn(green + "STRASSE", document)
+        self.assertIn(green + "ΟΔΟΣ", document)
+
     def test_overlapping_sentence_fallback_remains_untimed(self):
         plan = read_edit_manifest(fixture())
         del plan["caption_words"]
@@ -114,7 +160,7 @@ class EditManifestTest(unittest.TestCase):
                              "text": " ".join(word["text"] for word in group)} for group in groups]
         request = {"job_id": "render_unicode", "source_get_url": "https://objects.example.test/source.mp4",
                    "source_sha256": plan["source_sha256"], "source_bytes": 2000, "duration_ms": 60_000,
-                   "openshorts_commit": OPENSHORTS_COMMIT, "clips": [render_clip(envelope(plan)) for _ in range(4)]}
+                   "openshorts_commit": OPENSHORTS_COMMIT, "clips": [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(render_clip(envelope(plan)) for _ in range(4))]}
         raw = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
         self.assertLess(len(raw), 262_144)
         parsed = parse_render_request(raw)
