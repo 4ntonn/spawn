@@ -21,18 +21,11 @@ function baseDisplay() {
 }
 
 describe("providerDisplaySchema string, modality, and path invariants", () => {
-  it("rejects whitespace-only model_selection_id, name, and empty or blank price dimensions", () => {
+  it("rejects whitespace-only model_selection_id and empty or blank price dimensions", () => {
     expect(
       providerDisplaySchema.safeParse({
         ...baseDisplay(),
         model_selection_id: "   ",
-      }).success,
-    ).toBe(false);
-
-    expect(
-      providerDisplaySchema.safeParse({
-        ...baseDisplay(),
-        name: " \t ",
       }).success,
     ).toBe(false);
 
@@ -51,6 +44,59 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
           ],
         }).success,
       ).toBe(false);
+    }
+  });
+
+  it("rejects blank-rendering model_selection_id while retaining display names and price dimensions", () => {
+    for (const blankOnly of [
+      "\u200C\u200D",
+      " \u200C \u200D ",
+      "\u2800",
+      "\u200B",
+      "\u3164\u115F\uFE0F",
+      // Default_Ignorable members the old hand-kept set missed (#1078):
+      "\u200E",
+      "\u00AD",
+      "\u034F",
+    ]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: blankOnly })
+          .success,
+      ).toBe(false);
+      expect(
+        providerDisplaySchema.safeParse({
+          ...baseDisplay(),
+          additional_price_dimensions: [blankOnly],
+          additional_prices: [
+            {
+              dimension: blankOnly,
+              unit: null,
+              usd_per_unit: null,
+              status: "price_unavailable" as const,
+            },
+          ],
+        }).success,
+      ).toBe(true);
+    }
+    // A display name is different: rejecting it would reject the whole
+    // catalogue (and the model-options list) for one bad label, so a
+    // blank-rendering name parses here and renders as the
+    // "Model name unavailable" fallback (see friendlyModelName).
+    for (const blankOnly of ["\u200C\u200D", " \u200C \u200D ", "\u2800", "   "]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...baseDisplay(), name: blankOnly }).success,
+      ).toBe(true);
+    }
+    // ZWNJ inside visible Persian text is script shaping, not blankness.
+    expect(
+      providerDisplaySchema.safeParse({ ...baseDisplay(), name: "گزارش پژوهش‌گران" }).success,
+    ).toBe(true);
+    expect(
+      providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: "vendor/گزارش" })
+        .success,
+    ).toBe(true);
+    for (const name of ["\u11FF", "\u115F\u1160\u11FF"]) {
+      expect(providerDisplaySchema.parse({ ...baseDisplay(), model_selection_id: name }).model_selection_id).toBe(name);
     }
   });
 

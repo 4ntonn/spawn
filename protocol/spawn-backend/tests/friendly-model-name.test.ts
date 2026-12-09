@@ -9,6 +9,20 @@ describe("friendlyModelName runtime input guard", () => {
     expect(friendlyModelName("   ")).toBe("Model name unavailable");
   });
 
+  it("falls back on a name that renders blank, and keeps visible shaping", () => {
+    // A name of only joiners, zero-widths, blank/filler chars or variation
+    // selectors renders as nothing wherever the model is listed, so it
+    // reads as the fallback instead of a blank label. Visible Persian
+    // shaping (ZWNJ inside words) is kept verbatim.
+    for (const blankOnly of ["\u200C\u200D", " \u200C \u200D ", "\u2800", "\u200B", "\u3164\u115F\uFE0F"]) {
+      expect(friendlyModelName(blankOnly)).toBe("Model name unavailable");
+    }
+    expect(friendlyModelName("گزارش پژوهش‌گران")).toBe("گزارش پژوهش‌گران");
+    expect(friendlyModelName("\u11FF")).toBe("\u11FF");
+    expect(friendlyModelName("\u115F\u1160\u11FF")).toBe("\u115F\u1160\u11FF");
+    expect(friendlyModelName("GPT-5")).toBe("GPT-5");
+  });
+
   it("returns fallback label instead of throwing TypeError on non-string runtime inputs", () => {
     for (const invalid of [null, undefined, 123, {}, []]) {
       expect(friendlyModelName(invalid)).toBe("Model name unavailable");

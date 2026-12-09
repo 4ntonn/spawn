@@ -1,11 +1,19 @@
 import { z } from "zod";
 
+// Check a validation copy so visible script shaping and wire values survive.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+export const hasVisibleContent = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+
 const nonBlank = z
   .string()
   .min(1)
-  .refine((value) => value.trim().length > 0, {
+  .refine(hasVisibleContent, {
     message: "Must not be empty or whitespace-only",
   });
+const priceDimension = z.string().min(1).refine(value => value.trim().length > 0, {
+  message: "Must not be empty or whitespace-only",
+});
 const rate = z
   .string()
   .regex(/^(0|[1-9][0-9]*)(?:\.[0-9]{1,30})?$/)
@@ -22,17 +30,17 @@ const units: Record<string, string> = {
 export const providerDisplaySchema = z
   .object({
     model_selection_id: nonBlank,
-    name: nonBlank,
+    name: z.string().min(1),
     output_modalities: z.array(z.string()),
     input_usd_per_million_tokens: rate.nullable(),
     output_usd_per_million_tokens: rate.nullable(),
     token_price_status: z.enum(["known", "unavailable"]),
     has_conditional_pricing: z.boolean(),
-    additional_price_dimensions: z.array(nonBlank),
+    additional_price_dimensions: z.array(priceDimension),
     additional_prices: z.array(
       z
         .object({
-          dimension: nonBlank,
+          dimension: priceDimension,
           unit: z.string().nullable(),
           usd_per_unit: rate.nullable(),
           status: z.enum(["known", "price_unavailable", "unit_unavailable"]),
