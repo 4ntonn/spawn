@@ -141,6 +141,20 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(local.records.read("run", room, "run")).toEqual(failed);
     expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
   });
+  it.each([null, now])("backs off pending cancellation after a transient failure (previous due %s)", (next) => {
+    const local = database().reopen();
+    const put = (record: ReturnType<typeof stored>) =>
+      local.atomic(() => local.records.put("run", room, "run", record));
+    put(stored());
+    const [original] = creatorContinuations(local.sql, scope, now);
+    const record = stored("cancelled", "running", next);
+    record.run.cancellation_pending = true;
+    put(record);
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "TEMPORARY" }, now));
+    expect(creatorContinuationNextAt(local.sql, scope)).toBe(now + 30000);
+    expect(creatorContinuations(local.sql, scope, now)).toHaveLength(0);
+    expect(creatorContinuations(local.sql, scope, now + 30000)).toHaveLength(1);
+  });
   it("reopens immutable workflow and manual review history without scheduling or publishing", () => {
     const f=database(); let local=f.reopen();
     const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
