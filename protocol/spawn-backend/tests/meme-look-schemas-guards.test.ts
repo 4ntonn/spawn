@@ -106,10 +106,25 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
 
   it("normalizes a retained look whose prompt is only a blank-rendering character", () => {
     const parsed = retainedMemeLookCatalogue.parse({
+      schema: "spawn.meme-looks.v1",
       looks: [{ ...baseLook(), prompt: "\u2800" }],
+      default_look_ids: ["classic"],
     });
+    expect(parsed.schema).toBe("spawn.meme-looks.v1");
+    expect(parsed.default_look_ids).toEqual(["classic"]);
     expect(parsed.looks[0].prompt).toBe(
       "Create a meme from the reference image.",
     );
+    expect(parsed.looks[0].name).toBe("Classic");
+    // Intended compatibility policy, stated explicitly: a retained room keeps
+    // decoding with the legacy blank prompt normalized to a visible fallback,
+    // while a fresh write with the same blank-only prompt is still rejected.
+    expect(
+      memeLookCatalogue.safeParse({
+        schema: "spawn.meme-looks.v1",
+        looks: [{ ...baseLook(), prompt: "\u2800" }],
+        default_look_ids: ["classic"],
+      }).success,
+    ).toBe(false);
   });
 });
