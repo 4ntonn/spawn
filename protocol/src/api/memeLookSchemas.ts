@@ -85,6 +85,50 @@ export const memeLookCatalogue = z
   });
 export type MemeLookCatalogue = z.infer<typeof memeLookCatalogue>;
 
+const LEGACY_BLANK_LABEL = "Untitled look";
+
+const rendersBlank = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.replace(BLANK_RENDERING, "").trim().length === 0;
+
+// A room saved before the visible-text guard (#1154) could carry a look
+// whose name or sample alt renders as nothing: the base schema only
+// required trim().min(1), so both parsed. Rejecting the whole room on read
+// would strand it, so the room-read parser normalizes those legacy labels
+// to a visible fallback before validation. New writes still go through the
+// strict `memeLook` / `memeLookCatalogue` schemas and are rejected (see
+// meme-look-schemas-guards.test.ts). The normalizer never throws: anything
+// it does not recognize is passed through for validation to reject.
+const normalizeLegacyLookLabels = (look: unknown): unknown => {
+  if (typeof look !== "object" || look === null) return look;
+  const out = { ...(look as Record<string, unknown>) };
+  const name = rendersBlank(out.name) ? LEGACY_BLANK_LABEL : out.name;
+  out.name = name;
+  if (typeof out.sample === "object" && out.sample !== null) {
+    const sample = { ...(out.sample as Record<string, unknown>) };
+    if (rendersBlank(sample.alt)) sample.alt = name;
+    out.sample = sample;
+  }
+  return out;
+};
+
+const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
+  if (typeof catalogue !== "object" || catalogue === null) return catalogue;
+  const out = { ...(catalogue as Record<string, unknown>) };
+  if (Array.isArray(out.looks)) {
+    out.looks = out.looks.map(normalizeLegacyLookLabels);
+  }
+  return out;
+};
+
+// Read variant of the catalogue for the shared room-read parser: retained
+// rooms keep decoding, with legacy blank-only labels normalized to a
+// visible fallback. Writes use the strict `memeLookCatalogue` above.
+export const retainedMemeLookCatalogue = z.preprocess(
+  normalizeLegacyCatalogueLabels,
+  memeLookCatalogue,
+);
+
 const defaults: MemeLookCatalogue = {
   schema: "spawn.meme-looks.v1",
   default_look_ids: ["reaction_meme"],
@@ -152,8 +196,8 @@ export function resolveMemeLookCatalogue(config: unknown): MemeLookCatalogue {
   const input = z
     .object({
       kind: z.literal("video"),
-      meme_looks: memeLookCatalogue.optional(),
+      meme_looks: retainedMemeLookCatalogue.optional(),
     })
     .parse(config);
-  return memeLookCatalogue.parse(input.meme_looks ?? defaults);
+  return retainedMemeLookCatalogue.parse(input.meme_looks ?? defaults);
 }
