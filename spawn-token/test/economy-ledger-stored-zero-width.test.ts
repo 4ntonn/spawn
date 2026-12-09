@@ -12,8 +12,8 @@ import {MINT,WALLET} from './fixtures.js';
 // requireLedger now throws INVALID_ECONOMY_BINDING for that ledger and the
 // whole ledger — treasury report, reconcile, unsigned plan — becomes
 // unreadable. The stored audit entries were already fixed the same way
-// (requireStoredAuditEntry reads with {zeroWidth:'stored'}); the binding
-// and policy are the only stored readers left.
+// (requireStoredAuditEntry reads with {zeroWidth:'stored'}); the binding,
+// policy, and receipts are the stored readers this file covers.
 const PLATFORM=new PublicKey(new Uint8Array(32).fill(13)).toBase58();
 const legacyBinding:EconomyBinding={
  economy_id:'economy\u200b01',agent_id:'agent\u206001',owner_id:'owner\ufeff01',launch_intent_id:'launch\u200b01',
@@ -52,6 +52,16 @@ describe('a ledger stored before #1048 with zero-width ids',()=>{
   const extended=reconcileEconomyFee(legacyLedger,next);
   expect(extended.receipts).toHaveLength(2);
   expect(economyTreasuryReport(extended,[]).receipt_count).toBe(2);
+ });
+
+ it('still reports a treasury whose stored receipt id carries zero-width',()=>{
+  const stored=JSON.parse(JSON.stringify(legacyLedger)) as EconomyLedger;
+  stored.receipts=[fee({receipt_id:'r\u200b1'})];
+  expect(economyTreasuryReport(stored,[])).toMatchObject({receipt_count:1});
+ });
+
+ it('still refuses a new receipt with a zero-width id',()=>{
+  expect(()=>reconcileEconomyFee(legacyLedger,fee({receipt_id:'r\u200b2',transaction_signature:'sig-r2',event_index:1}))).toThrow('INVALID_RECEIPT_ID');
  });
 
  it('still builds an unsigned plan from its binding and policy',async()=>{

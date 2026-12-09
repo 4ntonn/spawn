@@ -3,11 +3,11 @@ import {amount,lamports,frozen,policyBlockReason,normalizeEconomyPolicy,onlyFiel
 import type {EconomyBinding,EconomyPolicy,EconomyLedger,FinalizedFeeReceipt,EvaluatedEconomyProposal,EconomyTreasuryReport} from './types.js';
 const RECEIPT_FIELDS=['receipt_id','economy_id','network','genesis_hash','mint_address','transaction_signature','slot','event_index','status','source','fee_basis','eligible_received_lamports','platform_received_lamports','source_distributed_lamports','source_dust_lamports','policy_version'];
 const sourceCoordinate=(receipt:Pick<FinalizedFeeReceipt,'network'|'transaction_signature'|'event_index'>):string=>`${receipt.network}\n${receipt.transaction_signature}\n${receipt.event_index}`;
-/** What makes a receipt a finalized, attributable fee of this binding. Reads no other receipt. */
-function requireReceiptRecord(receipt:unknown,binding:EconomyBinding):asserts receipt is FinalizedFeeReceipt{
+/** What makes a receipt a finalized, attributable fee of this binding. Reads no other receipt. Stored receipts are read with {zeroWidth:'stored'} by requireLedger; a new candidate receipt is checked strictly (default). */
+function requireReceiptRecord(receipt:unknown,binding:EconomyBinding,{zeroWidth='refuse'}:{zeroWidth?:'refuse'|'visible'|'stored'}={}):asserts receipt is FinalizedFeeReceipt{
  onlyFields(receipt as object,RECEIPT_FIELDS,'UNKNOWN_FEE_RECEIPT_FIELD');
  const r=receipt as FinalizedFeeReceipt;
- validateText(r.receipt_id,300,'INVALID_RECEIPT_ID');validateText(r.transaction_signature,160,'INVALID_RECEIPT_SIGNATURE');
+ validateText(r.receipt_id,300,'INVALID_RECEIPT_ID',{zeroWidth});validateText(r.transaction_signature,160,'INVALID_RECEIPT_SIGNATURE',{zeroWidth});
  requireCondition(r.status==='finalized'&&r.source==='pump_shared_creator_distribution'&&r.fee_basis==='creator_fees_received','UNVERIFIED_OR_UNATTRIBUTABLE_FEE');
  requireCondition(r.economy_id===binding.economy_id&&r.network===binding.network&&r.genesis_hash===binding.genesis_hash&&r.mint_address===binding.mint_address,'FEE_IDENTITY_MISMATCH');
  requireCondition(Number.isSafeInteger(r.slot)&&r.slot>=binding.launch_slot&&Number.isSafeInteger(r.event_index)&&r.event_index>=0,'INVALID_FEE_COORDINATES');
@@ -75,7 +75,7 @@ function requireLedger(ledger:unknown):ValidatedLedgerSnapshot{
  const receipts=cloneStructured(rawReceipts,'INVALID_ECONOMY_LEDGER') as FinalizedFeeReceipt[];
  const ids=new Set<string>(),sources=new Set<string>();
  for(const receipt of receipts){
-  try{requireReceiptRecord(receipt,binding);requireReceiptAmounts(receipt);}
+  try{requireReceiptRecord(receipt,binding,{zeroWidth:'stored'});requireReceiptAmounts(receipt);}
   catch(error){
    if(error instanceof LaunchError)throw new LaunchError('INVALID_ECONOMY_LEDGER');
    throw error;
