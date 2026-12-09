@@ -104,6 +104,11 @@ describe("affiliateExecutionSchemas guards", () => {
       "\uFFA0",
       " \u2800 ",
       "\u2800\u115F",
+      // U+0085 (NEXT LINE) is Unicode White_Space but JavaScript trim()
+      // does not strip it, so a filler + NEL disclosure survived the guard
+      // (DasRasyo review on #1157).
+      "\u2800\u0085",
+      "\u0085",
     ];
     for (const bad of blankOnly) {
       expect(
