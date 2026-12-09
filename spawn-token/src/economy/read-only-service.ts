@@ -91,12 +91,14 @@ async function body(request:Request):Promise<Record<string,unknown>> {
  try {
   while(true) {
    const item=await reader.read();if(item.done)break;
-   if(!isUint8Array(item.value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   const chunkLength=typedArrayByteLength?.call(item.value);
+   const value=item.value;
+   if(!isUint8Array(value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   const chunkLength=typedArrayByteLength?.call(value);
    if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    let chunk:Uint8Array;
    try {
-    chunk=Uint8Array.from(item.value);
+    chunk=new Uint8Array(chunkLength);
+    chunk.set(value);
    } catch {
     void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');
    }

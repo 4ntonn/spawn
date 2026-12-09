@@ -37,6 +37,53 @@ function streamRequest(chunks: readonly unknown[], onCancel?: () => void): Reque
 }
 
 describe('createEconomyReadOnlyService request stream chunk validation', () => {
+  it('cannot expand a bounded chunk through an overridden iterator', async () => {
+    const f = fixture();
+    const chunk = new Uint8Array([0x58]);
+    const payload = new TextEncoder().encode(' '.repeat(8192) + '{}');
+    const iterate = vi.fn(function* () { yield* payload; });
+    Object.defineProperty(chunk, Symbol.iterator, { value: iterate });
+
+    const response = await f.service.fetch(streamRequest([chunk]));
+    expect(response.status).toBe(422);
+    expect(iterate).not.toHaveBeenCalled();
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
+
+  it('reads valid intrinsic bytes without consulting a throwing iterator getter', async () => {
+    const f = fixture();
+    const chunk = new TextEncoder().encode('{}');
+    const iterator = vi.fn(() => { throw new Error('iterator unavailable'); });
+    Object.defineProperty(chunk, Symbol.iterator, { get: iterator });
+
+    const response = await f.service.fetch(streamRequest([chunk]));
+    expect(response.status).toBe(200);
+    expect(iterator).not.toHaveBeenCalled();
+    expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates and copies the same single-read chunk value', async () => {
+    const f = fixture();
+    let valueReads = 0;
+    let reads = 0;
+    const item = { done: false, get value() {
+      valueReads++;
+      return valueReads === 1 ? new TextEncoder().encode('{}') : new Uint8Array(8193);
+    } };
+    const reader = {
+      async read() { return reads++ === 0 ? item : { done: true }; },
+      async cancel() {},
+      releaseLock() {},
+    };
+    const request = { url: 'https://fixture.internal/economy/genesis', method: 'POST',
+      body: { getReader() { return reader; } } } as unknown as Request;
+
+    const response = await f.service.fetch(request);
+    expect(response.status).toBe(200);
+    expect(valueReads).toBe(1);
+    expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts valid cross-realm Uint8Array body chunks instead of rejecting them with 422', async () => {
     const f = fixture();
     const crossRealm = vm.runInNewContext('new Uint8Array([0x7b, 0x7d])') as Uint8Array;
