@@ -123,7 +123,7 @@ function exactKeys(errors, where, value, required, optional = []) {
     check(errors, where, required.includes(key) || optional.includes(key), `unknown field "${key}"`);
   return true;
 }
-function text(errors, where, value, max, { required = true } = {}) {
+function text(errors, where, value, max, { required = true, allowWordBreak = false } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
@@ -143,8 +143,18 @@ function text(errors, where, value, max, { required = true } = {}) {
   // only U+200B passes the non-empty check yet displays blank, and
   // "SPOOL\u200B-21" renders as the taken name "SPOOL-21" while roomNameKey
   // keeps them distinct. (U+200C/U+200D stay allowed: real scripts and
-  // emoji sequences need them.)
-  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]/u.test(value), "must not contain control characters");
+  // emoji sequences need them.) Exception, as in mods/check.mjs: in prose
+  // (description, purpose, input_brief) U+200B is a legitimate word-break
+  // hint for scripts written without spaces (Thai, Khmer; Unicode UAX
+  // #14), so it is permitted there if visible text remains. U+2060 and
+  // U+FEFF stay blocked everywhere, and U+200B stays blocked in names
+  // and ids.
+  const controls = allowWordBreak
+    ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2060\ufeff]/u
+    : /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]/u;
+  check(errors, where,
+    !controls.test(value) && !(allowWordBreak && !value.replaceAll("\u200b", "").trim()),
+    "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {
@@ -234,12 +244,12 @@ export function checkTemplate(template, where, status) {
   check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
-  text(errors, where + ".description", template.description, 2048);
+  text(errors, where + ".description", template.description, 2048, { allowWordBreak: true });
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
   const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
-  text(errors, where + ".purpose", template.purpose, 4096);
-  text(errors, where + ".input_brief", template.input_brief, 16384);
+  text(errors, where + ".purpose", template.purpose, 4096, { allowWordBreak: true });
+  text(errors, where + ".input_brief", template.input_brief, 16384, { allowWordBreak: true });
   if (typeof template.input_brief === "string")
     check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);

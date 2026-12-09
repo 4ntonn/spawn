@@ -317,6 +317,22 @@ test("template text rejects zero-width format characters", () => {
   template.description = "A test room.";
   template.purpose = "Answer questions.";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  // In prose, U+200B is a word-break hint for scripts written without
+  // spaces: a Thai description using it passes (as mod descriptions do
+  // since #1046), while the same character in the room name is rejected.
+  template.name = "TEST-01";
+  template.description = "ห้อง\u200Bวิจัย\u200Bสำหรับ\u200Bคำถาม";
+  template.purpose = "ตอบ\u200Bคำถาม";
+  template.input_brief = "ถาม [คำถาม]\u200Bที่นี่";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  template.name = "SPOOL\u200B-21";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"),
+    ["test.name: must not contain control characters"]);
+  // Prose of only U+200B has no visible text and still fails.
+  template.name = "TEST-01";
+  template.description = "\u200B\u200B";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"),
+    ["test.description: must not contain control characters"]);
 });
 
 test("research rooms need at least one question", () => {
