@@ -34,7 +34,7 @@ export async function distributionInstructions(mintAddress:string,feePayer:strin
 }
 /** Offline instruction-only builder. State must come from a backend-controlled finalized resolver, never client/agent claims. */
 export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:EconomyPolicy,state:EconomyChainState,request:{plan_id:string;fee_payer:string;action:UnsignedEconomyPlan['action']}):Promise<Readonly<UnsignedEconomyPlan>>{
- binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'));policy=normalizeEconomyPolicy(cloneStructured(policy,'INVALID_ECONOMY_POLICY'));state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
+ binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'),{zeroWidth:'stored'});policy=normalizeEconomyPolicy(cloneStructured(policy,'INVALID_ECONOMY_POLICY'),{zeroWidth:'stored'});state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
  requireCondition(state!==null&&typeof state==='object'&&!Array.isArray(state),'INVALID_CHAIN_STATE');
  onlyFields(request,['plan_id','fee_payer','action'],'INVALID_PLAN_REQUEST');
  requireCondition(policyBlockReason(binding,policy)===null,'INACTIVE_ECONOMY_POLICY');validateText(request.plan_id,160,'INVALID_PLAN_ID');publicKey(request.fee_payer);

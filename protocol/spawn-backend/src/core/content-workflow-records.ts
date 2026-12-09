@@ -4,6 +4,7 @@ import {
   contentWorkflowEntry,
   contentWorkflowEvaluation,
   storedContentWorkflowEntry,
+  storedContentWorkflowEvaluation,
   type ContentWorkflowEntry,
   type ContentWorkflowEvaluation,
 } from "../../../src/api/contentWorkflowSchemas";
@@ -81,7 +82,11 @@ export class ContentWorkflowRecords {
     definition: CreatorDefinition,
     refusal: Refusal = CORRUPT,
   ): ContentWorkflowEvaluation {
-    const value = this.decode(contentWorkflowEvaluation, row, refusal);
+    // A new evaluation meets the current rubric rule. A stored evaluation
+    // may predate the manual_pass rule; it stays readable so it cannot
+    // block its workflow's evaluations.
+    const schema = refusal === INVALID ? contentWorkflowEvaluation : storedContentWorkflowEvaluation;
+    const value = this.decode(schema, row, refusal);
     // The schema alone decides result against scores: manual_pass needs every
     // dimension at 3 or more, while needs_revision is valid at any score.
     // The schema cannot see the workflow definition, so the store also checks

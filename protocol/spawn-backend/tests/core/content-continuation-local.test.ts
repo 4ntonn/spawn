@@ -121,6 +121,40 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(local.records.read("run",room,"run")).toEqual(cancelled);
     expect(creatorContinuationNextAt(local.sql,scope)).toBeNull();
   });
+  it("does not reschedule a completed run that still has a created node", () => {
+    const f = database(); const local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    const completed = stored("completed", "created", null);
+    local.atomic(() => local.records.put("run", room, "run", completed));
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "LATE_FAILURE" }, now + 1));
+    expect(local.records.read("run", room, "run")).toEqual(completed);
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+  });
+  it("does not reschedule a failed run that still has a running node", () => {
+    const f = database(); const local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    const failed = stored("failed", "running", null);
+    local.atomic(() => local.records.put("run", room, "run", failed));
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "LATE_FAILURE" }, now + 1));
+    expect(local.records.read("run", room, "run")).toEqual(failed);
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+  });
+  it.each([null, now])("backs off pending cancellation after a transient failure (previous due %s)", (next) => {
+    const local = database().reopen();
+    const put = (record: ReturnType<typeof stored>) =>
+      local.atomic(() => local.records.put("run", room, "run", record));
+    put(stored());
+    const [original] = creatorContinuations(local.sql, scope, now);
+    const record = stored("cancelled", "running", next);
+    record.run.cancellation_pending = true;
+    put(record);
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "TEMPORARY" }, now));
+    expect(creatorContinuationNextAt(local.sql, scope)).toBe(now + 30000);
+    expect(creatorContinuations(local.sql, scope, now)).toHaveLength(0);
+    expect(creatorContinuations(local.sql, scope, now + 30000)).toHaveLength(1);
+  });
   it("reopens immutable workflow and manual review history without scheduling or publishing", () => {
     const f=database(); let local=f.reopen();
     const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
@@ -160,15 +194,18 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(local.knowledge.list(room)).toEqual([]);
     expect(() => local.knowledge.get(room,"procedure")).toThrow("NOT_FOUND");
   });
-  it("still reports a stored evaluation that fails the rubric or was changed after the write as corrupt", () => {
+  it("keeps a stored evaluation that fails the rubric readable but still reports one changed after the write as corrupt", () => {
     const f=database(); const local=f.reopen();
     const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
     local.atomic(() => {local.knowledge.add(entry);local.knowledge.addEvaluation(passing);});
     expect(local.knowledge.evaluations(room,"procedure")).toEqual([passing]);
+    // A manual_pass stored before the rubric rule may carry a failing
+    // dimension; like a stored entry with a repeated tag, it stays readable.
     const failing=evaluation({scores:{brief_adherence:2,visual_quality:3,continuity:3,technical_delivery:3,reusability:3}});
     const replace=(body:string,bodyHash:string)=>local.sql.exec("UPDATE content_workflow_records SET body=?,body_hash=? WHERE kind='evaluation'",body,bodyHash);
     replace(JSON.stringify(failing),hash(failing));
-    expect(() => local.knowledge.evaluations(room,"procedure")).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_CORRUPT",status:500}));
+    expect(local.knowledge.evaluations(room,"procedure")).toEqual([failing]);
+    // ... but a row whose bytes no longer match its stored hash is corrupt.
     replace(JSON.stringify(passing),hash("changed after the write"));
     expect(() => local.knowledge.evaluations(room,"procedure")).toThrowError(expect.objectContaining({code:"CONTENT_WORKFLOW_RECORD_CORRUPT",status:500}));
   });
