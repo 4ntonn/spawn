@@ -145,8 +145,9 @@ export class EncryptedRoomMemory<T> {
     const ciphertext = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:this.aad(scope,key.key_ref)},key.key,bytes));
     const ciphertext_sha256 = await digest(ciphertext);
     await this.recheck(scope,actorId,'write',key.key_ref);
+    const stored = await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext));
     let object: EncryptedMemoryRecord['object'];
-    try { object = structuredClone(await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext))); } catch { throw new Error('PRIVATE_ROOM_MEMORY_OBJECT_CHANGED'); }
+    try { object = structuredClone(stored); } catch { throw new Error('PRIVATE_ROOM_MEMORY_OBJECT_CHANGED'); }
     requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.recheck(scope,actorId,'write',key.key_ref);

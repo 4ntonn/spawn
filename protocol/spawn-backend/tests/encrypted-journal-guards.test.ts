@@ -207,4 +207,18 @@ describe("EncryptedRoomMemory retained record and key usage guards", () => {
       memory.write("actor-1", SCOPE, new TextEncoder().encode("hello")),
     ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
   });
+
+  it("lets a blob-store put failure surface instead of relabelling it PRIVATE_ROOM_MEMORY_OBJECT_CHANGED", async () => {
+    const aesKey = await makeKey(["encrypt", "decrypt"]);
+    const { memory } = makeMemory(
+      async () => ({ key_ref: "key-v1", key: aesKey }),
+      new Map(),
+      () => {
+        throw new Error("QUOTA_EXCEEDED");
+      },
+    );
+    await expect(
+      memory.write("actor-1", SCOPE, new TextEncoder().encode("hello")),
+    ).rejects.toThrow("QUOTA_EXCEEDED");
+  });
 });
