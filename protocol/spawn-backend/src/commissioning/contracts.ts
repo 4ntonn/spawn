@@ -17,17 +17,24 @@ const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1
 const MIME_TYPE_PATTERN =
   /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u11FF]/gu;
 const boundedText = (max: number) =>
   z
     .string()
     .min(1)
     .refine(
       (v) =>
-        // Nonblank means visible content: strip the allowed joiners from the
-        // validation copy only, so a value of only U+200C/U+200D (or joiners
-        // wrapped in spaces) is still blank. The original text is returned
-        // and stored unchanged.
-        v.replace(/[\u200C\u200D]/g, "").trim().length > 0 &&
+        // Nonblank means visible content: strip the allowed joiners and
+        // blank-rendering fillers from the validation copy only, so a value
+        // of only U+200C/U+200D (or joiners wrapped in spaces) is still
+        // blank — as is a value of only U+2800 (Braille blank) or Hangul
+        // fillers (U+115F/U+11FF/U+3164/U+FFA0), which trim() does not
+        // strip and which render as nothing. Default_Ignorable covers
+        // U+200C/U+200D/U+115F/U+3164/U+FFA0; U+2800/U+11FF are not in
+        // that property and are listed explicitly. The original text is
+        // returned and stored unchanged.
+        v.replace(BLANK_RENDERING, "").trim().length > 0 &&
         !LONE_SURROGATE.test(v) &&
         !FORBIDDEN_TEXT_CHARS.test(v) &&
         bytes(v) <= max,
