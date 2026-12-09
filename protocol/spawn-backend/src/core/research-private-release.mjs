@@ -6,22 +6,45 @@ const fail=(ok,code='PRIVATE_RELEASE_DENIED')=>{if(!ok)throw Error(code);};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(x);
 const dig=x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x);
 const nat=x=>Number.isSafeInteger(x)&&x>=0;
-const shape=(x,ks)=>x&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x))&&Reflect.ownKeys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k)&&'value' in Object.getOwnPropertyDescriptor(x,k)&&Object.getOwnPropertyDescriptor(x,k).enumerable);
-const addr=x=>shape(x,['owner_id','project_id','room_id','revision'])&&[x.owner_id,x.project_id,x.room_id].every(id)&&nat(x.revision);
+const shape=(x,ks)=>{try{return Boolean(x&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x))&&Reflect.ownKeys(x).length===ks.length&&ks.every(k=>{if(!Object.hasOwn(x,k))return false;const d=Object.getOwnPropertyDescriptor(x,k);return Boolean(d&&'value' in d&&d.enumerable);}));}catch{return false;}};
+const addr=x=>{try{return shape(x,['owner_id','project_id','room_id','revision'])&&[x.owner_id,x.project_id,x.room_id].every(id)&&nat(x.revision);}catch{return false;}};
 const scope=(a,b)=>a.owner_id===b.owner_id&&a.project_id===b.project_id;
-const assign=x=>shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);
+const assign=x=>{try{return shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);}catch{return false;}};
 const purposes=['research','review','specialist','verification'];
 const fields=['version','selection_id','approval_sha256','record_sha256','source','recipient','assignment','purpose','source_sha256','size_bytes','expires_at_ms'];
 const copy=x=>structuredClone(x);
-function offerShape(x){fail(shape(x,fields)&&x.version===V&&[x.selection_id,x.approval_sha256,x.record_sha256,x.source_sha256].every(dig)&&addr(x.source)&&addr(x.recipient)&&!scope(x.source,x.recipient)&&assign(x.assignment)&&purposes.includes(x.purpose)&&nat(x.size_bytes)&&x.size_bytes>0&&x.size_bytes<=MAX&&nat(x.expires_at_ms),'PRIVATE_RELEASE_OFFER');return copy(x);}
-function same(a,b,hash){return hash(a)===hash(b);}
-const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));
+function offerShape(x){try{fail(shape(x,fields)&&x.version===V&&[x.selection_id,x.approval_sha256,x.record_sha256,x.source_sha256].every(dig)&&addr(x.source)&&addr(x.recipient)&&!scope(x.source,x.recipient)&&assign(x.assignment)&&purposes.includes(x.purpose)&&nat(x.size_bytes)&&x.size_bytes>0&&x.size_bytes<=MAX&&nat(x.expires_at_ms),'PRIVATE_RELEASE_OFFER');return copy(x);}catch{throw Error('PRIVATE_RELEASE_OFFER');}}
+function same(a,b,hash){try{return hash(a)===hash(b);}catch{return false;}}
+const plain=x=>{try{return x!==null&&typeof x==='object'&&!Array.isArray(x)&&[Object.prototype,null].includes(Object.getPrototypeOf(x));}catch{return false;}};
 function stored(body){let r;try{r=JSON.parse(body);}catch{fail(false,'PRIVATE_RELEASE_CORRUPT');}fail(plain(r),'PRIVATE_RELEASE_CORRUPT');return r;}
 function bytes(text,o,hash){fail(typeof text==='string'&&text.length<=MAX&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(text)&&new TextEncoder().encode(text).length===o.size_bytes&&hash(text)===o.source_sha256,'PRIVATE_RELEASE_BYTES');}
 function qualify(ports,o,now){fail(nat(now),'PRIVATE_RELEASE_EXPIRED');const q=ports.qualification(o,now);fail(shape(q,['policy_sha256','expires_at_ms'])&&dig(q.policy_sha256)&&nat(q.expires_at_ms)&&q.expires_at_ms>=o.expires_at_ms&&q.expires_at_ms>now,'PRIVATE_RELEASE_UNQUALIFIED');return q.policy_sha256;}
 /** Derive the offer from the retained, verified source selection, never a
  * browser-provided text or recipient override. Only the owner sees this offer. */
-export function privateReleaseOffer(record){fail(plain(record)&&plain(record.approval)&&plain(record.source_pin)&&plain(record.source),'PRIVATE_RELEASE_OFFER');const a=record.approval,p=record.source_pin;return offerShape({version:V,selection_id:record.selection_id,approval_sha256:record.approval_sha256,record_sha256:record.record_sha256,source:{...record.source,revision:p.room_revision},recipient:a.recipient,assignment:a.assignment,purpose:a.purpose,source_sha256:p.sha256,size_bytes:p.size_bytes,expires_at_ms:a.expires_at_ms});}
+export function privateReleaseOffer(record){
+  let candidate;
+  try{
+    fail(plain(record),'PRIVATE_RELEASE_OFFER');
+    const a=record.approval,p=record.source_pin,s=record.source;
+    fail(plain(a)&&plain(p)&&plain(s),'PRIVATE_RELEASE_OFFER');
+    candidate={
+      version:V,
+      selection_id:record.selection_id,
+      approval_sha256:record.approval_sha256,
+      record_sha256:record.record_sha256,
+      source:{...s,revision:p.room_revision},
+      recipient:a.recipient,
+      assignment:a.assignment,
+      purpose:a.purpose,
+      source_sha256:p.sha256,
+      size_bytes:p.size_bytes,
+      expires_at_ms:a.expires_at_ms,
+    };
+  }catch{
+    throw Error('PRIVATE_RELEASE_OFFER');
+  }
+  return offerShape(candidate);
+}
 
 /** A destination-local retained consent and one exact, bounded selected file.
  * ownerPhase and servicePhase are synchronous native fenced transactions;
