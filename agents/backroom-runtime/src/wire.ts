@@ -51,12 +51,30 @@ function parseWireJson(text: string, code: string): any {
   }
 }
 
+function readSystemSections(rawSections: unknown, code: string): Record<string, string | null> | undefined {
+  if (rawSections === undefined) return undefined;
+  requireCondition(rawSections !== null && typeof rawSections === 'object' && !Array.isArray(rawSections), code);
+  const sections: Record<string, string | null> = Object.create(null);
+  for (const key of Object.keys(rawSections)) {
+    const desc = Object.getOwnPropertyDescriptor(rawSections, key);
+    requireCondition(
+      desc !== undefined && 'value' in desc && desc.enumerable && (desc.value === null || typeof desc.value === 'string'),
+      code,
+    );
+    sections[key] = desc.value;
+  }
+  return sections;
+}
+
 export async function prepareModelRequest(binding: NativeWorkBinding, bindingHash: string,
   callSite: string, model: Model<Api>, context: TranscriptContext,
   options?: SimpleStreamOptions): Promise<NativeModelRequest> {
-  requireCondition(model.provider === PROVIDER_ID && model.api === WIRE_PROTOCOL &&
+  requireCondition(
+    model !== null && typeof model === 'object' && !Array.isArray(model) &&
+    model.provider === PROVIDER_ID && model.api === WIRE_PROTOCOL &&
     [MODEL_ID, SUMMARY_MODEL_ID].includes(model.id as typeof MODEL_ID),
-    'NATIVE_MODEL_NOT_QUALIFIED');
+    'NATIVE_MODEL_NOT_QUALIFIED',
+  );
   requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
     'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
   const opts = options as (SimpleStreamOptions & {
@@ -78,21 +96,39 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     'NATIVE_TOOL_CHOICE_INVALID');
   requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
-  const transcriptMessages = readDenseParts(context.messages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
-  for (const item of transcriptMessages) {
+  const snapshotMessages = readDenseParts(context.messages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED') as TranscriptContext['messages'];
+  for (const item of snapshotMessages) {
     requireCondition(item !== null && typeof item === 'object' && !Array.isArray(item),
       'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
   }
+  const systemMessages: TranscriptContext['messages'] = [];
+  for (const message of snapshotMessages) {
+    if (message.role !== 'system') continue;
+    const text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[]);
+    const sections = readSystemSections((message as { sections?: unknown }).sections, 'NATIVE_TEXT_CONTENT_REQUIRED');
+    const ts = (message as { timestamp?: unknown }).timestamp;
+    systemMessages.push({
+      role: 'system',
+      content: text,
+      ...(sections !== undefined ? { sections } : {}),
+      timestamp: typeof ts === 'number' ? ts : 0,
+    });
+  }
   let rawTools: ReturnType<typeof getCurrentTools>;
   try {
-    rawTools = getCurrentTools(context.messages);
+    rawTools = getCurrentTools(snapshotMessages);
   } catch {
     throw new Error('NATIVE_TOOL_PARAMETERS_INVALID');
   }
-  const system = getCurrentSystemPrompt(context.messages);
+  let system: string;
+  try {
+    system = getCurrentSystemPrompt(systemMessages);
+  } catch {
+    throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
+  }
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
   const declaredCallIds = new Set<string>();
-  for (const message of transcriptMessages as TranscriptContext['messages']) {
+  for (const message of snapshotMessages) {
     if (message.role === 'system') continue;
     if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
     else if (message.role === 'toolResult') {

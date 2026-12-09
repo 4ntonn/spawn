@@ -35,6 +35,47 @@ function isValidCalendarDateLabel(value: string): boolean {
     WEEKDAYS[date.getUTCDay()] === weekday;
 }
 
+function readResearchSystemContent(content: unknown): string {
+  if (typeof content === 'string') return content;
+  requireCondition(Array.isArray(content), 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const texts: string[] = [];
+  for (let i = 0; i < content.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(content, String(i));
+    requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+    const part = desc.value;
+    requireCondition(
+      part !== null && typeof part === 'object' && !Array.isArray(part) &&
+      Object.keys(part).sort().join(',') === 'text,type',
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
+    const textDesc = Object.getOwnPropertyDescriptor(part, 'text');
+    requireCondition(
+      typeDesc !== undefined && 'value' in typeDesc && typeDesc.value === 'text' &&
+      textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    texts.push(textDesc.value);
+  }
+  return texts.join('\n');
+}
+
+function readResearchSystemSections(rawSections: unknown): Record<string, string | null> | undefined {
+  if (rawSections === undefined) return undefined;
+  requireCondition(rawSections !== null && typeof rawSections === 'object' && !Array.isArray(rawSections),
+    'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const sections: Record<string, string | null> = Object.create(null);
+  for (const key of Object.keys(rawSections)) {
+    const desc = Object.getOwnPropertyDescriptor(rawSections, key);
+    requireCondition(
+      desc !== undefined && 'value' in desc && desc.enumerable && (desc.value === null || typeof desc.value === 'string'),
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    sections[key] = desc.value;
+  }
+  return sections;
+}
+
 /** Closed Flue 2.3.0 normalization. The native side already retains the entire
  * route-specific wire; this only verifies that Flue asked for that exact input. */
 export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
@@ -66,18 +107,23 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     opts?.maxRetryDelayMs === undefined &&
     (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context) &&
-    Array.isArray(context.messages),
+  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
-  for (let i = 0; i < context.messages.length; i++) {
-    const entry = context.messages[i] as unknown;
-    requireCondition(Object.hasOwn(context.messages, i) &&
-      entry !== null && typeof entry === 'object' && !Array.isArray(entry),
-      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  const rawMessages = context.messages;
+  requireCondition(Array.isArray(rawMessages), 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  const snapshotMessages: TranscriptContext['messages'] = [];
+  for (let i = 0; i < rawMessages.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(rawMessages, String(i));
+    requireCondition(
+      desc !== undefined && 'value' in desc && desc.enumerable &&
+      desc.value !== null && typeof desc.value === 'object' && !Array.isArray(desc.value),
+      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED',
+    );
+    snapshotMessages.push(desc.value as TranscriptContext['messages'][number]);
   }
   let tools: ReturnType<typeof getCurrentTools>;
   try {
-    tools = getCurrentTools(context.messages);
+    tools = getCurrentTools(snapshotMessages);
   } catch {
     throw new Error('NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   }
@@ -95,14 +141,29 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   // Only this recognized framework suffix may change its date. User text and
   // system instructions, including any dates inside them, stay byte-exact.
-  const systemMessages = context.messages.filter(message => message.role === 'system');
-  const system = getCurrentSystemPrompt(context.messages);
+  const systemMessages = snapshotMessages.filter(message => message.role === 'system');
+  requireCondition(systemMessages.length === 1 && snapshotMessages[0]?.role === 'system',
+    'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const sysMsg = systemMessages[0] as { content?: unknown; sections?: unknown; timestamp?: unknown };
+  const sysText = readResearchSystemContent(sysMsg.content);
+  const sysSections = readResearchSystemSections(sysMsg.sections);
+  const researchSystemMessages: TranscriptContext['messages'] = [{
+    role: 'system',
+    content: sysText,
+    ...(sysSections !== undefined ? { sections: sysSections } : {}),
+    timestamp: typeof sysMsg.timestamp === 'number' ? sysMsg.timestamp : 0,
+  }];
+  let system: string;
+  try {
+    system = getCurrentSystemPrompt(researchSystemMessages);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
   const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
-  requireCondition(systemMessages.length === 1 && context.messages[0]?.role === 'system' &&
-    typeof system === 'string' && system.startsWith(prefix) &&
+  requireCondition(typeof system === 'string' && system.startsWith(prefix) &&
     isValidCalendarDateLabel(system.slice(prefix.length)),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
-  const user = context.messages.filter(message => message.role !== 'system');
+  const user = snapshotMessages.filter(message => message.role !== 'system');
   requireCondition(user.length === 1 && user[0].role === 'user', 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
   const content = user[0].content;
   let text: unknown;
