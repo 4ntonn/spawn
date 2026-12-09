@@ -223,6 +223,10 @@ try {
     assert.equal(roots.length, 2);
     const results = roots.map(wire => JSON.parse(wire.messages.at(-1).content).text);
     assert.deepEqual(results, ['summary of the first text', 'summary of the second text']);
+    const summaries = state.effects.filter(effect => effect.request.call_site.includes('/summary:0/'))
+      .map(effect => JSON.parse(effect.request.wire_text).messages.filter(message => message.role === 'user')
+        .map(message => message.content));
+    assert.deepEqual(summaries, [['first reused text'], ['second reused text']]);
   });
   for (const scenario of ['tool_wrong_operation', 'tool_wrong_evidence']) {
     await check(`${scenario} cannot checkpoint foreign output or expose it to a model`, async () => {
