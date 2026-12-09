@@ -187,8 +187,11 @@ def _record_render(job_id: str, record: dict) -> None:
     current = jobs.get(job_id) or {}
     if current.get("state") in ("succeeded", "failed"):
         return
-    renders = list(current.get("renders") or [])
+    # Modal restarts a preempted input; the restart renders every clip
+    # again. Its record replaces the earlier one for the same clip.
+    renders = [item for item in current.get("renders") or [] if item.get("index") != record["index"]]
     renders.append(record)
+    renders.sort(key=lambda item: item["index"])
     jobs[job_id] = {**current, "renders": renders}
 
 
