@@ -563,5 +563,47 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
     ]) parseOptions(blank, "Reason unavailable");
     for (const reason of ["provider quota exceeded", "می‌خواهم"]) parseOptions(reason, reason);
   });
+
+  it("rejects blank-rendering generation route ids and pricing versions", async () => {
+    const { modelOptionsSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const baseDisplay = makeModel().display;
+    const parseOptions = (routes: Array<Record<string, string>>) =>
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: routes,
+          },
+        ],
+      }).success;
+    // A route id / pricing version renders in the model-options listing, so
+    // a value of only blank-rendering characters is an unusable, invisible
+    // identifier — the same hole #1078 closed for model_selection_id and
+    // price dimensions, here in generation_routes, which has no referential
+    // check to catch it.
+    for (const blankOnly of ["\u200C\u200D", "\u2800", "\u200E", "\u00AD", "\u1160"]) {
+      expect(parseOptions([{ route_id: blankOnly, pricing_version: "v1" }])).toBe(
+        false,
+      );
+      expect(parseOptions([{ route_id: "r1", pricing_version: blankOnly }])).toBe(
+        false,
+      );
+    }
+    expect(parseOptions([{ route_id: "r1", pricing_version: "v1" }])).toBe(true);
+    for (const value of ["\u11FF", "\u115F\u1160\u11FF"]) {
+      expect(parseOptions([{ route_id: value, pricing_version: "v1" }])).toBe(true);
+      expect(parseOptions([{ route_id: "r1", pricing_version: value }])).toBe(true);
+    }
+    expect(
+      parseOptions([{ route_id: "vendor/\u06af\u0632\u0627\u0631\u0634", pricing_version: "v1" }]),
+    ).toBe(true);
+  });
 });
 
