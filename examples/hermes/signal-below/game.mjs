@@ -10,25 +10,26 @@ import {maps,W,H} from './layout.mjs';
   const powered=s=>s.block.x===plate[0]&&s.block.y===plate[1];
   const hazard=(r,x,y)=>r===1&&spikes.some(p=>p[0]===x&&p[1]===y);
   const dirs={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0],wait:[0,0]};
-  function step(s,action,seconds=MOVE_SECONDS) {
+  function step(s,action,t=MOVE_SECONDS) {
     if(action==='retry')return start();
     const d=dirs[action];
-    if(!d?.pop||seconds<0||seconds*0!==0)throw RangeError();
+    if(!d?.pop||!Number.isFinite(t)||t<0)throw RangeError();
     if(s.phase!==PLAYING)return s;
-    const n={...s,block:{...s.block},time:s.time+seconds};
+    const n={...s,block:{...s.block},time:s.time+t};
     let [dx,dy]=d;
     if(n.time+1e-9<n.moveAt){dx=0;dy=0;}
     if(dx||dy)n.moveAt=n.time+MOVE_SECONDS;
     let x=n.x+dx,y=n.y+dy,r=n.room;
+      const stay=()=>{x=n.x;y=n.y;r=n.room;};
     if(x===W-1&&y===6&&r<2){r++;x=1;}
     else if(x===0&&y===6&&r>0){r--;x=W-2;}
-    if(x<1||x>=W-1||y<1||y>=H-1||maps[r][y][x]==='#'){x=n.x;y=n.y;r=n.room;}
+    if(x<1||x>=W-1||y<1||y>=H-1||maps[r][y][x]==='#'){stay();}
     if(r===2&&x===n.block.x&&y===n.block.y&&(dx||dy)){
       const bx=x+dx,by=y+dy;
-      if(bx<3||bx>14||by<2||by>10||maps[2][by][bx]==='#'){x=n.x;y=n.y;r=n.room;}
+      if(bx<4||bx>13||by<3||by>9||maps[2][by][bx]==='#'){stay();}
       else n.block={x:bx,y:by};
     }
-    if(r===2&&x===15&&y===6&&!n.hasKey){x=n.x;y=n.y;r=n.room;n.message='Key required.';}
+    if(r===2&&x===15&&y===6&&!n.hasKey){stay();n.message='Key required.';}
     if(r!==n.room)n.message=hints[r];
     n.room=r;n.x=x;n.y=y;
     if(r===2&&powered(n)&&!n.hasKey)n.message='Key: upper right.';

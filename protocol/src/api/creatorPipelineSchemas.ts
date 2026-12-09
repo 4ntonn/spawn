@@ -67,7 +67,12 @@ export const creatorClipNode = z
         width: z.number().positive().max(1),
         height: z.number().positive().max(1),
       })
-      .strict(),
+      .strict()
+      .refine(
+        (crop) =>
+          crop.x + crop.width <= 1.000001 && crop.y + crop.height <= 1.000001,
+        { message: "Crop exceeds source bounds" },
+      ),
     captions: z
       .array(
         z
@@ -76,12 +81,33 @@ export const creatorClipNode = z
             to_ms: z.number().int().positive(),
             text: z.string().trim().min(1).max(240),
           })
-          .strict(),
+          .strict()
+          .refine((caption) => caption.to_ms > caption.from_ms, {
+            path: ["to_ms"],
+            message: "Caption to_ms must exceed from_ms",
+          }),
       )
       .max(CREATOR_LIMITS.captions),
     audio: z.enum(["source", "muted"]),
   })
-  .strict();
+  .strict()
+  .refine(
+    (node) =>
+      node.out_ms > node.in_ms &&
+      node.out_ms - node.in_ms <= CREATOR_LIMITS.clipDurationMs,
+    {
+      path: ["out_ms"],
+      message: "Clip duration must be between zero and 60 seconds",
+    },
+  )
+  .refine(
+    (node) =>
+      node.captions.every((c) => c.to_ms <= node.out_ms - node.in_ms),
+    {
+      path: ["captions"],
+      message: "Caption exceeds clip bounds",
+    },
+  );
 export const creatorGenerationNode = z
   .object({
     node_id: id,
@@ -268,12 +294,24 @@ export const creatorReview = z
           path: ["generations", i, "node_id"],
           message: "Generation references unknown generate_video node",
         });
+      if (generation.request.kind !== "video")
+        ctx.addIssue({
+          code: "custom",
+          path: ["generations", i, "request", "kind"],
+          message: "Generation request must be a video request",
+        });
       if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
         sum += BigInt(generation.upper_bound_micro_usd);
       } else {
         allAmountsValid = false;
       }
     }
+    if (value.generations.length !== generationIds.size)
+      ctx.addIssue({
+        code: "custom",
+        path: ["generations"],
+        message: "Every generate_video node must have a generation quote",
+      });
     if (allAmountsValid && BigInt(value.total_micro_usd) < sum)
       ctx.addIssue({
         code: "custom",
@@ -383,23 +421,76 @@ export const creatorRun = z
         path: ["room_id"],
         message: "Run room_id must match review",
       });
-    const definedNodes = new Set(
-      value.review.definition.nodes.map((node) => node.node_id),
+    const definedNodes = new Map(
+      value.review.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
+    // A completed artifact has exactly one producing node: the per-node
+    // refine above only rejects a repeat inside one node, so the same
+    // artifact could still be claimed by two different generate_video
+    // nodes and leave its producer ambiguous to later inputs.
+    const completedArtifacts = new Set<string>();
     for (let i = 0; i < value.nodes.length; i++) {
       const node = value.nodes[i];
-      if (!definedNodes.has(node.node_id))
+      if (node.state !== "completed") continue;
+      for (const artifactId of new Set(node.artifact_ids)) {
+        if (completedArtifacts.has(artifactId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["nodes", i, "artifact_ids"],
+            message: "Completed artifact ID claimed by more than one node",
+          });
+        }
+        completedArtifacts.add(artifactId);
+      }
+    }
+    for (let i = 0; i < value.nodes.length; i++) {
+      const node = value.nodes[i];
+      const kind = definedNodes.get(node.node_id);
+      if (!kind) {
         ctx.addIssue({
           code: "custom",
           path: ["nodes", i, "node_id"],
           message: "Run node references unknown definition node",
         });
+        continue;
+      }
+      if (
+        (node.state === "creating" ||
+          node.state === "created" ||
+          node.state === "running" ||
+          node.state === "outcome_unknown" ||
+          node.state === "completed") &&
+        kind !== "generate_video"
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "state"],
+          message: "Generation state requires a generate_video node",
+        });
+      }
+      if (
+        (node.state === "awaiting_local_export" ||
+          node.state === "local_output") &&
+        kind !== "render_clip"
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["nodes", i, "state"],
+          message: "Local export state requires a render_clip node",
+        });
+      }
     }
   });
 export type CreatorRun = z.infer<typeof creatorRun>;
 export const creatorRunPage = z
   .object({
-    runs: z.array(creatorRun).max(50),
+    runs: z
+      .array(creatorRun)
+      .max(50)
+      .refine(
+        (items) => new Set(items.map((item) => item.run_id)).size === items.length,
+        "Duplicate run ID",
+      ),
     next_cursor: z.string().max(80).nullable(),
   })
   .strict();
@@ -448,11 +539,22 @@ export type CreatorProposal = z.infer<typeof creatorProposal>;
 export const creatorSaveCommand = z
   .object({
     pipeline_id: externalId.nullable(),
-    expected_revision: z.number().int().min(0),
+    expected_revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     expected_room_revision: revision,
     definition: creatorDefinition,
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) =>
+      value.pipeline_id === null
+        ? value.expected_revision === 0
+        : value.expected_revision >= 1,
+    {
+      path: ["expected_revision"],
+      message:
+        "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
+    },
+  );
 export const creatorRevisionCommand = z
   .object({ expected_revision: revision })
   .strict();

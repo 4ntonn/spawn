@@ -204,4 +204,61 @@ describe("creatorPipelineSchemas cross-field guards", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("rejects creatorRun node states that do not match the definition node kind", () => {
+    const clipDef: CreatorDefinition = {
+      ...baseDef,
+      nodes: [
+        genNode,
+        {
+          node_id: "clip_1",
+          kind: "render_clip",
+          source: { kind: "node", node_id: "gen_1" },
+          in_ms: 0,
+          out_ms: 4000,
+          aspect: "16:9",
+          crop: { x: 0, y: 0, width: 1, height: 1 },
+          captions: [],
+          audio: "muted",
+        },
+      ],
+    };
+    const clipRun = {
+      ...baseRun,
+      review: { ...baseReview, definition: clipDef },
+    };
+
+    // Valid matching states
+    expect(
+      creatorRun.safeParse({
+        ...clipRun,
+        nodes: [
+          { node_id: "gen_1", state: "completed", workflow_id: "wf_1", artifact_ids: ["art_1"] },
+          { node_id: "clip_1", state: "awaiting_local_export" },
+        ],
+      }).success,
+    ).toBe(true);
+
+    // generate_video node in clip-only state
+    const genWithLocal = creatorRun.safeParse({
+      ...clipRun,
+      nodes: [{ node_id: "gen_1", state: "awaiting_local_export" }],
+    });
+    expect(genWithLocal.success).toBe(false);
+    if (!genWithLocal.success) {
+      expect(genWithLocal.error.issues[0]?.path).toEqual(["nodes", 0, "state"]);
+    }
+
+    // render_clip node in generation-only state
+    const clipWithCompleted = creatorRun.safeParse({
+      ...clipRun,
+      nodes: [
+        { node_id: "clip_1", state: "completed", workflow_id: "wf_1", artifact_ids: ["art_1"] },
+      ],
+    });
+    expect(clipWithCompleted.success).toBe(false);
+    if (!clipWithCompleted.success) {
+      expect(clipWithCompleted.error.issues[0]?.path).toEqual(["nodes", 0, "state"]);
+    }
+  });
 });

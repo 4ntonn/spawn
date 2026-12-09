@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { identifier } from "../compute-credit-contracts";
 import { assert, DomainError } from "../common";
-import { boundedBytes } from "./request-body";
+import { parseCommissioningJson } from "../commissioning/raw-json";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 import { idSchema, type ExternalPrincipal } from "./contracts";
 import {
   BullServiceRegistry,
@@ -56,15 +57,15 @@ export async function routeBullServices(
   );
   const body = async () => {
     assert(
-      request.headers.get("content-type")?.split(";")[0] === "application/json",
+      isJsonMediaType(request.headers.get("content-type")),
       "JSON_REQUIRED",
       415,
     );
     const data = await boundedBytes(request, 8192);
     try {
-      return JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(data),
-      ) as unknown;
+      return parseCommissioningJson(
+        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data),
+      );
     } catch {
       throw new DomainError("INVALID_JSON", 422);
     }

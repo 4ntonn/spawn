@@ -20,7 +20,6 @@ function source(s){
 // The caller supplies one server-selected repo capability. Alias and credential selection
 // stay outside the handoff. Only the four read methods below are needed.
 async function artifactsRevision(repo, pin, current) {
-  const sha1 = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   const read = async operation => {
     current();
     let value;
@@ -29,14 +28,14 @@ async function artifactsRevision(repo, pin, current) {
     current();
     return value;
   };
-  need([pin.commit, pin.tree, pin.base].every(sha1), 'RESEARCH_GIT_REVISION');
+  need([pin.commit, pin.tree, pin.base].every(oid), 'RESEARCH_GIT_REVISION');
   const identity = await read(() => repo.info());
   need(identity?.id === pin.repo_ref, 'RESEARCH_GIT_REPOSITORY');
 
   const commit = async hash => {
     const value = await read(() => repo.readCommit(hash));
-    need(value?.hash === hash && sha1(value.treeHash) &&
-      denseEvery(value.parents, sha1), 'RESEARCH_GIT_REVISION');
+    need(value?.hash === hash && oid(value.treeHash) &&
+      denseEvery(value.parents, oid), 'RESEARCH_GIT_REVISION');
     return value;
   };
   const head = await commit(pin.commit);
@@ -68,7 +67,7 @@ async function artifactsRevision(repo, pin, current) {
         trees.set(tree, entries);
       }
       const matches = trees.get(tree).filter(entry => entry.name === name);
-      need(matches.length === 1 && sha1(matches[0].hash), 'RESEARCH_GIT_FILES');
+      need(matches.length === 1 && oid(matches[0].hash), 'RESEARCH_GIT_FILES');
       const entry = matches[0];
       if (index + 1 < parts.length) {
         need(entry.type === 'tree' && entry.mode === '40000', 'RESEARCH_GIT_FILES');

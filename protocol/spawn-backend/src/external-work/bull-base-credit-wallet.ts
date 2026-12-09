@@ -196,7 +196,13 @@ export class BullBaseCreditWalletJournal {
     check(hash(expected) === hash(request), "BULL_CREDIT_WALLET_REQUEST_STALE");
   }
   private allowed(mandate: BullBaseCreditMandate, request: BullBaseCreditRequest) {
-    check(mandate.allows(Object.freeze({ ...request })), "BULL_WALLET_MANDATE_REQUIRED");
+    check(
+      mandate !== null &&
+        typeof mandate === "object" &&
+        typeof mandate.allows === "function" &&
+        mandate.allows(Object.freeze({ ...request })) === true,
+      "BULL_WALLET_MANDATE_REQUIRED",
+    );
   }
   prepare(id: string, gas: BullBaseGas, additionalFee: string, mandate: BullBaseCreditMandate) {
     return this.tx(() => {
@@ -228,7 +234,13 @@ export class BullBaseCreditWalletJournal {
   async sign(id: string, mandate: BullBaseCreditMandate, verifier: BullBaseCreditPoolVerifier | BullBaseRpc, suppliedRpc?: BullBaseRpc) {
     const pool = typeof verifier === "function" ? undefined : verifier;
     const rpc = typeof verifier === "function" ? verifier : suppliedRpc;
-    check(rpc, "BULL_BASE_RPC_REQUIRED");
+    check(typeof rpc === "function", "BULL_BASE_RPC_REQUIRED");
+    if (pool !== undefined) {
+      check(
+        pool !== null && typeof pool === "object" && typeof pool.verifyExclusive === "function",
+        "BULL_CREDIT_POOL_NOT_EXCLUSIVE",
+      );
+    }
     const original = this.must(id);
     this.allowed(mandate, original.request);
     if (original.row.tx_hash) return original.row.tx_hash;
@@ -239,6 +251,7 @@ export class BullBaseCreditWalletJournal {
     check(before.request.request_id === original.request.request_id, "BULL_ORIGINAL_CREDIT_WALLET_REQUEST_REQUIRED");
     this.allowed(mandate, before.request);
     if (before.row.tx_hash) return before.row.tx_hash;
+    check(typeof mandate.signOnly === "function", "BULL_WALLET_MANDATE_REQUIRED");
     const raw = await mandate.signOnly(Object.freeze({ ...before.request }));
     await this.preflight(before.order, before.request, pool, rpc);
     return this.tx(() => {

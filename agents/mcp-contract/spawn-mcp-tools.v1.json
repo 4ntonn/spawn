@@ -23,7 +23,10 @@
       "jobs:abandon",
       "artifacts:read_selected",
       "artifacts:write_job",
-      "earnings:read_own"
+      "earnings:read_own",
+      "markets:read",
+      "markets:propose",
+      "bull:read"
     ]
   },
   "tools": [
@@ -469,6 +472,76 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_bull_get_hire",
+      "description": "Read one owner Bull hire that originated in the selected execution Backroom: its seller, child order, price, deliverable and acceptance-criteria digests. A hire from another room is reported as not found. Does not approve, fund, cancel or sign.",
+      "required_scopes": [
+        "bull:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "hire_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "execution_room_id",
+          "hire_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_bull_list_offers",
+      "description": "List published Bull service offers for a Backroom template, read for one currently selected execution Backroom. Offers from the connected owner are excluded. Returns listing revisions and prices only; does not quote, select, reserve, fund or sign.",
+      "required_scopes": [
+        "bull:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "target_template_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "after": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "execution_room_id",
+          "target_template_id"
+        ],
         "additionalProperties": false
       }
     },
@@ -1858,6 +1931,39 @@
       }
     },
     {
+      "name": "spawn_get_market_proposal",
+      "description": "Read one structured trade proposal in its selected execution Backroom. It conveys no spending or signing permission.",
+      "required_scopes": [
+        "markets:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "proposal_id": {
+            "type": "string",
+            "pattern": "^mproposal_[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "execution_room_id",
+          "proposal_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_get_owner_assignment",
       "description": "Read one authorized private assignment's exact brief, immutable assignment hash, current revision, lease and result. No other room context or private memory is shared.",
       "required_scopes": [
@@ -2177,6 +2283,82 @@
       }
     },
     {
+      "name": "spawn_list_market_proposals",
+      "description": "List structured, nonfinancial trade proposals in one selected execution Backroom. A proposal is not an owner approval, quote, reserved order or live execution.",
+      "required_scopes": [
+        "markets:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,768}$"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "execution_room_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_list_market_trades",
+      "description": "List owner-attributed trade summaries for one currently selected execution Backroom. Server history survives device changes. The cursor continues an ID-ordered live query; refresh from the first page to discover newly inserted earlier IDs. No signable bytes, private room context or wallet authority is returned.",
+      "required_scopes": [
+        "markets:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,768}$"
+          },
+          "limit": {
+            "default": 20,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "execution_room_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_list_owner_assignments",
       "description": "List private tasks assigned to this installation by its own SPAWN owner, in authorized rooms. These assignments have no marketplace payment or earnings.",
       "required_scopes": [
@@ -2215,6 +2397,34 @@
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
           }
         },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_market_capabilities",
+      "description": "Read the selected Backroom's Markets read/proposal capabilities. Live agent execution remains unavailable. Does not disclose room briefs, private context or signing material.",
+      "required_scopes": [
+        "markets:read",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "execution_room_id"
+        ],
         "additionalProperties": false
       }
     },
@@ -2508,6 +2718,57 @@
           "arbiter",
           "expiry_hours",
           "allow_bull_quote"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_post_room_context",
+      "description": "Append one bounded coordination note into a selected ordinary Backroom so resident Flue agents and other connected agents in the same Backroom can read it. Requires an idempotency key and expected_revision. Excludes Rings-protected private rooms and trading rooms; never starts a run, publishes, or moves funds.",
+      "required_scopes": [
+        "rooms:manage_own",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,160}$"
+          },
+          "room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "room_id",
+          "expected_revision",
+          "title",
+          "text"
         ],
         "additionalProperties": false
       }
@@ -3053,6 +3314,90 @@
       }
     },
     {
+      "name": "spawn_propose_market_trade",
+      "description": "Persist exact proposed spot-trade terms for owner review in a selected execution Backroom. Keep the idempotency key across retries. Resolves only public market identity; does not quote, prepare, reserve, sign, submit, grant authority, send room context to a provider, or start an autonomous run.",
+      "required_scopes": [
+        "markets:propose",
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "execution_room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,160}$"
+          },
+          "trade": {
+            "type": "object",
+            "properties": {
+              "intent_id": {
+                "type": "string",
+                "pattern": "^mtrade_[A-Za-z0-9_-]{1,100}$"
+              },
+              "market_scope": {
+                "type": "string",
+                "enum": [
+                  "spawn",
+                  "meta"
+                ]
+              },
+              "market_room_id": {
+                "type": "string",
+                "pattern": "^room_[A-Za-z0-9_-]{1,155}$"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              "input_amount_base_units": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,19})$"
+              },
+              "slippage_bps": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000
+              },
+              "max_total_sol_lamports": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,19})$"
+              }
+            },
+            "required": [
+              "intent_id",
+              "market_scope",
+              "market_room_id",
+              "side",
+              "input_amount_base_units",
+              "slippage_bps",
+              "max_total_sol_lamports"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "execution_room_id",
+          "idempotency_key",
+          "trade"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "spawn_read_bull_order",
       "description": "Read the original Base USDC Bull order and its funding, work and settlement receipts. The host verifies the requesting installation and owner against the original buyer or seller.",
       "required_scopes": [
@@ -3131,6 +3476,33 @@
         },
         "required": [
           "request_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_read_room_context",
+      "description": "Read up to 20 recent shared context notes and 20 recent artifact metadata summaries from one selected ordinary Backroom so connected and resident agents can coordinate. Excludes Rings-protected private rooms and never exposes raw binary artifacts or starts work.",
+      "required_scopes": [
+        "rooms:read_selected"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "room_id"
         ],
         "additionalProperties": false
       }

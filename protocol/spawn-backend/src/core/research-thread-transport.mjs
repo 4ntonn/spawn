@@ -13,15 +13,23 @@ const key = r => JSON.stringify([r.project_ref,r.room_ref]);
 const validDigest = s => typeof s === 'string' && /^sha256:[0-9a-f]{64}$/.test(s);
 const validRef = s => typeof s === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(s);
 const validRoom = r => r && validRef(r.room_ref) && validRef(r.project_ref);
-const shape = (v,keys) => v && typeof v === 'object' && [Object.prototype,null].includes(Object.getPrototypeOf(v)) && Reflect.ownKeys(v).length === keys.length && keys.every(k => { const d=Object.getOwnPropertyDescriptor(v,k); return d?.enumerable && 'value' in d; });
+const shape = (v,keys) => { try { return Boolean(v && typeof v === 'object' && !Array.isArray(v) && [Object.prototype,null].includes(Object.getPrototypeOf(v)) && Reflect.ownKeys(v).length === keys.length && keys.every(k => { const d=Object.getOwnPropertyDescriptor(v,k); return d?.enumerable && 'value' in d; })); } catch { return false; } };
 
 export class ResearchThreadTransport {
   #sql; #atomic; #scope; #ns; #wire; #hash; #authorize; #now; #capacityProfile;
   constructor(sql, atomic, scope, wire, hash, authorize, now = Date.now, capacityProfile = 'retained') {
-    require(validRoom(scope), 'RESEARCH_SCOPE');
+    let room_ref, project_ref;
+    try {
+      require(scope !== null && typeof scope === 'object' && !Array.isArray(scope), 'RESEARCH_SCOPE');
+      room_ref = scope.room_ref;
+      project_ref = scope.project_ref;
+      require(validRef(room_ref) && validRef(project_ref), 'RESEARCH_SCOPE');
+    } catch {
+      throw new Error('RESEARCH_SCOPE');
+    }
     require(['retained','local-owner-terminal-expiry'].includes(capacityProfile), 'RESEARCH_CAPACITY_SCOPE');
     this.#capacityProfile=capacityProfile;
-    this.#sql=sql; this.#atomic=atomic; this.#scope=Object.freeze({room_ref:scope.room_ref,project_ref:scope.project_ref}); this.#ns=key(scope);
+    this.#sql=sql; this.#atomic=atomic; this.#scope=Object.freeze({room_ref,project_ref}); this.#ns=key(this.#scope);
     this.#wire=wire; this.#hash=hash; this.#authorize=authorize; this.#now=now;
     sql.exec('CREATE TABLE IF NOT EXISTS research_thread_v1 (ns TEXT NOT NULL, thread TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(ns,thread))');
     sql.exec('CREATE TABLE IF NOT EXISTS research_outbox_v1 (ns TEXT NOT NULL, id TEXT NOT NULL, original TEXT NOT NULL, thread TEXT NOT NULL, seq INTEGER NOT NULL, message TEXT NOT NULL, target TEXT NOT NULL, packet TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, max_attempts INTEGER NOT NULL, due INTEGER NOT NULL, PRIMARY KEY(ns,id), UNIQUE(ns,original), UNIQUE(ns,thread,seq), UNIQUE(ns,thread,message))');
@@ -46,19 +54,37 @@ export class ResearchThreadTransport {
     require(this.#authorize(action, subject, packet) === true, 'RESEARCH_NOT_AUTHORIZED');
   }
   #envelope(raw) {
-    const e=this.#wire.parseEnvelope(raw);
+    let e;
+    try { e=this.#wire.parseEnvelope(raw); }
+    catch (err) {
+      let code=null;
+      try { if (err instanceof Error && /^RESEARCH_[A-Z0-9_]+$/.test(err.message)) code=err.message; } catch {}
+      throw new Error(code ?? 'RESEARCH_INVALID');
+    }
     require(this.#hash(this.#wire.canonicalJson(e.payload))===e.payload_sha256,'RESEARCH_PAYLOAD_DIGEST');
     return e;
   }
   #packet(raw) {
-    require(shape(raw,['coordinator','delivery_id','previous_delivery_id','envelope_sha256','envelope']), 'RESEARCH_PACKET');
-    require(shape(raw.coordinator,['room_ref','project_ref']) && validRoom(raw.coordinator) && validDigest(raw.delivery_id) && validDigest(raw.envelope_sha256) && (raw.previous_delivery_id===null || validDigest(raw.previous_delivery_id)), 'RESEARCH_PACKET');
-    const e=this.#envelope(raw.envelope), h=this.#hash(this.#wire.canonicalJson(e));
-    require(h===raw.envelope_sha256,'RESEARCH_PACKET_DIGEST');
-    const coordinator={room_ref:raw.coordinator.room_ref,project_ref:raw.coordinator.project_ref};
-    const id=this.#hash(JSON.stringify([key(coordinator),h,raw.previous_delivery_id]));
-    require(id===raw.delivery_id,'RESEARCH_PACKET_DIGEST');
-    return {coordinator,delivery_id:id,previous_delivery_id:raw.previous_delivery_id,envelope_sha256:h,envelope:e};
+    let coordinator, delivery_id, previous_delivery_id, envelope_sha256, rawEnvelope;
+    try {
+      require(shape(raw,['coordinator','delivery_id','previous_delivery_id','envelope_sha256','envelope']), 'RESEARCH_PACKET');
+      const rawCoord = raw.coordinator;
+      delivery_id = raw.delivery_id;
+      previous_delivery_id = raw.previous_delivery_id;
+      envelope_sha256 = raw.envelope_sha256;
+      rawEnvelope = raw.envelope;
+      require(shape(rawCoord,['room_ref','project_ref']), 'RESEARCH_PACKET');
+      const room_ref = rawCoord.room_ref, project_ref = rawCoord.project_ref;
+      require(validRef(room_ref) && validRef(project_ref) && validDigest(delivery_id) && validDigest(envelope_sha256) && (previous_delivery_id===null || validDigest(previous_delivery_id)), 'RESEARCH_PACKET');
+      coordinator = {room_ref, project_ref};
+    } catch {
+      throw new Error('RESEARCH_PACKET');
+    }
+    const e=this.#envelope(rawEnvelope), h=this.#hash(this.#wire.canonicalJson(e));
+    require(h===envelope_sha256,'RESEARCH_PACKET_DIGEST');
+    const id=this.#hash(JSON.stringify([key(coordinator),h,previous_delivery_id]));
+    require(id===delivery_id,'RESEARCH_PACKET_DIGEST');
+    return {coordinator,delivery_id:id,previous_delivery_id,envelope_sha256:h,envelope:e};
   }
   #stored(text) {
     let raw;
@@ -208,12 +234,20 @@ export class ResearchThreadTransport {
   }
   /** Acknowledgment is factual transport evidence, not research acceptance. */
   acknowledge(raw,subject) {
-    require(shape(raw,['delivery_id','envelope_sha256']) && validDigest(raw.delivery_id)&&validDigest(raw.envelope_sha256),'RESEARCH_ACK');
+    let delivery_id, envelope_sha256;
+    try {
+      require(shape(raw,['delivery_id','envelope_sha256']),'RESEARCH_ACK');
+      delivery_id = raw.delivery_id;
+      envelope_sha256 = raw.envelope_sha256;
+      require(validDigest(delivery_id)&&validDigest(envelope_sha256),'RESEARCH_ACK');
+    } catch {
+      throw new Error('RESEARCH_ACK');
+    }
     return this.#atomic(()=>{
-      const r=this.#one('SELECT packet,attempts,state FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,raw.delivery_id);
+      const r=this.#one('SELECT packet,attempts,state FROM research_outbox_v1 WHERE ns=? AND id=?',this.#ns,delivery_id);
       require(r&&r.attempts>0,'RESEARCH_ACK');const p=this.#stored(r.packet);
-      require(p.delivery_id===raw.delivery_id,'RESEARCH_OUTBOX_BINDING');
-      require(raw.envelope_sha256===p.envelope_sha256,'RESEARCH_ACK');this.#gate('ack',subject,p);
+      require(p.delivery_id===delivery_id,'RESEARCH_OUTBOX_BINDING');
+      require(envelope_sha256===p.envelope_sha256,'RESEARCH_ACK');this.#gate('ack',subject,p);
       this.#sql.exec("UPDATE research_outbox_v1 SET state='delivered' WHERE ns=? AND id=?",this.#ns,p.delivery_id);
       return this.#receipt(p);
     });

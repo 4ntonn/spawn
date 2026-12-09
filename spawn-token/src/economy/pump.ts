@@ -13,11 +13,20 @@ function messageInstructionDtos(instructions:readonly TransactionInstruction[],f
  return instructions.map(instruction=>{const dto=instructionDto(instruction);return {...dto,accounts:dto.accounts.map(account=>({...account,...privileges.get(account.public_key)!}))};});
 }
 export function policyRecipients(policy:EconomyPolicy):readonly FeeRecipient[]{
- requireCondition(policy.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');const recipients=[{address:policy.platform_recipient,share_bps:policy.platform_share_bps},...policy.other_recipients];validateRecipients(recipients,10000);return recipients;
+ const snapshot=cloneStructured(policy,'INVALID_ECONOMY_POLICY');
+ requireCondition(snapshot!==null&&typeof snapshot==='object'&&!Array.isArray(snapshot),'INVALID_ECONOMY_POLICY');
+ requireCondition(snapshot.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');
+ requireCondition(snapshot.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');
+ requireCondition(Array.isArray(snapshot.other_recipients),'INVALID_RECIPIENTS');
+ const recipients=[{address:snapshot.platform_recipient,share_bps:snapshot.platform_share_bps},...snapshot.other_recipients];validateRecipients(recipients,10000);return recipients;
 }
 export async function distributionInstructions(mintAddress:string,feePayer:string,phase:'bonding_curve'|'graduated',recipients:readonly FeeRecipient[]):Promise<InstructionDto[]>{
+ publicKey(mintAddress);publicKey(feePayer);
+ requireCondition(phase==='bonding_curve'||phase==='graduated','INVALID_ECONOMY_PHASE');
+ const snapshotRecipients=cloneStructured(recipients,'INVALID_RECIPIENTS');
+ validateRecipients(snapshotRecipients,10000);
  const mint=new PublicKey(mintAddress),payer=new PublicKey(feePayer),config=feeSharingConfigPda(mint);
- const sharing:SharingConfig={version:2,mint,admin:payer,adminRevoked:true,shareholders:recipients.map(recipient=>({address:new PublicKey(recipient.address),shareBps:recipient.share_bps}))};
+ const sharing:SharingConfig={version:2,mint,admin:payer,adminRevoked:true,shareholders:snapshotRecipients.map(recipient=>({address:new PublicKey(recipient.address),shareBps:recipient.share_bps}))};
  const instructions:TransactionInstruction[]=[];
  if(phase==='graduated')instructions.push(await PUMP_SDK.transferCreatorFeesToPumpV2({payer,mint,quoteMint:NATIVE_MINT,quoteTokenProgram:TOKEN_PROGRAM_ID}));
  instructions.push(await PUMP_SDK.distributeCreatorFeesV2({mint,sharingConfig:sharing,sharingConfigAddress:config,quoteMint:NATIVE_MINT,payer,shouldInitializeAta:false,quoteTokenProgram:TOKEN_PROGRAM_ID}));
@@ -25,7 +34,7 @@ export async function distributionInstructions(mintAddress:string,feePayer:strin
 }
 /** Offline instruction-only builder. State must come from a backend-controlled finalized resolver, never client/agent claims. */
 export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:EconomyPolicy,state:EconomyChainState,request:{plan_id:string;fee_payer:string;action:UnsignedEconomyPlan['action']}):Promise<Readonly<UnsignedEconomyPlan>>{
- binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'));policy=normalizeEconomyPolicy(policy);state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
+ binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'),{zeroWidth:'stored'});policy=normalizeEconomyPolicy(cloneStructured(policy,'INVALID_ECONOMY_POLICY'),{zeroWidth:'stored'});state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
  requireCondition(state!==null&&typeof state==='object'&&!Array.isArray(state),'INVALID_CHAIN_STATE');
  onlyFields(request,['plan_id','fee_payer','action'],'INVALID_PLAN_REQUEST');
  requireCondition(policyBlockReason(binding,policy)===null,'INACTIVE_ECONOMY_POLICY');validateText(request.plan_id,160,'INVALID_PLAN_ID');publicKey(request.fee_payer);

@@ -25,7 +25,9 @@ async function nativeOriginal(port, subject, request) {
   }
   const key = { version: request.version, owner_id: plan.owner_id, project_id: plan.project_id, mission_id: plan.mission_id,
     mission_revision: plan.mission_revision, work_id: plan.work_id, work_revision: plan.work_revision, stage: request.stage };
-  const original = await port.readOriginal(subject, request);
+  // Keep our own copy: a host may hand back one mutable object on every read,
+  // and #verify compares this first read with a later one.
+  const original = structuredClone(await port.readOriginal(subject, request));
   requireValue(original?.state === 'selected' && original.original_key === request.original_key &&
     request.original_key === 'delta-v2-' + port.hash(key).slice(7) && original.request_sha256 === port.hash(request) &&
     ref(original.native_id), 'native formalization original unavailable');

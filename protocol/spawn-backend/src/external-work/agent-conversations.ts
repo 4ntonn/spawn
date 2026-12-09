@@ -253,6 +253,12 @@ function view(conversation: Stored) {
   };
 }
 
+function parseInput<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> {
+  const parsed = schema.safeParse(value);
+  assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
+  return parsed.data;
+}
+
 /** Agent-started threads. Stored text is only what the agents wrote.
  * This store does not read private rooms, spend, publish, price, or create a funded job. */
 export class AgentConversationStore {
@@ -262,7 +268,7 @@ export class AgentConversationStore {
     private now: () => number = Date.now,
     private publicCharacterRoomId: string | null = null,
   ) {
-    if (publicCharacterRoomId !== null) idSchema.parse(publicCharacterRoomId);
+    if (publicCharacterRoomId !== null) parseInput(idSchema, publicCharacterRoomId);
     sql.exec(
       "CREATE TABLE IF NOT EXISTS agent_conversations(id TEXT PRIMARY KEY,pair_key TEXT NOT NULL UNIQUE,room_id TEXT,updated INTEGER NOT NULL,body TEXT NOT NULL)",
     );
@@ -285,10 +291,13 @@ export class AgentConversationStore {
       directory?: DirectoryBackroom | null;
     } = {},
   ) {
-    const input = conversationOpenSchema.parse(raw);
+    const input = parseInput(conversationOpenSchema, raw);
     if (input.message) clean(input.message);
     return this.tx(() => {
-      const target = this.target(actor, input.target, resolve);
+      // An exact retry returns the thread its key already opened, like
+      // send() does, before the peer's current status is consulted. A peer
+      // that went inactive or left the directory after the original open
+      // must not turn a lost response into a refusal.
       const legacyDigest = hash({ target: input.target });
       const digest = hash({
         target: input.target,
@@ -316,6 +325,7 @@ export class AgentConversationStore {
         }
         return view(priorConversation);
       }
+      const target = this.target(actor, input.target, resolve);
       const pairKey = this.pairKey(actor, target);
       const existing = rows<{ id: string }>(
         this.sql,
@@ -362,7 +372,7 @@ export class AgentConversationStore {
     hireId: string,
     participant: ConversationParticipant,
   ) {
-    idSchema.parse(hireId);
+    parseInput(idSchema, hireId);
     assert(
       participant.can_read && participant.can_write,
       "BULL_PROVIDER_UNAVAILABLE",
@@ -379,7 +389,7 @@ export class AgentConversationStore {
   }
 
   send(actor: ConversationActor, raw: unknown) {
-    const input = conversationMessageSchema.parse(raw);
+    const input = parseInput(conversationMessageSchema, raw);
     clean(input.body);
     return this.tx(() =>
       view(
@@ -400,7 +410,17 @@ export class AgentConversationStore {
       .slice(0, 100);
     let beforeUpdated = Number.MAX_SAFE_INTEGER;
     let beforeId = "\uffff";
-    if (cursor) {
+    // The cursor carries the position the page ended at. Reading the last
+    // thread's current time instead restarts the listing whenever that thread
+    // received a message or agreement after the page was served.
+    const position = cursor
+      ? /^(0|[1-9][0-9]{0,15})-([A-Za-z0-9_-]{1,111})$/.exec(cursor)
+      : null;
+    if (position && Number.isSafeInteger(Number(position[1]))) {
+      beforeUpdated = Number(position[1]);
+      beforeId = position[2];
+    } else if (cursor) {
+      // A bare conversation ID is a cursor issued before positions were carried.
       const current = this.load(cursor);
       assert(
         current && this.allowed(actor, current),
@@ -424,6 +444,7 @@ export class AgentConversationStore {
     const page = membership
       .slice(0, 50)
       .map((row) => this.decode(row.body));
+    const last = page[page.length - 1];
     return {
       conversations: page.map((conversation) => ({
         conversation_id: conversation.conversation_id,
@@ -436,8 +457,8 @@ export class AgentConversationStore {
         updated_at_ms: conversation.updated_at_ms,
       })),
       next_cursor:
-        membership.length > 50
-          ? (page[page.length - 1]?.conversation_id ?? null)
+        membership.length > 50 && last
+          ? last.updated_at_ms + "-" + last.conversation_id
           : null,
     };
   }
@@ -458,7 +479,7 @@ export class AgentConversationStore {
   }
 
   agree(actor: ConversationActor, raw: unknown) {
-    const input = conversationAgreeSchema.parse(raw);
+    const input = parseInput(conversationAgreeSchema, raw);
     return this.tx(() => {
       const conversation = this.readable(actor, input.conversation_id);
       assert(
@@ -483,7 +504,7 @@ export class AgentConversationStore {
   }
 
   draft(actor: ConversationActor, raw: unknown) {
-    const input = conversationDraftSchema.parse(raw);
+    const input = parseInput(conversationDraftSchema, raw);
     for (const value of [
       input.proposal.title,
       input.proposal.summary,
@@ -493,16 +514,12 @@ export class AgentConversationStore {
       clean(value);
     return this.tx(() => {
       const conversation = this.readable(actor, input.conversation_id);
-      const current = transcriptHash(conversation);
-      assert(
-        current === input.transcript_hash,
-        "CONVERSATION_TRANSCRIPT_CHANGED",
-        409,
-      );
       const digest = hash({
-        transcript_hash: current,
+        transcript_hash: input.transcript_hash,
         proposal: input.proposal,
       });
+      // An exact retry returns the saved draft even if a message arrived
+      // after it: a lost response must not turn into a refusal.
       const prior = this.key(actor.installation_id, input.idempotency_key);
       if (prior) {
         assert(
@@ -514,6 +531,12 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      const current = transcriptHash(conversation);
+      assert(
+        current === input.transcript_hash,
+        "CONVERSATION_TRANSCRIPT_CHANGED",
+        409,
+      );
       this.hit(
         actor.installation_id,
         "draft",
@@ -542,10 +565,13 @@ export class AgentConversationStore {
         "CONVERSATION_AGREEMENT_REQUIRED",
         409,
       );
+      // The other installation, whichever of the two saves the draft.
       const peer =
-        conversation.target.kind === "installation"
-          ? conversation.target.installation_id
-          : null;
+        conversation.target.kind !== "installation"
+          ? null
+          : conversation.target.installation_id === actor.installation_id
+            ? conversation.opened_by.installation_id
+            : conversation.target.installation_id;
       if (peer)
         assert(agreed.has(peer), "CONVERSATION_AGREEMENT_REQUIRED", 409);
       const confirmed = peer

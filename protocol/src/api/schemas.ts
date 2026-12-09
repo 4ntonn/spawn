@@ -20,7 +20,16 @@ export const model = z.object({
   input_micro_usd_per_token: decimal.nullable(),
   output_micro_usd_per_token: decimal.nullable(),
   supported_output_schema: str.optional(),
-});
+}).refine(
+  (value) =>
+    value.available !== true ||
+    value.unavailable_reason === undefined ||
+    value.unavailable_reason === null,
+  {
+    path: ["unavailable_reason"],
+    message: "Available model must not include an unavailable_reason",
+  },
+);
 export const agent = z.object({
   agent_id: id,
   project_id: id,
@@ -60,6 +69,16 @@ export const run = z
           error_code: str.nullable(),
         }),
       )
+      .refine(
+        (items) =>
+          new Set(items.map((item) => item.attempt_id)).size === items.length,
+        { message: "Duplicate attempt_id in run.attempts" },
+      )
+      .refine(
+        (items) =>
+          new Set(items.map((item) => item.number)).size === items.length,
+        { message: "Duplicate attempt number in run.attempts" },
+      )
       .optional(),
     calls_used: nonneg.optional(),
     steps_used: nonneg.optional(),
@@ -79,6 +98,16 @@ export const run = z
       })
       .optional(),
   })
+  .refine(
+    (value) =>
+      value.attempt_count === undefined ||
+      value.attempts === undefined ||
+      value.attempt_count >= value.attempts.length,
+    {
+      path: ["attempt_count"],
+      message: "run.attempt_count must be at least run.attempts.length",
+    },
+  )
   .transform((value) => {
     const attempt = value.attempts?.length
       ? value.attempts.reduce((latest, item) =>
@@ -198,7 +227,11 @@ export const runDiagnostics = z.object({
         }),
       }),
     )
-    .max(8),
+    .max(8)
+    .refine(
+      (calls) => new Set(calls.map((call) => call.call_id)).size === calls.length,
+      { message: "Duplicate call_id in runDiagnostics" },
+    ),
 });
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 export const message = z.object({
@@ -209,14 +242,45 @@ export const message = z.object({
   run_id: str.nullable().optional(),
   agent_version: nonneg.optional(),
 });
-export const chat = z.object({
-  chat_id: id,
-  agent_id: id,
-  messages: z.array(message),
-  active_run: run.nullable().optional(),
-  active_run_id: str.nullable().optional(),
-  created_at: str.optional(),
-});
+export const chat = z
+  .object({
+    chat_id: id,
+    agent_id: id,
+    messages: z.array(message),
+    active_run: run.nullable().optional(),
+    active_run_id: str.nullable().optional(),
+    created_at: str.optional(),
+  })
+  .refine(
+    (value) =>
+      new Set(value.messages.map((entry) => entry.message_id)).size ===
+      value.messages.length,
+    {
+      path: ["messages"],
+      message: "Duplicate message_id in chat.messages",
+    },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run_id === undefined ||
+      value.active_run_id === null ||
+      value.active_run.run_id === value.active_run_id,
+    {
+      path: ["active_run_id"],
+      message: "chat.active_run_id must match chat.active_run.run_id",
+    },
+  )
+  .refine(
+    (value) =>
+      !value.active_run ||
+      value.active_run.agent_id === undefined ||
+      value.active_run.agent_id === value.agent_id,
+    {
+      path: ["active_run", "agent_id"],
+      message: "chat.active_run.agent_id must match chat.agent_id",
+    },
+  );
 export const task = z.object({
   task_id: id,
   agent_id: id,
@@ -225,7 +289,14 @@ export const task = z.object({
   run,
   title: str.optional(),
   output: str.nullable().optional(),
-});
+}).refine(
+  (value) =>
+    value.run.agent_id === undefined || value.run.agent_id === value.agent_id,
+  {
+    path: ["run", "agent_id"],
+    message: "task.run.agent_id must match task.agent_id",
+  },
+);
 export const event = z
   .object({
     event_id: id,
@@ -279,13 +350,59 @@ export const publicAgent = z.object({
   published_at: str.optional(),
   public_tasks: z.array(publicTask).optional(),
 });
-export const publicRoom = z.object({
-  room_id: id,
-  name: str,
-  description: str,
-  agents: z.array(publicAgent),
-  tasks: z.array(publicTask),
-});
+export const publicRoom = z
+  .object({
+    room_id: id,
+    name: str,
+    description: str,
+    agents: z.array(publicAgent),
+    tasks: z.array(publicTask),
+  })
+  .superRefine((value, ctx) => {
+    const agentIds = new Set<string>();
+    for (let i = 0; i < value.agents.length; i++) {
+      const agentId = value.agents[i]!.agent_id;
+      if (agentIds.has(agentId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["agents", i, "agent_id"],
+          message: "Duplicate agent_id in publicRoom agents",
+        });
+      }
+      agentIds.add(agentId);
+    }
+    const taskIds = new Set<string>();
+    for (let i = 0; i < value.tasks.length; i++) {
+      const taskId = value.tasks[i]!.task_id;
+      if (taskIds.has(taskId)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "task_id"],
+          message: "Duplicate task_id in publicRoom tasks",
+        });
+      }
+      taskIds.add(taskId);
+    }
+    // A published task id is room-global, so the same id must not appear
+    // twice across agents' public_tasks either — whether listed twice by
+    // one agent or once by two different agents. (A public_tasks entry
+    // that mirrors a room-level task is the same task, not a duplicate.)
+    const publicTaskIds = new Set<string>();
+    for (let i = 0; i < value.agents.length; i++) {
+      const publicTasks = value.agents[i]!.public_tasks ?? [];
+      for (let j = 0; j < publicTasks.length; j++) {
+        const taskId = publicTasks[j]!.task_id;
+        if (publicTaskIds.has(taskId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "task_id"],
+            message: "Duplicate task_id in publicRoom public_tasks",
+          });
+        }
+        publicTaskIds.add(taskId);
+      }
+    }
+  });
 export const launchParameters = z.object({
   name: str,
   symbol: str,
@@ -322,7 +439,12 @@ export const launch = z.object({
   signing: z
     .object({
       unsigned_message_base64: id,
-      required_signer_public_keys: z.array(id).min(1),
+      required_signer_public_keys: z
+        .array(id)
+        .min(1)
+        .refine((keys) => new Set(keys).size === keys.length, {
+          message: "Duplicate required_signer_public_keys in launch signing",
+        }),
       expires_at: str,
     })
     .nullable()
@@ -362,6 +484,80 @@ export const launch = z.object({
       }),
     )
     .optional(),
+}).superRefine((value, ctx) => {
+  if (
+    value.verified_receipt &&
+    value.verified_mint_address !== null &&
+    value.verified_receipt.mint_address !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "mint_address"],
+      message:
+        "launch.verified_receipt.mint_address must match launch.verified_mint_address",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.wallet_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "wallet_public_key"],
+      message:
+        "launch.verified_receipt.wallet_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.network !== value.network
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "network"],
+      message: "launch.verified_receipt.network must match launch.network",
+    });
+  }
+  if (
+    value.verified_receipt &&
+    value.verified_receipt.creator_public_key !==
+      value.expected_wallet_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt", "creator_public_key"],
+      message:
+        "launch.verified_receipt.creator_public_key must match launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.signing &&
+    !value.signing.required_signer_public_keys.includes(
+      value.expected_wallet_public_key,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.signing &&
+    value.verified_mint_address !== null &&
+    !value.signing.required_signer_public_keys.includes(
+      value.verified_mint_address,
+    )
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["signing", "required_signer_public_keys"],
+      message:
+        "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
+    });
+  }
 });
 export const session = z.object({
   authenticated: z.boolean(),

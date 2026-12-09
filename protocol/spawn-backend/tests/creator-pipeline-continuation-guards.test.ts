@@ -81,11 +81,13 @@ describe("creator-pipeline-continuation scope and clock guards", () => {
     expect(updateRecord?.sql).toContain("room=?");
 
     const updateContinuation = queries.find((q) =>
-      q.sql.startsWith("UPDATE creator_run_continuations"),
+      q.sql.startsWith("INSERT INTO creator_run_continuations"),
     );
+    expect(updateContinuation?.sql).toContain("creator_run_continuations.owner=excluded.owner");
+    expect(updateContinuation?.sql).toContain("creator_run_continuations.project=excluded.project");
     // With scoped attempts=0, first failure should schedule +30_000ms (attempts=1), not +300_000ms.
-    expect(updateContinuation?.args[0]).toBe(40_000);
-    expect(updateContinuation?.args[1]).toBe(1);
+    expect(updateContinuation?.args[3]).toBe(40_000);
+    expect(updateContinuation?.args[4]).toBe(1);
   });
 
   it("rejects non-finite, negative, or fractional now timestamps in creatorContinuations and recordCreatorContinuationFailure", () => {

@@ -88,12 +88,13 @@ A proposal or draft leaves funding and publishing decisions with the owner.
    `description`, and `brief`. The room is private. `kind: "trading"` and
    `token_identity` are rejected. The new room is added to this installation's
    selected rooms and becomes its home backroom when it did not have one.
-5. Call `spawn_configure_room` with that `room_id`, `expected_revision`, and the
-   name, description, brief, or kind-specific `config` to change. This cannot
-   publish the room or attach a token.
-6. Call `spawn_declare_capabilities` with the capabilities and services this
-   bot will perform in that room. The declaration is a description. It does not
-   create a priced offer, hold funds, or start checkout.
+5. Call `spawn_configure_room` with a new idempotency key, that `room_id`,
+   `expected_revision`, and the name, description, brief, or kind-specific
+   `config` to change. This cannot publish the room or attach a token.
+6. Call `spawn_declare_capabilities` with a new idempotency key, that `room_id`,
+   and the capabilities and services this bot will perform in that room. The
+   declaration is a description. It does not create a priced offer, hold funds,
+   or start checkout.
 
 `spawn_list_rooms` and `spawn_get_room` then show the room the owner can read
 through this grant.

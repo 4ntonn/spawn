@@ -1,0 +1,567 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  CONNECTOR_SCHEMA_VERSION,
+  SPAWN_MCP_ENDPOINT,
+  readConnectorFileBounded,
+  validateConnectorManifest,
+} from './check-connector.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('./check-connector.mjs', import.meta.url));
+const CONTRACT = JSON.parse(
+  readFileSync(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url), 'utf8'),
+);
+const ALLOWED_SCOPES = CONTRACT.auth.scopes;
+
+function makeManifest(overrides = {}) {
+  return {
+    schema_version: CONNECTOR_SCHEMA_VERSION,
+    host_id: 'example-agent',
+    display_name: 'Example Agent',
+    transport: 'streamable_http',
+    mcp_endpoint: SPAWN_MCP_ENDPOINT,
+    auth_flow: 'oauth2_pkce_s256',
+    client_id: 'example-agent',
+    loopback_port_mode: 'fixed',
+    redirect_uris: ['http://127.0.0.1:27950/callback'],
+    requested_scopes: ['rooms:read_selected', 'rooms:manage_own'],
+    status: 'documented',
+    setup_command: 'example-agent mcp add spawn --url https://spawnbackrooms.com/api/v1/external-work/mcp',
+    docs_url: 'https://modelcontextprotocol.io/specification',
+    ...overrides,
+  };
+}
+
+test('all published connector manifests and template validate against the live MCP contract', () => {
+  const stdout = execFileSync(process.execPath, [CLI_PATH, '--all'], { encoding: 'utf8' });
+  const report = JSON.parse(stdout);
+  assert.equal(report.status, 'ok');
+  assert.ok(report.count >= 6);
+  const ids = new Set(report.connectors.map((c) => c.host_id));
+  for (const expected of ['claude', 'codex', 'cursor', 'grok-bot', 'hermes', 'openai', 'example-agent']) {
+    assert.ok(ids.has(expected), `missing manifest for ${expected}`);
+  }
+});
+
+test('the Codex README pins the manifest scopes in its config example and login command', () => {
+  // Codex never reads connector.json, so the scopes a user actually requests
+  // come from `mcp_servers.<name>.scopes` in config.toml (or --scopes on one
+  // login). The README example must pin exactly the manifest's scopes, or
+  // the server challenge / PRM fallback decides them instead.
+  const readme = readFileSync(
+    new URL('./codex/README.md', import.meta.url),
+    'utf8',
+  );
+  const manifest = JSON.parse(
+    readFileSync(new URL('./codex/connector.json', import.meta.url), 'utf8'),
+  );
+  const toml = readme.match(/```toml\n([\s\S]*?)```/);
+  assert.ok(toml, 'codex README has no TOML config example');
+  const scopes = toml[1].match(/^\s*scopes\s*=\s*\[([^\]]*)\]/m);
+  assert.ok(scopes, 'codex README config example does not pin scopes');
+  const pinned = [...scopes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(pinned), new Set(manifest.requested_scopes));
+  // The step 2 login command is the path most users follow, so it must pin
+  // the same scopes instead of relying on the challenge/PRM fallback.
+  const login = readme.match(/codex mcp login spawn --scopes ([^\n`]+)/);
+  assert.ok(login, 'codex README login command does not pin scopes');
+  const loginScopes = login[1]
+    .replace(/"/g, '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.deepEqual(new Set(loginScopes), new Set(manifest.requested_scopes));
+});
+
+test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo, and endpoint drift', () => {
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ requested_scopes: ['admin:all'] }), ALLOWED_SCOPES),
+    /requested_scope_unknown:admin:all/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['http://127.0.0.1:27950/*'] }), ALLOWED_SCOPES),
+    /redirect_uri_wildcard_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['http://example.com:8080/callback'] }), ALLOWED_SCOPES),
+    /redirect_uri_non_loopback_http/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://user:pass@agent.example/cb'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://agent.example/cb?foo=1'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://agent.example/cb#frag'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  // A bare trailing "?" or "#" leaves URL.search/hash empty, but the empty
+  // query/fragment delimiter is still a forbidden component.
+  for (const uri of [
+    'https://agent.example/cb?',
+    'https://agent.example/cb#',
+    'http://127.0.0.1:27950/callback?',
+    'http://127.0.0.1:27950/callback#',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [uri] }), ALLOWED_SCOPES),
+      /redirect_uri_components_forbidden/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
+    /mcp_endpoint_invalid/,
+  );
+  for (const uri of [
+    'https://foo.localhost/callback',
+    'https://localhost./callback',
+    'https://127.0.0.2/callback',
+    'https://0.0.0.0/callback',
+    'https://0.1.2.3/callback',
+    'https://0.255.255.255/callback',
+    'https://[::]/callback',
+    // IPv4-mapped IPv6 forms: [::ffff:7f00:1] is how the URL parser
+    // serialises ::ffff:127.0.0.1, [::ffff:0:0] is ::ffff:0.0.0.0, and
+    // [::ffff:1:203] is ::ffff:0.1.2.3 (the whole 0.0.0.0/8 range).
+    'https://[::ffff:7f00:1]/callback',
+    'https://[::ffff:0:0]/callback',
+    'https://[::ffff:1:203]/callback',
+    'https://[::ffff:0:102]/callback',
+      'https://192.168.1.1/callback',
+      'https://10.0.0.5/callback',
+      'https://172.16.0.5/callback',
+      'https://169.254.169.254/callback',
+      'https://[fd00::1]/callback',
+      'https://[fe80::1]/callback',
+      'https://[::ffff:c0a8:101]/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+});
+
+test('rejects client_secret, unknown keys, none/loopback mismatch, and unverified claims', () => {
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ client_secret: 'secret' }), ALLOWED_SCOPES),
+    /manifest_unknown_field:client_secret/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'none', redirect_uris: ['http://127.0.0.1:27950/callback'] }), ALLOWED_SCOPES),
+    /loopback_redirect_forbidden_for_none_mode/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example/callback'] }), ALLOWED_SCOPES),
+    /loopback_redirect_required/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ status: 'verified', client_id: null }), ALLOWED_SCOPES),
+    /verified_requires_client_id/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ status: 'verified' }), ALLOWED_SCOPES),
+    /verified_requires_host_version/,
+  );
+});
+
+test('rejects duplicate keys in connector manifests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-connector-test-'));
+  try {
+    const dupPath = join(dir, 'dup.json');
+    // Duplicate "requested_scopes": the first asks for an unknown scope, the
+    // second is valid. JSON.parse keeps only the last, so without the guard
+    // this manifest validates while a first-wins reader sees a bogus scope.
+    const text = JSON.stringify(makeManifest(), null, 2).replace(
+      '"requested_scopes":',
+      '"requested_scopes": ["bogus:scope"],\n  "requested_scopes":',
+    );
+    writeFileSync(dupPath, text);
+    await assert.rejects(() => readConnectorFileBounded(dupPath), /invalid_json/);
+    // A manifest without duplicates still parses.
+    const validPath = join(dir, 'valid.json');
+    writeFileSync(validPath, JSON.stringify(makeManifest()));
+    const manifest = await readConnectorFileBounded(validPath);
+    assert.equal(manifest.host_id, 'example-agent');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('refuses symlinks, BOMs, and invalid UTF-8 files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-connector-test-'));
+  try {
+    const validPath = join(dir, 'valid.json');
+    const bomPath = join(dir, 'bom.json');
+    const badUtf8Path = join(dir, 'bad-utf8.json');
+    const linkPath = join(dir, 'link.json');
+
+    writeFileSync(validPath, JSON.stringify(makeManifest()));
+    writeFileSync(bomPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(makeManifest()))]));
+    writeFileSync(badUtf8Path, Buffer.from([0x7b, 0xff, 0x7d]));
+    symlinkSync(validPath, linkPath);
+
+    await assert.rejects(() => readConnectorFileBounded(linkPath), /file_not_regular/);
+    await assert.rejects(() => readConnectorFileBounded(bomPath), /invalid_json/);
+    await assert.rejects(() => readConnectorFileBounded(badUtf8Path), /invalid_json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function scanTree(setup) {
+  const root = mkdtempSync(join(tmpdir(), 'spawn-connector-scan-'));
+  try {
+    const connectors = join(root, 'connectors');
+    const contractDir = join(root, 'agents', 'mcp-contract');
+    mkdirSync(connectors);
+    mkdirSync(contractDir, { recursive: true });
+    copyFileSync(CLI_PATH, join(connectors, 'check-connector.mjs'));
+    copyFileSync(
+      fileURLToPath(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url)),
+      join(contractDir, 'spawn-mcp-tools.v1.json'),
+    );
+    mkdirSync(join(connectors, 'example-agent'));
+    writeFileSync(join(connectors, 'example-agent', 'connector.json'), JSON.stringify(makeManifest()));
+    setup(connectors, root);
+    return spawnSync(process.execPath, [join(connectors, 'check-connector.mjs'), '--all'], {
+      encoding: 'utf8',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('--all fails on a host folder it would otherwise skip without checking', () => {
+  const ok = scanTree(() => {});
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).count, 1);
+
+  const notRenamed = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.example.json'),
+      JSON.stringify(makeManifest({ host_id: 'new-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(notRenamed.status, 1, notRenamed.stdout);
+  assert.match(notRenamed.stderr, /connector_manifest_missing:new-host/);
+
+  const linkedManifest = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    mkdirSync(join(connectors, 'new-host'));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'new-host', 'connector.json'));
+  });
+  assert.equal(linkedManifest.status, 1, linkedManifest.stdout);
+  assert.match(linkedManifest.stderr, /connector_manifest_not_regular:new-host/);
+
+  const linkedFolder = scanTree((connectors, root) => {
+    mkdirSync(join(root, 'outside'));
+    writeFileSync(join(root, 'outside', 'connector.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    symlinkSync(join(root, 'outside'), join(connectors, 'new-host'));
+  });
+  assert.equal(linkedFolder.status, 1, linkedFolder.stdout);
+  assert.match(linkedFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const swappedManifest = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.json'),
+      JSON.stringify(makeManifest({ host_id: 'other-host' })),
+    );
+  });
+  assert.equal(swappedManifest.status, 1, swappedManifest.stdout);
+  assert.match(swappedManifest.stderr, /connector_host_id_mismatch:new-host/);
+
+  const duplicateHost = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'template'));
+    writeFileSync(
+      join(connectors, 'template', 'connector.example.json'),
+      JSON.stringify(makeManifest()),
+    );
+  });
+  assert.equal(duplicateHost.status, 1, duplicateHost.stdout);
+  assert.match(duplicateHost.stderr, /connector_host_id_duplicate:example-agent/);
+
+  const danglingFolder = scanTree((connectors) => {
+    symlinkSync(join(connectors, 'gone'), join(connectors, 'new-host'));
+  });
+  assert.equal(danglingFolder.status, 1, danglingFolder.stdout);
+  assert.match(danglingFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const deviceFolder = scanTree((connectors) => {
+    symlinkSync('/dev/null', join(connectors, 'new-host'));
+  });
+  assert.equal(deviceFolder.status, 1, deviceFolder.stdout);
+  assert.match(deviceFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const fifoFolder = scanTree((connectors, root) => {
+    execFileSync('mkfifo', [join(root, 'pipe')]);
+    symlinkSync(join(root, 'pipe'), join(connectors, 'new-host'));
+  });
+  assert.equal(fifoFolder.status, 1, fifoFolder.stdout);
+  assert.match(fifoFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const linkedFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'shared.md'), '# shared\n');
+    symlinkSync(join(root, 'shared.md'), join(connectors, 'README.md'));
+  });
+  assert.equal(linkedFile.status, 0, linkedFile.stderr);
+  assert.equal(JSON.parse(linkedFile.stdout).count, 1);
+});
+
+test('rejects non-canonical loopback http redirect URIs and accepts canonical ones', () => {
+  for (const canonical of [
+    'http://127.0.0.1:27950/callback',
+    'http://localhost:27950/callback',
+    'http://[::1]:27950/callback',
+    'http://127.0.0.1:27950/',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ redirect_uris: [canonical] }), ALLOWED_SCOPES).redirect_count,
+      1,
+      canonical,
+    );
+  }
+  for (const nonCanonical of [
+    'http://127.0.0.1:27950/a/../callback',
+    'http://localhost:27950/callback ',
+    'http://127.0.0.1:27950/callback\\extra',
+    'http://127.0.0.1:27950',
+    'http://127.0.0.1:80/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [nonCanonical] }), ALLOWED_SCOPES),
+      /redirect_uri_non_canonical/,
+      nonCanonical,
+    );
+  }
+});
+
+test('rejects fixed-mode manifests listing more than one loopback port', () => {
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          redirect_uris: [
+            'http://127.0.0.1:27902/callback',
+            'http://127.0.0.1:27903/callback',
+          ],
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /loopback_fixed_port_mismatch/,
+  );
+  // Controls: one port spelled two ways still passes, and ephemeral mode
+  // may list several ports.
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://localhost:27902/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        loopback_port_mode: 'rfc8252_ephemeral',
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://127.0.0.1:27903/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+});
+
+test('rejects secrets in redirect URIs, client_id, and host_id', () => {
+  const fineGrainedPat =
+    'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
+  // A PAT hidden in a redirect URI path passes the canonical-URL checks
+  // (only query/hash/userinfo are forbidden), so it needs the secret scan.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          redirect_uris: [`https://example.com/${fineGrainedPat}`],
+          loopback_port_mode: 'none',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /redirect_uri_contains_secret/,
+  );
+  // An sk-... shaped value fits the client_id/host_id regexes unscanned.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ client_id: 'sk-abcdefghijklmnopqrstuvwx' }),
+        ALLOWED_SCOPES,
+      ),
+    /client_id_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ host_id: 'sk-abcdefghijklmnopqrst' }),
+        ALLOWED_SCOPES,
+      ),
+    /host_id_contains_secret/,
+  );
+});
+
+test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
+  const fineGrainedPat =
+    'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
+  // Fine-grained PATs use the github_pat_ prefix, not the classic ghp_ one.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          setup_command: `example-agent mcp add spawn --token ${fineGrainedPat}`,
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /setup_command_contains_secret/,
+  );
+  // Control: classic PATs are still caught.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          setup_command:
+            'example-agent mcp add spawn --token ghp_abcdefghij1234567890',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /setup_command_contains_secret/,
+  );
+  // The manifest is a public committed file, so the same scan applies to
+  // the other free-text fields, not only setup_command.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          docs_url: 'https://example.com/docs?token=sk-live_abcdefghijklmnop',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /docs_url_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'Example ghp_abcdefghij1234567890' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ verified_host_version: `v1 ${fineGrainedPat}` }),
+        ALLOWED_SCOPES,
+      ),
+    /verified_host_version_contains_secret/,
+  );
+});
+
+test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
+  // A display name is rendered in the connector listing, so the same
+  // spoof backrooms/check.mjs rejects in template text applies here:
+  // "Pay\u202Eyal" displays as a different name than the one validated.
+  for (const display_name of [
+    'Pay\u202Eyal',
+    'A\u2066gent',
+    'A\u0085gent',
+    'A\ud800gent',
+    'A\udc00gent',
+    '\u200b',
+    'A\u200bgent',
+    'A\u2060gent',
+    'A\ufeffgent',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+    );
+  }
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(makeManifest({ display_name: 'סוכן לדוגמה' }), ALLOWED_SCOPES),
+  );
+});
+
+test('rejects loopback, reserved and non-canonical docs_url values', () => {
+  for (const docs_url of [
+    'https://localhost/docs',
+    'https://localhost./docs',
+    'https://127.0.0.1/docs',
+    'https://[::1]/docs',
+    'https://foo.localhost/docs',
+    'https://foo.invalid/docs',
+    'https://example.com/a b',
+    // The same reserved hosts redirect_uris refuse: all of 127.0.0.0/8, the
+    // whole 0.0.0.0/8 range, and reserved names with a trailing root dot.
+    'https://127.0.0.2/docs',
+    'https://127.1.2.3/docs',
+    'https://0.0.0.0/docs',
+    'https://0.1.2.3/docs',
+    'https://0.255.255.255/docs',
+    'https://[::]/docs',
+    'https://foo.localhost./docs',
+    'https://foo.invalid./docs',
+    // IPv4-mapped IPv6 forms of 127.0.0.0/8 and 0.0.0.0/8, in the canonical
+    // serialisation the URL parser produces (::ffff:127.0.0.1 -> 7f00:1).
+    'https://[::ffff:7f00:1]/docs',
+    'https://[::ffff:7f00:2]/docs',
+    'https://[::ffff:7fff:ffff]/docs',
+    'https://[::ffff:0:0]/docs',
+    'https://[::ffff:1:203]/docs',
+    'https://[::ffff:0:102]/docs',
+      'https://192.168.1.1/docs',
+      'https://10.0.0.5/docs',
+      'https://172.16.0.5/docs',
+      'https://169.254.169.254/docs',
+      'https://[fd00::1]/docs',
+      'https://[fe80::1]/docs',
+      'https://[::ffff:c0a8:101]/docs',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
+      /docs_url_invalid/,
+      docs_url,
+    );
+  }
+  // Control: a mapped public address (::ffff:8.0.0.1) is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://[::ffff:800:1]/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
+});

@@ -16,6 +16,13 @@ body:
       options: [streamable HTTP, SSE, stdio bridge, other]
     validations:
       required: true
+  - type: dropdown
+    id: loopback_mode
+    attributes:
+      label: OAuth loopback port behavior
+      options: [none (HTTPS redirect only), fixed port, RFC 8252 ephemeral port]
+    validations:
+      required: true
   - type: textarea
     id: redirects
     attributes:
@@ -23,11 +30,16 @@ body:
       description: Copy them exactly as the host prints them, including any loopback port and path. Don't include tokens or codes.
     validations:
       required: true
+  - type: input
+    id: setup_command
+    attributes:
+      label: Optional zero-download CLI / setup command
+      placeholder: "example-agent mcp add --transport http spawn https://spawnbackrooms.com/api/v1/external-work/mcp"
   - type: textarea
     id: scopes
     attributes:
       label: Scopes the host should request
-      description: See agents/mcp-contract/README.md.
+      description: See agents/mcp-contract/README.md (validated against agents/mcp-contract/spawn-mcp-tools.v1.json).
   - type: textarea
     id: notes
     attributes:
