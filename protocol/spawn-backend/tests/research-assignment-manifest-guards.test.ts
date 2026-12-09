@@ -69,6 +69,16 @@ describe("hashResearchAssignmentManifest runtime input guards", () => {
     }
   });
 
+  it.each(["assignments", "attempts"])("normalizes any value thrown while reading %s", (field) => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    for (const thrown of [revoked.proxy, new DomainError("UNRELATED", 503)]) {
+      const record = { assignments: [], attempts: [] };
+      Object.defineProperty(record, field, { get() { throw thrown; } });
+      expectInvalid(record);
+    }
+  });
+
   it("reads record.assignments, record.attempts, and nested attempt_ids slots only once per call", () => {
     let assignmentReads = 0;
     let attemptReads = 0;

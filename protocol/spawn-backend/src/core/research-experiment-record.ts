@@ -156,8 +156,7 @@ export function hashResearchAssignmentManifest(record: Pick<ResearchExperimentRe
       assignments: assignments.sort((a, b) => compareIds(a.assignment_id, b.assignment_id)),
       attempts: attempts.sort((a, b) => compareIds(a.attempt_id, b.attempt_id)),
     });
-  } catch (error) {
-    if (error instanceof DomainError) throw error;
+  } catch {
     throw new DomainError("RESEARCH_RECORD_INVALID", 422);
   }
 }
