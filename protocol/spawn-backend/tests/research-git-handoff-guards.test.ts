@@ -222,6 +222,15 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
       "...",
       "dir./notes.txt",
       "dir /notes.txt",
+      // Reserved device-name stems and characters Windows forbids in names.
+      "CON",
+      "con.txt",
+      "dir/NUL",
+      "COM1",
+      "a<b.txt",
+      "a|b.txt",
+      "a?b.txt",
+      "a*b.txt",
     ];
     for (const badPath of badPaths) {
       const sel = makeSelection(50_000);
@@ -244,7 +253,32 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
       await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
     }
 
-    for (const goodPath of [".gitignore", "..foo", "x.git"]) {
+    // Paths differing only by case are one file to a case-insensitive reader.
+    {
+      const sel = makeSelection(50_000);
+      sel.source.files = [
+        { path: "Notes.txt", sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength },
+        { path: "notes.txt", sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength },
+      ];
+      const handoff = new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: { get: async () => null, putIfAbsent: async () => {} },
+        readRevision: async () => ({
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          blobs: new Map(),
+        }),
+        now: () => 1000,
+      });
+      await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
+    }
+
+    for (const goodPath of [".gitignore", "..foo", "x.git", "console.txt", "com10.txt"]) {
       const sel = makeSelection(50_000);
       sel.source.files = [{ path: goodPath, sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength }];
       const store = new Map<string, unknown>();
