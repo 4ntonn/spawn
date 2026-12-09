@@ -69,4 +69,34 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     expect(consonant.success).toBe(true);
     if (consonant.success) expect(consonant.data.name).toBe("\u11FF");
   });
+
+      it("rejects a look prompt made only of blank-rendering fillers", () => {
+              // Same gap as name/alt (#1154): trim().min(1) accepts a prompt that
+              // renders as nothing, so the look carries no generation instruction.
+              const blankOnly = [
+                        "\u2800",
+                        "\u115F",
+                        "\u1160",
+                        "\u3164",
+                        "\uFFA0",
+                        " \u2800 ",
+                        "\u2800\u115F",
+                      ];
+              for (const bad of blankOnly) {
+                        expect(
+                                    memeLook.safeParse({ ...baseLook(), prompt: bad }).success,
+                                    `prompt ${JSON.stringify(bad)}`,
+                                  ).toBe(false);
+              }
+      });
+
+      it("accepts a prompt with visible text that merely contains a filler, unchanged", () => {
+              const parsed = memeLook.safeParse({
+                        ...baseLook(),
+                        prompt: "Make a classic \u2800 meme.",
+              });
+              expect(parsed.success).toBe(true);
+              if (parsed.success)
+                        expect(parsed.data.prompt).toBe("Make a classic \u2800 meme.");
+      });
 });
