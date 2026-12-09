@@ -63,35 +63,45 @@ describe('stored economy audit entries with a lone surrogate', () => {
   const audit=[{...legacyEntry({proposal_id:'p_top'}),reason:'Held \ud83d'}];
   const next=evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit);
   expect(next.status).toBe('eligible_human_review');
-  expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+  const replayed=recordEconomyProposal(audit,audit[0]!);
+  expect(replayed).toStrictEqual(audit);
+  expect(Object.isFrozen(replayed)).toBe(true);
+  expect(Object.isFrozen(audit)).toBe(false);
  });
 
  it('a blocked entry with a lone surrogate in its proposal reason saves back as a replay',()=>{
   const audit=[{...legacyEntry({agent_id:'agent_02',proposal_id:'p_blocked',reason:'Wrong agent \ud83d'}),status:'blocked' as const,reason:'PROPOSAL_IDENTITY_MISMATCH'}];
   expect(evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit).status).toBe('eligible_human_review');
-  expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+  const replayed=recordEconomyProposal(audit,audit[0]!);
+  expect(replayed).toStrictEqual(audit);
+  expect(Object.isFrozen(replayed)).toBe(true);
+  expect(Object.isFrozen(audit)).toBe(false);
  });
 
  it('saving back a stored entry with a zero-width-only reason (written before #1048) is a replay',()=>{
   const audit=[legacyEntry({proposal_id:'p_zw',reason:'\u200b'})];
-  expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+  const replayed=recordEconomyProposal(audit,audit[0]!);
+  expect(replayed).toStrictEqual(audit);
+  expect(Object.isFrozen(replayed)).toBe(true);
+  expect(Object.isFrozen(audit)).toBe(false);
  });
 
- it('keeps the error code of a new item when a stored blocked entry has a throwing or changing proposal_id',()=>{
+ it('keeps typed refusals when a stored blocked entry cannot be snapshotted or its candidate is invalid',()=>{
   const item=evaluateEconomyProposal(binding,policy,proposal('p_old','Renew hosting'),[]);
   const bad={...item,proposal:{...item.proposal,agent_id:'agent\udc0001'}};
   let reads=0;
   const getters:[string,PropertyDescriptor][]=[
-   ['throws',{get(){throw new Error('getter');},enumerable:true}],
-   ['changes',{get(){return reads++%2?'p_old':'p_other';},enumerable:true}],
+   ['INVALID_PROPOSAL_AUDIT',{get(){throw new Error('getter');},enumerable:true}],
+   ['INVALID_EVALUATED_PROPOSAL',{get(){return reads++%2?'p_old':'p_other';},enumerable:true}],
   ];
-  for(const [_label,getter] of getters){
+  for(const [code,getter] of getters){
    const stored={...legacyEntry({}),status:'blocked' as const,reason:'POLICY_VERSION_MISMATCH'};
    Object.defineProperty(stored.proposal,'proposal_id',getter);
    expect(()=>recordEconomyProposal([stored],bad)).toThrow(
-    expect.objectContaining({name:'LaunchError',code:'INVALID_EVALUATED_PROPOSAL'}),
+    expect.objectContaining({name:'LaunchError',code}),
    );
   }
+  expect(reads).toBe(1);
  });
 
  it('keeps the error code of a new item when a stored entry cannot be compared',()=>{
