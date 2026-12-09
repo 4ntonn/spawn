@@ -3,8 +3,11 @@ import {
   basePrice,
   catalogueSchema,
   executionRoute,
+  friendlyModelName,
   modelAvailability,
+  modelOptionsSchema,
   outputPriceSummary,
+  priceDetails,
   type CatalogueModel,
 } from "../../src/features/models/modelCatalogue";
 import type { ModelRoute } from "../../src/api/types";
@@ -55,6 +58,76 @@ function makeRoute(overrides: Partial<ModelRoute> = {}): ModelRoute {
 }
 
 describe("modelCatalogue executionRoute and outputPriceSummary", () => {
+  it.each(["\u200C", "\u2800"])("keeps mixed catalogue and options rows with a retained price dimension: %s", dimension => {
+    const good = makeModel();
+    const other = makeModel({
+      id: "vendor/other",
+      name: "Other",
+      display: {
+        ...good.display,
+        model_selection_id: "vendor/other",
+        name: "Other",
+        additional_price_dimensions: [dimension],
+        additional_prices: [{ dimension, unit: null, usd_per_unit: "0.25", status: "unit_unavailable" }],
+      },
+    });
+    const catalogue = catalogueSchema.parse({
+      schema_version: "spawn.model-catalogue.v1",
+      fetched_at: "2026-12-01T00:00:00Z",
+      source_catalogue_sha256: "a".repeat(64),
+      total_count: 2,
+      complete: true,
+      links: { next: null },
+      models: [good, other],
+    });
+    const route = makeRoute();
+    expect(catalogue.models).toEqual([good, other]);
+    expect(executionRoute(catalogue.models[0], [route])).toBe(route);
+    expect(priceDetails(catalogue.models[1])).toEqual([
+      { key: dimension, label: "Price dimension unavailable", price: "Unit unverified", unit: null },
+    ]);
+    const models = [
+      { ...good.display, available: true, unavailable_reason: null, generation_routes: [{ route_id: route.route_id, pricing_version: "v1" }] },
+      { ...other.display, available: false, unavailable_reason: "Provider unavailable", generation_routes: [] },
+    ];
+    const options = modelOptionsSchema.parse({
+      schema_version: "spawn.model-options.v1",
+      snapshot_sha256: "b".repeat(64),
+      observed_at: "2026-12-01T00:00:00Z",
+      models,
+    });
+    expect(options.models).toEqual(models);
+  });
+
+  it("keeps both provider rows readable when one name needs a display fallback", () => {
+    // One provider's display name is only U+200C, which renders as nothing.
+    // The catalogue must still read — both models — and the blank name must
+    // render as the fallback, not reject the whole list (the head of #1078
+    // rejected the catalogue at the second display name instead).
+    const good = makeModel();
+    const name = "\u200C";
+    const other = makeModel({
+      id: "vendor/other",
+      name,
+      display: { ...good.display, model_selection_id: "vendor/other", name },
+    });
+    const result = catalogueSchema.safeParse({
+      schema_version: "spawn.model-catalogue.v1",
+      fetched_at: "2026-12-01T00:00:00Z",
+      source_catalogue_sha256: "a".repeat(64),
+      total_count: 2,
+      complete: true,
+      links: { next: null },
+      models: [good, other],
+    });
+    const outcome = result.success
+      ? result.data.models.map((m) => m.id)
+      : result.error.issues.map((i) => i.path.join("."));
+    expect(outcome).toEqual([good.id, other.id]);
+    expect(friendlyModelName(other.display.name)).toBe("Model name unavailable");
+    expect(friendlyModelName(good.display.name)).toBe("GPT-5");
+  });
+
   it("matches an enabled route when numeric input and output rates agree", () => {
     const model = makeModel();
     const route = makeRoute({
