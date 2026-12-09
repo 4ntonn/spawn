@@ -146,6 +146,24 @@ export function recordCreatorContinuationFailure(
   )[0];
   if (!row) return;
   const stored = parseStoredRunRecord(row.body, row.body_hash);
+  // A terminal run never gets a next attempt: the schema gives a finished
+  // run no next_attempt_at, so a failure recorded after the run settled
+  // must not resurrect it — even when a node is still marked created or
+  // running. The clause below only skips a non-running run when no node is
+  // live, so without this a completed/failed/cancelled run with one live
+  // node would be rescheduled and re-delivered as due work.
+  // Exception: a run whose cancellation is still pending is NOT settled —
+  // the cancellation itself is outstanding work, and this handler's backoff
+  // is the retry that lets it complete. A transient failure during a pending
+  // cancellation must keep the 30-second recovery retry (review 6252580839;
+  // the same guard without this exception was closed as #898).
+  if (
+    (stored.run.state === "completed" ||
+      stored.run.state === "failed" ||
+      stored.run.state === "cancelled") &&
+    !stored.run.cancellation_pending
+  )
+    return;
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
     (stored.run.progression !== "automatic" &&
