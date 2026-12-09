@@ -2,12 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../src/core/research-exchange.mjs";
 // @ts-expect-error -- untyped ESM module
-import {
-  ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA,
-  isReviewAutomation,
-  planAutomaticReview,
-  verifyAutomaticCandidate,
-} from "../src/core/private-engineering-automation.mjs";
+import { ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA, isReviewAutomation, planAutomaticReview, verifyAutomaticCandidate } from "../src/core/private-engineering-automation.mjs";
 
 const hash = (text: string) =>
   `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
