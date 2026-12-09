@@ -162,8 +162,19 @@ export function recordCreatorContinuationFailure(
       stored.run.state === "failed" ||
       stored.run.state === "cancelled") &&
     !stored.run.cancellation_pending
-  )
+  ) {
+    // A schedule row can still exist for a settled run: the handler before
+    // this guard rescheduled it. Returning without a change would leave that
+    // row due at the same time forever, so the run would be delivered again
+    // after every failure. Remove it.
+    sql.exec(
+      "DELETE FROM creator_run_continuations WHERE run_id=? AND owner=? AND project=?",
+      original.run_id,
+      scope.owner_id,
+      scope.project_id,
+    );
     return;
+  }
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
     (stored.run.progression !== "automatic" &&
