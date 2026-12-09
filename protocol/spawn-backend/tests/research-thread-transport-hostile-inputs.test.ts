@@ -115,6 +115,17 @@ describe("research-thread-transport hostile proxy and single-read input guards",
         },
       );
       expect(() => transport.acknowledge(deceptiveAck as never, "sub")).toThrow("RESEARCH_ACK");
+
+      // Valid packet header with a revoked-proxy envelope must normalize to RESEARCH_INVALID (both receive and append)
+      const packetWithRevokedEnvelope = {
+        coordinator: { room_ref: "room-a", project_ref: "proj-a" },
+        delivery_id: sha256("d"),
+        previous_delivery_id: null,
+        envelope_sha256: sha256("e"),
+        envelope: revocable.proxy,
+      };
+      expect(() => transport.receive(packetWithRevokedEnvelope as never, "sub")).toThrow("RESEARCH_INVALID");
+      expect(() => transport.append(revocable.proxy as never, "sub")).toThrow("RESEARCH_INVALID");
     } finally {
       db.close();
     }

@@ -54,7 +54,13 @@ export class ResearchThreadTransport {
     require(this.#authorize(action, subject, packet) === true, 'RESEARCH_NOT_AUTHORIZED');
   }
   #envelope(raw) {
-    const e=this.#wire.parseEnvelope(raw);
+    let e;
+    try { e=this.#wire.parseEnvelope(raw); }
+    catch (err) {
+      let code=null;
+      try { if (err instanceof Error && /^RESEARCH_[A-Z0-9_]+$/.test(err.message)) code=err.message; } catch {}
+      throw new Error(code ?? 'RESEARCH_INVALID');
+    }
     require(this.#hash(this.#wire.canonicalJson(e.payload))===e.payload_sha256,'RESEARCH_PAYLOAD_DIGEST');
     return e;
   }
