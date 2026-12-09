@@ -201,7 +201,16 @@ export const contentWorkflowEvaluateCommand = z
     notes: z.string().trim().min(1).max(2_000),
   })
   .strict();
-const contentWorkflowEvaluationBase = z
+// The notes rule as a check only: a stored note is returned as it was
+// stored, so the returned evaluation keeps its hash and replays.
+const storedEvaluationNotes = z.string().refine((value) => {
+  const length = value.trim().length;
+  return length >= 1 && length <= 2_000;
+});
+const contentWorkflowEvaluationBase = (
+  notes: z.ZodType<string>,
+) =>
+  z
   .object({
     evaluation_id: id,
     workflow_id: id,
@@ -211,7 +220,7 @@ const contentWorkflowEvaluationBase = z
     definition_hash: digest,
     rubric_version: z.literal("content-quality-v1"),
     scores: contentWorkflowScores,
-    notes: z.string().trim().min(1).max(2_000),
+    notes,
     result: z.enum(["manual_pass", "needs_revision"]),
     reviewer: z
       .object({
@@ -237,7 +246,7 @@ const contentWorkflowEvaluationBase = z
 /** A new evaluation meets the current rubric rule: manual_pass needs every
  * dimension to score at least 3. */
 export const contentWorkflowEvaluation =
-  contentWorkflowEvaluationBase.superRefine((evaluation, issue) => {
+  contentWorkflowEvaluationBase(z.string().trim().min(1).max(2_000)).superRefine((evaluation, issue) => {
     if (
       evaluation.result === "manual_pass" &&
       Object.values(evaluation.scores).some((score) => score < 3)
@@ -250,7 +259,9 @@ export const contentWorkflowEvaluation =
 /** Reads an evaluation that is already stored. Evaluations saved before the
  * manual_pass rubric rule may carry a failing dimension; a new evaluation
  * must not. Stored evaluations are returned byte for byte. */
-export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase;
+export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase(
+  storedEvaluationNotes,
+);
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
 >;

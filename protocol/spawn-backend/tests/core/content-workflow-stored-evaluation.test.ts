@@ -19,7 +19,7 @@ const legacyEvaluation = JSON.parse(legacyEvaluationBody);
 
 const dbs: DatabaseSync[] = [];
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
-function store(withLegacyEvaluation: boolean) {
+function store(withLegacyEvaluation: boolean, evaluationBody: string = legacyEvaluationBody) {
   const db = new DatabaseSync(":memory:");
   dbs.push(db);
   const sql: SqlLike = {
@@ -35,7 +35,7 @@ function store(withLegacyEvaluation: boolean) {
     .run("workflow", "tagged", scope.owner_id, scope.project_id, room, "tagged", workflowBody, hash(JSON.parse(workflowBody)));
   if (withLegacyEvaluation)
     db.prepare("INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)")
-      .run("evaluation", "legacy-evaluation", scope.owner_id, scope.project_id, room, "tagged", legacyEvaluationBody, hash(legacyEvaluation));
+      .run("evaluation", "legacy-evaluation", scope.owner_id, scope.project_id, room, "tagged", evaluationBody, hash(JSON.parse(evaluationBody)));
   return knowledge;
 }
 
@@ -46,6 +46,16 @@ describe("ContentWorkflowRecords evaluations stored before the manual_pass rubri
     expect(found).toHaveLength(1);
     expect(found[0]).toEqual(legacyEvaluation);
     expect(hash(found[0])).toBe(hash(legacyEvaluation));
+  });
+
+  it("keeps padded notes byte for byte so a read evaluation replays", () => {
+    const padded = { ...legacyEvaluation, notes: "  Reviewed  " };
+    const knowledge = store(true, JSON.stringify(padded));
+    const [found] = knowledge.evaluations(room, "tagged");
+    expect(found.notes).toBe("  Reviewed  ");
+    expect(hash(found)).toBe(hash(padded));
+    expect(() => knowledge.addEvaluation(padded)).not.toThrow();
+    expect(() => knowledge.addEvaluation(found)).not.toThrow();
   });
 
   it("still refuses a new manual_pass with a failing dimension", () => {
