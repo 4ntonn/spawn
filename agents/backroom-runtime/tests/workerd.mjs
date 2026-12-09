@@ -72,6 +72,8 @@ const references = new Set();
 let upgradeEvidence;
 let externalRequests = 0;
 const start = () => new Miniflare(convertV4MiniflareOptions({
+  // Synthetic qualification uses placeholder metadata without contacting Cloudflare.
+  cf: false,
   log: new Log(LogLevel.ERROR), resourcePersistencePath: persist,
   workers: [{
     name: 'fixture', modules: deployment.modules, modulesRoot: path.dirname(deployment.scriptPath),
