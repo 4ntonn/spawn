@@ -6,7 +6,7 @@
     "protocol/spawn-backend/src/core/research-exchange.d.mts": "c12df26b7dadd02347927758d14ac9c617990b0b",
     "protocol/spawn-backend/src/core/research-thread-transport.mjs": "cbf4e4120854178c949e7cd5d123d26c2c53e523",
     "protocol/spawn-backend/src/core/research-thread-transport.d.mts": "728c6f224eca328fad8317e694f45db8e24fd899",
-    "protocol/spawn-backend/src/core/research-local-capacity.mjs": "bc8fd67d32b94f222b49e5ba31c38093beb5e395",
+    "protocol/spawn-backend/src/core/research-local-capacity.mjs": "bd7e4475414e3ee34dea1bdc4be829b74b541fa8",
     "protocol/spawn-backend/tests/research-thread-transport.test.mjs": "2e7b3a7cfdabec355e4f8ca534d943e792192ace",
     "protocol/spawn-backend/tests/research-local-capacity.test.mjs": "2b9e02627187b08153e7c18b779efd049ff44dbe"
   },
