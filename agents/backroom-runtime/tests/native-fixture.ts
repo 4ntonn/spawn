@@ -22,7 +22,7 @@ export class MemoryFixtureStore implements FixtureStore {
   }
 }
 
-export type FixtureScenario = 'text' | 'read' | 'harness' | 'two_summaries' | 'delegate' | 'unknown' | 'delay' |
+export type FixtureScenario = 'text' | 'read' | 'harness' | 'two_summaries' | 'reused_call_id' | 'delegate' | 'unknown' | 'delay' |
   'lost_ack' | 'tool_lost_ack' | 'tool_wrong_operation' | 'tool_wrong_evidence' | 'compaction' | 'overflow' | 'tampered';
 interface FixtureWork {
   binding: NativeWorkBinding;
@@ -59,6 +59,13 @@ export async function syntheticGatewayResponse(input: SyntheticGatewayRequest): 
   if (wire.model === SUMMARY_MODEL_ID) text = 'The prior native work was summarized from its sealed transcript.';
   else if (last?.content === 'inside harness') text = 'summary original';
   else if (last?.content === 'inside delegate') text = 'inspection original';
+  else if (last?.content === 'first reused text') text = 'summary of the first text';
+  else if (last?.content === 'second reused text') text = 'summary of the second text';
+  else if (scenario === 'reused_call_id' && (priorRoot === 0 || priorRoot === 2)) {
+    // Some providers number tool calls per turn, so a later turn can
+    // declare an id that an earlier, already answered turn used.
+    tool = { name: 'native_summarize_v1', arguments: { text: priorRoot === 0 ? 'first reused text' : 'second reused text' } };
+  }
   else if (['read', 'tool_lost_ack', 'tool_wrong_operation', 'tool_wrong_evidence'].includes(scenario) && priorRoot === 0) {
     tool = { name: 'native_read_v1', arguments: { evidence_ref: 'fixture_doc' } };
   } else if ((scenario === 'harness' && priorRoot === 0) ||
@@ -77,7 +84,7 @@ export async function syntheticGatewayResponse(input: SyntheticGatewayRequest): 
   }
   const responseText = JSON.stringify({ id: providerId, model: wire.model, choices: [{ index: 0,
     message: { role: 'assistant', content: tool ? null : text,
-      ...(tool ? { tool_calls: [{ id: `tool_${providerId}`, type: 'function', function: {
+      ...(tool ? { tool_calls: [{ id: scenario === 'reused_call_id' ? 'call_0' : `tool_${providerId}`, type: 'function', function: {
         name: tool.name, arguments: JSON.stringify(tool.arguments),
       } }] } : {}) }, finish_reason: tool ? 'tool_calls' : 'stop' }],
   usage: { prompt_tokens: scenario === 'compaction' ? Math.ceil(JSON.stringify(wire.messages).length / 4) : 100,
