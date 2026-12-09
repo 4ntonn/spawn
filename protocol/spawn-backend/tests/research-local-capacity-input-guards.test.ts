@@ -29,8 +29,36 @@ describe("research-local-capacity input and single-read guards", () => {
           return Reflect.get(target, prop, receiver);
         },
       });
+      const hostileErr = Object.defineProperty({}, "message", {
+        get() {
+          throw new Error("message getter boom");
+        },
+      });
+      const throwsRevokedProxy: unknown[] = ["outbox", "ns-1"];
+      Object.defineProperty(throwsRevokedProxy, 0, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw revocable.proxy;
+        },
+      });
+      const throwsHostileErr: unknown[] = ["outbox", "ns-1"];
+      Object.defineProperty(throwsHostileErr, 0, {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw hostileErr;
+        },
+      });
 
-      for (const badScopes of [revocable.proxy, throwingLength, [revocable.proxy], [throwingSlot]]) {
+      for (const badScopes of [
+        revocable.proxy,
+        throwingLength,
+        [revocable.proxy],
+        [throwingSlot],
+        [throwsRevokedProxy],
+        [throwsHostileErr],
+      ]) {
         expect(() => prepareLocalResearchCapacity(sql, badScopes)).toThrow("RESEARCH_CAPACITY_SCOPE");
       }
 
@@ -81,11 +109,30 @@ describe("research-local-capacity input and single-read guards", () => {
           throw new TypeError("project_ref getter failed");
         },
       });
+      const hostileErr = Object.defineProperty({}, "message", {
+        get() {
+          throw new Error("message getter boom");
+        },
+      });
+      const packetThrowingRevoked = Object.defineProperty({}, "envelope", {
+        enumerable: true,
+        get() {
+          throw revocable.proxy;
+        },
+      });
+      const packetThrowingHostile = Object.defineProperty({}, "envelope", {
+        enumerable: true,
+        get() {
+          throw hostileErr;
+        },
+      });
 
       for (const badPacket of [
         revocable.proxy,
         [],
         throwingPacket,
+        packetThrowingRevoked,
+        packetThrowingHostile,
         { envelope: revocable.proxy },
         { envelope: [] },
         { delivery_id: "d1", envelope: { thread_id: "t1", target: throwingTarget, grant: { ref: "g1" } } },

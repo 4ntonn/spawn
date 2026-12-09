@@ -59,8 +59,7 @@ export function prepareLocalResearchCapacity(sql,scopes) {
       validateScope(kind,ns);
       validated.push([kind,ns]);
     }
-  } catch (error) {
-    if(error?.message==='RESEARCH_CAPACITY_SCOPE')throw error;
+  } catch {
     throw Error('RESEARCH_CAPACITY_SCOPE');
   }
   sql.exec('CREATE TABLE IF NOT EXISTS research_capacity_v1(kind TEXT NOT NULL,ns TEXT NOT NULL,id TEXT NOT NULL,until_ms INTEGER NOT NULL,PRIMARY KEY(kind,ns,id))');
@@ -119,8 +118,7 @@ export function indexLocalResearchDelivery(sql,workspace,coordinator,packet,term
       if(!nonEmpty(targetProjectRef)||!nonEmpty(targetRoomRef)||!nonEmpty(grantRef))
         throw Error('RESEARCH_CAPACITY_SCOPE');
     }
-  } catch (error) {
-    if(error?.message==='RESEARCH_CAPACITY_SCOPE')throw error;
+  } catch {
     throw Error('RESEARCH_CAPACITY_SCOPE');
   }
   const rows=terminal?Array.from(sql.exec(`SELECT id,target,json_valid(packet) AS valid_json,
