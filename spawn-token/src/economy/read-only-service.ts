@@ -81,16 +81,27 @@ function parseStrictJson(source:string):unknown {
  if(offset!==source.length)invalid();
  return JSON.parse(source);
 }
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)?.get;
+const typedArrayByteLength=Object.getOwnPropertyDescriptor(typedArrayProto,'byteLength')?.get;
+function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
 async function body(request:Request):Promise<Record<string,unknown>> {
  const reader=request.body?.getReader();requireCondition(reader,'INVALID_ECONOMY_READ_REQUEST');
  const chunks:Uint8Array[]=[];let length=0;
  try {
   while(true) {
    const item=await reader.read();if(item.done)break;
-   if(!(item.value instanceof Uint8Array)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   length+=item.value.byteLength;
-   if(length>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   chunks.push(item.value);
+   if(!isUint8Array(item.value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   const chunkLength=typedArrayByteLength?.call(item.value);
+   if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   let chunk:Uint8Array;
+   try {
+    chunk=Uint8Array.from(item.value);
+   } catch {
+    void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');
+   }
+   length+=chunkLength;
+   chunks.push(chunk);
   }
  }finally{reader.releaseLock();}
  return parseStrictJson(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as Record<string,unknown>;

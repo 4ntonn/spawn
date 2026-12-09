@@ -1,0 +1,143 @@
+import vm from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
+import { createEconomyReadOnlyService, type EconomyReadOnlyConnection } from '../src/economy/read-only-service.js';
+
+const GENESIS = 'FIXTURE_GENESIS';
+
+function fixture() {
+  const getGenesisHash = vi.fn(async () => GENESIS);
+  const connection = {
+    getGenesisHash,
+    getSignatureStatuses: vi.fn(async () => ({ value: [null] })),
+    getTransaction: vi.fn(async () => null),
+    getMultipleAccountsInfoAndContext: vi.fn(async () => ({ context: { slot: 50 }, value: [null, null, null, null] })),
+  } as unknown as EconomyReadOnlyConnection;
+  return { service: createEconomyReadOnlyService(connection, { devnet: GENESIS }), getGenesisHash };
+}
+
+function streamRequest(chunks: readonly unknown[], onCancel?: () => void): Request {
+  let index = 0;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (index < chunks.length) {
+        controller.enqueue(chunks[index++]);
+      } else {
+        controller.close();
+      }
+    },
+    cancel() {
+      onCancel?.();
+    },
+  });
+  return {
+    url: 'https://fixture.internal/economy/genesis',
+    method: 'POST',
+    body: stream,
+  } as unknown as Request;
+}
+
+describe('createEconomyReadOnlyService request stream chunk validation', () => {
+  it('accepts valid cross-realm Uint8Array body chunks instead of rejecting them with 422', async () => {
+    const f = fixture();
+    const crossRealm = vm.runInNewContext('new Uint8Array([0x7b, 0x7d])') as Uint8Array;
+    expect(crossRealm instanceof Uint8Array).toBe(false);
+
+    const response = await f.service.fetch(streamRequest([crossRealm]));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: GENESIS });
+    expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a detached Uint8Array chunk with 422 and cancels the stream immediately before reading further chunks', async () => {
+    const f = fixture();
+    let cancelCalled = false;
+    let readsAfterDetached = 0;
+    const validPrefix = new TextEncoder().encode('{');
+    const detached = new Uint8Array([0x20, 0x20]);
+    structuredClone(detached.buffer, { transfer: [detached.buffer] });
+    let step = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (step === 0) {
+          step = 1;
+          controller.enqueue(validPrefix);
+        } else if (step === 1) {
+          step = 2;
+          controller.enqueue(detached);
+        } else {
+          readsAfterDetached += 1;
+          controller.enqueue(new TextEncoder().encode('}'));
+          controller.close();
+        }
+      },
+      cancel() {
+        cancelCalled = true;
+      },
+    });
+    const req = {
+      url: 'https://fixture.internal/economy/genesis',
+      method: 'POST',
+      body: stream,
+    } as unknown as Request;
+
+    const response = await f.service.fetch(req);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+    expect(cancelCalled).toBe(true);
+    expect(readsAfterDetached).toBe(0);
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
+
+  it('snapshots each chunk before awaiting the next read so a reused stream buffer cannot mutate earlier bytes', async () => {
+    const f = fixture();
+    const shared = new Uint8Array([0x7b]); // '{'
+    let step = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (step === 0) {
+          step = 1;
+          controller.enqueue(shared);
+        } else if (step === 1) {
+          step = 2;
+          // Overwrite the previously yielded buffer in-place before sending '}'.
+          shared[0] = 0x58; // 'X'
+          controller.enqueue(new Uint8Array([0x7d])); // '}'
+        } else {
+          controller.close();
+        }
+      },
+    });
+    const req = {
+      url: 'https://fixture.internal/economy/genesis',
+      method: 'POST',
+      body: stream,
+    } as unknown as Request;
+
+    const response = await f.service.fetch(req);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: GENESIS });
+    expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
+  });
+
+  it('still rejects non-Uint8Array TypedArrays and spoofed byteLength objects with 422', async () => {
+    const f = fixture();
+    const bogusChunks: unknown[] = [
+      new Uint16Array([0x7d7b]),
+      new Int8Array([0x7b, 0x7d]),
+      new DataView(new Uint8Array([0x7b, 0x7d]).buffer),
+      { byteLength: 2, 0: 0x7b, 1: 0x7d },
+    ];
+    for (const chunk of bogusChunks) {
+      let cancelCalled = false;
+      const response = await f.service.fetch(
+        streamRequest([chunk], () => {
+          cancelCalled = true;
+        }),
+      );
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+      expect(cancelCalled).toBe(true);
+    }
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
+});
