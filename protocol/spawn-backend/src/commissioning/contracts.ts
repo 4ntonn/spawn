@@ -42,6 +42,24 @@ const boundedText = (max: number) =>
         !FORBIDDEN_TEXT_CHARS.test(v) &&
         bytes(v) <= max,
     );
+
+// The text rule the prior writer enforced: trim-only nonblank, plus the
+// lone-surrogate, forbidden-char and byte-size checks. A value of only
+// blank-rendering fillers (U+2800, U+115F/U+1160, ...) parsed under it, so
+// retained terms may carry such a brief or acceptance test. Lifecycle
+// re-reads use this rule so those terms keep flowing with their exact text
+// and digest; only NEW writes go through the stricter `boundedText`.
+const retainedBoundedText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .refine(
+      (v) =>
+        v.replace(/[\u200C\u200D]/g, "").trim().length > 0 &&
+        !LONE_SURROGATE.test(v) &&
+        !FORBIDDEN_TEXT_CHARS.test(v) &&
+        bytes(v) <= max,
+    );
 const mimeType = boundedText(200).refine((v) => MIME_TYPE_PATTERN.test(v));
 const uniqueIds = (max: number) =>
   z
@@ -90,7 +108,15 @@ export const inputReferenceSchema = z
   })
   .strict();
 
-export const termsSchema = z
+// A term field's text rule depends on which side of the new-write boundary
+// the value crosses: new work orders go through `boundedText` (visible
+// content required), while terms the prior writer already accepted are
+// re-read through `retainedBoundedText` (the pre-guard rule). The two
+// schemas are otherwise identical, so a retained term keeps its exact text
+// — and its digest — through the whole lifecycle (rndrntwrk review on
+// #1153). `text` is the rule for the field.
+const termsObject = (text: (max: number) => z.ZodType<string>) =>
+  z
   .object({
     schema_version: z.literal("work_order.v1"),
     order_id: identifier,
@@ -101,7 +127,7 @@ export const termsSchema = z
     recipient_service_id: identifier,
     service_card_hash: evidenceHash,
     capability: identifier,
-    brief: boundedText(16384),
+    brief: text(16384),
     inputs: z.array(inputReferenceSchema).max(32),
     deliverables: z
       .array(
@@ -115,7 +141,7 @@ export const termsSchema = z
       )
       .min(1)
       .max(16),
-    acceptance_tests: z.array(boundedText(2000)).min(1).max(32),
+    acceptance_tests: z.array(text(2000)).min(1).max(32),
     allowed_tools: uniqueIds(32),
     model_route_ids: uniqueIds(16).refine((v) => v.length > 0),
     allowed_child_service_ids: uniqueIds(16),
@@ -199,6 +225,13 @@ export const termsSchema = z
       });
   });
 
+export const termsSchema = termsObject(boundedText);
+
+/** Read variant of the terms for lifecycle re-reads (quote, digest,
+acceptance, manifest, review): retained terms keep decoding with their
+exact original text. Writes use the strict `termsSchema` above. */
+export const retainedTermsSchema = termsObject(retainedBoundedText);
+
 export const quoteSchema = z
   .object({
     schema_version: z.literal("commission_quote.v1"),
@@ -266,7 +299,11 @@ export const artifactManifestSchema = z
       .array(
         z
           .object({
-            acceptance_test: boundedText(2000),
+            // Repeats a terms acceptance test verbatim, so a retained
+            // (pre-guard) test string keeps flowing through the manifest;
+            // a blank-only check can only ever match a retained term's
+            // test, never a new one (new terms cannot carry blank tests).
+            acceptance_test: retainedBoundedText(2000),
             passed: z.boolean(),
             evidence_hash: evidenceHash,
           })
