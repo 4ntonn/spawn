@@ -126,4 +126,63 @@ describe("researchGitConsent command and selection canonicalization guards", () 
       db.close();
     }
   });
+
+  it("normalizes revoked proxy and throwing getters inside spec.source to RESEARCH_GIT_SOURCE while preserving RESEARCH_GIT_SIZE", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      const revocable = Proxy.revocable({}, {});
+      revocable.revoke();
+
+      const throwingKindSource = {
+        repo_ref: validSpec.source.repo_ref,
+        base: validSpec.source.base,
+        commit: validSpec.source.commit,
+        tree: validSpec.source.tree,
+        files: validSpec.source.files,
+      };
+      Object.defineProperty(throwingKindSource, "kind", {
+        enumerable: true,
+        get() {
+          throw new TypeError("kind getter failed");
+        },
+      });
+
+      const throwingPathFile = {
+        sha256: validSpec.source.files[0].sha256,
+        size_bytes: validSpec.source.files[0].size_bytes,
+      };
+      Object.defineProperty(throwingPathFile, "path", {
+        enumerable: true,
+        get() {
+          throw new TypeError("path getter failed");
+        },
+      });
+
+      for (const badSource of [
+        revocable.proxy,
+        throwingKindSource,
+        { ...validSpec.source, files: [throwingPathFile] },
+      ]) {
+        expect(() =>
+          researchGitConsent(ctx, { operation: "offer", spec: { ...validSpec, source: badSource } }),
+        ).toThrow("RESEARCH_GIT_SOURCE");
+      }
+
+      // Preserve RESEARCH_GIT_SIZE when total bytes exceed MAX_BYTES
+      expect(() =>
+        researchGitConsent(ctx, {
+          operation: "offer",
+          spec: {
+            ...validSpec,
+            source: {
+              ...validSpec.source,
+              files: [{ path: "big.txt", sha256: sha256Hex("big"), size_bytes: 5 * 1024 * 1024 + 1 }],
+            },
+          },
+        }),
+      ).toThrow("RESEARCH_GIT_SIZE");
+    } finally {
+      db.close();
+    }
+  });
 });

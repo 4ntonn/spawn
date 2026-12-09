@@ -189,7 +189,12 @@ export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},c
     if (error?.message === 'RESEARCH_GIT_SELECTION') throw error;
     throw Error('RESEARCH_GIT_SELECTION');
   }
-  source(spec.source);
+  try {
+    source(spec.source);
+  } catch (error) {
+    if (error?.message === 'RESEARCH_GIT_SOURCE' || error?.message === 'RESEARCH_GIT_SIZE') throw error;
+    throw Error('RESEARCH_GIT_SOURCE');
+  }
   const ref = hash(canonicalJson([spec,root.acceptance_sha256]));
   need(dig(ref),'RESEARCH_GIT_DIGEST');
   sql.exec(`CREATE TABLE IF NOT EXISTS research_git_consents_v1(
