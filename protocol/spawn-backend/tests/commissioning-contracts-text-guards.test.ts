@@ -208,20 +208,20 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
   });
 
   it("rejects a boundedText value made only of blank-rendering fillers", () => {
-    // U+2800 (Braille blank), U+115F/U+11FF/U+3164/U+FFA0 (Hangul fillers)
+    // U+2800 (Braille blank), U+115F/U+1160/U+3164/U+FFA0 (Hangul fillers)
     // are not Cf, are not stripped by trim(), and render as nothing — so a
     // service name, brief, acceptance test or review reason made only of
     // them has no visible content, the same gap fixed for model labels in
-    // #1076/#1078/#1080/#1113. U+115F/U+3164/U+FFA0 are Default_Ignorable;
-    // U+2800/U+11FF are not, so both halves need covering.
+    // #1076/#1078/#1080/#1113. U+115F/U+1160/U+3164/U+FFA0 are
+    // Default_Ignorable; U+2800 is not, so both halves need covering.
     const blankOnly = [
       "\u2800",
       "\u115F",
-      "\u11FF",
+      "\u1160",
       "\u3164",
       "\uFFA0",
       " \u2800 ",
-      "\u2800\u11FF",
+      "\u2800\u115F",
     ];
     for (const bad of blankOnly) {
       expect(
@@ -258,6 +258,17 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
     expect(parsed.success).toBe(true);
     if (parsed.success)
       expect(parsed.data.brief).toBe("Analyze \u2800 dataset A.");
+    // U+11FF is HANGUL JONGSEONG SSANGNIEUN — a real trailing consonant
+    // that renders visibly in isolation, not a filler — so the old
+    // nonblank check accepted it and this PR must keep accepting it
+    // (dd12m54 review on #1153).
+    const consonant = termsSchema.safeParse({
+      ...baseTerms,
+      brief: "\u11FF",
+    });
+    expect(consonant.success).toBe(true);
+    if (consonant.success)
+      expect(consonant.data.brief).toBe("\u11FF");
   });
 
   it("validates RFC 9110 media-type syntax on artifactManifestSchema items[].mime_type", () => {

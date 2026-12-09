@@ -18,7 +18,7 @@ const MIME_TYPE_PATTERN =
   /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u11FF]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const boundedText = (max: number) =>
   z
     .string()
@@ -29,11 +29,14 @@ const boundedText = (max: number) =>
         // blank-rendering fillers from the validation copy only, so a value
         // of only U+200C/U+200D (or joiners wrapped in spaces) is still
         // blank — as is a value of only U+2800 (Braille blank) or Hangul
-        // fillers (U+115F/U+11FF/U+3164/U+FFA0), which trim() does not
+        // fillers (U+115F/U+1160/U+3164/U+FFA0), which trim() does not
         // strip and which render as nothing. Default_Ignorable covers
-        // U+200C/U+200D/U+115F/U+3164/U+FFA0; U+2800/U+11FF are not in
-        // that property and are listed explicitly. The original text is
-        // returned and stored unchanged.
+        // U+200C/U+200D/U+115F/U+1160/U+3164/U+FFA0; U+2800 is not in
+        // that property and is listed explicitly. U+11FF is NOT stripped:
+        // it is HANGUL JONGSEONG SSANGNIEUN, a real trailing consonant
+        // that renders visibly in isolation, so a value of only U+11FF
+        // has visible content. The original text is returned and stored
+        // unchanged.
         v.replace(BLANK_RENDERING, "").trim().length > 0 &&
         !LONE_SURROGATE.test(v) &&
         !FORBIDDEN_TEXT_CHARS.test(v) &&
