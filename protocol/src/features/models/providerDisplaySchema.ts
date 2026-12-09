@@ -5,8 +5,8 @@ import { z } from "zod";
  * Default_Ignorable_Code_Point property (joiners, zero-widths, soft
  * hyphen, variation selectors, invisible operators, bidi marks, …) plus
  * the two blank/filler chars outside that property (U+2800 Braille blank;
- * U+115F Hangul choseong filler, kept explicit so the set cannot drift
- * if the property ever changes). The property form is deliberate: a
+ * U+115F Hangul choseong filler and U+11FF Hangul jongseong filler, kept
+ * explicit so the set cannot drift if the property ever changes). The property form is deliberate: a
  * hand-kept list of code points drifted before (see #1078 review — an
  * id of only U+200E/U+00AD/U+034F parsed as visible). Stripping them
  * from the validation copy only — visible text keeps its shaping, so
@@ -17,7 +17,7 @@ import { z } from "zod";
  * modelCatalogue.ts). Same pattern as the unavailable-reason guard in
  * modelCatalogue.ts, so the two cannot drift apart.
  */
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F\u11FF]/gu;
 export const hasVisibleContent = (value: string): boolean =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 

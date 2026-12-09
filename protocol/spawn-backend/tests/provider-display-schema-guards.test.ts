@@ -64,6 +64,8 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
       "\u200E",
       "\u00AD",
       "\u034F",
+      // Blank filler outside the property, same gap as #1113:
+      "\u11FF",
     ]) {
       expect(
         providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: blankOnly })
