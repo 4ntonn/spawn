@@ -201,7 +201,7 @@ export const contentWorkflowEvaluateCommand = z
     notes: z.string().trim().min(1).max(2_000),
   })
   .strict();
-export const contentWorkflowEvaluation = z
+const contentWorkflowEvaluationBase = z
   .object({
     evaluation_id: id,
     workflow_id: id,
@@ -226,14 +226,6 @@ export const contentWorkflowEvaluation = z
   .strict()
   .superRefine((evaluation, issue) => {
     if (
-      evaluation.result === "manual_pass" &&
-      Object.values(evaluation.scores).some((score) => score < 3)
-    )
-      issue.addIssue({
-        code: "custom",
-        message: "manual_pass requires every dimension to score at least 3",
-      });
-    if (
       evaluation.run_id !== evaluation.source.run_id ||
       evaluation.run_revision !== evaluation.source.run_revision
     )
@@ -242,6 +234,23 @@ export const contentWorkflowEvaluation = z
         message: "Evaluation run_id and run_revision must match source",
       });
   });
+/** A new evaluation meets the current rubric rule: manual_pass needs every
+ * dimension to score at least 3. */
+export const contentWorkflowEvaluation =
+  contentWorkflowEvaluationBase.superRefine((evaluation, issue) => {
+    if (
+      evaluation.result === "manual_pass" &&
+      Object.values(evaluation.scores).some((score) => score < 3)
+    )
+      issue.addIssue({
+        code: "custom",
+        message: "manual_pass requires every dimension to score at least 3",
+      });
+  });
+/** Reads an evaluation that is already stored. Evaluations saved before the
+ * manual_pass rubric rule may carry a failing dimension; a new evaluation
+ * must not. Stored evaluations are returned byte for byte. */
+export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase;
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
 >;
