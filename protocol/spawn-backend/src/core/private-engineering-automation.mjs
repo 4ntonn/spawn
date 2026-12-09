@@ -54,23 +54,52 @@ function selectedPin(a,filename,hash,canonicalJson){
     need(false,'FILE');
   }
 }
-function matches(a,original,seat){return a&&original&&seat&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id;}
+function matches(a,original,seat){
+  try{
+    return Boolean(a&&original&&seat&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id);
+  }catch{
+    return false;
+  }
+}
 export function planAutomaticReview({root,source,selection,reviewAssignment,now,hash,canonicalJson}){
-  const t=root?.terms,p=t?.review_automation;
+  let t,p;
+  try{
+    t=root?.terms;p=t?.review_automation;
+  }catch{
+    need(false,'TERMS');
+  }
   if(!p)return {state:'manual'};
   need(nat(now),'CLOCK');
-  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id),'TERMS');
-  let rootDigest;try{rootDigest=hash(canonicalJson(t));}catch{need(false,'TERMS');}
-  need(rootDigest===root.id,'TERMS');
-  if(root.state==='revoked'||now>=t.expires_at_ms)return {state:'stopped'};
-  if(root.state!=='dispatched')return {state:'waiting'};
-  need(matches(source,root.original,t.executor),'ORIGINAL');
-  if(ended.includes(source.state))return {state:'stopped'};
-  if(!submitted.includes(source.state))return {state:'waiting'};
-  const candidate=selectedPin(source,p.candidate_name,hash,canonicalJson);
-  const terms={version:'spawn.private-engineering-review.v1',root_id:root.id,source:root.original,candidate,reviewer:p.reviewer,delivery_ms:p.delivery_ms,expires_at_ms:t.expires_at_ms};
+  let rootId,rootState,rootDigest,cleanT,cleanP;
+  try{
+    rootId=root.id;
+    rootState=root.state;
+    need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(rootId),'TERMS');
+    const tJson=canonicalJson(t);
+    rootDigest=hash(tJson);
+    cleanT=JSON.parse(tJson);
+    cleanP=cleanT?.review_automation;
+    need(isReviewAutomation(cleanP,cleanT)&&nat(cleanT.expires_at_ms),'TERMS');
+  }catch{
+    need(false,'TERMS');
+  }
+  need(rootDigest===rootId,'TERMS');
+  if(rootState==='revoked'||now>=cleanT.expires_at_ms)return {state:'stopped'};
+  if(rootState!=='dispatched')return {state:'waiting'};
+  let rootOriginal,sourceState;
+  try{
+    rootOriginal=JSON.parse(canonicalJson(root.original));
+    need(matches(source,rootOriginal,cleanT.executor),'ORIGINAL');
+    sourceState=source.state;
+  }catch{
+    need(false,'ORIGINAL');
+  }
+  if(ended.includes(sourceState))return {state:'stopped'};
+  if(!submitted.includes(sourceState))return {state:'waiting'};
+  const candidate=selectedPin(source,cleanP.candidate_name,hash,canonicalJson);
+  const terms={version:'spawn.private-engineering-review.v1',root_id:rootId,source:rootOriginal,candidate,reviewer:cleanP.reviewer,delivery_ms:cleanP.delivery_ms,expires_at_ms:cleanT.expires_at_ms};
   const reviewId=hash(canonicalJson(terms));
-  if(!selection){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'offer_review',terms}};}
+  if(!selection){if(now+cleanP.delivery_ms>cleanT.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'offer_review',terms}};}
   let selectionState,selectionId,selectionTermsJson,selectionReview;
   try{
     need(typeof selection==='object'&&!Array.isArray(selection),'CONFLICT');
@@ -88,12 +117,18 @@ export function planAutomaticReview({root,source,selection,reviewAssignment,now,
   if(selectionState==='revoked')return {state:'stopped'};
   need(selectionTermsJson===canonicalJson(terms),'CONFLICT');
   if(selectionState==='released')return {state:'complete'};
-  if(selectionState==='offered'){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'accept_review',review_id:reviewId}};}
-  need(selectionState==='reviewing'&&matches(reviewAssignment,selectionReview,p.reviewer),'ORIGINAL');
-  if(!p.release_verdict)return {state:'manual'};
-  if(ended.includes(reviewAssignment.state))return {state:'stopped'};
-  if(!submitted.includes(reviewAssignment.state))return {state:'waiting'};
-  return {state:'action',command:{action:'release_review',review_id:reviewId,pin:selectedPin(reviewAssignment,p.verdict_name,hash,canonicalJson)}};
+  if(selectionState==='offered'){if(now+cleanP.delivery_ms>cleanT.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'accept_review',review_id:reviewId}};}
+  need(selectionState==='reviewing'&&matches(reviewAssignment,selectionReview,cleanP.reviewer),'ORIGINAL');
+  if(!cleanP.release_verdict)return {state:'manual'};
+  let reviewState;
+  try{
+    reviewState=reviewAssignment.state;
+  }catch{
+    need(false,'ORIGINAL');
+  }
+  if(ended.includes(reviewState))return {state:'stopped'};
+  if(!submitted.includes(reviewState))return {state:'waiting'};
+  return {state:'action',command:{action:'release_review',review_id:reviewId,pin:selectedPin(reviewAssignment,cleanP.verdict_name,hash,canonicalJson)}};
 }
 /** Check the exact proof pointer that may cross into the independent reviewer room.
  * Fixed JSON serialization also rejects duplicate keys and ignored bytes. */

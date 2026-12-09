@@ -211,4 +211,176 @@ describe("private-engineering-automation hostile proxy and non-canonical input g
       "ENGINEERING_REVIEW_AUTOMATION_EVIDENCE",
     );
   });
+
+  it("normalizes hostile root, terms getters, source, and reviewAssignment to TERMS/ORIGINAL", () => {
+    const { root, source, terms } = makeFixture();
+    const revocable = Proxy.revocable({}, {});
+    revocable.revoke();
+
+    // Revoked proxy as root
+    expect(() =>
+      planAutomaticReview({
+        root: revocable.proxy,
+        source,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_TERMS");
+
+    // Throwing getters on root.terms, root.id, and terms.expires_at_ms
+    const throwingTermsRoot = Object.defineProperty({}, "terms", {
+      enumerable: true,
+      get() {
+        throw revocable.proxy;
+      },
+    });
+    expect(() =>
+      planAutomaticReview({
+        root: throwingTermsRoot,
+        source,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_TERMS");
+
+    const throwingIdRoot = Object.defineProperty({ ...root }, "id", {
+      enumerable: true,
+      get() {
+        throw new TypeError("id boom");
+      },
+    });
+    expect(() =>
+      planAutomaticReview({
+        root: throwingIdRoot,
+        source,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_TERMS");
+
+    const throwingExpiryTerms = Object.defineProperty({ ...terms }, "expires_at_ms", {
+      enumerable: true,
+      get() {
+        throw new TypeError("expiry boom");
+      },
+    });
+    expect(() =>
+      planAutomaticReview({
+        root: { ...root, terms: throwingExpiryTerms },
+        source,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_TERMS");
+
+    // Revoked proxy as source & throwing source.state
+    expect(() =>
+      planAutomaticReview({
+        root,
+        source: revocable.proxy,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_ORIGINAL");
+
+    const throwingSourceState = Object.defineProperty({ ...source }, "state", {
+      enumerable: true,
+      get() {
+        throw revocable.proxy;
+      },
+    });
+    expect(() =>
+      planAutomaticReview({
+        root,
+        source: throwingSourceState,
+        selection: null,
+        reviewAssignment: null,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_ORIGINAL");
+
+    // Build a valid reviewing selection to exercise reviewAssignment path
+    const offerPlan = planAutomaticReview({
+      root,
+      source,
+      selection: null,
+      reviewAssignment: null,
+      now: 100_000,
+      hash,
+      canonicalJson,
+    });
+    const reviewTerms = offerPlan.command.terms;
+    const reviewSelection = {
+      id: hash(canonicalJson(reviewTerms)),
+      state: "reviewing",
+      terms: reviewTerms,
+      review: {
+        assignment_id: "asgn-review-1",
+        assignment_hash: "c".repeat(64),
+      },
+    };
+
+    // Revoked proxy as reviewAssignment
+    expect(() =>
+      planAutomaticReview({
+        root,
+        source,
+        selection: reviewSelection,
+        reviewAssignment: revocable.proxy,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_ORIGINAL");
+
+    // Throwing reviewAssignment.state after matches() passes
+    const validReviewerSeat = terms.review_automation.reviewer;
+    const throwingReviewState = Object.defineProperty(
+      {
+        assignment_id: "asgn-review-1",
+        assignment_hash: "c".repeat(64),
+        owner_id: validReviewerSeat.owner_id,
+        project_id: validReviewerSeat.project_id,
+        installation_id: validReviewerSeat.installation_id,
+        bot_id: validReviewerSeat.bot_id,
+        grant_epoch: validReviewerSeat.grant_epoch,
+        room_id: validReviewerSeat.room_id,
+      },
+      "state",
+      {
+        enumerable: true,
+        get() {
+          throw revocable.proxy;
+        },
+      },
+    );
+    expect(() =>
+      planAutomaticReview({
+        root,
+        source,
+        selection: reviewSelection,
+        reviewAssignment: throwingReviewState,
+        now: 100_000,
+        hash,
+        canonicalJson,
+      }),
+    ).toThrow("ENGINEERING_REVIEW_AUTOMATION_ORIGINAL");
+  });
 });
