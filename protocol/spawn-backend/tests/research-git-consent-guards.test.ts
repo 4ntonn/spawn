@@ -185,4 +185,100 @@ describe("researchGitConsent command and selection canonicalization guards", () 
       db.close();
     }
   });
+
+  it("does not leak hostile thrown values (revoked Proxy or throwing message getter) from cmd, spec, or source getters", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      const revocable = Proxy.revocable({}, {});
+      revocable.revoke();
+      const throwingMessageError = Object.defineProperty({}, "message", {
+        enumerable: true,
+        get() {
+          throw new RangeError("message getter failed");
+        },
+      });
+
+      for (const hostile of [revocable.proxy, throwingMessageError, new Error("RESEARCH_GIT_SIZE")]) {
+        const hostileCmd = Object.defineProperty({ spec: validSpec }, "operation", {
+          enumerable: true,
+          get() {
+            throw hostile;
+          },
+        });
+        expect(() => researchGitConsent(ctx, hostileCmd)).toThrow("RESEARCH_GIT_COMMAND");
+
+        const hostileSpec = Object.defineProperty({ ...validSpec }, "version", {
+          enumerable: true,
+          get() {
+            throw hostile;
+          },
+        });
+        expect(() => researchGitConsent(ctx, { operation: "offer", spec: hostileSpec })).toThrow(
+          "RESEARCH_GIT_SELECTION",
+        );
+
+        const hostileSource = Object.defineProperty({ ...validSpec.source }, "kind", {
+          enumerable: true,
+          get() {
+            throw hostile;
+          },
+        });
+        expect(() =>
+          researchGitConsent(ctx, { operation: "offer", spec: { ...validSpec, source: hostileSource } }),
+        ).toThrow("RESEARCH_GIT_SOURCE");
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("snapshots spec once so second-read throwing or mutating getters cannot bypass validation or spoof ref", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      const expectedRef = sha256Hex(wire.canonicalJson([validSpec, ctx.root.acceptance_sha256]));
+
+      let versionReads = 0;
+      let expiryReads = 0;
+      let sourceReads = 0;
+      const singleReadSpec: Record<string, unknown> = {
+        exchange_id: validSpec.exchange_id,
+        assignment: validSpec.assignment,
+        author: validSpec.author,
+        recipient: validSpec.recipient,
+        candidate_sha256: validSpec.candidate_sha256,
+      };
+      Object.defineProperty(singleReadSpec, "version", {
+        enumerable: true,
+        get() {
+          versionReads++;
+          if (versionReads > 1) throw new Error("version read twice");
+          return validSpec.version;
+        },
+      });
+      Object.defineProperty(singleReadSpec, "expires_at_ms", {
+        enumerable: true,
+        get() {
+          expiryReads++;
+          return expiryReads === 1 ? validSpec.expires_at_ms : 999_999_999;
+        },
+      });
+      Object.defineProperty(singleReadSpec, "source", {
+        enumerable: true,
+        get() {
+          sourceReads++;
+          if (sourceReads > 1) throw new Error("source read twice");
+          return validSpec.source;
+        },
+      });
+
+      const res = researchGitConsent(ctx, { operation: "offer", spec: singleReadSpec });
+      expect(res.state).toBe("pending");
+      expect(res.ref).toBe(expectedRef);
+      expect(versionReads).toBe(1);
+      expect(expiryReads).toBe(1);
+      expect(sourceReads).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
 });

@@ -164,37 +164,56 @@ const firstRow = (sql,query,...params) => [...sql.exec(query,...params)][0];
 export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},cmd) {
   need(root!==null&&typeof root==='object'&&!Array.isArray(root)&&dig(root.exchange_id) && dig(root.acceptance_sha256) && assignment(root.assignment) &&
     nat(root.expires_at_ms) && !tenant(root.author,root.recipient), 'RESEARCH_GIT_ROOT');
-  const same = (x,y) => {
-    try { return canonicalJson(x) === canonicalJson(y); }
-    catch { return false; }
-  };
   const author = tenant(root.author,principal), recipient = tenant(root.recipient,principal);
   need(author || recipient, 'RESEARCH_GIT_SUBJECT');
-  let spec, operation;
+  let rawSpec, operation;
   try {
     need(shape(cmd,['operation','spec']), 'RESEARCH_GIT_COMMAND');
     operation = cmd.operation;
-    spec = cmd.spec;
+    rawSpec = cmd.spec;
     need(['offer','accept','capture','read','revoke'].includes(operation), 'RESEARCH_GIT_COMMAND');
-  } catch (error) {
-    if (error?.message === 'RESEARCH_GIT_COMMAND') throw error;
+  } catch {
     throw Error('RESEARCH_GIT_COMMAND');
   }
+  let spec, rawSource;
   try {
-    need(shape(spec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']) &&
-      spec.version === GRANT && spec.exchange_id === root.exchange_id && same(spec.assignment,root.assignment) &&
-      same(spec.author,root.author) && same(spec.recipient,root.recipient) && dig(spec.candidate_sha256) &&
-      nat(spec.expires_at_ms) && spec.expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
-  } catch (error) {
-    if (error?.message === 'RESEARCH_GIT_SELECTION') throw error;
+    need(shape(rawSpec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']), 'RESEARCH_GIT_SELECTION');
+    const version = rawSpec.version;
+    const exchange_id = rawSpec.exchange_id;
+    const rawAssignment = rawSpec.assignment;
+    const rawAuthor = rawSpec.author;
+    const rawRecipient = rawSpec.recipient;
+    const candidate_sha256 = rawSpec.candidate_sha256;
+    rawSource = rawSpec.source;
+    const expires_at_ms = rawSpec.expires_at_ms;
+    need(version === GRANT && exchange_id === root.exchange_id && dig(candidate_sha256) &&
+      nat(expires_at_ms) && expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
+    const assignmentJson = canonicalJson(rawAssignment);
+    const authorJson = canonicalJson(rawAuthor);
+    const recipientJson = canonicalJson(rawRecipient);
+    need(assignmentJson === canonicalJson(root.assignment) &&
+      authorJson === canonicalJson(root.author) &&
+      recipientJson === canonicalJson(root.recipient), 'RESEARCH_GIT_SELECTION');
+    spec = {
+      version,
+      exchange_id,
+      assignment: JSON.parse(assignmentJson),
+      author: JSON.parse(authorJson),
+      recipient: JSON.parse(recipientJson),
+      candidate_sha256,
+      expires_at_ms,
+    };
+  } catch {
     throw Error('RESEARCH_GIT_SELECTION');
   }
+  let cleanSource;
   try {
-    source(spec.source);
-  } catch (error) {
-    if (error?.message === 'RESEARCH_GIT_SOURCE' || error?.message === 'RESEARCH_GIT_SIZE') throw error;
+    cleanSource = JSON.parse(canonicalJson(rawSource));
+  } catch {
     throw Error('RESEARCH_GIT_SOURCE');
   }
+  source(cleanSource);
+  spec.source = cleanSource;
   const ref = hash(canonicalJson([spec,root.acceptance_sha256]));
   need(dig(ref),'RESEARCH_GIT_DIGEST');
   sql.exec(`CREATE TABLE IF NOT EXISTS research_git_consents_v1(
