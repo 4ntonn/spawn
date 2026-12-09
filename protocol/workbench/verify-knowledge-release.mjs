@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +11,8 @@ const usage = 'node verify-knowledge-release.mjs --rings <trusted-built-backroom
 const maxJsonBytes = 512 * 1024;
 
 async function readJson(path) {
+  const info = await stat(path);
+  if (!info.isFile()) throw Error('not_a_regular_file');
   // The stream end is inclusive. Detect oversized files without reading them in full.
   const bytes = await buffer(createReadStream(path, { start: 0, end: maxJsonBytes }));
   if (bytes.length > maxJsonBytes) throw Error('input_too_large');
