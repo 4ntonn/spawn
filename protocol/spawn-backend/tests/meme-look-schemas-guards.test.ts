@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { memeLook, memeLookCatalogue } from "../../src/api/memeLookSchemas";
+import {
+  memeLook,
+  memeLookCatalogue,
+  retainedMemeLookCatalogue,
+} from "../../src/api/memeLookSchemas";
 
 function baseLook() {
   return {
@@ -99,4 +103,13 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
               if (parsed.success)
                         expect(parsed.data.prompt).toBe("Make a classic \u2800 meme.");
       });
+
+  it("normalizes a retained look whose prompt is only a blank-rendering character", () => {
+    const parsed = retainedMemeLookCatalogue.parse({
+      looks: [{ ...baseLook(), prompt: "\u2800" }],
+    });
+    expect(parsed.looks[0].prompt).toBe(
+      "Create a meme from the reference image.",
+    );
+  });
 });

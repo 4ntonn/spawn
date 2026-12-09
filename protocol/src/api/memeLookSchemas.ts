@@ -86,13 +86,14 @@ export const memeLookCatalogue = z
 export type MemeLookCatalogue = z.infer<typeof memeLookCatalogue>;
 
 const LEGACY_BLANK_LABEL = "Untitled look";
+const LEGACY_BLANK_PROMPT = "Create a meme from the reference image.";
 
 const rendersBlank = (value: unknown): boolean =>
   typeof value === "string" &&
   value.replace(BLANK_RENDERING, "").trim().length === 0;
 
 // A room saved before the visible-text guard (#1154) could carry a look
-// whose name or sample alt renders as nothing: the base schema only
+// whose name, prompt or sample alt renders as nothing: the base schema only
 // required trim().min(1), so both parsed. Rejecting the whole room on read
 // would strand it, so the room-read parser normalizes those legacy labels
 // to a visible fallback before validation. New writes still go through the
@@ -104,6 +105,8 @@ const normalizeLegacyLookLabels = (look: unknown): unknown => {
   const out = { ...(look as Record<string, unknown>) };
   const name = rendersBlank(out.name) ? LEGACY_BLANK_LABEL : out.name;
   out.name = name;
+
+  if (rendersBlank(out.prompt)) out.prompt = LEGACY_BLANK_PROMPT;
   if (typeof out.sample === "object" && out.sample !== null) {
     const sample = { ...(out.sample as Record<string, unknown>) };
     if (rendersBlank(sample.alt)) sample.alt = name;
