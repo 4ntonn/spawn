@@ -32,11 +32,27 @@ function replayDelta(input) {
   return Number(child.stdout.trim());
 }
 
-export async function replayDeliveryBytes(rule, { delivery, stage, input, artifact }) {
+const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+function isLiveUint8Array(value) {
+  try {
+    return typedArrayTag.call(value) === 'Uint8Array' && !value.buffer.detached;
+  } catch {
+    return false;
+  }
+}
+
+export async function replayDeliveryBytes(rule, work) {
   if (!profiles.has(rule)) throw Error('unsupported receiver rule');
-  if (!(input instanceof Uint8Array) || input.length > 4096 ||
-      !(artifact instanceof Uint8Array) || artifact.length !== 4) throw Error('invalid execution input');
-  const originalDelivery = structuredClone(delivery);
+  let delivery, stage, input, artifact, originalDelivery;
+  try {
+    if (work === null || typeof work !== 'object') throw Error();
+    ({ delivery, stage, input, artifact } = work);
+    if (!isLiveUint8Array(input) || input.length > 4096 ||
+        !isLiveUint8Array(artifact) || artifact.length !== 4) throw Error();
+    originalDelivery = structuredClone(delivery);
+  } catch {
+    throw Error('invalid execution input');
+  }
   const selected = Buffer.from(input);
   const claimed = Buffer.from(artifact);
   const delta = rule === DELTA_RULE;
