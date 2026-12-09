@@ -121,6 +121,26 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(local.records.read("run",room,"run")).toEqual(cancelled);
     expect(creatorContinuationNextAt(local.sql,scope)).toBeNull();
   });
+  it("does not reschedule a completed run that still has a created node", () => {
+    const f = database(); const local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    const completed = stored("completed", "created", null);
+    local.atomic(() => local.records.put("run", room, "run", completed));
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "LATE_FAILURE" }, now + 1));
+    expect(local.records.read("run", room, "run")).toEqual(completed);
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+  });
+  it("does not reschedule a failed run that still has a running node", () => {
+    const f = database(); const local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    const failed = stored("failed", "running", null);
+    local.atomic(() => local.records.put("run", room, "run", failed));
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, original, { code: "LATE_FAILURE" }, now + 1));
+    expect(local.records.read("run", room, "run")).toEqual(failed);
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+  });
   it("reopens immutable workflow and manual review history without scheduling or publishing", () => {
     const f=database(); let local=f.reopen();
     const {entry,evaluation}=library(), passing=contentWorkflowEvaluation.parse(evaluation());
