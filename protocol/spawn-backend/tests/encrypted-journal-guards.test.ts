@@ -27,11 +27,13 @@ async function makeKey(usages: KeyUsage[]) {
 function makeMemory(
   keyFn: ScopedMemoryKeys["resolve"],
   blobMap = new Map<string, { bytes: Uint8Array; version: string; etag: string }>(),
+  putResult?: (key: string, ciphertext: Uint8Array) => EncryptedMemoryRecord["object"],
 ) {
   let blobReads = 0;
   let keyCalls = 0;
   const blobs: PrivateBlobStore = {
     async put(key, ciphertext) {
+      if (putResult !== undefined) return putResult(key, ciphertext);
       const entry = { bytes: new Uint8Array(ciphertext), version: "v1", etag: "e1" };
       blobMap.set(key, entry);
       return { key, version: entry.version, etag: entry.etag };
@@ -171,5 +173,38 @@ describe("EncryptedRoomMemory retained record and key usage guards", () => {
       }),
     ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
     expect(counts()).toEqual(before);
+  });
+
+  it("maps a non-cloneable write scope to PRIVATE_ROOM_MEMORY_SCOPE_CHANGED before resolving keys", async () => {
+    const aesKey = await makeKey(["encrypt", "decrypt"]);
+    const { memory, counts } = makeMemory(async () => ({ key_ref: "key-v1", key: aesKey }));
+    const before = counts();
+    await expect(
+      memory.write("actor-1", { ...SCOPE, extra: () => {} } as unknown as MemoryScope, new TextEncoder().encode("hello")),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
+    expect(counts()).toEqual(before);
+  });
+
+  it("maps a non-cloneable retained record to PRIVATE_ROOM_MEMORY_SCOPE_CHANGED before resolving keys or reading blobs", async () => {
+    const aesKey = await makeKey(["encrypt", "decrypt"]);
+    const { memory, counts } = makeMemory(async () => ({ key_ref: "key-v1", key: aesKey }));
+    const record = await memory.write("actor-1", SCOPE, new TextEncoder().encode("hello"));
+    const before = counts();
+    await expect(
+      memory.read("actor-1", SCOPE, { ...record, extra: () => {} } as unknown as EncryptedMemoryRecord),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_SCOPE_CHANGED");
+    expect(counts()).toEqual(before);
+  });
+
+  it("maps a non-cloneable blob-store put result to PRIVATE_ROOM_MEMORY_OBJECT_CHANGED", async () => {
+    const aesKey = await makeKey(["encrypt", "decrypt"]);
+    const { memory } = makeMemory(
+      async () => ({ key_ref: "key-v1", key: aesKey }),
+      new Map(),
+      (key) => ({ key, version: "v1", etag: "e1", extra: () => {} }) as unknown as EncryptedMemoryRecord["object"],
+    );
+    await expect(
+      memory.write("actor-1", SCOPE, new TextEncoder().encode("hello")),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
   });
 });

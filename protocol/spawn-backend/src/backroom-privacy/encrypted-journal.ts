@@ -136,14 +136,17 @@ export class EncryptedRoomMemory<T> {
 
   async write(actorId: string, input: MemoryScope, plaintext: Uint8Array): Promise<EncryptedMemoryRecord> {
     requireCondition(plaintext instanceof Uint8Array && plaintext.byteLength > 0 && plaintext.byteLength <= maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
-    const scope = structuredClone(input), bytes = new Uint8Array(plaintext);
+    let scope: MemoryScope;
+    try { scope = structuredClone(input); } catch { throw new Error('PRIVATE_ROOM_MEMORY_SCOPE_CHANGED'); }
+    const bytes = new Uint8Array(plaintext);
     const key = await this.key(scope, actorId, 'write');
     await this.codec.decodeAndVerify(new Uint8Array(bytes), structuredClone(scope));
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:this.aad(scope,key.key_ref)},key.key,bytes));
     const ciphertext_sha256 = await digest(ciphertext);
     await this.recheck(scope,actorId,'write',key.key_ref);
-    const object = structuredClone(await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext)));
+    let object: EncryptedMemoryRecord['object'];
+    try { object = structuredClone(await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext))); } catch { throw new Error('PRIVATE_ROOM_MEMORY_OBJECT_CHANGED'); }
     requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.recheck(scope,actorId,'write',key.key_ref);
@@ -151,7 +154,8 @@ export class EncryptedRoomMemory<T> {
   }
 
   async read(actorId: string, input: MemoryScope, retained: EncryptedMemoryRecord): Promise<T> {
-    const expected = structuredClone(input), record = structuredClone(retained);
+    let expected: MemoryScope, record: EncryptedMemoryRecord;
+    try { expected = structuredClone(input); record = structuredClone(retained); } catch { throw new Error('PRIVATE_ROOM_MEMORY_SCOPE_CHANGED'); }
     requireCondition(
       isPlainObject(expected) &&
         isPlainObject(record) &&
