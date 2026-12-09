@@ -211,13 +211,19 @@ export function conformanceCases(api, hash) {
       const g={kind:"git",repo_ref:"isolated_repo",base:"1".repeat(40),commit:"2".repeat(40),tree:"3".repeat(40),files:[f]};
       const v=await request(A,M,"g",{input:g});parseEnvelope(v);
       for(const bad of ["../secret","/root","a\\\\b",".git/config","a//b",
-        "C:/x","C:x","file.txt:stream",".git.",".git ",".. ","a/.. /b","...","a/file.","a/file "]){
+        "C:/x","C:x","file.txt:stream",".git.",".git ",".. ","a/.. /b","...","a/file.","a/file ",
+        "CON","con.txt","dir/NUL","AUX.md","COM1","lpt9.txt","prn",
+        "a<b.txt","a>b.txt",'a"b.txt',"a|b.txt","a?b.txt","a*b.txt"]){
         await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[{...f,path:bad}]}}}));
       }
-      for(const good of [".gitignore","..foo/bar","a.b/c-d_e.txt","x.git/notes.md"]){
+      for(const good of [".gitignore","..foo/bar","a.b/c-d_e.txt","x.git/notes.md",
+        "console.txt","com10.txt","auxiliary.md","notes.txt"]){
         parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[{...f,path:good}]}}});
       }
       await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[f,f]}}}));
+      // Paths differing only by case are one file to a case-insensitive reader.
+      await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[f,{...f,path:"proof.lean"}]}}}));
+      await rejects(()=>parseEnvelope({...v,payload:{...v.payload,input:{...g,files:[{...f,path:"Dir/a.txt"},{...f,path:"dir/A.txt"}]}}}));
     }},
     {name:"four-room collaboration, selected source and offline reviewer",run:async()=>{
       const store=fake(), sentinel="PRIVATE_ONLY_NOT_EXPORTED";

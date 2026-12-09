@@ -40,16 +40,19 @@ const actor = v => {
   object(v, ["principal_ref","installation_ref","agent_ref"]);
   id(v.principal_ref); nullable(v.installation_ref,id); nullable(v.agent_ref,id);
 };
-const path = v => {
+const retainedPath = v => {
   str(v,512);
-  // Windows rewrites drive/ADS colons and trailing dots or spaces in a
-  // segment ("C:/x", "file.txt:stream", ".. ", ".git."), so a segment that
-  // only becomes ".", ".." or ".git" after that rewrite — or that would be
-  // rewritten at all — is refused rather than normalized.
-  check(!v.startsWith("/") && !v.includes("\\") && !v.includes(":") && !/[\x00-\x1f\x7f]/.test(v) &&
+  check(!v.startsWith("/") && !/[\\:\x00-\x1f\x7f]/.test(v) &&
     v.split("/").every(s => s && !/[. ]$/.test(s) && s !== "." && s !== ".." && s.toLowerCase() !== ".git"));
 };
-function source(v) {
+const path = v => {
+  retainedPath(v);
+  check(!/["<>|?*]/.test(v) && v.split("/").every(s =>
+    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split(".")[0])));
+};
+const portablePaths = {validate:path,key:v=>v.toLowerCase()};
+const retainedPaths = {validate:retainedPath,key:v=>v};
+function source(v, paths) {
   if (v?.kind === "file") {
     object(v, ["kind","manifest_ref","manifest_sha256","artifact_ref","sha256","size_bytes"]);
     id(v.manifest_ref); digest(v.manifest_sha256); id(v.artifact_ref); digest(v.sha256);
@@ -60,10 +63,10 @@ function source(v) {
     check(v.base.length===v.commit.length && v.commit.length===v.tree.length);
     check(Array.isArray(v.files) && v.files.length>0 && v.files.length<=32);
     for (const f of v.files) {
-      object(f,["path","sha256","size_bytes"]); path(f.path); digest(f.sha256);
+      object(f,["path","sha256","size_bytes"]); paths.validate(f.path); digest(f.sha256);
       integer(f.size_bytes,1); check(f.size_bytes<=5*1024*1024);
     }
-    check(new Set(v.files.map(f=>f.path)).size===v.files.length);
+    check(new Set(v.files.map(f=>paths.key(f.path))).size===v.files.length);
   }
 }
 function budget(v) {
@@ -93,32 +96,32 @@ export function parseCapability(raw) {
   v.budget_modes.forEach(m=>one(m,["external_self","contributor_native","room_review","requester_native"]));
   return v;
 }
-function candidate(v) {
+function candidate(v, paths) {
   object(v,["candidate_id","revision","parent_sha256","statement_sha256","producer_ref","source","checker_policy_sha256","supporting_evidence"]);
   id(v.candidate_id); integer(v.revision,1); nullable(v.parent_sha256,digest);
   check((v.revision===1)===(v.parent_sha256===null));
-  digest(v.statement_sha256); id(v.producer_ref); source(v.source); digest(v.checker_policy_sha256);
+  digest(v.statement_sha256); id(v.producer_ref); source(v.source,paths); digest(v.checker_policy_sha256);
   // Explicit selected dependencies; a locator or digest grants no read access.
   check(Array.isArray(v.supporting_evidence)&&v.supporting_evidence.length<=8);
   for(const e of v.supporting_evidence) {
     object(e,["candidate_sha256","source"]);
-    digest(e.candidate_sha256); source(e.source);
+    digest(e.candidate_sha256); source(e.source,paths);
   }
   check(new Set(v.supporting_evidence.map(e=>e.candidate_sha256)).size===v.supporting_evidence.length);
 }
-function payload(v) {
+function payload(v, paths) {
   switch(v?.kind) {
     case "request":
       object(v,["kind","purpose","question_sha256","input","capability","budget","parent_thread"]);
       one(v.purpose,["research","specialist","review"]); digest(v.question_sha256);
-      nullable(v.input,source); nullable(v.capability,capabilityPin); budget(v.budget); nullable(v.parent_thread,id);
+      nullable(v.input,input=>source(input,paths)); nullable(v.capability,capabilityPin); budget(v.budget); nullable(v.parent_thread,id);
       check(v.purpose!=="specialist" || (v.capability!==null && v.parent_thread!==null)); break;
     case "accept": case "decline": case "cancel": case "withdraw":
       object(v,["kind","reason"]); str(v.reason,2048); break;
     case "clarify": case "progress":
       object(v,["kind","text"]); str(v.text,2048); break;
     case "candidate": case "correction":
-      object(v,["kind","candidate"]); candidate(v.candidate);
+      object(v,["kind","candidate"]); candidate(v.candidate,paths);
       if(v.kind==="correction") check(v.candidate.revision>1); break;
     case "review_request":
       object(v,["kind","candidate_sha256"]); digest(v.candidate_sha256); break;
@@ -181,7 +184,7 @@ export function canonicalJson(raw) {
   return chunks.join("");
 }
 function wire(raw) { return JSON.parse(canonicalJson(raw)); }
-export function parseEnvelope(raw) {
+function envelope(raw, paths) {
   const v=wire(raw);
   object(v,["version","assignment","source","target","actor","message_id","thread_id","reply_to",
     "sequence","original_key","grant","disclosure","expires_at_ms","payload","payload_sha256"]);
@@ -192,11 +195,15 @@ export function parseEnvelope(raw) {
   object(v.disclosure,["decision_ref","policy_sha256","purpose","recipient"]);
   id(v.disclosure.decision_ref); digest(v.disclosure.policy_sha256); one(v.disclosure.purpose,["research","specialist","review","verification"]);
   endpoint(v.disclosure.recipient); check(canonicalJson(v.target)===canonicalJson(v.disclosure.recipient),"RESEARCH_RECIPIENT");
-  integer(v.expires_at_ms,1); payload(v.payload); digest(v.payload_sha256);
+  integer(v.expires_at_ms,1); payload(v.payload,paths); digest(v.payload_sha256);
   check(v.payload.kind==="request" ? v.sequence===1&&v.reply_to===null : v.sequence>1&&v.reply_to!==null&&v.reply_to!==v.message_id);
   if(v.payload.kind==="request") check(v.disclosure.purpose===v.payload.purpose);
   return v;
 }
+export function parseEnvelope(raw) { return envelope(raw,portablePaths); }
+/** The original v1 path grammar validates stored bytes without granting fresh
+ * admission or permission to materialize them on a filesystem. */
+export function parseRetainedEnvelope(raw) { return envelope(raw,retainedPaths); }
 /** The caller supplies SHA-256 from an admitted platform implementation.
  * It must hash the exact UTF-8 input and return a sha256: prefix. */
 export async function verifyEnvelope(raw, sha256) {

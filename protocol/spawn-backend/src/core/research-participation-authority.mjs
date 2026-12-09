@@ -87,7 +87,7 @@ export function createResearchParticipationAuthority(wire, hash, ports, now = Da
   return (action,subject,packet) => {
     try {
       if (!senderActions.has(action) && !serviceActions.has(action) && action !== 'read') return false;
-      const e=wire.parseEnvelope(packet.envelope), time=now();
+      const e=(historic.has(action)||action==='read'?wire.parseRetainedEnvelope:wire.parseEnvelope)(packet.envelope), time=now();
       if (!Number.isSafeInteger(time) || time < 0 || !digest(packet.delivery_id) ||
         hash(wire.canonicalJson(e)) !== packet.envelope_sha256 || hash(wire.canonicalJson(e.payload)) !== e.payload_sha256) return false;
       const g=ports.readGrant(e.grant.ref,e.grant.epoch);
