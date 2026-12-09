@@ -82,10 +82,35 @@ const baseProposal: EconomyProposal = {
 const baseEvaluated = evaluateEconomyProposal(baseBinding, basePolicy, baseProposal, []);
 
 describe('economy policy pre-validation snapshot and own-data guards', () => {
-  it('rejects prototype-inherited policy inputs instead of stripping required fields to undefined', () => {
+  it('rejects prototype-inherited and non-enumerable policy fields (including revoked: true) instead of stripping or defaulting them open', () => {
     const inheritedPolicy = Object.create(basePolicyInput) as EconomyPolicyInput;
     expect(() => createEconomyPolicy(inheritedPolicy)).toThrowError(
-      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_ID' }),
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' }),
+    );
+
+    const { revoked: _omit, ...withoutRevoked } = basePolicyInput;
+    const inheritedRevoked = Object.assign(
+      Object.create({ revoked: true }),
+      withoutRevoked,
+    ) as EconomyPolicyInput;
+    expect(() => createEconomyPolicy(inheritedRevoked)).toThrowError(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' }),
+    );
+    expect(() =>
+      evaluateEconomyProposal(baseBinding, inheritedRevoked as unknown as typeof basePolicy, baseProposal, []),
+    ).toThrowError(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' }),
+    );
+
+    const nonEnumerableRevoked = { ...withoutRevoked } as EconomyPolicyInput;
+    Object.defineProperty(nonEnumerableRevoked, 'revoked', { value: true, enumerable: false });
+    expect(() => createEconomyPolicy(nonEnumerableRevoked)).toThrowError(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' }),
+    );
+    expect(() =>
+      evaluateEconomyProposal(baseBinding, nonEnumerableRevoked as unknown as typeof basePolicy, baseProposal, []),
+    ).toThrowError(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' }),
     );
   });
 
