@@ -215,6 +215,21 @@ try {
       }
     });
   }
+  await check('a tool call id reused by a later turn summarizes the later text', async () => {
+    const binding = await configure('reused_call_id');
+    const receipt = await send(binding.binding_ref);
+    assert.equal((await read(binding.binding_ref, receipt)).text, 'native conformance complete');
+    const state = await snapshot(binding.binding_ref);
+    const roots = state.effects.map(effect => JSON.parse(effect.request.wire_text))
+      .filter(wire => wire.messages.at(-1)?.role === 'tool');
+    assert.equal(roots.length, 2);
+    const results = roots.map(wire => JSON.parse(wire.messages.at(-1).content).text);
+    assert.deepEqual(results, ['summary of the first text', 'summary of the second text']);
+    const summaries = state.effects.filter(effect => effect.request.call_site.includes('/summary:0/'))
+      .map(effect => JSON.parse(effect.request.wire_text).messages.filter(message => message.role === 'user')
+        .map(message => message.content));
+    assert.deepEqual(summaries, [['first reused text'], ['second reused text']]);
+  });
   for (const scenario of ['tool_wrong_operation', 'tool_wrong_evidence']) {
     await check(`${scenario} cannot checkpoint foreign output or expose it to a model`, async () => {
       const binding = await configure(scenario);
