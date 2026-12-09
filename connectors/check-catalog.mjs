@@ -26,6 +26,39 @@ const uint = v => Number.isSafeInteger(v) && v >= 0;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function requireCondition(ok, reason) { if (!ok) throw new Error(reason); }
 
+/** Parse JSON, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a capture carrying two
+ * "inputSchema" (or "name", or nested identity) fields would be compared as
+ * the second value while a reader that keeps the first sees a different
+ * catalog — a non-conformant host could pass the offline comparison. Same
+ * guard mods/check.mjs applies to mod manifests. */
+export function parseManifestJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 function readOwnData(obj, key, reason) {
   const desc = Object.getOwnPropertyDescriptor(obj, key);
   if (!desc) return undefined;
@@ -254,7 +287,7 @@ async function run() {
   const contractBytes = await readFile(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url));
   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let capture, contract;
-  try { capture = JSON.parse(utf8.decode(captureBytes)); contract = JSON.parse(utf8.decode(contractBytes)); }
+  try { capture = parseManifestJson(utf8.decode(captureBytes)); contract = parseManifestJson(utf8.decode(contractBytes)); }
   catch { throw new Error('invalid_json'); }
   const result = checkCatalog(capture, contract);
   console.log(JSON.stringify({ ...result, referenceSha256: sha256(contractBytes) }, null, 2));

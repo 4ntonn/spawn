@@ -96,8 +96,11 @@ jobs:
       - run: npx tsc --noEmit --ignoreConfig --strict --module nodenext --moduleResolution nodenext --target es2022 workbench/typecheck.mts
       - run: npm run test:knowledge
       - run: node --experimental-transform-types --test ../examples/bull-commission/*.test.mjs
+      - run: node --test verification/execution/cli-entry.test.mjs verification/execution/evaluate.test.mjs
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
+      - run: node spawn-backend/tests/fixtures/host-exchange/export-vectors.mjs > "$RUNNER_TEMP/exchange-vectors.json"
+      - run: python3 spawn-backend/tests/fixtures/host-exchange/peer.py "$RUNNER_TEMP/exchange-vectors.json"
 
   clipper:
     runs-on: ubuntu-latest
@@ -177,8 +180,10 @@ jobs:
         run: |
           find connectors agents/mcp-contract backrooms -name '*.json' -print0 \
             | xargs -0 -n1 node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))'
-      - name: prepare-registered
-        run: node --test connectors/openai/prepare-registered.test.mjs connectors/openai/prepare-registered-symlink-guards.test.mjs connectors/check-catalog.test.mjs connectors/check-catalog-boundaries.test.mjs
+      - name: connector manifests and catalog tests
+        run: |
+          node connectors/check-connector.mjs --all
+          node --test connectors/check-connector.test.mjs connectors/openai/prepare-registered.test.mjs connectors/openai/prepare-registered-symlink-guards.test.mjs connectors/check-catalog.test.mjs connectors/check-catalog-boundaries.test.mjs connectors/readme-tool-args.test.mjs
 
   knowledge-release-preview:
     runs-on: ubuntu-latest

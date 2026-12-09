@@ -7,8 +7,9 @@ export const gatewayMessageWords = new Set(
 export const gatewayRayPattern = /^[a-f0-9]{16}(?:-[A-Z]{3})?(?![\s\S])/;
 export const gatewayLogIdPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?![\s\S])/;
-export function isSanitizedGatewayMessage(value: string): boolean {
+export function isSanitizedGatewayMessage(value: unknown): boolean {
   return (
+    typeof value === "string" &&
     value.length > 0 &&
     value.length <= 512 &&
     value

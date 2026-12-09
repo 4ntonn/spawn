@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonical, hash, noSecrets, remoteDomainError } from "../src/common";
+import { canonical, hash, noSecrets, publicErrorFields, remoteDomainError } from "../src/common";
 
 describe("common.ts guards", () => {
   it("noSecrets rejects hyphenated sk- API keys, RFC 6750 Bearer tokens, and non-string values", () => {
@@ -12,6 +12,31 @@ describe("common.ts guards", () => {
     expect(noSecrets(undefined as never)).toBe(false);
   });
 
+  it("noSecrets rejects unlabeled Stripe, GitHub and AWS credential shapes the mods/backrooms checkers refuse", () => {
+    expect(noSecrets(`use sk_live_${"a1".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use sk_test_${"b2".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use pk_live_${"c3".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use pk_test_${"c3".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use rk_live_${"d4".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use rk_test_${"d4".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`token ghp_${"c3".repeat(18)}`)).toBe(false);
+    expect(noSecrets(`token gho_${"c3".repeat(18)}`)).toBe(false);
+    expect(noSecrets(`token github_pat_${"d4".repeat(14)}`)).toBe(false);
+    expect(noSecrets(`key AKIA${"E5".repeat(8)}`)).toBe(false);
+    expect(noSecrets(`key ASIA${"E5".repeat(8)}`)).toBe(false);
+    // Short lookalikes and ordinary prose still pass.
+    expect(noSecrets("sk_live_short and ghp_short ids")).toBe(true);
+    expect(noSecrets("ordinary text about tokens and keys")).toBe(true);
+  });
+
+  it("noSecrets matches AWS key ids case-sensitively, like the mods/backrooms checkers", () => {
+    // AWS key ids are upper-case. Real lower-case hostnames such as
+    // asianamericanstudies.cornell.edu are four letters plus 16 more, and must pass.
+    expect(noSecrets("Source: https://asianamericanstudies.cornell.edu/about-us")).toBe(true);
+    expect(noSecrets("akiaexamplelowercase and asiaexamplelowercase")).toBe(true);
+    expect(noSecrets(`key ASIA${"E5".repeat(8)}`)).toBe(false);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
@@ -20,6 +45,17 @@ describe("common.ts guards", () => {
     );
     expect(withoutDetails.code).toBe("BETA_TOKEN_REQUIRED");
     expect(withoutDetails.retryable).toBe(false);
+    expect(withoutDetails.envelope).toEqual({ retryable: true });
+    expect(publicErrorFields(withoutDetails)).toEqual({
+      message: "BETA_TOKEN_REQUIRED",
+      retryable: true,
+    });
+    const unflagged = remoteDomainError(
+      404,
+      { code: "NOT_FOUND" },
+      "REMOTE_ERROR",
+    );
+    expect(unflagged.envelope).toBeUndefined();
 
     const padded = remoteDomainError(
       402,

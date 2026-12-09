@@ -35,10 +35,10 @@ export function validateRecipients(recipients:readonly FeeRecipient[],expectedTo
  if(expectedTotal!==undefined)requireCondition(sum===expectedTotal,'INCOMPLETE_RECIPIENT_ALLOCATION');
 }
 /** Internal compatibility reader: retain structural checks without imposing a new write invariant on stored policies. */
-export function normalizeEconomyPolicy(input:EconomyPolicyInput):Readonly<EconomyPolicy>{
+export function normalizeEconomyPolicy(input:EconomyPolicyInput,{zeroWidth='refuse'}:{zeroWidth?:'refuse'|'visible'|'stored'}={}):Readonly<EconomyPolicy>{
  onlyFields(input,['economy_id','owner_id','version','fee_basis','basis_confirmed','approval_status','platform_recipient','other_recipients','allowed_actions','max_proposal_lamports','max_reserved_lamports','revoked','platform_share_bps','execution_mode'],'UNKNOWN_POLICY_FIELD');
  const supplied=input as EconomyPolicy;requireCondition(supplied.platform_share_bps===undefined||supplied.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');requireCondition(supplied.execution_mode===undefined||supplied.execution_mode==='human_review_only','INVALID_EXECUTION_MODE');
- validateText(input.economy_id,160,'INVALID_ECONOMY_ID');validateText(input.owner_id,160,'INVALID_OWNER_ID');requireCondition(Number.isSafeInteger(input.version)&&input.version>0,'INVALID_POLICY_VERSION');
+ validateText(input.economy_id,160,'INVALID_ECONOMY_ID',{zeroWidth});validateText(input.owner_id,160,'INVALID_OWNER_ID',{zeroWidth});requireCondition(Number.isSafeInteger(input.version)&&input.version>0,'INVALID_POLICY_VERSION');
  const rawActions=input.allowed_actions??['report'];requireCondition(Array.isArray(rawActions),'INVALID_ALLOWED_ACTIONS');
  const policy:EconomyPolicy={...cloneStructured(input,'INVALID_ECONOMY_POLICY'),fee_basis:input.fee_basis??'creator_fees_received',basis_confirmed:input.basis_confirmed??false,approval_status:input.approval_status??'proposed',platform_recipient:input.platform_recipient??null,other_recipients:cloneStructured(input.other_recipients??[],'INVALID_ECONOMY_POLICY'),allowed_actions:[...rawActions],max_proposal_lamports:input.max_proposal_lamports??'0',max_reserved_lamports:input.max_reserved_lamports??'0',revoked:input.revoked??false,platform_share_bps:2000,execution_mode:'human_review_only'};
  requireCondition(['creator_fees_received','total_trading_fees'].includes(policy.fee_basis),'INVALID_FEE_BASIS');requireCondition(['proposed','owner_approved'].includes(policy.approval_status),'INVALID_POLICY_APPROVAL');requireCondition(typeof policy.revoked==='boolean'&&typeof policy.basis_confirmed==='boolean','INVALID_POLICY_FLAGS');
@@ -71,28 +71,65 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
  * TypeError or silently undercounting the reserved budget. Recording appends to the same list, so it
  * runs the same check before it searches the list or copies it forward. Only eligible_human_review entries reach
  * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
- * counted and stays readable even when a writer before #165 stored it without validation. */
-function requireStoredAuditEntry(item:unknown):void{
+ * counted and stays readable even when a writer before #165 stored it without validation. When
+ * evaluating, the caller also passes the normalized binding and policy: an eligible entry that
+ * reaches this policy's reserved sum (same economy and policy version) must be one this policy
+ * could have produced — an action outside allowed_actions, or a request above
+ * max_proposal_lamports, is forged. Entries from another economy or policy version belong to a
+ * different policy and are not judged against this one. */
+function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
- validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT');
+ // Stored text is read with the rule its writer applied: entries written
+ // before #1048 may hold U+200B/U+2060/U+FEFF in any text field, and one
+ // such entry must not make the whole ledger unreadable. New proposals are
+ // still checked strictly in evaluateEconomyProposal/recordEconomyProposal.
+ validateText(entry.reason,160,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  requireCondition(entry.proposal!==null&&typeof entry.proposal==='object'&&!Array.isArray(entry.proposal),'INVALID_PROPOSAL_AUDIT');
  if(entry.status!=='eligible_human_review')return;
  onlyFields(entry.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'INVALID_PROPOSAL_AUDIT');
- for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT');
+ for(const field of ['proposal_id','agent_id','owner_id','economy_id','action'] as const)validateText(entry.proposal[field],160,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
  requireCondition(Number.isSafeInteger(entry.proposal.policy_version)&&entry.proposal.policy_version>0,'INVALID_PROPOSAL_AUDIT');
- validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT');
- try{lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ validateText(entry.proposal.reason,2000,'INVALID_PROPOSAL_AUDIT',{zeroWidth:'stored'});
+ let requested:bigint;
+ try{requested=lamports(entry.proposal.requested_lamports);}catch{throw new LaunchError('INVALID_PROPOSAL_AUDIT');}
+ // The writer only ever produces eligible entries for a real action, and a
+ // report never requests spend; a stored eligible entry that breaks either
+ // invariant is forged, and counting its request toward the reserved budget
+ // would let one corrupt row veto legitimate proposals.
+ requireCondition(actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
+ requireCondition(entry.proposal.action!=='report'||requested===0n,'INVALID_PROPOSAL_AUDIT');
+ // The writer only ever marks a proposal eligible when its action is allowed
+ // and its request fits max_proposal_lamports, so a stored eligible entry
+ // that reaches this policy's reserved sum and breaks either bound is forged
+ // too — even when the action itself is real. Entries under another economy
+ // or policy version never reach this reserved sum and are left alone.
+ if(context&&entry.proposal.economy_id===context.binding.economy_id&&entry.proposal.policy_version===context.policy.version){
+  requireCondition(context.policy.allowed_actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
+  requireCondition(requested<=lamports(context.policy.max_proposal_lamports),'INVALID_PROPOSAL_AUDIT');
+ }
+}
+// recordEconomyProposal is idempotent by proposal_id, so a stored ledger can
+// never hold two eligible entries for one proposal. A duplicated eligible
+// entry would count its reservation twice toward the reserved budget and
+// veto legitimate proposals, so it is forged/corrupt like the entries above.
+function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
+ const seen=new Set<string>();
+ for(const item of audit){
+  if(item.status!=='eligible_human_review')continue;
+  requireCondition(!seen.has(item.proposal.proposal_id),'INVALID_PROPOSAL_AUDIT');
+  seen.add(item.proposal.proposal_id);
+ }
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
  requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
  policy=normalizeEconomyPolicy(policy);
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}
+ for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i],{binding,policy});}requireUniqueEligibleProposalIds(audit);
  onlyFields(proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
- validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON');const requested=lamports(proposal.requested_lamports);
+ validateText(proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(proposal.requested_lamports);
  let reason=policyBlockReason(binding,policy);
  if(!reason&&(proposal.economy_id!==binding.economy_id||proposal.agent_id!==binding.agent_id||proposal.owner_id!==binding.owner_id))reason='PROPOSAL_IDENTITY_MISMATCH';
  if(!reason&&proposal.policy_version!==policy.version)reason='POLICY_VERSION_MISMATCH';
@@ -105,12 +142,12 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
 }
 export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):readonly Readonly<EvaluatedEconomyProposal>[] {
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}
+ for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}requireUniqueEligibleProposalIds(audit);
  onlyFields(item,['proposal','status','reason','can_sign','can_execute'],'INVALID_EVALUATED_PROPOSAL');
  requireCondition(item.can_sign===false&&item.can_execute===false&&(item.status==='blocked'||item.status==='eligible_human_review'),'INVALID_EVALUATED_PROPOSAL');
  validateText(item.reason,160,'INVALID_EVALUATED_PROPOSAL');
  onlyFields(item.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
- validateText(item.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(item.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(item.proposal.policy_version)&&item.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.reason,2000,'INVALID_PROPOSAL_REASON');const requested=lamports(item.proposal.requested_lamports);
+ validateText(item.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(item.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(item.proposal.policy_version)&&item.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(item.proposal.requested_lamports);
  if(item.status==='eligible_human_review'){
   requireCondition(actions.includes(item.proposal.action),'INVALID_EVALUATED_PROPOSAL');
   requireCondition(item.proposal.action!=='report'||requested===0n,'INVALID_EVALUATED_PROPOSAL');

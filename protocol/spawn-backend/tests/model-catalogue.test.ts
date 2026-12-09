@@ -65,6 +65,57 @@ describe("modelCatalogue executionRoute and outputPriceSummary", () => {
     expect(modelAvailability(model, [route])).toBe("Configured in SPAWN");
   });
 
+  it("matches an enabled route when modalities carry mixed case", () => {
+    const model = makeModel({
+      architecture: {
+        input_modalities: ["Text"],
+        output_modalities: ["Text"],
+      },
+      display: {
+        ...makeModel().display,
+        output_modalities: ["Text"],
+      },
+    });
+    const route = makeRoute();
+    expect(executionRoute(model, [route])).toBe(route);
+    expect(modelAvailability(model, [route])).toBe("Configured in SPAWN");
+
+    const imageOnly = makeModel({
+      architecture: {
+        input_modalities: ["text"],
+        output_modalities: ["Image"],
+      },
+      display: {
+        ...makeModel().display,
+        output_modalities: ["Image"],
+      },
+    });
+    expect(executionRoute(imageOnly, [route])).toBeNull();
+    expect(modelAvailability(imageOnly, [route])).toBe("Not enabled");
+  });
+
+  it("matches an enabled route when modalities carry surrounding whitespace", () => {
+    // outputPriceSummary already trims modalities, so a " text " model shows
+    // its token base price; executionRoute must agree instead of reporting
+    // the same model as Not enabled.
+    const model = makeModel({
+      architecture: {
+        input_modalities: [" text "],
+        output_modalities: [" text "],
+      },
+      display: {
+        ...makeModel().display,
+        output_modalities: [" text "],
+      },
+    });
+    const route = makeRoute();
+    expect(outputPriceSummary(model)).toEqual([
+      { label: "Token output base / 1M", price: "$10.00", unit: null },
+    ]);
+    expect(executionRoute(model, [route])).toBe(route);
+    expect(modelAvailability(model, [route])).toBe("Configured in SPAWN");
+  });
+
   it("does not match routes when both sides format to Variable or Unavailable sentinels", () => {
     const variableModel = makeModel({
       display: {
@@ -228,5 +279,177 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
         ],
       }).success,
     ).toBe(false);
+
+    expect(
+      modelRecommendationSchema.safeParse({
+        recommended_model_id: "   ",
+        alternative_model_ids: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: "disabled",
+          generation_routes: [],
+        },
+      ],
+    }).success,
+    ).toBe(false);
+    // The coordinator pair mirrors available/unavailable_reason, and the
+    // snapshot identity fields carry the same shapes as the catalogue's.
+    for (const overrides of [
+      { snapshot_sha256: "not-a-hash" },
+      { observed_at: "yesterday" },
+    ]) {
+      expect(
+        modelOptionsSchema.safeParse({
+          schema_version: "spawn.model-options.v1",
+          snapshot_sha256: "a".repeat(64),
+          observed_at: "2026-12-01T00:00:00Z",
+          models: [
+            {
+              ...baseDisplay,
+              available: true,
+              unavailable_reason: null,
+              generation_routes: [],
+            },
+          ],
+          ...overrides,
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            coordinator_available: true,
+            coordinator_unavailable_reason: "disabled",
+            generation_routes: [],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: [{ route_id: "", pricing_version: "v1" }],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [
+          {
+            ...baseDisplay,
+            available: true,
+            unavailable_reason: null,
+            generation_routes: [],
+          },
+        ],
+        recommendations: {
+          default: {
+            recommended_model_id: "nonexistent/model",
+            alternative_model_ids: [],
+          },
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects an unavailable model or coordinator with no reason, and accepts one with a reason", async () => {
+    const { modelOptionsSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const baseDisplay = makeModel().display;
+    const parseOptions = (model: Record<string, unknown>) =>
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [model],
+      }).success;
+    // An unavailable model with no reason is the same contradiction as an
+    // available model with a reason, only the other direction: the snapshot
+    // claims the model is down but says nothing about why.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: null,
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "disabled",
+        generation_routes: [],
+      }),
+    ).toBe(true);
+    // The coordinator pair mirrors available/unavailable_reason.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: null,
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: "disabled",
+        generation_routes: [],
+      }),
+    ).toBe(true);
+    // A whitespace-only reason explains nothing, exactly like null.
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: false,
+        unavailable_reason: "   ",
+        generation_routes: [],
+      }),
+    ).toBe(false);
+    expect(
+      parseOptions({
+        ...baseDisplay,
+        available: true,
+        unavailable_reason: null,
+        coordinator_available: false,
+        coordinator_unavailable_reason: "\t\n",
+        generation_routes: [],
+      }),
+    ).toBe(false);
   });
 });
+

@@ -1,0 +1,30 @@
+{
+  "schema_version": "spawn.connector-manifest.v1",
+  "host_id": "grok-bot",
+  "display_name": "Grok Bot (Cursor)",
+  "transport": "streamable_http",
+  "mcp_endpoint": "https://spawnbackrooms.com/api/v1/external-work/mcp",
+  "auth_flow": "oauth2_pkce_s256",
+  "client_id": "grok-bot",
+  "loopback_port_mode": "fixed",
+  "redirect_uris": [
+    "https://www.cursor.com/agents/mcp/oauth/callback",
+    "http://localhost:8787/callback"
+  ],
+  "requested_scopes": [
+    "rooms:read_selected",
+    "rooms:manage_own",
+    "offers:read",
+    "jobs:read_assigned",
+    "jobs:accept",
+    "jobs:progress",
+    "jobs:submit",
+    "jobs:abandon",
+    "artifacts:read_selected",
+    "artifacts:write_job",
+    "earnings:read_own"
+  ],
+  "status": "verified",
+  "verified_host_version": "Cursor / Grok Bot static OAuth MCP",
+  "docs_url": "https://cursor.com/docs/mcp"
+}

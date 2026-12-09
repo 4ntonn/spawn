@@ -99,3 +99,121 @@ test("a busy room cannot consume the reserved room admission budget", () => fixt
   for (let i = 0; i < 99; i++) assert.equal(a.wake(`other-${i}`, `room-${i}`, 0), "queued");
   assert.equal(a.stats(1).pending, 100);
 }, { maxPending: 100, maxPendingPerRoom: 1 }));
+
+// A journal of eligible originals. The first letter of an ID names its room.
+function journal(ids) {
+  const rows = () => ids.map(orderId => ({ orderId, roomId: "r" + orderId[0], disposition: "eligible" }));
+  return {
+    remove(id) { ids = ids.filter(other => other !== id); },
+    page: (after, limit) => rows().filter(row => after === null || row.orderId > after).slice(0, limit),
+  };
+}
+function serve(queue, now) {
+  const lease = queue.claim(now);
+  if (lease) assert.equal(queue.finish(lease, now + 1, { kind: "observed" }), true);
+  return lease?.orderId ?? null;
+}
+
+for (const limit of [10, 2, 1]) {
+  test(`a room reservation for a removed original is released by the ordered scan (page limit ${limit})`, () => fixture(open => {
+    const queue = open(), source = journal(["a1", "a2", "a3", "b1"]);
+    let now = 0;
+    // First full cycle: a1 takes the single room slot and a2 reserves the room.
+    for (let wrapped = false; !wrapped; now += 100) wrapped = queue.sweep(source.page, now, limit).wrapped;
+    assert.equal(queue.wake("a3", "ra", now), "full");
+    source.remove("a2");
+    const served = [];
+    for (let i = 0; i < 24; i++, now += 100) {
+      const id = serve(queue, now);
+      if (id) served.push(id);
+      queue.sweep(source.page, now, limit);
+    }
+    // Before the fix the room stayed reserved for a2: a1 and a3 were never read again.
+    assert.ok(served.filter(id => id === "a1").length >= 2, served.join(","));
+    assert.ok(served.includes("a3"), served.join(","));
+    assert.ok(served.includes("b1"));
+  }, { maxPending: 4, maxPendingPerRoom: 1 }));
+}
+
+test("a retained original keeps its room reservation across pages that do not cover it", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "a2", "a3", "b1"]);
+  let now = 0;
+  for (let wrapped = false; !wrapped; now += 100) wrapped = queue.sweep(source.page, now, 1).wrapped;
+  // Free both slots, then scan one page at a time. a2 is still retained.
+  assert.deepEqual([serve(queue, now), serve(queue, now + 10)], ["a1", "b1"]);
+  now += 100;
+  // This page covers only a1, which must not take the slot reserved for a2.
+  assert.deepEqual(queue.sweep(source.page, now, 1), {
+    examined: 1, queued: 0, coalesced: 0, inactive: 0, terminal: 0, unbound: 0, corrupt: 0,
+    roomFull: 0, deferred: 1, globalFull: false, wrapped: false,
+  });
+  assert.equal(queue.wake("a3", "ra", now), "full");
+  now += 100;
+  // The next page reads a2 itself and admits it.
+  assert.equal(queue.sweep(source.page, now, 1).queued, 1);
+  assert.equal(serve(queue, now), "a2");
+}, { maxPending: 4, maxPendingPerRoom: 1 }));
+
+test("a reserved original that is read again and still blocked keeps its reservation", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "a2", "a3", "b1"]);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    const report = queue.sweep(source.page, cycle * 100, 10);
+    assert.equal(report.wrapped, true);
+    // a1 holds the slot, a2 is refused for the room, a1 and a3 wait behind a2.
+    if (cycle) assert.deepEqual([report.coalesced, report.roomFull, report.deferred], [1, 1, 2]);
+  }
+  assert.equal(serve(queue, 300), "a1");
+  assert.equal(queue.wake("a3", "ra", 301), "full");
+  assert.equal(queue.wake("a1", "ra", 301), "full");
+  assert.equal(queue.sweep(source.page, 400, 10).queued, 1);
+  assert.deepEqual([serve(queue, 400), serve(queue, 410)], ["b1", "a2"]);
+}, { maxPending: 4, maxPendingPerRoom: 1 }));
+
+test("a reservation behind the cursor survives the end of the cycle until the scan passes it again", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "b1", "b2", "c1"]);
+  // a1 and b1 fill the queue, b2 reserves room rb, c1 is globally blocked.
+  const first = queue.sweep(source.page, 0, 10);
+  assert.deepEqual([first.queued, first.roomFull, first.globalFull, first.wrapped], [2, 1, true, false]);
+  source.remove("b2");
+  assert.equal(serve(queue, 0), "a1");
+  // The cursor is already past b2. This page admits c1 and ends the cycle
+  // without covering b2's place, so nothing has shown that b2 is missing.
+  const second = queue.sweep(source.page, 100, 10);
+  assert.deepEqual([second.examined, second.queued, second.wrapped], [1, 1, true]);
+  assert.equal(serve(queue, 100), "b1");
+  assert.equal(queue.wake("b3", "rb", 101), "full");
+  // The next cycle passes b2's place, and b1 can be read again.
+  const served = [];
+  for (let now = 200; now < 1000; now += 100) {
+    queue.sweep(source.page, now, 10);
+    const id = serve(queue, now);
+    if (id) served.push(id);
+  }
+  assert.ok(served.includes("b1"), served.join(","));
+}, { maxPending: 2, maxPendingPerRoom: 1 }));
+
+test("a callback that admits the room-reserved original releases the room reservation", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "a2", "a3", "b1"]);
+  // a1 takes the single room slot, a2 reserves room ra, a3 waits behind a2.
+  const first = queue.sweep(source.page, 0, 10);
+  assert.deepEqual([first.queued, first.roomFull, first.deferred, first.wrapped], [2, 1, 1, true]);
+  assert.deepEqual([serve(queue, 0), serve(queue, 10)], ["a1", "b1"]);
+  // Controls: while a2 holds the reservation, a hint for another original of
+  // ra is refused, and a hint for a2 while ra is at its cap leaves it reserved.
+  assert.equal(queue.wake("a3", "ra", 20), "full");
+  assert.equal(queue.wake("b1", "rb", 20), "queued");
+  assert.equal(serve(queue, 20), "b1");
+  // A provider callback for a2 fills the freed slot, and a2 is read.
+  assert.equal(queue.wake("a2", "ra", 30), "queued");
+  assert.equal(serve(queue, 30), "a2");
+  assert.equal(queue.stats(40).pending, 0);
+  // Room ra is empty and a2 was served. Before the fix the room stayed
+  // reserved for a2: this hint was refused, and the next sweep deferred a1
+  // and a3 again and queued the already-served a2 a second time.
+  assert.equal(queue.wake("a3", "ra", 40), "queued");
+  assert.equal(serve(queue, 40), "a3");
+  // The next sweep starts a fresh cycle: a1 takes the slot again.
+  const next = queue.sweep(source.page, 100, 10);
+  assert.deepEqual([next.queued, next.roomFull, next.deferred], [2, 1, 1]);
+  assert.deepEqual([serve(queue, 100), serve(queue, 110)], ["b1", "a1"]);
+}, { maxPending: 4, maxPendingPerRoom: 1 }));

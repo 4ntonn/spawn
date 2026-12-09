@@ -41,6 +41,7 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
   const parsed = researchPreregistration.safeParse(value);
   assert(parsed.success, "RESEARCH_PREREGISTRATION_INVALID", 422);
   const plan = parsed.data;
+  bounded(plan);
   for (const [kind, values] of [
     ["MODEL", plan.models.map((item) => item.id)],
     ["TOOL", plan.tools.map((item) => item.id)],
@@ -165,18 +166,41 @@ export interface ResearchRecordValidationOptions {
   expectedPreregistrationHash?: string;
 }
 
+function readValidationOptions(
+  options: unknown,
+): { expectedPreregistrationHash?: string } {
+  assert(
+    options !== null && typeof options === "object" && !Array.isArray(options),
+    "RESEARCH_RECORD_INVALID",
+    422,
+  );
+  const expectedPreregistrationHash = (options as ResearchRecordValidationOptions)
+    .expectedPreregistrationHash;
+  assert(
+    expectedPreregistrationHash === undefined ||
+      typeof expectedPreregistrationHash === "string",
+    "RESEARCH_RECORD_INVALID",
+    422,
+  );
+  return expectedPreregistrationHash === undefined
+    ? {}
+    : { expectedPreregistrationHash };
+}
+
 export function validateResearchExperimentRecord(
   value: unknown,
   options: ResearchRecordValidationOptions = {},
 ): ResearchExperimentRecord {
+  const resolvedOptions = readValidationOptions(options);
   bounded(value);
   const parsed = researchExperimentRecord.safeParse(value);
   assert(parsed.success, "RESEARCH_RECORD_INVALID", 422);
   const record = parsed.data;
+  bounded(record);
   const plan = validateResearchPreregistration(record.preregistration);
   assert(record.preregistration_sha256 === hash(plan), "RESEARCH_PREREGISTRATION_CHANGED", 422);
-  if (options.expectedPreregistrationHash !== undefined)
-    assert(record.preregistration_sha256 === options.expectedPreregistrationHash,
+  if (resolvedOptions.expectedPreregistrationHash !== undefined)
+    assert(record.preregistration_sha256 === resolvedOptions.expectedPreregistrationHash,
       "RESEARCH_PREREGISTRATION_NOT_EXPECTED", 422);
   assert(plan.assignment_manifest_sha256 === hashResearchAssignmentManifest(record),
     "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED", 422);
@@ -302,7 +326,8 @@ export function validateResearchExperimentRecord(
 }
 
 export function summarizeResearchExperiment(value: unknown, options: ResearchRecordValidationOptions = {}) {
-  const record = validateResearchExperimentRecord(value, options);
+  const resolvedOptions = readValidationOptions(options);
+  const record = validateResearchExperimentRecord(value, resolvedOptions);
   let observed = 0n, estimated = 0n, transfers = 0n, subsidies = 0n;
   let unknownMoney = 0, estimatedEntries = 0;
   const usage: Record<string, bigint> = {};
@@ -326,7 +351,7 @@ export function summarizeResearchExperiment(value: unknown, options: ResearchRec
   return {
     experiment_id: record.preregistration.experiment_id,
     evidence_mode: record.evidence_mode,
-    preregistration_binding: options.expectedPreregistrationHash === undefined
+    preregistration_binding: resolvedOptions.expectedPreregistrationHash === undefined
       ? "self_consistent_only" as const : "matched_expected" as const,
     assignment_unit: record.preregistration.assignment.unit,
     eligible_assignment_units: eligible.length,

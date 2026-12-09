@@ -11,6 +11,7 @@ import { BullBaseBuyerWalletJournal, type BullBaseBuyerMandate } from "../src/ex
 import { BullBaseSettlementWalletJournal, type BullBaseSettlementMandate } from "../src/external-work/bull-base-settlement-wallet";
 import { terms, quote } from "./bull-base-signed-fixtures";
 import { TestSql } from "./sql";
+import { BaseBullSigningMandates, type BaseBullSigningScope } from "../src/external-work/bull-base-signing-mandate";
 
 const payer = new Wallet("0x" + "42".repeat(32));
 // Fixture only: unreachable nonces, no external RPC or broadcast.
@@ -137,6 +138,31 @@ describe("durable direct Base Bull settlement", () => {
     const signOnly = vi.fn(mandate.signOnly);
     await expect(journal.sign(id, {...mandate, signOnly})).rejects.toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
     expect(signOnly).not.toHaveBeenCalled();
+  });
+  it("mounts a current exact buyer refund grant without supplying submission authority", async () => {
+    await fund();
+    const request = journal.prepare(id,"refund",terminalGas,"7000",mandate);
+    const scope: BaseBullSigningScope = {
+      grantId:"refund-grant",ownerId:"buyer-owner",installationId:terms.buyer_installation,hostId:"buyer-host",epoch:2,
+      requestId:request.request_id,orderDigest:request.order_digest,wallet:terms.payer,enrollmentRef:hash("buyer-enroll"),
+      approvalRef:hash("refund-approval"),expiresAtMs:now+60000,
+    };
+    const atomic = <T>(fn: () => T) => sql.transaction(fn);
+    const authoritySql=new TestSql();
+    try {
+    const grants = new BaseBullSigningMandates<string>(authoritySql,fn=>authoritySql.transaction(fn),orders,{
+      resolve:s => s==="buyer-owner" ? scope : null,canRevoke:s => s==="buyer-owner",
+    },()=>now,sql);
+    expect(() => grants.retain("seller-owner",scope.grantId,request)).toThrow("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED");
+    grants.retain("buyer-owner",scope.grantId,request);
+    const gate = grants.signOnlyAuthority("buyer-owner",scope.grantId);
+    const result = await journal.sign(id,{...mandate,...gate,submitWithinFeeBound:async()=>{throw Error("no submission");}});
+    expect(orders.read(id)?.settlement_intent?.transaction_hash).toBe(result);
+    expect(orders.read(id)?.terminal).toBeNull();
+    expect(seen.size).toBe(0);
+    grants.revoke("buyer-owner",scope.grantId);
+    expect(gate.allows(request)).toBe(false);
+    } finally { authoritySql.db.close(); }
   });
   it("blocks a new buyer reservation when another settlement owns that nonce", () => {
     sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",

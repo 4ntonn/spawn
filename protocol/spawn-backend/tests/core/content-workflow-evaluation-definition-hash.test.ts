@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { hash, type SqlLike } from "../../src/common";
+import { ContentWorkflowRecords } from "../../src/core/content-workflow-records";
+import { creatorBytesDigest } from "../../src/core/creator-media-policy";
+import { creatorDefinition } from "../../../src/api/creatorPipelineSchemas";
+import {
+  contentWorkflowEntry,
+  contentWorkflowEvaluation,
+} from "../../../src/api/contentWorkflowSchemas";
+
+const scope = { owner_id: "fixture-owner", project_id: "fixture-project" };
+const room = "fixture-room";
+const now = 1_800_000_000_000;
+const work: { directory: string; db: DatabaseSync }[] = [];
+
+afterEach(() => {
+  for (const item of work.splice(0)) {
+    item.db.close();
+    rmSync(item.directory, { recursive: true, force: true });
+  }
+});
+
+function createStore() {
+  const directory = mkdtempSync(join(tmpdir(), "content-workflow-defhash-"));
+  const db = new DatabaseSync(join(directory, "local.sqlite"));
+  work.push({ directory, db });
+  const sql: SqlLike = {
+    exec<T>(query: string, ...args: unknown[]): T[] {
+      const statement = db.prepare(query);
+      if (/^\s*(SELECT|PRAGMA)/i.test(query))
+        return statement.all(...(args as SQLInputValue[])) as T[];
+      statement.run(...(args as SQLInputValue[]));
+      return [];
+    },
+  };
+  return { db, sql, records: new ContentWorkflowRecords(sql, scope) };
+}
+
+function makeFixtures() {
+  const sourceBytes = new TextEncoder().encode("synthetic permitted source");
+  const definition = creatorDefinition.parse({
+    version: 1,
+    name: "Fixture crop",
+    preset_id: null,
+    sources: [
+      {
+        source_id: "source",
+        name: "Synthetic source",
+        fingerprint: creatorBytesDigest(sourceBytes),
+        bytes: sourceBytes.length,
+        duration_ms: 1000,
+        mime_type: "video/mp4",
+      },
+    ],
+    nodes: [
+      {
+        node_id: "node",
+        kind: "render_clip",
+        source: { kind: "local", source_id: "source" },
+        in_ms: 0,
+        out_ms: 1000,
+        aspect: "9:16",
+        crop: { x: 0, y: 0, width: 1, height: 1 },
+        captions: [],
+        audio: "muted",
+      },
+    ],
+  });
+  const source = {
+    run_id: "run-1",
+    pipeline_id: "pipeline-1",
+    run_revision: 1,
+    review_id: "review-1",
+    review_hash: hash("fixture review"),
+    run_updated_at: new Date(now).toISOString(),
+    outputs: [
+      {
+        node_id: "node",
+        kind: "browser_reported_local",
+        sha256: hash("synthetic held output"),
+      },
+    ],
+  };
+  const entry = contentWorkflowEntry.parse({
+    record_version: 1,
+    workflow_id: "workflow-1",
+    room_id: room,
+    name: "Fixture procedure",
+    summary: "Synthetic local assessment",
+    tags: [],
+    definition,
+    definition_hash: hash(definition),
+    source,
+    created_at: new Date(now).toISOString(),
+  });
+  const makeEvaluation = (overrides: Record<string, unknown> = {}) =>
+    contentWorkflowEvaluation.parse({
+      evaluation_id: "eval-1",
+      workflow_id: entry.workflow_id,
+      room_id: room,
+      run_id: "run-1",
+      run_revision: 1,
+      definition_hash: entry.definition_hash,
+      rubric_version: "content-quality-v1",
+      scores: {
+        brief_adherence: 4,
+        visual_quality: 4,
+        continuity: 4,
+        technical_delivery: 4,
+        reusability: 4,
+      },
+      notes: "Meets the brief.",
+      result: "manual_pass",
+      reviewer: { kind: "owner", owner_id: scope.owner_id },
+      evidence_class: "server_recorded_run_with_manual_review",
+      source,
+      created_at: entry.created_at,
+      ...overrides,
+    });
+  return { entry, makeEvaluation };
+}
+
+describe("ContentWorkflowRecords evaluation definition_hash binding", () => {
+  it("refuses addEvaluation when evaluation.definition_hash does not match the stored workflow", () => {
+    const { records } = createStore();
+    const { entry, makeEvaluation } = makeFixtures();
+    records.add(entry);
+
+    const wrongHash = hash("unrelated-workflow-definition");
+    const mismatched = makeEvaluation({
+      evaluation_id: "eval-mismatched",
+      definition_hash: wrongHash,
+    });
+
+    expect(() => records.addEvaluation(mismatched)).toThrowError(
+      expect.objectContaining({
+        code: "CONTENT_WORKFLOW_RECORD_INVALID",
+        status: 422,
+      }),
+    );
+    expect(records.evaluations(room, entry.workflow_id)).toEqual([]);
+
+    // Matching definition_hash still stores and reads cleanly.
+    const valid = makeEvaluation({ evaluation_id: "eval-valid" });
+    records.addEvaluation(valid);
+    expect(records.evaluations(room, entry.workflow_id)).toEqual([valid]);
+  });
+
+  it("reports a stored evaluation row with a mismatched definition_hash as CONTENT_WORKFLOW_RECORD_CORRUPT", () => {
+    const { db, records } = createStore();
+    const { entry, makeEvaluation } = makeFixtures();
+    records.add(entry);
+
+    const tampered = makeEvaluation({
+      evaluation_id: "eval-tampered",
+      definition_hash: hash("different-definition"),
+    });
+    const body = JSON.stringify(tampered);
+    db.prepare(
+      "INSERT INTO content_workflow_records(kind,id,owner,project,room,workflow,body,body_hash) VALUES(?,?,?,?,?,?,?,?)",
+    ).run(
+      "evaluation",
+      tampered.evaluation_id,
+      scope.owner_id,
+      scope.project_id,
+      room,
+      entry.workflow_id,
+      body,
+      hash(tampered),
+    );
+
+    expect(() => records.evaluations(room, entry.workflow_id)).toThrowError(
+      expect.objectContaining({
+        code: "CONTENT_WORKFLOW_RECORD_CORRUPT",
+        status: 500,
+      }),
+    );
+  });
+});

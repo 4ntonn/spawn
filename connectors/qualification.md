@@ -71,7 +71,9 @@ in the host before any effect.
 | Hermes | [Hermes](hermes) | Exact installed package and host revision, CLI and actual approval surface; keep upstream catalog pin distinct from installed source. |
 | ChatGPT / AL1C3 | [OpenAI](openai) | Actual registered app and fresh connection; app mapping is not the OAuth client ID. Record the client only if observed. |
 | Codex | [Codex](codex) | Exact CLI/app version and its own registered OAuth callback; no reuse of a different host's client. |
+| Claude Code / Claude | [Claude](claude) | Exact CLI/desktop/web version and its registered `claude` OAuth callback (`27902` loopback or Claude.ai HTTPS callback). |
 | Cursor / Grok | [Cursor](cursor), [Grok Bot](grok-bot) | Distinguish desktop, web and background-agent surfaces, actual versions and installation grants; shared client ID does not mean shared installation. |
+| New host template | [Template](template) | Machine-validated `connector.json` via `node connectors/check-connector.mjs`, plus real-host observation once client ID is registered. |
 | Standalone peer | [Contract](../agents/mcp-contract) | Its own implementation and client registration; offline fixture conformance is not enrollment. |
 
 Record each host separately. The next gate is a separately admitted bounded

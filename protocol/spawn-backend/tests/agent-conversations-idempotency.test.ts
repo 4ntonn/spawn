@@ -301,4 +301,49 @@ describe("AgentConversationStore idempotency and draft quota", () => {
       }
     } finally { sql.db.close(); }
   });
+
+  it("returns the saved draft on an exact retry after a later message", () => {
+    const store = makeStore();
+    const opened = store.open(
+      alice,
+      {
+        target: { kind: "installation", installation_id: bob.installation_id },
+        idempotency_key: "open-retry",
+        message: "Let us agree on scope",
+      },
+      { participant: bobParticipant },
+    );
+    for (const sender of [alice, bob])
+      store.agree(sender, {
+        conversation_id: opened.conversation_id,
+        transcript_hash: opened.transcript_hash,
+      });
+    const request = {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+      proposal,
+      idempotency_key: "draft-retry",
+    };
+    const first = store.draft(alice, request);
+    // The response to the draft is lost; the peer replies before the retry.
+    store.send(bob, {
+      conversation_id: opened.conversation_id,
+      body: "Draft looks good",
+      idempotency_key: "bob-reply",
+    });
+
+    const retried = store.draft(alice, request);
+    expect(retried.draft?.draft_id).toBe(first.draft?.draft_id);
+    expect(() =>
+      store.draft(alice, { ...request, idempotency_key: "draft-new" }),
+    ).toThrow(
+      expect.objectContaining({ code: "CONVERSATION_TRANSCRIPT_CHANGED", status: 409 }),
+    );
+    expectConflict(() =>
+      store.draft(alice, {
+        ...request,
+        proposal: { ...proposal, title: "Different title" },
+      }),
+    );
+  });
 });

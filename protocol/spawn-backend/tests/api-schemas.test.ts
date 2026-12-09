@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { run, session } from "../../src/api/schemas";
+import { run, runDiagnostics, session } from "../../src/api/schemas";
 
 describe("API schemas run transform", () => {
   it("merges partial usage object with top-level spent_micro_usd and held_micro_usd", () => {
@@ -78,5 +78,28 @@ describe("API session collaboration capabilities", () => {
       capabilities: { ...capabilities, engineering_coordination: "false" },
     });
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe("API runDiagnostics call_id uniqueness", () => {
+  const baseCall = (call_id: string) => ({
+    call_id,
+    state: "settled" as const,
+    held_micro_usd: "100",
+    spent_micro_usd: "80",
+    diagnostic: { version: 1 as const, evidence_complete: true },
+  });
+
+  it("rejects duplicate call_id entries and accepts distinct call_ids", () => {
+    expect(
+      runDiagnostics.safeParse({
+        calls: [baseCall("call-1"), baseCall("call-2")],
+      }).success,
+    ).toBe(true);
+    expect(
+      runDiagnostics.safeParse({
+        calls: [baseCall("call-1"), baseCall("call-1")],
+      }).success,
+    ).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import {
   comfyGraphInspection,
   contentWorkflowEntry,
   contentWorkflowEvaluation,
+  contentWorkflowSaveCommand,
 } from "../../../src/api/contentWorkflowSchemas";
 
 const digest = `sha256:${"a".repeat(64)}`;
@@ -212,6 +213,49 @@ describe("contentWorkflowSchemas entry, inspection, and reviewer guards", () => 
       contentWorkflowEvaluation.safeParse({
         ...baseEvaluation,
         reviewer: { kind: "owner", owner_id: "   \t\n  " },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects duplicate tags in contentWorkflowEntry and contentWorkflowSaveCommand", () => {
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", "launch"],
+      }).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", "promo"],
+      }).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", " promo "],
+      }).success,
+    ).toBe(false);
+
+    const baseSave = {
+      source_run_id: "run_1",
+      expected_run_revision: 1,
+      expected_room_revision: 1,
+      name: "Launch flow",
+      summary: "Short promo flow",
+      tags: ["promo", "launch"],
+    };
+    expect(contentWorkflowSaveCommand.safeParse(baseSave).success).toBe(true);
+    expect(
+      contentWorkflowSaveCommand.safeParse({
+        ...baseSave,
+        tags: ["promo", "promo"],
+      }).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse({
+        ...baseSave,
+        tags: ["promo", " promo "],
       }).success,
     ).toBe(false);
   });

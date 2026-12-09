@@ -1,0 +1,522 @@
+/** Offline validator for SPAWN connector manifests (`spawn.connector-manifest.v1`). */
+import { constants } from 'node:fs';
+import { lstat, open, readdir, readFile, stat as statPath } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const CONNECTOR_SCHEMA_VERSION = 'spawn.connector-manifest.v1';
+export const SPAWN_MCP_ENDPOINT = 'https://spawnbackrooms.com/api/v1/external-work/mcp';
+export const MAX_CONNECTOR_BYTES = 65_536;
+
+const REQUIRED_KEYS = [
+  'schema_version',
+  'host_id',
+  'display_name',
+  'transport',
+  'mcp_endpoint',
+  'auth_flow',
+  'client_id',
+  'loopback_port_mode',
+  'redirect_uris',
+  'requested_scopes',
+  'status',
+  'docs_url',
+];
+const OPTIONAL_KEYS = ['verified_host_version', 'setup_command'];
+const ALLOWED_KEYS = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
+const FORBIDDEN_SECRET_PATTERNS = [
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\bBearer\s+[A-Za-z0-9._-]{8,}/i,
+  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{12,}/,
+  /\bsk-[A-Za-z0-9_-]{20,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  /client_secret/i,
+];
+
+function isPlainObject(v) {
+  return (
+    v !== null &&
+    typeof v === 'object' &&
+    !Array.isArray(v) &&
+    (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null)
+  );
+}
+
+function readOwn(obj, key, reason) {
+  if (!Object.prototype.hasOwnProperty.call(obj, key)) throw new Error(reason);
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc || !('value' in desc) || !desc.enumerable) throw new Error(reason);
+  return desc.value;
+}
+
+function hasControlChars(s) {
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    // C0/C1 controls plus the bidi embedding, override and isolate controls
+    // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
+    // rejects in template text — a display name like "Pay\u202Eyal" would
+    // render as a different name in the connector listing. The zero-width
+    // format characters (U+200B, U+2060, U+FEFF) spoof it too: a name of
+    // only U+200B passes the non-empty check yet displays blank, and
+    // "Claude\u200BCode" renders as a different, existing name. U+200C and
+    // U+200D stay allowed — real scripts and emoji sequences need them.
+    if (
+      code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
+      code === 0x200b || code === 0x2060 || code === 0xfeff
+    ) return true;
+  }
+  return false;
+}
+
+function assertBoundedString(v, minLen, maxLen, reason) {
+  // A lone surrogate is not a Unicode scalar value: UTF-8 encoding writes
+  // it as U+FFFD, so the listing would show a different name than the one
+  // validated — the same reason backrooms/check.mjs rejects them.
+  if (typeof v !== 'string' || hasControlChars(v) || !v.isWellFormed()) throw new Error(reason);
+  const trimmed = v.trim();
+  if (trimmed.length < minLen || v.length > maxLen) throw new Error(reason);
+  return v;
+}
+
+function assertNoSecrets(value, reason) {
+  for (const pattern of FORBIDDEN_SECRET_PATTERNS) {
+    if (pattern.test(value)) throw new Error(reason);
+  }
+}
+
+function validateRedirectUri(raw, loopbackMode) {
+  assertBoundedString(raw, 8, 2048, 'redirect_uri_invalid');
+  if (raw.includes('*')) throw new Error('redirect_uri_wildcard_forbidden');
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error('redirect_uri_invalid');
+  }
+  // URL.search/hash are empty for a bare trailing "?" or "#", so check the
+  // raw string too: an empty query/fragment delimiter is still a component.
+  if (
+    url.username || url.password || url.search || url.hash ||
+    raw.includes('?') || raw.includes('#')
+  ) {
+    throw new Error('redirect_uri_components_forbidden');
+  }
+  if (url.protocol === 'https:') {
+    if (isReservedHttpsHost(url.hostname)) {
+      throw new Error('redirect_uri_https_host_invalid');
+    }
+    if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
+    return null;
+  }
+  if (url.protocol === 'http:') {
+    if (loopbackMode === 'none') throw new Error('loopback_redirect_forbidden_for_none_mode');
+    if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost' && url.hostname !== '[::1]') {
+      throw new Error('redirect_uri_non_loopback_http');
+    }
+    const portMatch = /^http:\/\/(?:\[::1\]|127\.0\.0\.1|localhost):([1-9][0-9]{0,4})(?:\/|$)/.exec(raw);
+    if (!portMatch) throw new Error('redirect_uri_loopback_port_required');
+    const port = Number(portMatch[1]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error('redirect_uri_loopback_port_required');
+    }
+    if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
+    return port;
+  }
+  throw new Error('redirect_uri_protocol_invalid');
+}
+
+// An IPv4-mapped IPv6 host names the same IPv4 host as the address it maps.
+// The URL parser serialises ::ffff:127.0.0.1 as [::ffff:7f00:1], so the
+// plain-IPv4 patterns below never see it; refuse the mapped 127.0.0.0/8 and
+// ::ffff:0.0.0.0/8 forms here. A mapped public address stays valid.
+function isMappedLoopbackOrUnspecified(host) {
+  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = Number.parseInt(match[1], 16);
+  const low = Number.parseInt(match[2], 16);
+  if ((high >> 8) === 0) return true; // ::ffff:0.0.0.0/8
+  return (high >> 8) === 127; // ::ffff:127.0.0.0/8
+}
+
+// Private, link-local and CGNAT IPv4 ranges, plus IPv6 unique-local and
+// link-local literals, are not public hosts either.
+function isPrivateIpv4(first, second) {
+  return (
+    first === 10 ||
+    (first === 172 && second >= 16 && second <= 31) ||
+    (first === 192 && second === 168) ||
+    (first === 169 && second === 254) ||
+    (first === 100 && second >= 64 && second <= 127)
+  );
+}
+function isPrivateIpv4Host(host) {
+  const match = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  return match !== null && isPrivateIpv4(Number(match[1]), Number(match[2]));
+}
+function isMappedPrivateIpv4(host) {
+  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = Number.parseInt(match[1], 16);
+  return isPrivateIpv4(high >> 8, high & 0xff);
+}
+function isPrivateIpv6Host(host) {
+  const match = /^\[([0-9a-f]{1,4}):/.exec(host);
+  if (!match) return false;
+  const first = Number.parseInt(match[1], 16);
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+}
+
+// An https URL in a manifest must name a public host. A trailing root dot is
+// the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
+// whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
+// and docs_url share this list.
+function isReservedHttpsHost(hostname) {
+  const host = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+  return (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    /^127\.\d+\.\d+\.\d+$/.test(host) ||
+    /^0\.\d+\.\d+\.\d+$/.test(host) ||
+    isMappedLoopbackOrUnspecified(host) ||
+    isPrivateIpv4Host(host) ||
+    isMappedPrivateIpv4(host) ||
+    isPrivateIpv6Host(host) ||
+    host === '[::1]' ||
+    host === '[::]' ||
+    host.endsWith('.invalid')
+  );
+}
+
+export function validateConnectorManifest(manifest, allowedScopes) {
+  if (!isPlainObject(manifest)) throw new Error('manifest_not_object');
+  const keys = Reflect.ownKeys(manifest);
+  if (!keys.every((k) => typeof k === 'string')) throw new Error('manifest_invalid_keys');
+  for (const key of keys) {
+    if (!ALLOWED_KEYS.has(key)) throw new Error(`manifest_unknown_field:${key}`);
+  }
+  for (const key of REQUIRED_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(manifest, key)) {
+      throw new Error(`manifest_missing_field:${key}`);
+    }
+  }
+
+  const schemaVersion = readOwn(manifest, 'schema_version', 'schema_version_invalid');
+  if (schemaVersion !== CONNECTOR_SCHEMA_VERSION) throw new Error('schema_version_invalid');
+
+  const hostId = readOwn(manifest, 'host_id', 'host_id_invalid');
+  if (typeof hostId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,31}$/.test(hostId)) {
+    throw new Error('host_id_invalid');
+  }
+  assertNoSecrets(hostId, 'host_id_contains_secret');
+
+  const displayName = assertBoundedString(
+    readOwn(manifest, 'display_name', 'display_name_invalid'),
+    1,
+    80,
+    'display_name_invalid',
+  );
+  assertNoSecrets(displayName, 'display_name_contains_secret');
+
+  const transport = readOwn(manifest, 'transport', 'transport_invalid');
+  if (transport !== 'streamable_http' && transport !== 'stdio_bridge') {
+    throw new Error('transport_invalid');
+  }
+
+  const mcpEndpoint = readOwn(manifest, 'mcp_endpoint', 'mcp_endpoint_invalid');
+  if (mcpEndpoint !== SPAWN_MCP_ENDPOINT) throw new Error('mcp_endpoint_invalid');
+
+  const authFlow = readOwn(manifest, 'auth_flow', 'auth_flow_invalid');
+  if (authFlow !== 'oauth2_pkce_s256') throw new Error('auth_flow_invalid');
+
+  const clientId = readOwn(manifest, 'client_id', 'client_id_invalid');
+  if (
+    clientId !== null &&
+    (typeof clientId !== 'string' || !/^[A-Za-z0-9_-]{2,64}$/.test(clientId))
+  ) {
+    throw new Error('client_id_invalid');
+  }
+  if (typeof clientId === 'string') assertNoSecrets(clientId, 'client_id_contains_secret');
+
+  const loopbackMode = readOwn(manifest, 'loopback_port_mode', 'loopback_port_mode_invalid');
+  if (loopbackMode !== 'none' && loopbackMode !== 'fixed' && loopbackMode !== 'rfc8252_ephemeral') {
+    throw new Error('loopback_port_mode_invalid');
+  }
+
+  const redirectUris = readOwn(manifest, 'redirect_uris', 'redirect_uris_invalid');
+  if (!Array.isArray(redirectUris) || redirectUris.length === 0 || redirectUris.length > 8) {
+    throw new Error('redirect_uris_invalid');
+  }
+  const seenUris = new Set();
+  let loopbackCount = 0;
+  const loopbackPorts = new Set();
+  for (let i = 0; i < redirectUris.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(redirectUris, i)) {
+      throw new Error('redirect_uris_sparse');
+    }
+    const uri = redirectUris[i];
+    if (seenUris.has(uri)) throw new Error('redirect_uris_duplicate');
+    seenUris.add(uri);
+    assertNoSecrets(uri, 'redirect_uri_contains_secret');
+    const loopbackPort = validateRedirectUri(uri, loopbackMode);
+    if (loopbackPort !== null) {
+      loopbackCount += 1;
+      loopbackPorts.add(loopbackPort);
+    }
+  }
+  if ((loopbackMode === 'fixed' || loopbackMode === 'rfc8252_ephemeral') && loopbackCount === 0) {
+    throw new Error('loopback_redirect_required');
+  }
+  // "fixed" means the host binds one exact loopback port (template README):
+  // two different ports contradict the mode and leave one URI dead.
+  if (loopbackMode === 'fixed' && loopbackPorts.size > 1) {
+    throw new Error('loopback_fixed_port_mismatch');
+  }
+
+  const allowedScopeSet = new Set(allowedScopes);
+  const requestedScopes = readOwn(manifest, 'requested_scopes', 'requested_scopes_invalid');
+  if (!Array.isArray(requestedScopes) || requestedScopes.length === 0 || requestedScopes.length > 32) {
+    throw new Error('requested_scopes_invalid');
+  }
+  const seenScopes = new Set();
+  for (let i = 0; i < requestedScopes.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(requestedScopes, i)) {
+      throw new Error('requested_scopes_sparse');
+    }
+    const scope = requestedScopes[i];
+    if (typeof scope !== 'string' || !allowedScopeSet.has(scope)) {
+      throw new Error(`requested_scope_unknown:${String(scope)}`);
+    }
+    if (seenScopes.has(scope)) throw new Error('requested_scopes_duplicate');
+    seenScopes.add(scope);
+  }
+
+  const status = readOwn(manifest, 'status', 'status_invalid');
+  if (status !== 'proposed' && status !== 'documented' && status !== 'verified') {
+    throw new Error('status_invalid');
+  }
+
+  let verifiedHostVersion;
+  if (Object.prototype.hasOwnProperty.call(manifest, 'verified_host_version')) {
+    verifiedHostVersion = assertBoundedString(
+      readOwn(manifest, 'verified_host_version', 'verified_host_version_invalid'),
+      1,
+      120,
+      'verified_host_version_invalid',
+    );
+    assertNoSecrets(verifiedHostVersion, 'verified_host_version_contains_secret');
+  }
+  if (status === 'verified') {
+    if (clientId === null) throw new Error('verified_requires_client_id');
+    if (!verifiedHostVersion) throw new Error('verified_requires_host_version');
+  }
+
+  if (Object.prototype.hasOwnProperty.call(manifest, 'setup_command')) {
+    const setupCommand = assertBoundedString(
+      readOwn(manifest, 'setup_command', 'setup_command_invalid'),
+      1,
+      512,
+      'setup_command_invalid',
+    );
+    assertNoSecrets(setupCommand, 'setup_command_contains_secret');
+  }
+
+  const docsUrlRaw = assertBoundedString(
+    readOwn(manifest, 'docs_url', 'docs_url_invalid'),
+    10,
+    512,
+    'docs_url_invalid',
+  );
+  let docsUrl;
+  try {
+    docsUrl = new URL(docsUrlRaw);
+  } catch {
+    throw new Error('docs_url_invalid');
+  }
+  if (
+    docsUrl.protocol !== 'https:' ||
+    docsUrl.username ||
+    docsUrl.password ||
+    docsUrl.href !== docsUrlRaw ||
+    isReservedHttpsHost(docsUrl.hostname)
+  ) {
+    throw new Error('docs_url_invalid');
+  }
+  assertNoSecrets(docsUrlRaw, 'docs_url_contains_secret');
+
+  return {
+    host_id: hostId,
+    display_name: displayName.trim(),
+    transport,
+    client_id: clientId,
+    loopback_port_mode: loopbackMode,
+    redirect_count: redirectUris.length,
+    scope_count: requestedScopes.length,
+    status,
+  };
+}
+
+/** Parse a manifest, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a manifest carrying two
+ * "requested_scopes" fields would be validated as the second value while a
+ * reader that keeps the first sees different scopes. Same guard
+ * mods/check.mjs applies to mod manifests. */
+export function parseManifestJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
+export async function readConnectorFileBounded(filePath) {
+  const info = await lstat(filePath);
+  if (!info.isFile()) throw new Error('file_not_regular');
+  if (info.size > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
+  const handle = await open(filePath, flags);
+  try {
+    const fdInfo = await handle.stat();
+    if (!fdInfo.isFile()) throw new Error('file_not_regular');
+    if (fdInfo.size > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+    const buf = Buffer.allocUnsafe(MAX_CONNECTOR_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_CONNECTOR_BYTES) throw new Error('manifest_too_large');
+    const slice = buf.subarray(0, offset);
+    if (slice.length >= 3 && slice[0] === 0xef && slice[1] === 0xbb && slice[2] === 0xbf) {
+      throw new Error('invalid_json');
+    }
+    try {
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(slice);
+      return parseManifestJson(text);
+    } catch {
+      throw new Error('invalid_json');
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+async function discoverConnectorFiles(connectorsDir) {
+  const entries = await readdir(connectorsDir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    // A skipped host folder would let --all pass without checking it, so only
+    // a symlink to a regular file is skipped; a symlinked folder, a dangling
+    // link, or a non-file target (device, FIFO, ...) fails the scan.
+    if (entry.isSymbolicLink()) {
+      const target = await statPath(join(connectorsDir, entry.name)).catch(() => undefined);
+      if (target?.isFile()) continue;
+      throw new Error(`connector_entry_symlink:${entry.name}`);
+    }
+    if (!entry.isDirectory()) continue;
+    const candidate =
+      entry.name === 'template'
+        ? join(connectorsDir, entry.name, 'connector.example.json')
+        : join(connectorsDir, entry.name, 'connector.json');
+    let stat;
+    try {
+      stat = await lstat(candidate);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw new Error(`connector_manifest_missing:${entry.name}`);
+      throw err;
+    }
+    if (!stat.isFile()) throw new Error(`connector_manifest_not_regular:${entry.name}`);
+    // Keep the folder name with each manifest so --all can check that a
+    // manifest sits in the folder of the host it claims. The template
+    // folder's example manifest is exempt: it names no real host folder.
+    files.push([candidate, entry.name === 'template' ? null : entry.name]);
+  }
+  return files;
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  if (args.length === 0) throw new Error('usage_error');
+
+  const connectorsDir = dirname(fileURLToPath(import.meta.url));
+  const contractBytes = await readFile(
+    new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url),
+    'utf8',
+  );
+  const contract = JSON.parse(contractBytes);
+  const allowedScopes = contract?.auth?.scopes;
+  if (!Array.isArray(allowedScopes) || allowedScopes.length === 0) {
+    throw new Error('contract_scopes_unavailable');
+  }
+
+  const scanAll = args.length === 1 && args[0] === '--all';
+  const targets = scanAll
+    ? await discoverConnectorFiles(connectorsDir)
+    : args.map((p) => [resolve(p), null]);
+  if (targets.length === 0) throw new Error('no_connector_manifests_found');
+
+  const results = [];
+  const seenHostIds = new Set();
+  for (const [target, expectedHostId] of targets) {
+    const manifest = await readConnectorFileBounded(target);
+    const result = validateConnectorManifest(manifest, allowedScopes);
+    if (scanAll && expectedHostId !== null && result.host_id !== expectedHostId) {
+      throw new Error(`connector_host_id_mismatch:${expectedHostId}`);
+    }
+    if (scanAll && seenHostIds.has(result.host_id)) {
+      throw new Error(`connector_host_id_duplicate:${result.host_id}`);
+    }
+    seenHostIds.add(result.host_id);
+    results.push(result);
+  }
+  console.log(JSON.stringify({ status: 'ok', count: results.length, connectors: results }, null, 2));
+}
+
+function isCliEntry(entryArg) {
+  if (!entryArg) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+
+if (isCliEntry(process.argv[1])) {
+  try {
+    await main();
+  } catch (err) {
+    const reason =
+      ['ENOENT', 'EACCES', 'EISDIR', 'ELOOP', 'ENOTDIR'].includes(err?.code)
+        ? 'file_unavailable'
+        : typeof err?.message === 'string'
+          ? err.message
+          : 'invalid_connector_manifest';
+    console.error(JSON.stringify({ status: 'validation_failed', reason }));
+    process.exitCode = 1;
+  }
+}

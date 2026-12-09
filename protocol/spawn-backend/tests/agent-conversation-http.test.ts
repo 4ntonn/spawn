@@ -150,6 +150,24 @@ describe("conversation HTTP mutation authority", () => {
       ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
       expect(f.snapshot()).toBe(before);
     });
+  it("rechecks authority after installation lookup before listing", async () => {
+    const f = fixture();
+    f.store.open(actor, {
+      idempotency_key: "seed",
+      target: { kind: "backroom", alias: "al1c3" },
+    });
+    f.ports.installation = async () => {
+      await Promise.resolve();
+      f.revoke();
+      return { installation_id: "sender", bot_name: "Sender" };
+    };
+    await expect(
+      routeAgentConversations(
+        new Request("https://spawn.test/api/v1/external-work/conversations"),
+        f.ports,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+  });
   it("rejects a changed authority snapshot before persisting open", async () => {
     const f = fixture();
     const before = f.snapshot();

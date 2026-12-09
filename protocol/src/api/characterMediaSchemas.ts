@@ -154,7 +154,16 @@ const characterPrompt = z
 const characterRequestBase = z.discriminatedUnion("kind", [
   imageSettings.extend({
     prompt: characterPrompt,
-    input_references: z.array(imageReference).max(4).optional(),
+    input_references: z
+      .array(imageReference)
+      .max(4)
+      .refine(
+        (refs) =>
+          new Set(refs.map((ref) => ref.artifact.artifact_id)).size ===
+          refs.length,
+        { message: "Duplicate input reference artifact" },
+      )
+      .optional(),
   }),
   videoSettings
     .extend({
@@ -201,6 +210,19 @@ const characterRequestBase = z.discriminatedUnion("kind", [
         issue.addIssue({
           code: "custom",
           message: "Choose references or keyframes",
+        });
+      if (
+        value.input_references &&
+        new Set(
+          value.input_references.map(
+            (ref) => `${ref.type}:${ref.role}:${ref.artifact.artifact_id}`,
+          ),
+        ).size !== value.input_references.length
+      )
+        issue.addIssue({
+          code: "custom",
+          path: ["input_references"],
+          message: "Duplicate input reference artifact",
         });
       if (
         value.frame_images &&
@@ -377,7 +399,11 @@ export const characterCapabilities = z
     (value) =>
       new Set(value.references.map((reference) => reference.artifact_id))
         .size === value.references.length,
-  );
+  )
+  .refine((value) => !value.available || value.reason === null, {
+    path: ["reason"],
+    message: "Available character capabilities must not include a reason",
+  });
 export const characterWorkflow = z
   .object({
     workflow_id: id,
@@ -414,7 +440,12 @@ export const characterJob = z
     reservation: z.enum(["held", "settled", "released"]),
     held_micro_usd: characterAmount,
     actual_micro_usd: characterAmount.nullable(),
-    artifact_ids: z.array(id),
+    artifact_ids: z
+      .array(id)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Duplicate artifact_id in artifact_ids",
+      ),
     error_code: z.string().nullable(),
     cancel_capability: z.literal("stop_future_steps_only"),
     bank_state: z.enum([
@@ -451,8 +482,23 @@ export const characterReview = z
   .refine((value) => value.workflow.kind === value.request.kind)
   .refine(
     (value) =>
+      new Set(value.context_snapshot.map((entry) => entry.context_id)).size ===
+      value.context_snapshot.length,
+    {
+      path: ["context_snapshot"],
+      message: "Duplicate context_id in context_snapshot",
+    },
+  )
+  .refine(
+    (value) =>
       new Set(value.input_artifact_ids).size ===
       value.input_artifact_ids.length,
+  )
+  .refine(
+  (value) =>
+    new Set(value.context_snapshot.map((entry) => entry.context_id))
+    .size === value.context_snapshot.length,
+    "Duplicate context_id in context_snapshot",
   );
 export const characterCreate = z
   .object({

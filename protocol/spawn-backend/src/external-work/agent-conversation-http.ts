@@ -13,7 +13,7 @@ import {
   type BullOrder,
 } from "./bull-funded-order";
 import { routeBullServices, type BullServicePorts } from "./bull-service-http";
-import { boundedBytes } from "./request-body";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 import type { ExternalPrincipal } from "./contracts";
 import {
   AgentConversationStore,
@@ -152,6 +152,7 @@ export async function routeAgentConversations(
       url.searchParams.get("cursor") ?? undefined,
     );
     data = ports.store.list(await actorFor(await fresh()), cursor);
+    await fresh();
   } else if (request.method === "GET" && path.endsWith("/bull-order")) {
     const id = /^\/conversations\/([A-Za-z0-9_-]{1,128})\/bull-order$/.exec(
       path,
@@ -198,7 +199,7 @@ export async function routeAgentConversations(
   } else {
     assert(request.method === "POST" && !url.search, "METHOD_NOT_ALLOWED", 405);
     assert(
-      request.headers.get("content-type")?.split(";")[0] === "application/json",
+      isJsonMediaType(request.headers.get("content-type")),
       "JSON_REQUIRED",
       415,
     );

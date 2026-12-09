@@ -75,6 +75,21 @@ class RunnerInputValidationTest(unittest.TestCase):
         )
         self.assertEqual(clips_capped, [])
 
+    def test_from_shorts_skips_subsecond_clips(self):
+        job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        clips = runner._from_shorts(
+            [
+                {"start": 2.0, "end": 2.5, "title": "half second"},
+                {"start": 29.8, "end": 30.5, "title": "clamped tail"},
+                {"start": 4.0, "end": 5.0, "title": "exactly one second"},
+            ],
+            transcript,
+            job,
+            {"width": 1920, "height": 1080},
+        )
+        self.assertEqual([clip["title"] for clip in clips], ["exactly one second"])
+
     def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
         ass = runner._ass(
             [
@@ -89,6 +104,136 @@ class RunnerInputValidationTest(unittest.TestCase):
         dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
         self.assertEqual(len(dialogues), 1)
         self.assertIn("valid line", dialogues[0])
+
+    def test_ass_time_rounds_to_nearest_centisecond(self):
+        self.assertEqual(runner._ass_time(9), "0:00:00.01")
+        self.assertEqual(runner._ass_time(1005), "0:00:01.01")
+        self.assertEqual(runner._ass_time(59_995), "0:01:00.00")
+        # Rounding endpoints independently must not collapse a
+        # positive-duration caption to a zero-length Dialogue event.
+        for from_ms, to_ms, expected in [
+            (0, 9, "Dialogue: 0,0:00:00.00,0:00:00.01,Default"),
+            (1, 4, "Dialogue: 0,0:00:00.00,0:00:00.01,Default"),
+            (6, 14, "Dialogue: 0,0:00:00.01,0:00:00.02,Default"),
+        ]:
+            with self.subTest(from_ms=from_ms, to_ms=to_ms):
+                ass = runner._ass(
+                    [{"text": "brief", "from_ms": from_ms, "to_ms": to_ms}],
+                    duration_ms=5000,
+                )
+                dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+                self.assertEqual(len(dialogues), 1)
+                self.assertIn(expected, dialogues[0])
+        # A caption beginning in the final 5 ms of the clip must stay
+        # inside the clip boundary, not round to 1.00-1.01 in a 1 s clip.
+        ass = runner._ass(
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[0])
+        # The karaoke (word-timed) path must apply the same logic: a word
+        # in the final milliseconds was dropped entirely because both
+        # endpoints rounded to 1.00, emitting no Dialogue event at all.
+        ass = runner._ass(
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            [{"text": "tail", "from_ms": 996, "to_ms": 1000}],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Karaoke", dialogues[0])
+        # Adjacent words around a centisecond boundary must not overlap:
+        # 987-996 ms and 996-1000 ms both formatted as 0.99-1.00 when
+        # resolved independently. Both events stay, split at 0.99.
+        ass = runner._ass(
+            [{"text": "one two", "from_ms": 987, "to_ms": 1000}],
+            [
+                {"text": "one", "from_ms": 987, "to_ms": 996},
+                {"text": "two", "from_ms": 996, "to_ms": 1000},
+            ],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 2)
+        self.assertIn("Dialogue: 0,0:00:00.98,0:00:00.99,Karaoke", dialogues[0])
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Karaoke", dialogues[1])
+        self.assertEqual(dialogues[0].split(",")[2], dialogues[1].split(",")[1])
+        # Same for adjacent sentence captions without word timing.
+        ass = runner._ass(
+            [
+                {"text": "one", "from_ms": 987, "to_ms": 996},
+                {"text": "two", "from_ms": 996, "to_ms": 1000},
+            ],
+            duration_ms=1000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 2)
+        self.assertIn("Dialogue: 0,0:00:00.98,0:00:00.99,Default", dialogues[0])
+        self.assertIn("Dialogue: 0,0:00:00.99,0:00:01.00,Default", dialogues[1])
+        self.assertEqual(dialogues[0].split(",")[2], dialogues[1].split(",")[1])
+        # A dense cluster of sub-centisecond words must coalesce within
+        # its local window instead of repacking into the next cue: 30
+        # one-millisecond words at 1000-1030 ms pushed the following
+        # normal cue from 1.04 s to 1.30 s.
+        words = [
+            {"text": f"w{index}", "from_ms": 1000 + index, "to_ms": 1001 + index}
+            for index in range(30)
+        ] + [{"text": "normal", "from_ms": 1040, "to_ms": 1540}]
+        ass = runner._ass(
+            [{"text": " ".join(word["text"] for word in words), "from_ms": 1000, "to_ms": 1540}],
+            words,
+            duration_ms=2000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(
+            [(line.split(",")[1], line.split(",")[2]) for line in dialogues],
+            [
+                ("0:00:01.00", "0:00:01.01"),
+                ("0:00:01.01", "0:00:01.02"),
+                ("0:00:01.02", "0:00:01.03"),
+                ("0:00:01.04", "0:00:01.54"),
+            ],
+        )
+        # Dense sentence captions are not coalesced, since merging them
+        # would drop caption text; the normal cue stays anchored.
+        ass = runner._ass(
+            [
+                {"text": f"w{index}", "from_ms": 1000 + index, "to_ms": 1001 + index}
+                for index in range(30)
+            ]
+            + [{"text": "normal", "from_ms": 1040, "to_ms": 1540}],
+            duration_ms=2000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 31)
+        self.assertIn("Dialogue: 0,0:00:01.04,0:00:01.54,Default", dialogues[-1])
+        # Long words separated by a short word can still overlap at a
+        # non-centisecond clip tail: 1985-2005 and 2008-2018 ms in a
+        # 2018 ms clip both reached 2.01 s, emitting 1.99-2.01 and
+        # 2.00-2.01. Neither long word is anchored then; the tail
+        # coalesces/shrinks to disjoint intervals ending at 2.01 s.
+        words = [
+            {"text": "one", "from_ms": 1965, "to_ms": 1985},
+            {"text": "two", "from_ms": 1985, "to_ms": 2005},
+            {"text": "three", "from_ms": 2005, "to_ms": 2008},
+            {"text": "four", "from_ms": 2008, "to_ms": 2018},
+        ]
+        ass = runner._ass(
+            [{"text": "one two three four", "from_ms": 1965, "to_ms": 2018}],
+            words,
+            duration_ms=2018,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(
+            [(line.split(",")[1], line.split(",")[2]) for line in dialogues],
+            [
+                ("0:00:01.97", "0:00:01.99"),
+                ("0:00:01.99", "0:00:02.00"),
+                ("0:00:02.00", "0:00:02.01"),
+            ],
+        )
 
     def test_huge_integer_timestamps_do_not_raise_overflow_error(self):
         huge = 10**400

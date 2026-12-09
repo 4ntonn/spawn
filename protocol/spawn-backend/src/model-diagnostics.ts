@@ -50,11 +50,19 @@ export type GatewayErrorDiagnostic = z.infer<typeof gatewayErrorSchema>;
 /** Public accounting facts only; written after both settlement commits. */
 export const modelSettlementSchema = z
   .object({
-    provider_model: z.string().min(1).max(256),
+    provider_model: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((value) => value.trim() === value && value.length > 0),
     input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     settled_micro_usd: z.string().regex(/^(0|[1-9][0-9]*)$/),
-    pricing_version: z.string().min(1).max(256),
+    pricing_version: z
+      .string()
+      .min(1)
+      .max(256)
+      .refine((value) => value.trim() === value && value.length > 0),
   })
   .strict();
 

@@ -14,6 +14,8 @@ const capture = Buffer.from(run('sample-capture').stdout);
 const draft = {
   schema_version: 'spawn.conversation-proposal-draft.v1', conversation_id: 'conversation_1',
   draft_id: 'draft_1', agreement: 'both_installations', transcript_hash: 'sha256:' + 'a'.repeat(64),
+  status: 'draft', funding: 'owner_approval_required', submitted: false,
+  spends: false, publishes: false, job_id: null,
   proposal: proposalFor(capture),
 };
 
@@ -67,6 +69,10 @@ test('different capture bytes, price, transcript, original draft or verdict cann
   const delivery = reportBytes(capture, draft);
   assert.throws(() => reportBytes(Buffer.concat([capture, Buffer.from(' ')]), draft), /proposal_mismatch/);
   assert.throws(() => reportBytes(capture, { ...draft, agreement: 'initiator_only' }), /bilateral_draft_required/);
+  for (const change of [{ status: 'submitted' }, { funding: 'funded' }, { submitted: true },
+    { spends: true }, { publishes: true }, { job_id: 'job_1' }]) {
+    assert.throws(() => reportBytes(capture, { ...draft, ...change }), /bilateral_draft_required/);
+  }
   for (const change of [{ draft_id: 'another_draft' }, { conversation_id: 'another_conversation' },
     { transcript_hash: 'sha256:' + 'b'.repeat(64) }]) {
     assert.throws(() => verifyDelivery(capture, { ...draft, ...change }, delivery), /delivery_mismatch/);

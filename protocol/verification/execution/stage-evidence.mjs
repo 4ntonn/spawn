@@ -63,10 +63,16 @@ export class ResearchStageEvidence {
       context.original)[0];
     if (!row) return null;
     if (row.delivery !== context.deliveryId) throw Error('stage original already belongs to another delivery');
-    let record;
-    try { record = JSON.parse(row.record); } catch { throw Error('corrupt stage evidence'); }
-    const proof = bytes(row.proof, 8 * 1024 * 1024);
-    if (!record || typeof record !== 'object' || Array.isArray(record) || sha(row.record) !== row.record_sha256 || canonicalJson(record.assignment) !== canonicalJson(context.delivery.assignment) ||
+    if (typeof row.record !== 'string') throw Error('corrupt stage evidence');
+    let record, proof, recordCanonical, assignmentCanonical;
+    try {
+      record = JSON.parse(row.record);
+      proof = bytes(row.proof, 8 * 1024 * 1024);
+      if (!record || typeof record !== 'object' || Array.isArray(record)) throw Error('corrupt stage evidence');
+      recordCanonical = canonicalJson(record);
+      assignmentCanonical = canonicalJson(record.assignment);
+    } catch { throw Error('corrupt stage evidence'); }
+    if (recordCanonical !== row.record || sha(row.record) !== row.record_sha256 || assignmentCanonical !== canonicalJson(context.delivery.assignment) ||
         !isRef(record.verification?.profile) || !isRef(record.verification?.rule) ||
         record.version !== version || record.delivery_id !== row.delivery || record.stage !== context.stage ||
         record.envelope_sha256 !== sha(canonicalJson(context.delivery)) ||
@@ -147,6 +153,7 @@ export class ResearchStageEvidence {
     const selection = this.#selection('reverify', subject, context);
     const retained = this.#load(context);
     if (!retained || selection.profile !== retained.record.verification.profile ||
+        (selection.rule !== undefined && selection.rule !== retained.record.verification.rule) ||
         selection.input_sha256 !== retained.record.input_sha256 ||
         selection.artifact_sha256 !== retained.record.artifact_sha256) throw Error('historical stage selection mismatch');
     return { context, selection, retained };
@@ -177,7 +184,7 @@ export class ResearchStageEvidence {
       const latest = this.read(subject, deliveryId, stage);
       const policy = this.#selection('reverify', subject, context);
       if (!latest || canonicalJson(latest.record) !== canonicalJson(retained.record) ||
-          policy.profile !== selection.profile || policy.fence !== selection.fence ||
+          policy.profile !== selection.profile || policy.rule !== selection.rule || policy.fence !== selection.fence ||
           policy.localVerifier !== selection.localVerifier || policy.input_sha256 !== selection.input_sha256 ||
           policy.artifact_sha256 !== selection.artifact_sha256) throw Error('historical stage changed');
       return latest.record;

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { PublicServiceOffer } from "../collaboration-contracts";
 import type { RoomCapability } from "../room-contracts";
 import { assert, bytes, hash } from "../common";
+import { identifier } from "../compute-credit-contracts";
 import {
   acceptanceSchema,
   artifactManifestSchema,
@@ -71,10 +72,20 @@ export function createServiceCard(
     422,
   );
   const available = offer.enabled && capability.available;
-  const capabilityReason =
+  // unavailable_reason is an identifier, but RoomCapability.reason is a
+  // free-form string: a descriptive reason ("provider quota exceeded") is
+  // not a valid identifier, so keep it only when it parses as one and fall
+  // back to the generic code otherwise — same as a blank reason. Passing
+  // the raw string through made the card unpublishable (the schema parse
+  // below threw COMMISSION_CONTRACT_INVALID) for any room whose capability
+  // carried a human-readable reason.
+  const rawReason =
     typeof capability.reason === "string" && capability.reason.trim().length > 0
       ? capability.reason
       : "CAPABILITY_UNAVAILABLE";
+  const capabilityReason = identifier.safeParse(rawReason).success
+    ? rawReason
+    : "CAPABILITY_UNAVAILABLE";
   // Pick fields explicitly: even a trusted object with extra fields cannot leak them.
   return parse(serviceCardSchema, {
     schema_version: "room_service.v1",
