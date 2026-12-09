@@ -53,6 +53,20 @@ export const catalogueSchema = z
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
 const nonBlankString = z.string().trim().min(1);
+// A route id / pricing version is an identifier shown in the model-options
+// listing, so trim-only is not enough: a joiner-only value renders as
+// nothing — the same hole #1078 closed for model_selection_id and #1080
+// for unavailable reasons, here in generation_routes, which has no
+// referential check to catch it (unlike recommended/alternative model ids,
+// which must name a model in the catalogue). Property form, same literal
+// as the reasons guard, so the two cannot drift apart.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+const nonBlankVisible = z
+  .string()
+  .trim()
+  .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
 // A reason is display text, so keep it verbatim; only blankness is refused.
 // A whitespace-only reason is the same missing explanation as null, which
 // the availability consistency checks below already reject.
@@ -103,8 +117,8 @@ export const modelOptionsSchema = z
         generation_routes: z
           .array(
             z.object({
-              route_id: nonBlankString,
-              pricing_version: nonBlankString,
+              route_id: nonBlankVisible,
+              pricing_version: nonBlankVisible,
             }),
           )
           .refine(
