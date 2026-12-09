@@ -60,6 +60,10 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
       "\u2800",
       "\u200B",
       "\u3164\u115F\uFE0F",
+      // Default_Ignorable members the old hand-kept set missed (#1078):
+      "\u200E",
+      "\u00AD",
+      "\u034F",
     ]) {
       expect(
         providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: blankOnly })

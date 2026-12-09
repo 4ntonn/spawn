@@ -1,16 +1,23 @@
 import { z } from "zod";
 
 /**
- * Characters that render as nothing on their own: joiners (U+200C/U+200D),
- * zero-widths (U+200B, U+FEFF, U+2060, U+180E), blank/filler (U+2800,
- * U+3164, U+115F) and the variation selector (U+FE0F). Stripping them from
- * the validation copy only — visible text keeps its shaping, so Persian
- * text with ZWNJ still parses. `name` is deliberately NOT guarded by this:
- * a blank-rendering display name must not reject the whole catalogue (or
- * the model-options list); it renders as the "Model name unavailable"
- * fallback instead (see friendlyModelName in modelCatalogue.ts).
+ * Characters that render as nothing on their own: the Unicode
+ * Default_Ignorable_Code_Point property (joiners, zero-widths, soft
+ * hyphen, variation selectors, invisible operators, bidi marks, …) plus
+ * the two blank/filler chars outside that property (U+2800 Braille blank;
+ * U+115F Hangul choseong filler, kept explicit so the set cannot drift
+ * if the property ever changes). The property form is deliberate: a
+ * hand-kept list of code points drifted before (see #1078 review — an
+ * id of only U+200E/U+00AD/U+034F parsed as visible). Stripping them
+ * from the validation copy only — visible text keeps its shaping, so
+ * Persian text with ZWNJ still parses. `name` is deliberately NOT
+ * guarded by this: a blank-rendering display name must not reject the
+ * whole catalogue (or the model-options list); it renders as the
+ * "Model name unavailable" fallback instead (see friendlyModelName in
+ * modelCatalogue.ts). Same pattern as the unavailable-reason guard in
+ * modelCatalogue.ts, so the two cannot drift apart.
  */
-const BLANK_RENDERING = /[\u200B\u200C\u200D\u2060\uFEFF\u180E\u2800\u3164\u115F\uFE0F]/g;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
 export const hasVisibleContent = (value: string): boolean =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 
