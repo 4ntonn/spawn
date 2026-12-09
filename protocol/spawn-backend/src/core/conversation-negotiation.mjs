@@ -70,19 +70,12 @@ function shape(x, required, optional = []) {
 /** Canonical plain-JSON copy; canonical-form failures become a typed refusal. */
 function clean(raw, code = 'CONVERSATION_INVALID') { try { return JSON.parse(canonicalJson(raw)); } catch { fail(code); } }
 function text(x, max) { check(typeof x === 'string' && x.isWellFormed() && x.length > 0 && [...x].length <= max); return x; }
-// Visible content, the same rule as commissioning's bounded text: a value of
-// only U+200C/U+200D (or joiners wrapped in spaces) is still blank, and format
-// or control characters can spoof what the counterparty sees. U+200C/U+200D
-// themselves stay allowed inside visible text — ordinary script shaping in
-// Persian/Arabic writing, not direction overrides. Labels are single-line
-// display strings, so tab, newline and CR have no legitimate use in them.
-const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+// Prose permits U+200B word breaks; labels stay single-line. Script-shaping
+// joiners are allowed in either, provided visible text remains.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
-function visibleText(x, max, singleLine = false) {
-  text(x, max);
-  // Strip the allowed joiners from the validation copy only; the original
-  // text is returned and stored unchanged.
-  check(x.replace(/[\u200C\u200D]/g, '').trim().length > 0);
+function visibleText(x, singleLine = false) {
+  check(x.replace(/[\u200B\u200C\u200D]/g, '').trim().length > 0);
   check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
   return x;
 }
@@ -97,14 +90,14 @@ function principal(raw) {
 }
 function parseTerms(raw) {
   const t = clean(raw); shape(t, ['purpose']);
-  visibleText(t.purpose, 1000);
+  text(t.purpose, 1000);
   return t;
 }
 function parseScope(raw) {
   const s = clean(raw); shape(s, ['title', 'deliverable', 'acceptance_criteria']);
-  visibleText(s.title, 100, true); visibleText(s.deliverable, 4096);
+  text(s.title, 100); text(s.deliverable, 4096);
   check(Array.isArray(s.acceptance_criteria) && s.acceptance_criteria.length > 0 && s.acceptance_criteria.length <= 16);
-  s.acceptance_criteria.forEach(c => visibleText(c, 512));
+  s.acceptance_criteria.forEach(c => text(c, 512));
   return s;
 }
 /** An unfunded proposal draft, bounded as `spawn_draft_conversation_proposal`
@@ -115,14 +108,14 @@ function parseProposal(p) {
   shape(p, ['title', 'summary', 'deliverable', 'acceptance_criteria'], ['proposed_micro_usdc', 'proposed_micro_usdg']);
   const c = p.acceptance_criteria;
   check(Array.isArray(c) && Object.getPrototypeOf(c) === Array.prototype && c.length > 0 && c.length <= 16 && Reflect.ownKeys(c).length === c.length + 1);
-  const acceptance_criteria = c.map((_, i) => { const d = Object.getOwnPropertyDescriptor(c, String(i)); check(d && 'value' in d && d.enumerable); return visibleText(d.value, 4096); });
+  const acceptance_criteria = c.map((_, i) => { const d = Object.getOwnPropertyDescriptor(c, String(i)); check(d && 'value' in d && d.enumerable); return text(d.value, 4096); });
   const proposed_micro_usdc = Object.hasOwn(p, 'proposed_micro_usdc') ? p.proposed_micro_usdc : null;
   check(proposed_micro_usdc === null || (typeof proposed_micro_usdc === 'string' && MICRO_USDC.test(proposed_micro_usdc)));
   const proposed_micro_usdg = Object.hasOwn(p, 'proposed_micro_usdg') ? p.proposed_micro_usdg : null;
   check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
   // One commercial currency per draft, as the hosted conversation store refines.
   check(proposed_micro_usdc === null || proposed_micro_usdg === null);
-  return {title: visibleText(p.title, 100, true), summary: visibleText(p.summary, 2000), deliverable: visibleText(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
+  return {title: text(p.title, 100), summary: text(p.summary, 2000), deliverable: text(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
 }
 /** The participation-terms digest an invitee must present to `join`. */
 export const termsDigest = (conversationId, terms) => hash([NEGOTIATION_VERSION, 'terms', conversationId, terms]);
@@ -235,12 +228,13 @@ export class ConversationNegotiation {
    * reachable and visible only from the same project. */
   registerTarget(raw, subject) {
     const r = clean(raw); shape(r, ['target_ref', 'visibility', 'label']);
-    check(typeof r.target_ref === 'string' && CONVERSATION_ID.test(r.target_ref) && ['public', 'private'].includes(r.visibility)); visibleText(r.label, 100, true);
+    check(typeof r.target_ref === 'string' && CONVERSATION_ID.test(r.target_ref) && ['public', 'private'].includes(r.visibility)); text(r.label, 100);
     return this.store.atomic(() => {
       const who = this.gate('register_target', subject);
       const body = {target_ref: r.target_ref, principal: who, visibility: r.visibility, label: r.label};
       const prior = one(this.sql, 'SELECT body FROM conversation_targets_v1 WHERE target_ref=? OR principal_key=?', r.target_ref, principalKey(who));
       if (prior) { check(prior.body === canonicalJson(body), 'CONVERSATION_ORIGINAL_CONFLICT'); return body; }
+      visibleText(r.label, true);
       check(one(this.sql, 'SELECT count(*) n FROM conversation_targets_v1').n < this.limits.targets, 'CONVERSATION_CAPACITY');
       this.sql.exec('INSERT INTO conversation_targets_v1 VALUES(?,?,?)', r.target_ref, principalKey(who), canonicalJson(body));
       this.recheck('register_target', subject, who, null);
@@ -289,6 +283,7 @@ export class ConversationNegotiation {
       const who = this.gate('open', subject);
       const o = this.original('open', who, r.idempotency_key, {target_ref: r.target_ref, terms});
       if (o.prior) { this.participant(o.prior.conversation_id, who, ['invited', 'joined']); return o.prior; }
+      visibleText(terms.purpose);
       const target = this.visibleTarget(r.target_ref, who);
       check(target && principalKey(target.principal) !== principalKey(who), 'CONVERSATION_TARGET_UNAVAILABLE');
       const parties = [who, target.principal].sort((a, b) => principalKey(a) < principalKey(b) ? -1 : 1);
@@ -440,6 +435,8 @@ export class ConversationNegotiation {
       const {t} = this.participant(raw.conversation_id, who);
       const o = this.original('draft_proposal', who, raw.idempotency_key, {conversation_id: t.id, transcript_hash: raw.transcript_hash, acknowledge_unconfirmed_counterparty: acknowledged, proposal_sha256});
       if (o.prior) return o.prior;
+      visibleText(proposal.title, true); visibleText(proposal.summary); visibleText(proposal.deliverable);
+      proposal.acceptance_criteria.forEach(c => visibleText(c));
       check(t.state !== 'closed', 'CONVERSATION_STATE');
       check(t.transcript_hash === raw.transcript_hash, 'CONVERSATION_STALE_REVISION');
       const writers = this.writers(t.id);
@@ -466,6 +463,8 @@ export class ConversationNegotiation {
       const {t} = this.participant(r.conversation_id, who);
       const o = this.original('request', who, r.idempotency_key, {conversation_id: t.id, transcript_hash: r.transcript_hash, scope});
       if (o.prior) return o.prior;
+      visibleText(scope.title, true); visibleText(scope.deliverable);
+      scope.acceptance_criteria.forEach(c => visibleText(c));
       check(t.state === 'active', 'CONVERSATION_STATE');
       check(t.transcript_hash === r.transcript_hash, 'CONVERSATION_STALE_REVISION');
       check(this.agreed(t), 'CONVERSATION_AGREEMENT_REQUIRED');
