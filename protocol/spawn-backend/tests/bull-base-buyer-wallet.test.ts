@@ -660,4 +660,68 @@ describe("Base buyer mandate and original wallet requests", () => {
       .rejects.toThrow(expect.objectContaining({ code: "BULL_WALLET_REQUEST_CORRUPT", status: 500 }));
     expect(submit).not.toHaveBeenCalled();
   });
+
+  it("rejects a mandate without signOnly or submitWithinFeeBound with BULL_WALLET_MANDATE_REQUIRED", async () => {
+    journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    // An allows-only mandate (the shape signOnlyAuthority() returns) must fail with the typed
+    // 409, not an untyped TypeError from the raw call — same class of bug #808 fixed for allows.
+    const allowsOnly = { allows: () => true };
+    await expect(
+      journal.sign(id, "approve", allowsOnly as unknown as BullBaseBuyerMandate, rpc),
+    ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+
+    await journal.sign(id, "approve", mandate, rpc);
+    const noSubmit = { allows: () => true, signOnly: mandate.signOnly };
+    await expect(
+      journal.submit(id, "approve", noSubmit as unknown as BullBaseBuyerMandate, rpc),
+    ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+  });
+
+  it("requires an explicit boolean true from mandate.allows across prepare, acceptSignature, sign, and submit", async () => {
+    const badAuthorities: unknown[] = [
+      null,
+      undefined,
+      {},
+      { allows: "yes" },
+      { allows: () => "no" },
+      { allows: () => 1 },
+      { allows: () => ({}) },
+    ];
+    for (const bad of badAuthorities) {
+      expect(() =>
+        journal.prepare(
+          id,
+          "approve",
+          gas,
+          quote,
+          "2000",
+          bad as BullBaseBuyerMandate,
+        ),
+      ).toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    }
+    expect(journal.read(id, "approve")).toBeNull();
+
+    const prepared = journal.prepare(id, "approve", gas, quote, "2000", mandate);
+    const signed = await testPayer.signTransaction(
+      Transaction.from(prepared.unsigned_transaction),
+    );
+    const truthyMandate = {
+      allows: (() => "no") as unknown as () => boolean,
+      signOnly: vi.fn(mandate.signOnly),
+      submitWithinFeeBound: vi.fn(mandate.submitWithinFeeBound),
+    };
+    await expect(
+      journal.acceptSignature(id, "approve", signed, truthyMandate, rpc),
+    ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    await expect(
+      journal.sign(id, "approve", truthyMandate, rpc),
+    ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(truthyMandate.signOnly).not.toHaveBeenCalled();
+
+    await journal.sign(id, "approve", mandate, rpc);
+    await expect(
+      journal.submit(id, "approve", truthyMandate, rpc),
+    ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
+    expect(truthyMandate.submitWithinFeeBound).not.toHaveBeenCalled();
+  });
 });

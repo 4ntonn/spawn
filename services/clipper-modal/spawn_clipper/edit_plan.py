@@ -33,6 +33,16 @@ def _integer(value: object, low: int, high: int) -> bool:
     return type(value) is int and low <= value <= high
 
 
+def _strict_equal(left: object, right: object) -> bool:
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_strict_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_strict_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     result = {}
     for key, value in pairs:
@@ -53,6 +63,14 @@ def _cues(values: object, duration: int, words: bool = False) -> None:
         if not _integer(start, previous if words else 0, duration) or not _integer(end, start + 1, duration):
             _invalid()
         if not isinstance(text, str) or not text or text != text.strip():
+            _invalid()
+        if any(
+            (ord(char) < 0x20 and ord(char) not in (9, 10, 13))
+            or 0x7F <= ord(char) <= 0x9F
+            or 0x202A <= ord(char) <= 0x202E
+            or 0x2066 <= ord(char) <= 0x2069
+            for char in text
+        ):
             _invalid()
         try:
             if len(text.encode("utf-16-le")) // 2 > (MAX_CAPTION_WORD_TEXT if words else 240):
@@ -117,12 +135,14 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
         style = validate_caption_style(plan["caption_style"])
     except PolicyError as error:
         raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
-    if style != plan["caption_style"]:
+    if not _strict_equal(style, plan["caption_style"]):
         _invalid()
     _cues(plan["captions"], plan["duration_ms"])
     if "caption_words" in plan:
         _cues(plan["caption_words"], plan["duration_ms"], True)
-        comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
+        # casefold, not lower: caseless matching must equate "STRASSE" with
+        # "straße" and final sigma with sigma, or valid manifests are rejected.
+        comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
         if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
             _invalid()
     return plan
@@ -130,6 +150,8 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
 
 def compiled_render_clip(clip: dict, *, source_sha256: str | None = None,
                          source_duration_ms: int | None = None, wire: bool = False) -> dict:
+    if not isinstance(clip, dict):
+        _invalid()
     if "edit_manifest" not in clip:
         return clip
     optional = {"put_url"} if wire else {"put_url", "framing", "crop", "captions", "caption_words", "caption_style"}
@@ -140,7 +162,7 @@ def compiled_render_clip(clip: dict, *, source_sha256: str | None = None,
     if type(clip["in_ms"]) is not int or type(clip["out_ms"]) is not int or clip["in_ms"] != span["source_in_ms"] or clip["out_ms"] != span["source_out_ms"] or clip["aspect"] != "9:16":
         _invalid()
     for key in ("framing", "crop", "captions", "caption_words", "caption_style"):
-        if key in clip and clip[key] != plan.get(key):
+        if key in clip and (key not in plan or not _strict_equal(clip[key], plan[key])):
             _invalid()
     return {**clip, "in_ms": span["source_in_ms"], "out_ms": span["source_out_ms"],
             "framing": plan["framing"], "crop": plan["crop"], "captions": plan["captions"],

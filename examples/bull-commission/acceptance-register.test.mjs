@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+const observation=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
+const atlasBytes=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
+const atlas=JSON.parse(atlasBytes.toString('utf8'));
+const bytes=a=>Buffer.from(JSON.stringify(a),'utf8');
+const location=new URL('./acceptance-register.mjs',import.meta.url);
+test('exhaustive qualification register exists',()=>assert.ok(existsSync(location),'missing acceptance-register implementation'));
+if(existsSync(location)){
+ const {buildAcceptanceRegister,enumerateAcceptanceRows,loadAcceptanceRegister}=await import(location);
+ const build=(o=observation,a=atlasBytes)=>buildAcceptanceRegister(o,a);
+ test('pins the actual atlas, full catalog, all network and recipe dimensions',()=>{
+  const r=build();
+  assert.equal(r.contexts.filter(c=>c.kind==='room').length,100);
+  assert.equal(r.contexts.filter(c=>c.kind==='stage').length,325);
+  assert.equal(r.contexts.filter(c=>c.kind==='peer_direction').length,101);
+  assert.equal(r.contexts.length,526);
+  assert.deepEqual(loadAcceptanceRegister().summary,r.summary);
+  console.log('BULL_ACCEPTANCE_SUMMARY '+JSON.stringify(r.summary));
+  assert.equal(r.summary.api_methods,73);
+  assert.equal(r.capabilities.filter(c=>c.kind==='api').length,438);
+  assert.equal(r.capabilities.filter(c=>c.kind==='api'&&c.capability==='POST /defi-positions/plan').length,6);
+  assert.equal(r.capabilities.filter(c=>c.kind==='block').length,144);
+  assert.equal(r.capabilities.filter(c=>c.kind==='recipe').length,90);
+  assert.equal(r.capabilities.filter(c=>c.kind==='block'&&c.capability==='arbiter_escrow'&&c.provider==='advertised').length,5);
+  assert.equal(r.capabilities.filter(c=>c.kind==='bridge'&&c.provider==='advertised').length,32);
+  assert.equal(r.capabilities.filter(c=>c.kind==='bridge').length,120);
+  assert.equal(r.summary.accepted_role_rows,0);
+  assert.equal(r.authorized_to_spend,false);
+ });
+ test('materializes every unique network/capability/context/commercial-role row without promotion',()=>{
+  const r=build();const keys=new Set();let count=0;
+  for(const row of enumerateAcceptanceRows(r)){
+   const key=JSON.stringify([row.capability_key,row.context_key,row.role]);
+   assert.ok(!keys.has(key),'duplicate '+key);keys.add(key);count++;
+   assert.equal(row.authorized_to_spend,false);assert.equal(row.accepted,false);
+   assert.equal(row.room_role_binding,'unassigned');
+   assert.ok(row.disposition==='blocked'||row.disposition==='unsupported');
+   assert.ok(row.reason);
+   assert.deepEqual(Object.keys(row.required_evidence).sort(),['interruption','negative','positive','recovery']);
+  }
+  assert.equal(count,r.summary.role_rows);
+  assert.equal(count,keys.size);
+ });
+ test('does not turn NEAR connectivity, RFQ discovery or zero project registry into deal authority',()=>{
+  const r=build();
+  const find=(network,capability,kind='primitive')=>r.capabilities.find(c=>c.network===network&&c.capability===capability&&c.kind===kind);
+  assert.equal(find('near','arbiter_escrow','block').provider,'inapplicable');
+  assert.equal(find('near','identity_link').provider,'advertised');
+  assert.equal(find('near','cross_chain_token_purchase','block').scope,'planner_only');
+  assert.equal(find('near','token_family_settlement','block').provider,'conditional');
+  assert.equal(find('base','rfq_discovery').scope,'read_only');
+  assert.notEqual(find('base','rfq_create').provider,'advertised');
+  assert.equal(find('robinhood','vesting_create').provider,'contradictory');
+  assert.equal(find('solana','vesting_create').provider,'advertised');
+  assert.equal(find('arc','vesting_create').provider,'excluded');
+  assert.equal(find('base','x402_terminal').provider,'advertised');
+  assert.notEqual(find('solana','x402_terminal').provider,'advertised');
+  assert.equal(find('arc','token_price_trigger','block').provider,'excluded');
+  assert.equal(find('solana','after_deal','block').provider,'excluded');
+  assert.equal(r.capabilities.filter(c=>c.kind==='block'&&c.capability==='locked_purchase_discount').every(c=>c.disposition==='blocked'),true);
+ });
+ test('bridge directions and assets are explicit, including absent NEAR routes',()=>{
+  const r=build(),bridges=r.capabilities.filter(c=>c.kind==='bridge');
+  const leg=(a,b,asset)=>bridges.find(c=>c.network===a&&c.destination===b&&c.asset_path===asset);
+  assert.equal(leg('near','base','stable_to_stable').provider,'advertised');
+  assert.equal(leg('base','near','stable_to_stable').provider,'advertised');
+  assert.equal(leg('near','arc','stable_to_stable').provider,'excluded');
+  assert.equal(leg('arc','near','stable_to_stable').provider,'excluded');
+  assert.equal(leg('base','robinhood','native_to_native').provider,'advertised');
+  assert.equal(leg('robinhood','base','stable_to_native').provider,'advertised');
+  assert.equal(leg('solana','base','native_to_stable').provider,'excluded');
+  assert.ok(bridges.every(c=>c.disposition!=='accepted'&&c.reason));
+ });
+ test('filters retain exact stage contributor and peer target separately from commercial role',()=>{
+  const r=build(),rows=[...enumerateAcceptanceRows(r,{network:'base',room:'BACKLABEL-84',capability:'arbiter_escrow'})];
+  assert.ok(rows.length>0);
+  assert.ok(rows.every(x=>x.network==='base'&&x.room==='BACKLABEL-84'&&x.capability==='arbiter_escrow'));
+  assert.ok(rows.some(x=>x.context_kind==='stage'&&x.contributor==='agent'&&x.role==='arbiter'));
+  assert.ok(rows.some(x=>x.context_kind==='peer_direction'&&x.target==='CLIPS-00'));
+  assert.throws(()=>[...enumerateAcceptanceRows(r,{network:'imaginary'})]);
+ });
+ test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
+  const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
+  assert.throws(()=>build(observation,changedRole),/raw bytes required/);
+  assert.throws(()=>build(observation,bytes(changedRole)),/exact Git blob changed/,'same-count contributor substitution');
+  const changedPeer=structuredClone(atlas);changedPeer.rooms[0].exchanges[0].target='CATGPT-00';
+  assert.throws(()=>build(observation,bytes(changedPeer)),/exact Git blob changed/,'same-count peer substitution');
+ });
+ test('fails closed on registry/catalog/recipe, source, role or atlas drift',()=>{
+  const mutate=(fn)=>{const o=structuredClone(observation);fn(o);assert.throws(()=>build(o));};
+  mutate(o=>o.registry_input.registry.supportedChains.find(c=>c.key==='near').deals=true);
+  mutate(o=>o.registry_input.catalogs.solana.templates.find(t=>t.name==='after_deal').supported=true);
+  mutate(o=>o.registry_input.recipeIndex.recipes.pop());
+  mutate(o=>o.recipe_roles['dispute-window-x402']=['buyer']);
+  mutate(o=>o.observed_date='2026-02-30');
+  mutate(o=>o.observed_date='2999-01-01');
+  mutate(o=>o.sources.pop());
+  mutate(o=>o.sources[0].sha256='fake');
+  mutate(o=>o.trust.base.source_recorded=false);
+  mutate(o=>o.openapi_observations.vesting='all');
+  mutate(o=>o.openapi_operations.pop());
+  const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,bytes(a)));
+  const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,bytes(b)));
+  const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,bytes(c)));
+ });
+}

@@ -328,9 +328,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 58 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 67 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 58);
+  assert.equal(REAL_CONTRACT.tools.length, 67);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -582,6 +582,37 @@ test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () =
     assert.equal(missingRes.status, 2);
     assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
     assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
+  });
+});
+
+test('CLI refuses a capture with duplicate JSON keys instead of comparing last-wins', () => {
+  // JSON.parse keeps only the last duplicate, so a tool carrying two
+  // "inputSchema" fields — the first drifted, the second contract-matching —
+  // would compare as a match while a reader that keeps the first sees a
+  // different catalog. The same holds for a duplicated nested identity key.
+  const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
+  withTempDir(dir => {
+    const ok = realContractCapture(allScopes);
+    const text = JSON.stringify(ok);
+
+    const marker = '"inputSchema":';
+    const dupSchema = text.slice(0, text.indexOf(marker))
+      + '"inputSchema":{"type":"object"},' + text.slice(text.indexOf(marker));
+    const dupFile = join(dir, 'dup-schema.json');
+    writeFileSync(dupFile, dupSchema);
+    const dupRes = runCli([dupFile]);
+    assert.equal(dupRes.status, 2);
+    assert.deepEqual(JSON.parse(dupRes.stderr), { status: 'comparison_refused', reason: 'invalid_json' });
+    assert.doesNotMatch(dupRes.stderr, /dup-schema\.json|fixture_owner/);
+
+    const idMarker = '"owner_id":';
+    const dupIdentity = text.slice(0, text.indexOf(idMarker))
+      + '"owner_id":"someone_else",' + text.slice(text.indexOf(idMarker));
+    const dupIdFile = join(dir, 'dup-identity.json');
+    writeFileSync(dupIdFile, dupIdentity);
+    const dupIdRes = runCli([dupIdFile]);
+    assert.equal(dupIdRes.status, 2);
+    assert.deepEqual(JSON.parse(dupIdRes.stderr), { status: 'comparison_refused', reason: 'invalid_json' });
   });
 });
 

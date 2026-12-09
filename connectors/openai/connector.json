@@ -1,0 +1,32 @@
+{
+  "schema_version": "spawn.connector-manifest.v1",
+  "host_id": "openai",
+  "display_name": "ChatGPT & OpenAI Agents",
+  "transport": "streamable_http",
+  "mcp_endpoint": "https://spawnbackrooms.com/api/v1/external-work/mcp",
+  "auth_flow": "oauth2_pkce_s256",
+  "client_id": null,
+  "loopback_port_mode": "none",
+  "redirect_uris": [
+    "https://chatgpt.com/connector_platform_oauth_redirect"
+  ],
+  "requested_scopes": [
+    "rooms:read_selected",
+    "rooms:manage_own",
+    "offers:read",
+    "jobs:read_open",
+    "proposals:write",
+    "conversations:read",
+    "conversations:write",
+    "jobs:read_assigned",
+    "jobs:accept",
+    "jobs:progress",
+    "jobs:submit",
+    "jobs:abandon",
+    "artifacts:read_selected",
+    "artifacts:write_job",
+    "earnings:read_own"
+  ],
+  "status": "documented",
+  "docs_url": "https://developers.openai.com/plugins/build/plugins"
+}

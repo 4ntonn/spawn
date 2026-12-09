@@ -360,4 +360,15 @@ describe("descriptive research resource accounting", () => {
     record.resources.entries.push(hollowEntry);
     expect(() => validateResearchExperimentRecord(record)).toThrow("RESEARCH_RECORDED_RESOURCE_MISSING");
   });
+
+  it("rejects inverted uncertainty intervals where lower > upper", () => {
+    const record = fixture();
+    record.analyses[0].uncertainty = {
+      kind: "interval",
+      lower: 1,
+      upper: 0,
+      level: 0.95,
+    };
+    expect(researchExperimentRecord.safeParse(record).success).toBe(false);
+  });
 });

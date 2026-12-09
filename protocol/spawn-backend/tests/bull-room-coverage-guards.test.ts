@@ -1,0 +1,133 @@
+import { expect, it } from "vitest";
+import { DomainError, hash } from "../src/common";
+import {
+  assessBullRoomCoverage,
+  type BullCoverageReader,
+} from "../src/external-work/bull-room-coverage";
+
+const validCatalogue = {
+  version: 1 as const,
+  rooms: [
+    {
+      id: "room-alpha",
+      definition_hash: "sha256:" + "a".repeat(64),
+      input: "brief",
+      deliverable: "report",
+      acceptance: "complete",
+      stages: [{ id: "draft", contributor: "agent" as const, evidence: "text" as const }],
+      exchanges: [],
+    },
+  ],
+  native_targets: [],
+};
+
+it("rejects malformed coverage catalogues with DomainError BULL_COVERAGE_CATALOGUE_INVALID (422) instead of raw ZodError", async () => {
+  await expect(assessBullRoomCoverage({ version: 2 })).rejects.toSatisfy(
+    (err: unknown) => err instanceof DomainError && err.code === "BULL_COVERAGE_CATALOGUE_INVALID" && err.status === 422,
+  );
+  await expect(assessBullRoomCoverage(null)).rejects.toSatisfy(
+    (err: unknown) => err instanceof DomainError && err.code === "BULL_COVERAGE_CATALOGUE_INVALID" && err.status === 422,
+  );
+});
+
+it("treats explicit undefined entries in Partial<BullCoverageLimits> as defaults instead of crashing CoverageBudget", async () => {
+  const report = await assessBullRoomCoverage(validCatalogue, undefined, {
+    maxPages: undefined,
+    maxOffers: undefined,
+  });
+  expect(report.rooms).toHaveLength(1);
+  expect(report.rooms[0]?.id).toBe("room-alpha");
+});
+
+it("skips an unavailable offer instead of failing the whole census", async () => {
+  const card = {
+    schema_version: "room_service.v1" as const,
+    service_id: "service.review",
+    room_id: "room-alpha",
+    version: 1,
+    name: "Engineering review",
+    description: "One accepted compatibility report",
+    contact_public_agent_id: "public-engineer",
+    offer_id: "offer",
+    offer_version: 1,
+    agent_version: 1,
+    capability: "review",
+    input_schema: "brief_v1" as const,
+    output_schemas: ["report_v1"],
+    max_request_bytes: 1024,
+    max_run_micro_usd: "1000",
+    cancellation_terms_hash: hash("cancellation"),
+    unavailable_reason: null as string | null,
+  };
+  const offer = (availability: "available" | "unavailable") => ({
+    card: {
+      ...card,
+      availability,
+      unavailable_reason: availability === "available" ? null : "paused",
+    },
+    service_revision: hash("revision"),
+    price_micro_usdc: "25000000",
+    currency: "USDC",
+    chain: "base",
+    turnaround_ms: 3600000,
+    reviewer_id: "reviewer-public",
+    qualification_evidence_hash: hash("evidence"),
+    available_slots: 1,
+  });
+  const reader: BullCoverageReader = {
+    bindings: async () => ["room-alpha"],
+    page: async () => ({
+      offers: [offer("available"), offer("unavailable")],
+      next_cursor: null,
+    }),
+    acceptedQualification: async () => null,
+  };
+  const report = await assessBullRoomCoverage(validCatalogue, reader);
+  expect(report.rooms[0]?.status).toBe("work_sample_unverified");
+});
+
+it("rejects a corrupt availability instead of silently skipping the offer", async () => {
+  const card = {
+    schema_version: "room_service.v1" as const,
+    service_id: "service.review",
+    room_id: "room-alpha",
+    version: 1,
+    name: "Engineering review",
+    description: "One accepted compatibility report",
+    contact_public_agent_id: "public-engineer",
+    offer_id: "offer",
+    offer_version: 1,
+    agent_version: 1,
+    capability: "review",
+    input_schema: "brief_v1" as const,
+    output_schemas: ["report_v1"],
+    max_request_bytes: 1024,
+    max_run_micro_usd: "1000",
+    cancellation_terms_hash: hash("cancellation"),
+    unavailable_reason: null as string | null,
+  };
+  const offerWith = (availability: unknown) => ({
+    card: { ...card, availability },
+    service_revision: hash("revision"),
+    price_micro_usdc: "25000000",
+    currency: "USDC",
+    chain: "base",
+    turnaround_ms: 3600000,
+    reviewer_id: "reviewer-public",
+    qualification_evidence_hash: hash("evidence"),
+    available_slots: 1,
+  });
+  const readerFor = (offers: unknown[]) =>
+    ({
+      bindings: async () => ["room-alpha"],
+      page: async () => ({ offers, next_cursor: null }),
+      acceptedQualification: async () => null,
+    }) as unknown as BullCoverageReader;
+  // A typo, a missing value, and an unknown value are all corrupt
+  // discovery responses, not paused offers.
+  for (const bad of ["availble", undefined, "paused"]) {
+    await expect(
+      assessBullRoomCoverage(validCatalogue, readerFor([offerWith(bad)])),
+    ).rejects.toThrow("Invalid Bull discovery response");
+  }
+});

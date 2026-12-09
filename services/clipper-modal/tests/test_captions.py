@@ -3,8 +3,13 @@ import math
 import unittest
 from copy import deepcopy
 
-from spawn_clipper.policy import OPENSHORTS_COMMIT, PolicyError, parse_render_request
-from spawn_clipper.runner import _ass, _transcript
+from spawn_clipper.policy import (
+    OPENSHORTS_COMMIT,
+    PolicyError,
+    parse_render_request,
+    windows_from_transcript,
+)
+from spawn_clipper.runner import _ass, _captions_between, _transcript
 
 
 def timed_words():
@@ -79,6 +84,14 @@ class TranscriptWordsTest(unittest.TestCase):
                 self.assertEqual(normalized["segments"][0]["text"], "Hello world")
                 self.assertNotIn("words", normalized["segments"][0])
 
+    def test_out_of_order_segments_are_sorted_chronologically(self):
+        raw = {"segments": [
+            {"start": 10, "end": 12, "text": "second"},
+            {"start": 0, "end": 2, "text": "first"},
+        ]}
+        normalized = _transcript(raw, 30_000)
+        self.assertEqual([s["text"] for s in normalized["segments"]], ["first", "second"])
+
     def test_non_finite_segment_is_omitted(self):
         for bad in (math.nan, math.inf, -math.inf):
             with self.subTest(bad=bad):
@@ -86,6 +99,19 @@ class TranscriptWordsTest(unittest.TestCase):
 
 
 class RenderAdmissionTest(unittest.TestCase):
+    def test_rejects_sentence_captions_past_the_clip_bounds(self):
+        for row in (
+            {"from_ms": 300, "to_ms": 4001, "text": "Late"},
+            {"from_ms": 4000, "to_ms": 4100, "text": "Late"},
+        ):
+            with self.subTest(row=row), self.assertRaises(PolicyError):
+                parse_render_request(json.dumps(render_request(captions=[row])).encode())
+        parse_render_request(
+            json.dumps(
+                render_request(captions=[{"from_ms": 300, "to_ms": 4000, "text": "On time"}])
+            ).encode()
+        )
+
     def test_valid_word_times_and_legacy_requests_remain_accepted(self):
         self.assertEqual(parse_render_request(json.dumps(render_request()).encode())["clips"][0]["caption_words"], timed_words())
         legacy = render_request()
@@ -107,6 +133,16 @@ class RenderAdmissionTest(unittest.TestCase):
                 with self.assertRaises(PolicyError):
                     parse_render_request(json.dumps(render_request(caption_words=words)).encode())
 
+    def test_rejects_control_and_bidi_characters_in_caption_text(self):
+        for text in ("pay \u202eevil", "pay \x00evil", "pay \x7fevil", "pay \x85evil"):
+            with self.subTest(text=text):
+                rows = [{"from_ms": 300, "to_ms": 2900, "text": text}]
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(captions=rows)).encode())
+                words = [{"from_ms": 300, "to_ms": 700, "text": text}]
+                with self.assertRaises(PolicyError):
+                    parse_render_request(json.dumps(render_request(caption_words=words)).encode())
+
     def test_rejects_malformed_crop_and_captions_at_admission(self):
         valid = render_request(crop={"x": 0.3, "y": 0, "width": 0.4, "height": 1})
         self.assertEqual(parse_render_request(json.dumps(valid).encode())["clips"][0]["crop"]["width"], 0.4)
@@ -125,6 +161,7 @@ class RenderAdmissionTest(unittest.TestCase):
             {"x": 0, "y": 0.8, "width": 1, "height": 0.3},
             {"x": 1, "y": 0, "width": 0.5, "height": 1},
             {"x": 0.333334, "y": 0, "width": 0.666668, "height": 1},
+            {"x": 10 ** 500, "y": 0, "width": 0.4, "height": 1},
         ):
             with self.subTest(crop=bad_crop):
                 with self.assertRaises(PolicyError):
@@ -132,6 +169,12 @@ class RenderAdmissionTest(unittest.TestCase):
         for bad_captions in (
             "not-a-list",
             ["not-a-dict"],
+            [{}],
+            [{"text": "hi"}],
+            [{"from_ms": 0, "to_ms": 1000}],
+            [{"from_ms": 0, "to_ms": 1000, "text": ""}],
+            [{"from_ms": 0, "to_ms": 1000, "text": "   "}],
+            [{"from_ms": 0, "to_ms": 1000, "text": "hi", "extra": 1}],
             [{"text": "hi", "from_ms": "bad", "to_ms": 1000}],
             [{"text": "hi", "from_ms": True, "to_ms": 1000}],
             [{"text": "hi", "from_ms": math.nan, "to_ms": 1000}],
@@ -139,18 +182,37 @@ class RenderAdmissionTest(unittest.TestCase):
             [{"text": 123, "from_ms": 0, "to_ms": 1000}],
             [{"text": "hi", "from_ms": 5000, "to_ms": 1000}],
             [{"text": "hi", "from_ms": 1000, "to_ms": 1000}],
+            [{"text": "x" * 241, "from_ms": 0, "to_ms": 1000}],
+            [{"text": "\U0001F600" * 121, "from_ms": 0, "to_ms": 1000}],
         ):
             with self.subTest(captions=bad_captions):
                 with self.assertRaises(PolicyError):
                     parse_render_request(json.dumps(render_request(captions=bad_captions)).encode())
+        for text in ("x" * 240, "\U0001F600" * 120):
+            accepted = parse_render_request(json.dumps(render_request(
+                captions=[{"text": text, "from_ms": 0, "to_ms": 1000}])).encode())
+            self.assertEqual(accepted["clips"][0]["captions"][0]["text"], text)
+
+    def test_rejects_more_sentence_captions_than_the_renderer_emits(self):
+        # The ASS generator emits at most 32 sentence captions (as do the
+        # Creator schema and the edit manifest), so admitting 33-64 rows
+        # silently dropped the tail instead of rejecting the request.
+        rows = [{"from_ms": i * 100, "to_ms": i * 100 + 50, "text": f"caption {i}"}
+                for i in range(33)]
+        accepted = parse_render_request(json.dumps(render_request(captions=rows[:32])).encode())
+        self.assertEqual(len(accepted["clips"][0]["captions"]), 32)
+        with self.assertRaises(PolicyError):
+            parse_render_request(json.dumps(render_request(captions=rows)).encode())
 
     def test_word_rich_render_has_a_separate_bounded_body_budget(self):
         payload = render_request()
         payload["clips"] *= 4
-        payload["clips"][0]["caption_words"] = [
-            {"from_ms": i * 10, "to_ms": i * 10 + 10, "text": "caption" * 8}
-            for i in range(256)
-        ]
+        payload["clips"] = [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(payload["clips"])]
+        for clip in payload["clips"]:
+            clip["caption_words"] = [
+                {"from_ms": i * 10, "to_ms": i * 10 + 10, "text": "caption" * 8}
+                for i in range(256)
+            ]
         encoded = json.dumps(payload, ensure_ascii=False).encode()
         self.assertGreater(len(encoded), 65_536)
         self.assertEqual(len(parse_render_request(encoded)["clips"]), 4)
@@ -200,6 +262,124 @@ class KaraokeAssTest(unittest.TestCase):
 
     def test_empty_captions_stay_empty(self):
         self.assertEqual(events(_ass([])), [])
+
+
+def _word_timed_segment(start_ms=0, end_ms=90_000, words=None):
+    words = words if words is not None else [
+        {"start_ms": start, "end_ms": start + 10_000, "text": text}
+        for start, text in zip(
+            range(0, 90_000, 10_000),
+            ("alpha", "bravo", "charlie", "delta", "echo",
+             "foxtrot", "golf", "hotel", "india"),
+        )
+    ]
+    return {
+        "start_ms": start_ms,
+        "end_ms": end_ms,
+        "text": " ".join(word["text"] for word in words),
+        "words": words,
+    }
+
+
+class RunnerFinalCaptionsTest(unittest.TestCase):
+    """The runner's FINAL captions, not just the window bounds.
+
+    windows_from_transcript keeps the clip ranges for one 90s segment,
+    but run_job() then rebuilds each clip's captions from the original
+    segment via _captions_between. Before this fix both clips carried the
+    segment's full opening and closing text, each labeled with that
+    clip's timestamps, so the retained tail displayed speech from the
+    opening. A boundary-crossing caption keeps only the words verified
+    inside the clip, and is omitted when the segment has no word timing.
+    """
+
+    def _final_clips(self, segments, duration_ms=120_000, max_clips=4):
+        # Exactly the composition run_job() performs: windows first, then
+        # _captions_between overwrites each clip's captions.
+        clips = windows_from_transcript(segments, duration_ms, max_clips)
+        for clip in clips:
+            clip["captions"] = _captions_between(
+                {"segments": segments}, clip["in_ms"], clip["out_ms"]
+            )
+        return clips
+
+    def test_long_segment_without_word_timing_has_no_captions(self):
+        clips = self._final_clips(
+            [{"start_ms": 0, "end_ms": 90_000,
+              "text": "Opening words here and closing words there"}]
+        )
+        # The clip ranges are kept: the tail is still suggested.
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        # But neither clip may display the full text: its timing across
+        # the 60s boundary is unknown.
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+
+    def test_long_segment_with_word_timing_keeps_only_in_clip_words(self):
+        clips = self._final_clips([_word_timed_segment()])
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 60_000,
+            "text": "alpha bravo charlie delta echo foxtrot",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 60_000, "end_ms": 90_000,
+            "text": "golf hotel india",
+        }])
+
+    def test_word_straddling_the_boundary_belongs_to_neither_clip(self):
+        words = [
+            {"start_ms": 0, "end_ms": 10_000, "text": "alpha"},
+            {"start_ms": 10_000, "end_ms": 20_000, "text": "bravo"},
+            {"start_ms": 20_000, "end_ms": 30_000, "text": "charlie"},
+            {"start_ms": 30_000, "end_ms": 40_000, "text": "delta"},
+            {"start_ms": 40_000, "end_ms": 50_000, "text": "echo"},
+            # Spoken across the 60s cut: neither clip can claim it whole.
+            {"start_ms": 55_000, "end_ms": 65_000, "text": "foxtrot"},
+            {"start_ms": 65_000, "end_ms": 75_000, "text": "golf"},
+            {"start_ms": 75_000, "end_ms": 85_000, "text": "hotel"},
+            {"start_ms": 85_000, "end_ms": 90_000, "text": "india"},
+        ]
+        clips = self._final_clips([_word_timed_segment(words=words)])
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 50_000,
+            "text": "alpha bravo charlie delta echo",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 65_000, "end_ms": 90_000,
+            "text": "golf hotel india",
+        }])
+
+    def test_malformed_word_timing_omits_the_caption_instead_of_crashing(self):
+        broken = _word_timed_segment()
+        broken["words"] = [{"start_ms": "soon", "end_ms": 10_000, "text": "alpha"}]
+        clips = self._final_clips([broken])
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+        unlisted = _word_timed_segment()
+        unlisted["words"] = "not a list"
+        clips = self._final_clips([unlisted])
+        self.assertEqual([clip["captions"] for clip in clips], [[], []])
+
+    def test_segments_fully_inside_a_clip_keep_their_caption(self):
+        clips = self._final_clips([
+            {"start_ms": 0, "end_ms": 30_000, "text": "First half"},
+            {"start_ms": 65_000, "end_ms": 90_000, "text": "Second half"},
+        ])
+        self.assertEqual(
+            [(clip["in_ms"], clip["out_ms"]) for clip in clips],
+            [(0, 30_000), (65_000, 90_000)],
+        )
+        self.assertEqual(clips[0]["captions"], [{
+            "start_ms": 0, "end_ms": 30_000, "text": "First half",
+        }])
+        self.assertEqual(clips[1]["captions"], [{
+            "start_ms": 65_000, "end_ms": 90_000, "text": "Second half",
+        }])
 
 
 if __name__ == "__main__":

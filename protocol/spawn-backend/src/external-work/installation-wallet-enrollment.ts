@@ -37,7 +37,11 @@ function validateNetwork(network: AgentWalletNetwork) {
 function normalizeWallet(wallet: Wallet): Wallet {
   check(wallet && validId(wallet.setId) && validId(wallet.walletId), "WALLET_INVALID_INVENTORY");
   check(typeof wallet.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(wallet.address) && !/^0x0{40}$/.test(wallet.address), "WALLET_INVALID_ADDRESS");
-  return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
+  try {
+    return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
+  } catch {
+    throw Error("WALLET_INVALID_ADDRESS");
+  }
 }
 const sameWallet = (record: Pick<WalletEnrollment, "setId" | "walletId" | "address">, wallet: Wallet) =>
   record.setId === wallet.setId && record.walletId === wallet.walletId && record.address === wallet.address;
@@ -96,6 +100,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
           (!requested || sameWallet(original, requested)), "WALLET_ENROLLMENT_CONFLICT");
         return original;
       }
+      // The intent id is the registry-wide idempotency key, not one per slot:
+      // reusing it for another network, installation or epoch is a conflict.
+      check(!one(this.store.sql, "SELECT 1 FROM agent_wallet_enrollments_v1 WHERE intentId=?", intentId),
+        "WALLET_ENROLLMENT_CONFLICT");
       const dedicated = one<Installation & Wallet>(this.store.sql,
         "SELECT * FROM agent_wallet_assignments_v1 WHERE installationId=? AND network=?", installationId, network);
       if (dedicated) check(requested && sameWallet(dedicated, requested) && dedicated.ownerId === owner.ownerId &&
@@ -134,8 +142,6 @@ export class InstallationWalletEnrollments<Subject, Proof> {
   }
 
   async completeCircleAttach(subject: Subject, intentId: string, challengeId: string, signature: string, proof: Proof) {
-    const host = this.circleAttachHost;
-    check(host, "WALLET_ATTACH_HOST_REQUIRED");
     const read = () => {
       const row = this.authorized(subject, intentId, "enroll");
       const challenge = this.attachChallenge(intentId);
@@ -147,6 +153,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     };
     const first = this.store.atomic(read);
     if (first.row.state === "bound") return first.row;
+    // Only an unbound attachment needs the host. A retry of an already-bound
+    // row reads stored state only, so it must work on a hostless registry.
+    const host = this.circleAttachHost;
+    check(host, "WALLET_ATTACH_HOST_REQUIRED");
     const controlRef = await observeCircleAttach(host, first.row, first.challenge, signature);
     return this.store.atomic(() => {
       const { row } = read();

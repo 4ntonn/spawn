@@ -77,7 +77,9 @@ export const providerDisplaySchema = z
             price.unit !== expectedUnit ||
             price.usd_per_unit === null)) ||
         (price.status === "unit_unavailable" &&
-          (price.unit !== null || price.usd_per_unit === null)) ||
+          (expectedUnit !== undefined ||
+            price.unit !== null ||
+            price.usd_per_unit === null)) ||
         (price.status === "price_unavailable" &&
           (price.usd_per_unit !== null ||
             (price.unit !== null &&

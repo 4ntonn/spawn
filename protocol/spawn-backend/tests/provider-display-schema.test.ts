@@ -98,4 +98,18 @@ describe("providerDisplaySchema additional_prices unit invariants", () => {
       expect(providerDisplaySchema.safeParse(candidate).success).toBe(false);
     }
   });
+
+  it("rejects unit_unavailable for canonical dimensions with a known unit", () => {
+    const knownDimUnavailable = makeDisplay([
+      {
+        dimension: "request",
+        unit: null,
+        usd_per_unit: "0.01",
+        status: "unit_unavailable",
+      },
+    ]);
+    expect(providerDisplaySchema.safeParse(knownDimUnavailable).success).toBe(
+      false,
+    );
+  });
 });

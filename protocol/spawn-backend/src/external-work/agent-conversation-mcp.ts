@@ -25,11 +25,48 @@ export type ConversationToolRegistrar<Result> = <Schema extends z.ZodType>(
   handler: (input: z.output<Schema>) => Promise<Result>,
 ) => unknown;
 
+const READ = "conversations:read",
+  WRITE = "conversations:write",
+  COMMISSION = "commissions:request";
+/** The generated contract's required_scopes for each conversation tool. */
+const TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  spawn_list_conversation_targets: [READ],
+  spawn_bull_capabilities: [READ],
+  spawn_plan_bull_hire: [WRITE, COMMISSION],
+  spawn_observe_bull_hire: [WRITE, COMMISSION],
+  spawn_read_bull_order: [READ],
+  spawn_preview_bull_order_terms: [WRITE, COMMISSION],
+  spawn_reserve_bull_order: [WRITE, COMMISSION],
+  spawn_open_conversation: [WRITE],
+  spawn_send_message: [WRITE],
+  spawn_list_conversations: [READ],
+  spawn_read_conversation: [READ],
+  spawn_agree_conversation: [WRITE],
+  spawn_draft_conversation_proposal: [WRITE],
+};
+
+// GET /conversations/targets and /conversations/bull-capabilities are other
+// routes. Stored conversation ids never take these names. "bull-services" and
+// "bull-service-hires" are route prefixes too: GET
+// /conversations/bull-services/bull-order matches the Bull services discovery
+// route, and GET /conversations/bull-service-hires/bull-order lands in the
+// hire-read branch, so neither must reach a tool that appends a suffix to
+// the conversation id.
+const conversationId = idSchema.refine(
+  (id) => id !== "targets" && id !== "bull-capabilities" && id !== "bull-services" && id !== "bull-service-hires",
+);
+
 export function registerConversationTools<Result>(
-  register: ConversationToolRegistrar<Result>,
+  registerTool: ConversationToolRegistrar<Result>,
   call: (path: string, method?: string, body?: unknown) => Promise<Result>,
   host?: { fundedOrders: boolean; scopes: readonly string[] },
 ) {
+  // Given the installation's scopes, list only the tools they allow. Without
+  // them, the host's own registry filters the list.
+  const register: ConversationToolRegistrar<Result> = (name, tool, handler) =>
+    !host || TOOL_SCOPES[name].every((scope) => host.scopes.includes(scope))
+      ? registerTool(name, tool, handler)
+      : undefined;
   const read = {
     readOnlyHint: true,
     destructiveHint: false,
@@ -92,7 +129,7 @@ export function registerConversationTools<Result>(
       {
         description:
           "Read the original Base USDC Bull order and its funding, work and settlement receipts. The host verifies the requesting installation and owner against the original buyer or seller.",
-        inputSchema: z.object({ conversation_id: idSchema }).strict(),
+        inputSchema: z.object({ conversation_id: conversationId }).strict(),
         annotations: read,
       },
       ({ conversation_id }) =>
@@ -179,7 +216,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Read one conversation this installation can access, including messages the participants wrote. Does not read private room briefs, quotes, or other installations' rooms.",
-      inputSchema: z.object({ conversation_id: idSchema }).strict(),
+      inputSchema: z.object({ conversation_id: conversationId }).strict(),
       annotations: read,
     },
     ({ conversation_id }) => call("/conversations/" + conversation_id),

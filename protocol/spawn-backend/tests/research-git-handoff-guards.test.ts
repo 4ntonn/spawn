@@ -136,6 +136,45 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
     await expect(handoffNullTreeEntry.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_FILES");
   });
 
+  it("accepts a 64-hex (SHA-256 repo) pin in artifactsRepo capture instead of rejecting it as a revision", async () => {
+    const base64 = "1".repeat(64);
+    const head64 = "2".repeat(64);
+    const tree64 = "3".repeat(64);
+    const blob64 = "4".repeat(64);
+    const sel = makeSelection(50_000);
+    sel.source.base = base64;
+    sel.source.commit = head64;
+    sel.source.tree = tree64;
+    const store = new Map<string, unknown>();
+    const handoff = new ResearchGitHandoff({
+      wire,
+      hashCanonical: sha256Hex,
+      hashBytes: sha256Hex,
+      resolveSelection: () => sel,
+      resolveRead: () => null,
+      retained: {
+        get: async (k: string) => store.get(k) ?? null,
+        putIfAbsent: async (k: string, v: unknown) => {
+          if (!store.has(k)) store.set(k, v);
+        },
+      },
+      now: () => 1000,
+      artifactsRepo: {
+        info: async () => ({ id: "repo-1" }),
+        readCommit: async (h: string) => ({
+          hash: h,
+          treeHash: tree64,
+          parents: h === head64 ? [base64] : [],
+        }),
+        readTree: async () => [{ name: "notes.txt", type: "blob", mode: "100644", hash: blob64 }],
+        readBlob: async () => new Blob([FILE_BYTES]),
+      },
+    });
+    await expect(handoff.capture("sel-1", 1, {})).resolves.toMatchObject({
+      candidate_sha256: sel.candidate_sha256,
+    });
+  });
+
   it("rejects negative clocks in capture/consent and null root/revocation inputs with typed errors", async () => {
     const db = new DatabaseSync(":memory:");
     const sql = { exec: (q: string, ...p: unknown[]) => db.prepare(q).all(...(p as never[])) };

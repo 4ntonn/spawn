@@ -1,0 +1,51 @@
+import unittest
+
+from spawn_clipper.policy import PolicyError
+from spawn_clipper.runner import _transcript_words
+from spawn_clipper.transcript import normalize_transcript
+
+
+class TranscriptLanguageGuardTest(unittest.TestCase):
+    def test_rejects_falsy_non_string_language_values(self):
+        for bad_language in (False, 0, 0.0, [], {}):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": []},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_rejects_unpaired_surrogate_language_with_language_invalid_code(self):
+        with self.assertRaises(PolicyError) as caught:
+            normalize_transcript(
+                {"language": "\ud800", "segments": []},
+                10_000,
+                _transcript_words,
+            )
+        self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_absent_none_or_empty_string_language_defaults_to_unknown(self):
+        for raw in (
+            {"segments": []},
+            {"language": None, "segments": []},
+            {"language": "", "segments": []},
+        ):
+            with self.subTest(raw=raw):
+                result = normalize_transcript(raw, 10_000, _transcript_words)
+                self.assertEqual(result["language"], "unknown")
+
+    def test_whitespace_only_language_defaults_to_unknown_and_padding_is_stripped(self):
+        for raw_language, expected in (("   ", "unknown"), (" en ", "en")):
+            with self.subTest(language=raw_language):
+                result = normalize_transcript(
+                    {"language": raw_language, "segments": []},
+                    10_000,
+                    _transcript_words,
+                )
+                self.assertEqual(result["language"], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

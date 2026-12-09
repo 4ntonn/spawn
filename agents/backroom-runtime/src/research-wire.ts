@@ -83,8 +83,15 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
   }
   requireCondition(tools.length === 1 && Object.hasOwn(tools, 0) &&
     tools[0] !== null && typeof tools[0] === 'object' && !Array.isArray(tools[0]) &&
-    Object.keys(tools[0]).sort().join(',') === 'description,name,parameters' &&
-    await sha256(canonicalJson(tools[0])) === NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH,
+    Object.keys(tools[0]).sort().join(',') === 'description,name,parameters',
+    'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
+  let canonicalTool: string;
+  try {
+    canonicalTool = canonicalJson(tools[0]);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
+  }
+  requireCondition(await sha256(canonicalTool) === NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH,
     'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   // Only this recognized framework suffix may change its date. User text and
   // system instructions, including any dates inside them, stay byte-exact.

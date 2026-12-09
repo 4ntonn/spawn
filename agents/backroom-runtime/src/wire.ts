@@ -91,14 +91,23 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   }
   const system = getCurrentSystemPrompt(context.messages);
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
+  const declaredCallIds = new Set<string>();
   for (const message of transcriptMessages as TranscriptContext['messages']) {
     if (message.role === 'system') continue;
     if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
     else if (message.role === 'toolResult') {
       requireCondition(typeof message.toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(message.toolCallId),
         'NATIVE_TOOL_CALL_ID_INVALID');
+      if (!declaredCallIds.has(message.toolCallId)) continue;
+      // One declared call takes one result; a duplicate result for the same
+      // id is an orphan, and the id may be declared again by a later turn.
+      declaredCallIds.delete(message.toolCallId);
       messages.push({ role: 'tool', tool_call_id: message.toolCallId, content: textContent(message.content) });
     } else if (message.role === 'assistant') {
+      // A turn that ended in an error or an abort is not a reply. The provider
+      // below records every refused call as such a turn with no content, and
+      // pi-ai's own serializers leave these turns out of the next request.
+      if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
       const parts = readDenseParts(message.content, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
       const texts: string[] = [];
       const calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = [];
@@ -122,7 +131,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
             nameDesc !== undefined && 'value' in nameDesc && typeof nameDesc.value === 'string' &&
             argsDesc !== undefined && 'value' in argsDesc,
           'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value),
+          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value) && !declaredCallIds.has(idDesc.value),
             'NATIVE_TOOL_CALL_ID_INVALID');
           callIds.add(idDesc.value);
           requireCondition(TOOL_NAME_PATTERN.test(nameDesc.value), 'NATIVE_TOOL_NAME_INVALID');
@@ -137,7 +146,12 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
           throw new Error('NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
         }
       }
-      messages.push({ role: 'assistant', content: texts.join('\n') || null,
+      const text = texts.join('\n');
+      // The chat-completions wire refuses an assistant message that has neither
+      // content nor tool calls, so a turn with nothing to replay is left out.
+      if (!text && !calls.length) continue;
+      for (const id of callIds) declaredCallIds.add(id);
+      messages.push({ role: 'assistant', content: text || null,
         ...(calls.length ? { tool_calls: calls } : {}) });
     } else {
       throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');

@@ -105,6 +105,15 @@ it("recovers a fresh challenge from SQLite and binds the actual ERC-1271 call an
   expect(() => r.claimCreate(alice, f.id)).toThrow("CREATE_DENIED");
 });
 
+it("returns an already-bound circle attachment on a hostless retry", async () => {
+  const f = fixture();
+  const c = f.challenge;
+  const saved = await f.registry.completeCircleAttach(alice, f.id, c.challengeId, signatureFor(c.message), "independent-provider-receipt");
+  expect(saved.state).toBe("bound");
+  const hostless = f.open(false);
+  await expect(hostless.completeCircleAttach(alice, f.id, c.challengeId, signatureFor(c.message), null)).resolves.toEqual(saved);
+});
+
 it("rejects a signature for another intent, local wallets, the wrong chain, undeployed accounts and malformed ERC-1271 success", async () => {
   const f = fixture(), c = f.challenge;
   const complete = (message: string) => f.registry.completeCircleAttach(alice, f.id, c.challengeId, signatureFor(message), "independent-provider-receipt");

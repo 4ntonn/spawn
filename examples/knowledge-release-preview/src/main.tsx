@@ -37,7 +37,7 @@ function Demo(){
           <button className="button" disabled={blocked||!enabled||state.phase!=='released'} onClick={()=>act('review')}>{actionLabels.review}</button>
           <button className="button" disabled={blocked||!enabled||state.phase!=='reviewed'} onClick={()=>act('accept')}>{actionLabels.accept}</button>
           <button className="button" disabled={blocked||!enabled||state.phase!=='inactive'} onClick={()=>act('admit')}>{actionLabels.admit}</button>
-          <button className="button" disabled={!enabled||state.phase!=='admitted'} onClick={()=>act('reuse')}>{actionLabels.reuse}</button>
+          <button className="button" disabled={blocked||!enabled||state.phase!=='admitted'} onClick={()=>act('reuse')}>{actionLabels.reuse}</button>
         </div>
         {state.child&&<p className="form-note">New child: {state.child.childId}. Inactive; no donor resident identity. {state.admission?'Synthetic task admission recorded separately; nothing executed.':'No task admission yet.'}</p>}
         <div className="actions">

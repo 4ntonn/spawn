@@ -7,7 +7,7 @@
 // v1 mods are data only. These rules mirror the schemas SPAWN enforces when a
 // room installs a mod, so a mod that passes here can be accepted unchanged.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,7 +24,7 @@ const SECRET = [
   /\bgh[pousr]_[A-Za-z0-9]{30,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
   /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
 ];
 
@@ -36,10 +36,34 @@ function exact(errors, at, value, keys) {
 }
 const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
 const num = (v, min, max) => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
-function text(errors, at, value, max) {
+function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   if (typeof value !== "string" || !value.trim()) return errors.push(`${at}: must be non-empty text`);
-  if (value.length > max) errors.push(`${at}: at most ${max} characters`);
+  // A limit in characters counts code points, like backrooms/check.mjs and the
+  // zod schemas SPAWN validates with: an emoji is one character, not two.
+  if (Array.from(value).length > max) errors.push(`${at}: at most ${max} characters`);
   if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
+  // Name and description are catalogue display text, not prose: a control
+  // character (NUL, BEL, a newline) has no place in them and can corrupt
+  // or spoof the listing they are rendered into. The bidi embedding,
+  // override and isolate controls (U+202A-U+202E, U+2066-U+2069) spoof it
+  // too: "\u202Eyalp" displays as "play". Same set spawn-token's
+  // validateText refuses.
+  if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
+  // Zero-width format characters are invisible in the catalogue too, and
+  // trim() removes neither U+200B nor U+2060, so a name of only those
+  // passes the non-empty check above yet displays blank; U+FEFF likewise
+  // lets distinct manifests render as the same name. (U+200C/U+200D stay
+  // allowed: real scripts and emoji sequences need them.) Exception: in a
+  // visible description, U+200B is a word-break hint for scripts written
+  // without spaces (Thai, Myanmar, Khmer, Japanese; Unicode 23.2), so it
+  // is permitted there if visible text remains.
+  const zeroWidth = allowWordBreak ? /[\u2060\ufeff]/u : /[\u200b\u2060\ufeff]/u;
+  if (zeroWidth.test(value) || (allowWordBreak && !value.replaceAll("\u200b", "").trim())) errors.push(`${at}: no zero-width characters`);
+  // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+  // encoding writes it as U+FFFD, so the catalogue would display a different
+  // name than the manifest was validated with, and distinct lone surrogates
+  // would collide on the same replacement character.
+  if (!value.isWellFormed()) errors.push(`${at}: no lone surrogates`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
 
@@ -78,6 +102,37 @@ function clipRecipe(errors, at, c) {
   }
 }
 
+/** Parse a manifest, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a manifest carrying two
+ * "kind" (or "id", or nested content) fields would be validated as the
+ * second value while a reader that keeps the first sees a different mod. */
+export function parseManifestJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === "{") stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === "[") stack.push({ object: false });
+    else if (ch === "}" || ch === "]") stack.pop();
+    else if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 /** Validate one manifest object. Returns a list of problems (empty when valid). */
 export function checkManifest(m, at = "mod.json") {
   const errors = [];
@@ -87,7 +142,7 @@ export function checkManifest(m, at = "mod.json") {
   if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number, 1 or more`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
-  text(errors, `${at}.description`, m.description, 200);
+  text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
   if (!LICENSES.includes(m.license)) errors.push(`${at}.license: one of ${LICENSES.join(", ")}`);
   if (m.kind === "caption-style") captionStyle(errors, `${at}.content`, m.content);
@@ -103,6 +158,8 @@ async function manifests(errors) {
       continue;
     }
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
+    else if (entry.isFile() && entry.name.endsWith(".json"))
+      errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
   }
   return out.sort();
 }
@@ -130,7 +187,7 @@ async function main() {
     }
     let manifest;
     // JSON text is UTF-8 (RFC 8259). A lossy decode would turn invalid bytes into U+FFFD and pass them.
-    try { manifest = JSON.parse(utf8.decode(await readFile(fullPath))); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
+    try { manifest = parseManifestJson(utf8.decode(await readFile(fullPath))); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }
     errors.push(...checkManifest(manifest, at));
     // A non-object JSON value is already reported by checkManifest. The
     // field checks below assume an object and would throw on null/[]/42.
@@ -140,7 +197,34 @@ async function main() {
       if (ids.has(manifest.id)) errors.push(`${at}: "${manifest.id}" is already used`);
       ids.add(manifest.id);
     }
-    for (const entry of await readdir(dir, { withFileTypes: true }))
+    const entries = await readdir(dir, { withFileTypes: true });
+    const previews = entries.filter(
+      (entry) => entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name),
+    );
+    if (previews.length > 1) errors.push(`${at}: v1 mods contain only one preview image`);
+    for (const preview of previews) {
+      // The extension is not evidence of an image: an empty or text file
+      // named preview.png would publish as a broken catalogue preview.
+      let header = Buffer.alloc(0);
+      try {
+        const handle = await open(join(dir, preview.name), "r");
+        try {
+          const buffer = Buffer.alloc(12);
+          const { bytesRead } = await handle.read(buffer, 0, 12, 0);
+          header = buffer.subarray(0, bytesRead);
+        } finally { await handle.close(); }
+      } catch (error) {
+        errors.push(`${relative(here, join(dir, preview.name))}: cannot read preview image (${error.message})`);
+        continue;
+      }
+      const isPng = preview.name === "preview.png" && header.length >= 8 &&
+        header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+      const isWebp = preview.name === "preview.webp" && header.length >= 12 &&
+        header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP";
+      if (!isPng && !isWebp)
+        errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
+    }
+    for (const entry of entries)
       if (!entry.isFile() || !["mod.json", "preview.png", "preview.webp"].includes(entry.name))
         errors.push(`${relative(here, join(dir, entry.name))}: v1 mods contain only mod.json and an optional preview image`);
   }

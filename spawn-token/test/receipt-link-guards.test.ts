@@ -85,6 +85,10 @@ describe('receiptLinkDecision and verification clock hardening', () => {
       { slot: -1 },
       { slot: 1.5 },
       { decimals: -1 },
+      { decimals: 9 },
+      { pump_program: wallet.publicKey.toBase58() },
+      { token_program: wallet.publicKey.toBase58() },
+      { creator_public_key: mint.publicKey.toBase58() },
       { mint_address: 'not-a-pubkey' },
       { wallet_public_key: PublicKey.default.toBase58() },
       { transaction_signature: 'not-a-signature' },
@@ -93,6 +97,24 @@ describe('receiptLinkDecision and verification clock hardening', () => {
       expect(() => receiptLinkDecision({ ...receipt, ...patch } as unknown as VerifiedReceipt)).toThrow(LaunchError);
       expect(() => receiptLinkDecision(receipt, { ...receipt, ...patch } as unknown as VerifiedReceipt)).toThrow(LaunchError);
     }
+  });
+
+  it('rejects a receipt whose bonding curve is not the PDA of its mint, as verifyLaunchReceipt only produces that one', async () => {
+    const { receipt } = await makeVerified();
+    expect(receipt.bonding_curve_address).toBe(bondingCurvePda(mint.publicKey).toBase58());
+    const otherMint = Keypair.fromSeed(new Uint8Array(32).fill(29)).publicKey;
+    for (const bonding_curve_address of [
+      bondingCurvePda(otherMint).toBase58(),
+      mint.publicKey.toBase58(),
+      wallet.publicKey.toBase58(),
+      PUMP_PROGRAM_ID.toBase58(),
+    ]) {
+      const forged = { ...receipt, bonding_curve_address } as VerifiedReceipt;
+      expect(() => receiptLinkDecision(forged)).toThrow('UNVERIFIED_RECEIPT');
+      expect(() => receiptLinkDecision(receipt, forged)).toThrow('UNVERIFIED_RECEIPT');
+    }
+    expect(receiptLinkDecision(receipt)).toBe('new');
+    expect(receiptLinkDecision(receipt, { ...receipt })).toBe('duplicate');
   });
 
   it('surfaces INVALID_VERIFICATION_CLOCK when clock.now() returns an invalid or non-Date value', async () => {

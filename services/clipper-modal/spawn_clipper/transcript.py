@@ -49,8 +49,22 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             normalized["words"] = words
         segments.append(normalized)
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
-    language = raw.get("language") or "unknown"
-    if not isinstance(language, str) or _text_units(language) > 32:
+    raw_language = raw.get("language")
+    if raw_language is None or (isinstance(raw_language, str) and not raw_language.strip()):
+        language = "unknown"
+    elif isinstance(raw_language, str):
+        language = raw_language.strip()
+    else:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # The language is an identifier-like label in the evidence document;
+    # refuse control/bidi characters, matching the label guards elsewhere.
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in language):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    try:
+        language_units = _text_units(language)
+    except PolicyError as error:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID") from error
+    if language_units > 32:
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     return {
         "language": language,

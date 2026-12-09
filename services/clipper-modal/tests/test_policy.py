@@ -8,9 +8,11 @@ from pathlib import Path
 from spawn_clipper.policy import (
     OPENSHORTS_COMMIT,
     PolicyError,
+    _split_long_segments,
     assert_core_checkout,
     assert_direct_source_url,
     moment_picker,
+    parse_import_request,
     parse_job_request,
     parse_render_request,
     refuse_publish_environment,
@@ -116,6 +118,29 @@ class PolicyTest(unittest.TestCase):
             ("local_llm", False),
         )
 
+    def test_moment_picker_recognises_other_loopback_spellings(self):
+        for base in (
+            "http://127.0.0.2:11434/v1",
+            "http://[0:0:0:0:0:0:0:1]:8000/v1",
+            "http://localhost.:8000/v1",
+            "http://127.1:11434/v1",
+            "http://0x7f000001:11434/v1",
+            "http://2130706433:11434/v1",
+            "http://0177.0.0.1:11434/v1",
+            "http://[::ffff:127.0.0.1]:8000/v1",
+            "http://0.0.0.0:8000/v1",
+            "http://[::]:8000/v1",
+        ):
+            self.assertEqual(
+                moment_picker({"LLM_BASE_URL": base}),
+                ("local_llm", False),
+                base,
+            )
+        self.assertEqual(
+            moment_picker({"LLM_BASE_URL": "https://llm.example.com/v1"}),
+            ("local_llm", True),
+        )
+
     def test_transcript_windows_are_bounded_and_unscored(self):
         segments = [
             {"start_ms": 0, "end_ms": 8_000, "text": "Hello"},
@@ -170,6 +195,85 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(
             [(c["in_ms"], c["out_ms"]) for c in clips],
             [(0, 8_000), (60_000, 68_000), (120_000, 128_000)],
+        )
+
+    def test_transcript_windows_keep_the_tail_of_one_long_segment(self):
+        # One 90s segment used to suggest only (0, 60000): _window caps at
+        # MAX_CLIP_MS and the flush reset start, so the 60-90s tail was dropped
+        # without a trace. The same speech as three 30s segments suggested all
+        # three windows, so one long segment must too.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 90_000, "text": "Ninety seconds of speech"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 90_000)],
+        )
+        # 150s in one segment: three windows, nothing dropped.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 150_000, "text": "Two and a half minutes"}],
+            180_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 120_000), (120_000, 150_000)],
+        )
+        # One second past the cap: the tail is a 1s window, not lost.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 61_000, "text": "Just past the cap"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips],
+            [(0, 60_000), (60_000, 61_000)],
+        )
+        # Exactly at the cap: unchanged, a single window.
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 60_000, "text": "Exactly the cap"}],
+            120_000, 4,
+        )
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in clips], [(0, 60_000)]
+        )
+
+    def test_splitter_validates_before_chunking_huge_end_ms(self):
+        # A corrupt segment with end_ms=10**12 used to make the splitter
+        # yield ~17 million chunks for the main loop to iterate and skip,
+        # where before the split it was a single skipped segment. The
+        # splitter must validate first, so it yields nothing for it.
+        huge = [{"start_ms": 0, "end_ms": 10**12, "text": "Corrupt timing"}]
+        self.assertEqual(list(_split_long_segments(huge, 120_000)), [])
+        self.assertEqual(windows_from_transcript(huge, 120_000, 4), [])
+        # Same for a merely large corrupt end: bounded, not thousands of
+        # chunks the loop then throws away.
+        large = [{"start_ms": 0, "end_ms": 10**9, "text": "Corrupt timing"}]
+        self.assertEqual(list(_split_long_segments(large, 120_000)), [])
+
+    def test_splitter_skips_whole_segment_running_past_duration(self):
+        # Before the split, a segment with end_ms past duration_ms was
+        # skipped whole by the main loop. Splitting first changed that:
+        # its in-range first chunk survived and suggested a clip. A long
+        # segment that overruns the media is still skipped whole. The
+        # segment must be longer than MAX_CLIP_MS, or no split happens.
+        overrun = [{"start_ms": 0, "end_ms": 150_000, "text": "Overruns"}]
+        self.assertEqual(list(_split_long_segments(overrun, 120_000)), [])
+        self.assertEqual(windows_from_transcript(overrun, 120_000, 4), [])
+        # Same when it overruns from the start: no in-range first chunk.
+        self.assertEqual(
+            windows_from_transcript(
+                [{"start_ms": 0, "end_ms": 90_000, "text": "Overruns"}],
+                60_000, 4,
+            ),
+            [],
+        )
+        # But a valid long segment inside the media still splits.
+        self.assertEqual(
+            [(c["in_ms"], c["out_ms"]) for c in windows_from_transcript(
+                [{"start_ms": 0, "end_ms": 90_000, "text": "In range"}],
+                120_000, 4,
+            )],
+            [(0, 60_000), (60_000, 90_000)],
         )
 
     def test_non_finite_transcript_timestamps_are_skipped_without_crashing(self):
@@ -241,6 +345,57 @@ class PolicyTest(unittest.TestCase):
                 b"https://account.r2.cloudflarestorage.com/bucket/source",
                 b"https://youtu.be/abc",
             ))
+
+    def test_duplicate_keys_are_rejected_in_request_bodies(self):
+        with self.assertRaises(PolicyError):
+            parse_import_request(
+                b'{"job_id": "srcimport_abc", "job_id": "srcimport_xyz",'
+                b' "source_url": "https://example.com/a.mp4",'
+                b' "put_url": "https://account.r2.cloudflarestorage.com/b/x?X-Amz-Signature=abc",'
+                b' "max_bytes": 1, "max_bytes": 2048, "max_duration_ms": 30000}'
+            )
+        body = _job()
+        with self.assertRaises(PolicyError):
+            parse_job_request(body[:-1] + b', "max_clips": 1}')
+        render = json.dumps({
+            "job_id": "render_clipjob_abc",
+            "source_get_url": "https://account.r2.cloudflarestorage.com/bucket/source",
+            "source_sha256": "ab" * 32,
+            "source_bytes": 2048,
+            "duration_ms": 30_000,
+            "openshorts_commit": OPENSHORTS_COMMIT,
+            "clips": [{
+                "in_ms": 0,
+                "out_ms": 8_000,
+                "aspect": "9:16",
+                "put_url": "https://account.r2.cloudflarestorage.com/bucket/clip",
+            }],
+        })
+        with self.assertRaises(PolicyError):
+            parse_render_request((render[:-1] + ', "job_id": "render_clipjob_xyz"}').encode())
+        with self.assertRaises(PolicyError):
+            parse_render_request(
+                render.replace('"out_ms": 8000', '"out_ms": 8000, "out_ms": 9000').encode()
+            )
+
+    def test_duplicate_clip_put_urls_are_rejected(self):
+        put_url = "https://account.r2.cloudflarestorage.com/bucket/clip?X-Amz-Signature=abc"
+        with self.assertRaises(PolicyError):
+            parse_job_request(
+                _job(render_clips=True, clip_put_urls=[put_url, put_url], max_clips=2)
+            )
+        clip = {"in_ms": 0, "out_ms": 8_000, "aspect": "9:16", "put_url": put_url}
+        body = json.dumps({
+            "job_id": "render_clipjob_dup",
+            "source_get_url": "https://account.r2.cloudflarestorage.com/bucket/source",
+            "source_sha256": "ab" * 32,
+            "source_bytes": 2048,
+            "duration_ms": 30_000,
+            "openshorts_commit": OPENSHORTS_COMMIT,
+            "clips": [clip, {**clip, "in_ms": 8_000, "out_ms": 16_000}],
+        }).encode()
+        with self.assertRaises(PolicyError):
+            parse_render_request(body)
 
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (

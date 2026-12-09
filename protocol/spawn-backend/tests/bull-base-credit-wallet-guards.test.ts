@@ -1,0 +1,48 @@
+import { DatabaseSync } from "node:sqlite";
+import { expect, it } from "vitest";
+import { DomainError } from "../src/common";
+import { BullBaseCreditWalletJournal, type BullBaseCreditMandate } from "../src/external-work/bull-base-credit-wallet";
+
+function openJournal() {
+  const db = new DatabaseSync(":memory:");
+  const sql = {
+    exec: (query: string, ...params: unknown[]) => {
+      const stmt = db.prepare(query);
+      if (/^\s*SELECT\b/i.test(query)) return stmt.all(...(params as any[]));
+      stmt.run(...(params as any[]));
+      return [];
+    },
+  };
+  const tx = <T,>(fn: () => T) => fn();
+  return new BullBaseCreditWalletJournal(sql as any, tx);
+}
+
+it("rejects non-function suppliedRpc and invalid pool verifier in sign() with typed DomainError (409)", async () => {
+  const journal = openJournal();
+  const mandate: BullBaseCreditMandate = { allows: () => true, signOnly: async () => "0x02" };
+
+  await expect(
+    journal.sign("order-1", mandate, { verifyExclusive: async () => true }, "not-a-function" as never),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_BASE_RPC_REQUIRED" && e.status === 409);
+
+  await expect(
+    journal.sign("order-1", mandate, {} as never, (async () => null) as any),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CREDIT_POOL_NOT_EXCLUSIVE" && e.status === 409);
+
+  await expect(
+    journal.sign("order-1", mandate, null as never, (async () => null) as any),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CREDIT_POOL_NOT_EXCLUSIVE" && e.status === 409);
+});
+
+it("enforces strict boolean true from mandate.allows and rejects null/invalid mandate with BULL_WALLET_MANDATE_REQUIRED", () => {
+  const journal = openJournal();
+  const checkAllowed = (mandate: unknown) =>
+    (journal as unknown as { allowed: (m: unknown, r: Record<string, unknown>) => void }).allowed(mandate, { order_id: "order-1" });
+
+  expect(() => checkAllowed(null)).toThrowError(DomainError);
+  expect(() => checkAllowed(undefined)).toThrowError(DomainError);
+  expect(() => checkAllowed({})).toThrowError(DomainError);
+  expect(() => checkAllowed({ allows: () => "yes" })).toThrowError(DomainError);
+  expect(() => checkAllowed({ allows: () => 1 })).toThrowError(DomainError);
+  expect(() => checkAllowed({ allows: () => true })).not.toThrow();
+});

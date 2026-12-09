@@ -164,9 +164,13 @@ export class PublisherClient {
     this.now = config.now ?? Date.now;
   }
   async token(scope: SocialScope): Promise<string> {
+    if (scope === null || typeof scope !== "object" || Array.isArray(scope))
+      throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
+    const { owner_id, project_id } = scope;
     if (
-      ![scope.owner_id, scope.project_id].every((value) =>
-        /^[A-Za-z0-9_-]{1,160}$/.test(value),
+      ![owner_id, project_id].every(
+        (value) =>
+          typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value),
       )
     )
       throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
@@ -191,8 +195,8 @@ export class PublisherClient {
       encode({
         iss: this.config.issuer,
         aud: this.config.audience,
-        tenant_id: scope.project_id,
-        sub: scope.owner_id,
+        tenant_id: project_id,
+        sub: owner_id,
         iat: issued,
         nbf: issued,
         exp: issued + 120,
@@ -238,7 +242,7 @@ export class PublisherClient {
     // the segment intact. Refuse the same encoded bytes the lifecycle route
     // guard refuses; the query string is untouched.
     if (
-      /%(?:2[fF]|5[cC]|0[0-9a-fA-F]|1[0-9a-fA-F]|20|7[fF])/.test(
+      /%(?:2[35fF]|3[fF]|5[cC]|0[0-9a-fA-F]|1[0-9a-fA-F]|20|7[fF])/.test(
         path.split("?", 1)[0],
       )
     )
@@ -289,7 +293,21 @@ export class PublisherClient {
           } catch {
             throw uncertainRequest();
           }
-          const data = await boundedJSON(response, controller.signal);
+          let data: unknown;
+          try {
+            data = await boundedJSON(response, controller.signal);
+          } catch (error) {
+            // A refusal is reported by its status. An edge or the container
+            // runtime answers 429, 502 or 503 with text, HTML or no body, and
+            // that body must not replace the status, Retry-After and category.
+            if (
+              response.status < 400 ||
+              !(error instanceof PublisherFailure) ||
+              error.code !== "PUBLISHER_INVALID_RESPONSE"
+            )
+              throw error;
+            data = undefined;
+          }
           if (!response.ok) {
             const error = (
               data as { error?: string | { code?: string; message?: string } }
@@ -313,12 +331,12 @@ export class PublisherClient {
                 failureCategory = "admission_unavailable";
             }
             const errorCode =
-              typeof structured?.code === "string" && structured.code.length > 0
+              typeof structured?.code === "string" && structured.code.trim().length > 0
                 ? structured.code
                 : "PUBLISHER_UNAVAILABLE";
             const errorMessage =
               typeof structured?.message === "string" &&
-              structured.message.length > 0
+              structured.message.trim().length > 0
                 ? structured.message
                 : "Publisher unavailable.";
             throw new PublisherFailure(

@@ -53,6 +53,9 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
     const pin = binding.work_preference;
+    // Validate the conversation handle before any authority side-effect: a
+    // failed send must not leave a prepared intent with no dispatch behind.
+    const conversation = this.openConversation(intent.conversation_id);
     let message = binding.message;
     if (pin) {
       requireCondition(typeof this.native.preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
@@ -61,7 +64,7 @@ export class NativeRuntimeBridge {
     } else {
       await this.native.prepareDispatch(intent);
     }
-    const receipt = v.parse(receiptSchema, await this.openConversation(intent.conversation_id).dispatch({
+    const receipt = v.parse(receiptSchema, await conversation.dispatch({
       message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,
         tool_version: binding.tool_version, ...(pin ? { work_preference: pin } : {}) },
@@ -79,13 +82,17 @@ export class NativeRuntimeBridge {
     // Work that was never admitted has no receipt to read, as in NativeResearchBridge.read.
     const pin = binding.work_preference;
     if (pin) requireCondition(typeof this.native.readPreferenceAdmission === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
-    const admission = pin ? await this.native.readPreferenceAdmission!(intent, pin) : await this.native.readAdmission(binding.binding_ref);
+    const admission = pin
+      ? await this.native.readPreferenceAdmission!(structuredClone(intent), structuredClone(pin))
+      : await this.native.readAdmission(binding.binding_ref);
     requireCondition(admission !== null && admission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
     const receipt = v.parse(receiptSchema, admission);
     requireCondition(receipt.submissionId === submissionId, 'NATIVE_SUBMISSION_MISMATCH');
     const output = await this.openConversation(intent.conversation_id).read(receipt.submissionId);
     if (pin) {
-      const current = v.parse(receiptSchema, await this.native.readPreferenceAdmission!(intent, pin));
+      const currentAdmission = await this.native.readPreferenceAdmission!(structuredClone(intent), structuredClone(pin));
+      requireCondition(currentAdmission !== null && currentAdmission !== undefined, 'NATIVE_ADMISSION_NOT_RECORDED');
+      const current = v.parse(receiptSchema, currentAdmission);
       requireCondition(current.submissionId === receipt.submissionId && current.uid === receipt.uid &&
         current.acceptedAt === receipt.acceptedAt, 'NATIVE_SUBMISSION_MISMATCH');
     }
@@ -96,7 +103,12 @@ export class NativeRuntimeBridge {
     assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'abort'), bindingRef);
     const intent = await bindingIdentity(binding);
+    // Stop the native run first: it is the one effect that still works when
+    // the conversation handle is broken, and the run may already be live.
+    // The refusal still surfaces below when the conversation cannot be
+    // opened, so a broken handle is never reported as a clean abort.
     await this.native.stop(binding.binding_ref);
-    await this.openConversation(intent.conversation_id).abort();
+    const conversation = this.openConversation(intent.conversation_id);
+    await conversation.abort();
   }
 }

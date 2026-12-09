@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hash } from "../common";
+import { DomainError, hash } from "../common";
 import type { BullServiceRegistry } from "./bull-services";
 
 const name = z.string().min(1);
@@ -74,6 +74,21 @@ type InstalledOffer = Omit<Offer, "available_slots"> & {
   enrollment_revision: string;
 };
 
+/** Immutable selection for a trusted, permission-scoped evidence reader.
+ * The evidence digest is integrity, not permission. Public reference readers
+ * have no separate enrollment revision; installed readers must check it. */
+export interface BullQualificationScope {
+  target_template_id: string;
+  room_id: string;
+  definition_hash: string;
+  service_id: string;
+  service_revision: string;
+  enrollment_revision: string | null;
+  service_card_hash: string;
+  reviewer_id: string;
+  qualification_evidence_hash: string;
+}
+
 /** Read inside the caller's visibility boundary. Only return bindings from an
  * installed, current registry and reviews from its authenticated evidence store. */
 export interface BullCoverageReader {
@@ -82,7 +97,10 @@ export interface BullCoverageReader {
     definitionHash: string,
   ): Promise<readonly string[]>;
   page(roomId: string, after: string): Promise<OfferPage>;
-  acceptedQualification(evidenceHash: string): Promise<unknown>;
+  acceptedQualification(
+    evidenceHash: string,
+    scope: Readonly<BullQualificationScope>,
+  ): Promise<unknown>;
   /** Optional owner-visible statement for the whole blueprint. Never infer withdrawal from absence. */
   operatorWithheld?(
     blueprintId: string,
@@ -144,11 +162,12 @@ class CoverageBudget {
   incomplete = false;
 
   constructor(overrides: Partial<BullCoverageLimits>) {
-    this.limits = { ...defaultCoverageLimits, ...overrides };
+    this.limits = { ...defaultCoverageLimits };
     for (const key of Object.keys(defaultCoverageLimits) as (keyof BullCoverageLimits)[]) {
-      const value = this.limits[key];
+      const value = overrides[key] === undefined ? defaultCoverageLimits[key] : overrides[key];
       if (!Number.isSafeInteger(value) || value < 0 || value > defaultCoverageLimits[key])
         throw new Error("Invalid Bull coverage budget: " + key);
+      this.limits[key] = value;
     }
   }
 
@@ -181,9 +200,17 @@ async function collectPages<T extends Offer | InstalledOffer>(
     for (const offer of page.offers) {
       if (!budget.take("maxOffers")) return { offers, complete: false };
       const slots = offer.available_slots;
+      if (!belongs(offer))
+        throw new Error("Invalid Bull discovery response");
+      // "unavailable" is a legitimate enum value, not a corrupt response:
+      // skip a paused offer like a full provider (slots === 0 below)
+      // instead of failing the whole census for it. Any other value is a
+      // corrupt discovery response, like the belongs/slots/currency/chain
+      // checks around it.
+      if (offer.card.availability === "unavailable") continue;
+      if (offer.card.availability !== "available")
+        throw new Error("Invalid Bull discovery response");
       if (
-        !belongs(offer) ||
-        offer.card.availability !== "available" ||
         (slots !== null && (!Number.isSafeInteger(slots) || slots < 0)) ||
         offer.currency !== "USDC" ||
         offer.chain !== "base"
@@ -195,7 +222,9 @@ async function collectPages<T extends Offer | InstalledOffer>(
         complete = false;
         budget.incomplete = true;
       } else if (slots > 0) {
-        offers.push({ ...offer, available_slots: slots });
+        // A host may reuse a mutable directory object between reads. Retain
+        // this observation, not a reference to a later publication.
+        offers.push({ ...structuredClone(offer), available_slots: slots });
       }
     }
     if (page.next_cursor === null) return { offers, complete };
@@ -205,15 +234,15 @@ async function collectPages<T extends Offer | InstalledOffer>(
   }
 }
 
-function matchedSample(raw: unknown, blueprint: Room, offer: Offer) {
+function matchedSample(raw: unknown, blueprint: Room, scope: Readonly<BullQualificationScope>) {
   const parsed = bullServiceQualification.safeParse(raw);
   if (!parsed.success) return null;
   const record = parsed.data;
   if (
-    hash(record) !== offer.qualification_evidence_hash ||
-    record.definition_hash !== blueprint.definition_hash ||
-    record.service_card_hash !== hash(offer.card) ||
-    record.reviewer_id !== offer.reviewer_id ||
+    hash(record) !== scope.qualification_evidence_hash ||
+    record.definition_hash !== scope.definition_hash ||
+    record.service_card_hash !== scope.service_card_hash ||
+    record.reviewer_id !== scope.reviewer_id ||
     record.stages.length !== blueprint.stages.length
   )
     return null;
@@ -232,7 +261,17 @@ export async function assessBullRoomCoverage(
   reader?: BullCoverageReader | BullInstalledCoverageReader,
   limits: Partial<BullCoverageLimits> = {},
 ) {
-  const catalogue = bullCoverageCatalogue.parse(raw);
+  const parsed = bullCoverageCatalogue.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]?.message;
+    throw new DomainError(
+      "BULL_COVERAGE_CATALOGUE_INVALID",
+      422,
+      false,
+      issue ? `BULL_COVERAGE_CATALOGUE_INVALID: ${issue}` : "BULL_COVERAGE_CATALOGUE_INVALID",
+    );
+  }
+  const catalogue = parsed.data;
   const budget = new CoverageBudget(limits);
   const rooms = [];
   const publicDirectory = new Map<string, Promise<PageScan<Offer>>>();
@@ -338,19 +377,30 @@ export async function assessBullRoomCoverage(
         complete = false;
         break;
       }
+      const scope: Readonly<BullQualificationScope> = Object.freeze({
+        target_template_id: blueprint.id,
+        room_id,
+        definition_hash: blueprint.definition_hash,
+        service_id: offer.card.service_id,
+        service_revision: offer.service_revision,
+        enrollment_revision: enrollment_revision ?? null,
+        service_card_hash: hash(offer.card),
+        reviewer_id: offer.reviewer_id,
+        qualification_evidence_hash: offer.qualification_evidence_hash,
+      });
       const sample = matchedSample(
-        await reader!.acceptedQualification(offer.qualification_evidence_hash),
+        await reader!.acceptedQualification(scope.qualification_evidence_hash, scope),
         blueprint,
-        offer,
+        scope,
       );
       if (sample)
         qualified.push({
           reference: {
-            room_id,
-            service_id: offer.card.service_id,
-            service_revision: offer.service_revision,
-            ...(enrollment_revision ? { enrollment_revision } : {}),
-            qualification_evidence_hash: offer.qualification_evidence_hash,
+            room_id: scope.room_id,
+            service_id: scope.service_id,
+            service_revision: scope.service_revision,
+            ...(scope.enrollment_revision ? { enrollment_revision: scope.enrollment_revision } : {}),
+            qualification_evidence_hash: scope.qualification_evidence_hash,
           },
           stages: sample.stages,
         });

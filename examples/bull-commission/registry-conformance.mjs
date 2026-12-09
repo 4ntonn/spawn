@@ -94,7 +94,10 @@ export function checkRegistry({ registry, catalogs, recipeIndex, project, trade,
   const connectivity = byKey(registry?.connectivity?.chains, 'key', keys, 'connectivity inventory');
   sameSet(registry?.chains?.filter(c => c.status === 'planned').map(c => c.name),
     ['Arbitrum', 'Ethereum'], 'planned networks');
-  check(registry.chains.filter(c => c.status === 'live').length === keys.length, 'live network count');
+  const liveNames = registry.chains.filter(c => c.status === 'live').map(c => c.name);
+  check(liveNames.length === keys.length &&
+    liveNames.every(name => typeof name === 'string' && name.length > 0) &&
+    new Set(liveNames).size === liveNames.length, 'live network inventory');
   const rows = [];
   for (const key of keys) {
     const expected = chainPins[key];

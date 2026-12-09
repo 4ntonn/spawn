@@ -616,7 +616,16 @@ it("requires exact current publication and independent accepted sample through t
         : [],
     page: async (room, after) =>
       call("/bull-services/" + room + (after ? "?after=" + after : "")),
-    acceptedQualification: async () => sample,
+    acceptedQualification: async (evidenceHash, scope) => {
+      expect(scope.target_template_id).toBe(blueprint.id);
+      expect(scope.room_id).toBe("engineering");
+      expect(scope.enrollment_revision).toBeNull();
+      expect(scope.definition_hash).toBe(blueprint.definition_hash);
+      expect(scope.service_card_hash).toBe(hash(source!.provider.card));
+      expect(scope.reviewer_id).toBe(source!.provider.reviewer_id);
+      expect(scope.qualification_evidence_hash).toBe(evidenceHash);
+      return sample;
+    },
   };
   const lookup = async () =>
     (await assessBullRoomCoverage(atlas, reader)).rooms.find(
@@ -784,6 +793,7 @@ it("reads hosted template discovery while binding each public card to its instal
     definition_hash: hash("native directory"),
   };
   const seen = new Set<string>();
+  let allowSample = true;
   const inspect = (includeUnknownCapacity = false) =>
     assessBullRoomCoverage(atlas, {
       discover: async (target, after) => {
@@ -800,7 +810,22 @@ it("reads hosted template discovery while binding each public card to its instal
           ? { offers, next_cursor: null }
           : { offers: [], next_cursor: "next" };
       },
-      acceptedQualification: async () => sample,
+      acceptedQualification: async (evidenceHash, scope) => {
+        expect(Object.isFrozen(scope)).toBe(true);
+        expect(scope).toEqual({
+          target_template_id: blueprint.id,
+          room_id: published.room_id,
+          definition_hash: blueprint.definition_hash,
+          service_id: card.service_id,
+          service_revision: published.service_revision,
+          enrollment_revision: published.enrollment_revision,
+          service_card_hash: hash(card),
+          reviewer_id: published.reviewer_id,
+          qualification_evidence_hash: hash(sample),
+        });
+        expect(evidenceHash).toBe(scope.qualification_evidence_hash);
+        return allowSample ? sample : null;
+      },
     });
   let report = await inspect();
   expect(seen.size).toBe(108);
@@ -834,6 +859,12 @@ it("reads hosted template discovery while binding each public card to its instal
     status: "census_incomplete",
     qualification_samples: [],
   })));
+  allowSample = false;
+  const deniedRoom = (await inspect()).rooms.find((r) => r.id === blueprint.id)!;
+  expect(deniedRoom.status).toBe("work_sample_unverified");
+  expect(deniedRoom.qualified).toEqual([]);
+  expect(deniedRoom.stages.every(s => s.qualification_samples.length === 0)).toBe(true);
+  allowSample = true;
   published.definition_hash = hash("changed blueprint");
   native.room_id = "room_differs_from_canonical_native_directory";
   report = await inspect();

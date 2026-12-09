@@ -7,13 +7,45 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 // JSON text is UTF-8 (RFC 8259). A lossy decode would turn invalid bytes into U+FFFD and pass them.
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Parse JSON, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a template carrying two
+ * "kind" (or "seed_id", or nested config) fields would be validated as the
+ * second value while a reader that keeps the first sees a different room.
+ * Same guard mods/check.mjs applies to mod manifests. */
+export function parseManifestJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === "{") stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === "[") stack.push({ object: false });
+    else if (ch === "}" || ch === "]") stack.pop();
+    else if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
 
 export const ROLES_BY_KIND = {
   coding: ["builder", "reviewer"],
@@ -53,7 +85,7 @@ const SECRET = [
   /\bgh[pousr]_[A-Za-z0-9]{30,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
   /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
 ];
 const TEMPLATE_KEYS = [
@@ -63,9 +95,21 @@ const TEMPLATE_KEYS = [
 ];
 const bytes = (value) => new TextEncoder().encode(value).length;
 
-/** Room names compare case-insensitively after trimming: " VESPER-04 " is VESPER-04. */
+/** Room names compare case-insensitively after trimming and NFC normalization:
+ * canonically equivalent spellings (composed or decomposed "Café") are one name. */
 export function roomNameKey(name) {
-  return String(name).trim().toLowerCase();
+  // toLowerCase is not Unicode full case folding: "STRASSE" and "straße"
+  // lower to different strings, a word-final sigma lowers to ς while Σ
+  // lowers to σ, and the Latin ligatures and long s do not lower at all.
+  // Fold exactly those equivalences so case variants of one name share
+  // a key: "FFI-04" and "ﬃ-04" are one name. This is deliberately not
+  // complete Unicode case folding (for example Armenian և is not folded
+  // to եւ); it covers the Latin/Greek equivalences above only.
+  return String(name).trim().normalize("NFC").toLowerCase()
+    .replaceAll("ß", "ss").replaceAll("ς", "σ").replaceAll("ſ", "s")
+    .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
+    .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
+    .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFC");
 }
 
 function check(errors, where, condition, message) {
@@ -83,6 +127,19 @@ function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
+  // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+  // encoding writes it as U+FFFD, so the room would carry a different text
+  // than the template was validated with, and distinct lone surrogates
+  // would collide on the same replacement character. Same guard
+  // mods/check.mjs applies to mod display text.
+  check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
+  // Prose fields may carry tabs and newlines, but other C0/C1 controls
+  // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
+  // the same reason mods/check.mjs rejects them in display text. The bidi
+  // embedding, override and isolate controls (U+202A-U+202E, U+2066-U+2069)
+  // spoof it too: "\u202Eyalp" displays as "play". Same set mods/check.mjs
+  // refuses since #931.
+  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value), "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {
@@ -98,8 +155,15 @@ function checkConfig(errors, where, kind, config) {
       break;
     case "research":
       if (!exactKeys(errors, where, config, ["kind", "questions", "citation_policy"])) return;
-      if (check(errors, where + ".questions", Array.isArray(config.questions) && config.questions.length >= 1 && config.questions.length <= 16, "must be a list of 1-16 questions"))
+      if (check(errors, where + ".questions", Array.isArray(config.questions) && config.questions.length >= 1 && config.questions.length <= 16, "must be a list of 1-16 questions")) {
+        // Questions identify research slots, so duplicates after trimming
+        // and NFC normalization (like shot ids) would ask the same
+        // question twice and waste a slot.
+        const questionKeys = config.questions.map((question) =>
+          typeof question === "string" ? question.trim().normalize("NFC") : question);
+        check(errors, where + ".questions", new Set(questionKeys).size === questionKeys.length, "must be a list without duplicates");
         config.questions.forEach((question, i) => text(errors, `${where}.questions[${i}]`, question, 2048));
+      }
       check(errors, where + ".citation_policy", config.citation_policy === "provided_sources_only", 'must be "provided_sources_only"');
       break;
     case "art":
@@ -118,9 +182,24 @@ function checkConfig(errors, where, kind, config) {
       config.shots.forEach((shot, i) => {
         const at = `${where}.shots[${i}]`;
         if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
-        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && shot.shot_id.trim().length >= 1 && shot.shot_id.length <= 160, "must be 1-160 non-blank characters");
-        check(errors, at + ".shot_id", !ids.has(shot.shot_id), "must be unique");
-        ids.add(shot.shot_id);
+        check(errors, at + ".shot_id", typeof shot.shot_id === "string" && Array.from(shot.shot_id.trim()).length >= 1 && Array.from(shot.shot_id).length <= 160, "must be 1-160 non-blank characters");
+        if (typeof shot.shot_id === "string") {
+          // A shot id is rendered in listings like template text, so the
+          // same controls template text rejects would corrupt or spoof it
+          // here; and a lone surrogate is stored as U+FFFD, a different id
+          // than the one validated. The prose fields get these guards
+          // through text(); a shot id is checked inline, so it needs them
+          // here.
+          check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
+          check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
+          check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
+        }
+        // Ids compare after trimming and NFC normalization, like room names:
+        // "intro" and " intro " (or composed/decomposed spellings) are one id,
+        // so two shots under them would be ambiguous to anything that trims.
+        const shotKey = typeof shot.shot_id === "string" ? shot.shot_id.trim().normalize("NFC") : shot.shot_id;
+        check(errors, at + ".shot_id", !ids.has(shotKey), "must be unique");
+        ids.add(shotKey);
         text(errors, at + ".description", shot.description, 4096);
         check(errors, at + ".duration_seconds",
           shot.duration_seconds === null || (typeof shot.duration_seconds === "number" && shot.duration_seconds >= 0.1 && shot.duration_seconds <= 600),
@@ -146,13 +225,15 @@ export function checkTemplate(template, where, status) {
     "must be lowercase letters, digits and single hyphens, at most 64 characters (for example \"spool-21\")");
   check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
-  check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name.trim()).length <= 100, "must be at most 100 characters");
+  check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
   const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
+  if (typeof template.input_brief === "string")
+    check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
@@ -168,8 +249,18 @@ export function checkTemplate(template, where, status) {
     });
     check(errors, where + ".contact_role", seen.has(template.contact_role), "must be one of the room's roles");
   }
-  if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections"))
-    template.output_sections.forEach((section, i) => text(errors, `${where}.output_sections[${i}]`, section, 200));
+  if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections")) {
+    // Headings identify deliverable sections, so duplicates after trimming
+    // and NFC normalization (like shot ids) would be ambiguous.
+    const seenSections = new Set();
+    template.output_sections.forEach((section, i) => {
+      text(errors, `${where}.output_sections[${i}]`, section, 200);
+      if (typeof section !== "string") return;
+      const sectionKey = section.trim().normalize("NFC");
+      check(errors, `${where}.output_sections[${i}]`, !seenSections.has(sectionKey), "must not repeat a section heading");
+      seenSections.add(sectionKey);
+    });
+  }
   for (const field of ["required_work_capabilities", "optional_work_capabilities"]) {
     const list = template[field];
     if (!check(errors, `${where}.${field}`, Array.isArray(list) && new Set(list).size === list.length, "must be a list without duplicates")) continue;
@@ -187,7 +278,7 @@ export function checkTemplate(template, where, status) {
 
 async function json(path) {
   try {
-    return JSON.parse(utf8.decode(await readFile(path)));
+    return parseManifestJson(utf8.decode(await readFile(path)));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
@@ -201,9 +292,24 @@ async function jsonFiles(dir, errors) {
   }
   // A symlink is neither a file nor a directory here, so skipping it would
   // pass the check without reading the proposal. Report it, like mods/check.mjs.
-  for (const entry of entries)
-    if (entry.isSymbolicLink() && entry.name.endsWith(".json"))
+  for (const entry of entries) {
+    if (entry.isSymbolicLink())
       errors.push(`${relative(here, join(dir, entry.name))}: symlinks are not allowed`);
+    // A proposal in a subdirectory is never collected below, so skipping the
+    // directory would pass the check without reading it. Report it instead.
+    else if (entry.isDirectory())
+      errors.push(`${relative(here, join(dir, entry.name))}: subdirectories are not checked; put proposal files directly in ${basename(dir)}/`);
+    // A regular file with any other name is never collected below either, so
+    // skipping it would pass the check without reading the proposal. Report
+    // it instead. README.md documents the directory itself.
+    else if (entry.isFile() && !entry.name.endsWith(".json") && entry.name !== "README.md")
+      errors.push(`${relative(here, join(dir, entry.name))}: only .json proposal files belong in ${basename(dir)}/`);
+    // A FIFO, socket or device is none of the above and is never collected
+    // below either, so skipping it would pass the check without reading it
+    // (a FIFO named like a proposal would even block a reader). Report it.
+    else if (!entry.isFile())
+      errors.push(`${relative(here, join(dir, entry.name))}: only regular .json proposal files belong in ${basename(dir)}/`);
+  }
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
     .map((entry) => entry.name)
@@ -228,6 +334,59 @@ async function main() {
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
     check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
   ) {
+    check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
+      'must be "spawn.platform-room-seeds.v1"');
+    // The catalogue policy is the safety posture of every seeded room
+    // (private, idle, no automatic runs or provider calls). Validating only
+    // schema_version and templates would let a flipped policy pass unseen.
+    exactKeys(errors, catalogueWhere, catalogue,
+      ["schema_version", "catalogue_id", "catalogue_version", "source", "policy", "templates"]);
+    check(errors, `${catalogueWhere}.catalogue_id`,
+      typeof catalogue.catalogue_id === "string" && catalogue.catalogue_id.trim().length > 0,
+      "must be non-empty text");
+    if (typeof catalogue.catalogue_id === "string") {
+      // An id is rendered in listings like template text, so the same
+      // controls template text rejects would corrupt or spoof it here; and
+      // a lone surrogate is stored as U+FFFD, a different id than the one
+      // validated. The prose fields get these guards through text(); the
+      // catalogue id is checked inline in main(), like shot_id in
+      // checkTemplate, so it needs them here.
+      check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
+      check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
+      check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
+    }
+    check(errors, `${catalogueWhere}.catalogue_version`,
+      Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
+      "must be a whole number, 1 or more");
+    // The source pin is the provenance of the seeded rooms: a missing or
+    // malformed path/commit/hash would let the catalogue claim a source it
+    // was never checked against.
+    if (exactKeys(errors, `${catalogueWhere}.source`, catalogue.source,
+      ["path", "commit", "sha256"])) {
+      text(errors, `${catalogueWhere}.source.path`, catalogue.source.path, 512);
+      check(errors, `${catalogueWhere}.source.commit`,
+        typeof catalogue.source.commit === "string" &&
+          /^[0-9a-f]{40}$/.test(catalogue.source.commit),
+        "must be a 40-character lowercase Git commit");
+      check(errors, `${catalogueWhere}.source.sha256`,
+        typeof catalogue.source.sha256 === "string" &&
+          /^[0-9a-f]{64}$/.test(catalogue.source.sha256),
+        "must be a 64-character lowercase SHA-256 digest");
+    }
+    const expectedPolicy = {
+      initial_state: "idle",
+      initial_visibility: "private",
+      automatic_runs: false,
+      automatic_schedules: false,
+      automatic_provider_calls: false,
+      public_contact: "requires_core_and_s2_binding",
+      commissioning: "requires_current_offer_quote_and_authorization",
+      commercial_terms: null,
+    };
+    if (exactKeys(errors, `${catalogueWhere}.policy`, catalogue.policy, Object.keys(expectedPolicy)))
+      for (const [field, expected] of Object.entries(expectedPolicy))
+        check(errors, `${catalogueWhere}.policy.${field}`, catalogue.policy[field] === expected,
+          `must be ${JSON.stringify(expected)}`);
     catalogue.templates.forEach((template, i) => {
       errors.push(...checkTemplate(template, `${catalogueWhere} templates[${i}]`, "editable_proposed_default"));
       if (!template || typeof template !== "object" || Array.isArray(template)) return;
@@ -249,7 +408,21 @@ async function main() {
   for (const rawPath of proposals) {
     const path = resolve(rawPath);
     const where = relative(here, path);
-    let template;
+    // Explicit paths bypass jsonFiles(), so apply its symlink rule here too:
+    // readFile() would otherwise follow a linked proposal outside the repo.
+    let stat = null;
+    try { stat = await lstat(path); } catch { /* json() reports unreadable paths */ }
+    if (stat?.isSymbolicLink()) {
+      errors.push(`${where}: symlinks are not allowed`);
+      continue;
+    }
+    // Explicit paths bypass jsonFiles(), so apply its regular-file rule
+  // here too: readFile() on a FIFO would block instead of validating.
+  if (stat && !stat.isFile()) {
+    errors.push(`${where}: proposal must be a regular file`);
+    continue;
+  }
+  let template;
     try {
       template = await json(path);
     } catch (error) {
@@ -260,9 +433,17 @@ async function main() {
     // A non-object JSON value is already reported by checkTemplate. The
     // field checks below assume an object and would throw on null/[]/42.
     if (!template || typeof template !== "object" || Array.isArray(template)) continue;
-    if (basename(dirname(path)) === "examples") continue;
+    // Examples skip the file-name check, but their seed_id and name are
+    // taken: a proposal that copies an example verbatim would otherwise
+    // pass as a new room, even though README requires seed_id "not be taken".
+    // Only this checker's own examples/ directory is exempt. Compare real
+    // paths so a symlinked directory alias still recognises examples/.
+    let isExample = false;
+    try {
+      isExample = realpathSync(dirname(path)) === realpathSync(join(here, "examples"));
+    } catch { /* unreadable paths were already reported above */ }
     if (typeof template.seed_id === "string") {
-      check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
+      if (!isExample) check(errors, where, basename(path) === `${template.seed_id}.json`, `file name must be "${template.seed_id}.json"`);
       check(errors, where + ".seed_id", !taken.ids.has(template.seed_id), `"${template.seed_id}" is already used`);
       taken.ids.add(template.seed_id);
     }

@@ -18,6 +18,10 @@ let locked=walk(s,repeat('right',14));assert.equal(locked.x,14,'unpowered door c
 locked=walk(locked,[...repeat('up',3),'left']);assert.deepEqual([locked.x,locked.y],[13,3]);assert.equal(locked.hasKey,false,'key does not exist before plate is powered');
 let blocked=walk(puzzleEntry,[...repeat('right',6),...repeat('down',2),'right',...repeat('up',2),'left','up']);
 assert.deepEqual(blocked.block,{x:8,y:5});const before=structuredClone(blocked.block);blocked=step(blocked,'right',dt);assert.deepEqual(blocked.block,before,'block cannot be pushed into stone');
+let border=walk(puzzleEntry,[...repeat('right',6),...repeat('down',2),'right',...repeat('up',4)]);
+assert.deepEqual(border.block,{x:8,y:3});
+border=step(border,'up',dt);
+assert.deepEqual(border.block,{x:8,y:3},'the block cannot be pushed onto the room border, where it could never leave');
 s=walk(puzzleEntry,[...repeat('right',6),...repeat('down',2),'right',...repeat('up',3),'left','up',...repeat('right',3)]);
 assert.deepEqual(s.block,{x:11,y:4},'two-axis push places block on pressure plate');assert.equal(s.hasKey,false,'revealing key does not silently collect it');
 s=walk(s,['up',...repeat('right',3)]);assert.equal(s.hasKey,true,'player must reach revealed key');
@@ -33,7 +37,7 @@ const reachable=(avoid)=>{const seen=new Set(['1,6']),queue=[[1,6]];for(let i=0;
 assert.equal(reachable(false),true);assert.equal(reachable(true),false,'the spike corridor has no safe geometric bypass');
 assert.throws(()=>step(start(),'unknown',dt),RangeError,'unknown actions fail cleanly instead of throwing TypeError');
 assert.throws(()=>step(start(),'toString',dt),RangeError,'prototype keys are rejected as actions');
-for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INFINITY]){
+for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INFINITY,'0.1',true,null,1n]){
   assert.throws(()=>step(start(),'wait',badDt),RangeError,`invalid seconds ${badDt} cannot corrupt clock or disable spikes`);
 }
 assert.equal(active(-0.5),false,'negative timestamps normalize modulo 4 instead of keeping spikes permanently raised');
