@@ -142,13 +142,13 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  return frozen({proposal:cloneStructured(proposal,'UNKNOWN_PROPOSAL_FIELD'),status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
 }
 // Any item that is not a stored entry falls through to the checks below with the codes they give.
+// Every read of the item and of a stored entry is inside a try: a value that
+// throws is not identical, so the item goes on to the checks below.
 function isStoredEntry(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):boolean{
- let encoded:string;
- try{encoded=canonicalJson(item);}catch{return false;}
- const id=item.proposal!==null&&typeof item.proposal==='object'?item.proposal.proposal_id:undefined;
+ let encoded:string,id:unknown;
+ try{encoded=canonicalJson(item);id=item.proposal.proposal_id;}catch{return false;}
  return audit.some(entry=>{
-  if(entry.proposal.proposal_id!==id)return false;
-  try{return canonicalJson(entry)===encoded;}catch{return false;}
+  try{return entry.proposal.proposal_id===id&&canonicalJson(entry)===encoded;}catch{return false;}
  });
 }
 export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):readonly Readonly<EvaluatedEconomyProposal>[] {

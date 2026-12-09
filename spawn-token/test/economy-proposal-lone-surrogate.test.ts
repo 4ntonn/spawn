@@ -77,6 +77,23 @@ describe('stored economy audit entries with a lone surrogate', () => {
   expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
  });
 
+ it('keeps the error code of a new item when a stored blocked entry has a throwing or changing proposal_id',()=>{
+  const item=evaluateEconomyProposal(binding,policy,proposal('p_old','Renew hosting'),[]);
+  const bad={...item,proposal:{...item.proposal,agent_id:'agent\udc0001'}};
+  let reads=0;
+  const getters:[string,PropertyDescriptor][]=[
+   ['throws',{get(){throw new Error('getter');},enumerable:true}],
+   ['changes',{get(){return reads++%2?'p_old':'p_other';},enumerable:true}],
+  ];
+  for(const [_label,getter] of getters){
+   const stored={...legacyEntry({}),status:'blocked' as const,reason:'POLICY_VERSION_MISMATCH'};
+   Object.defineProperty(stored.proposal,'proposal_id',getter);
+   expect(()=>recordEconomyProposal([stored],bad)).toThrow(
+    expect.objectContaining({name:'LaunchError',code:'INVALID_EVALUATED_PROPOSAL'}),
+   );
+  }
+ });
+
  it('keeps the error code of a new item when a stored entry cannot be compared',()=>{
   // A writer before #165 stored blocked entries without validation (see economy-proposal-audit.test.ts).
   const audit=[{...legacyEntry({proposal_id:'p_old',policy_version:1.5}),status:'blocked' as const,reason:'POLICY_VERSION_MISMATCH'}];
