@@ -8,11 +8,30 @@ export const memeProduct = z.enum([
 ]);
 export type MemeProduct = z.infer<typeof memeProduct>;
 
+// Chars that render as nothing but are not whitespace, so trim() does not
+// strip them: Default_Ignorable_Code_Point covers the Hangul fillers
+// (U+115F/U+1160/U+3164/U+FFA0) and the joiners (U+200C/U+200D); U+2800
+// (Braille blank) is not in that property and is listed explicitly.
+// U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
+// trailing consonant that renders visibly in isolation (see the dd12m54
+// review on #1153).
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const visibleText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine(
+      (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
+
 const lookId = z.string().regex(/^[a-z][a-z0-9_-]{1,47}$(?![\s\S])/);
 export const memeLook = z
   .object({
     look_id: lookId,
-    name: z.string().trim().min(1).max(32),
+    name: visibleText(32),
     prompt: z.string().trim().min(1).max(600),
     products: z
       .array(memeProduct)
@@ -27,7 +46,7 @@ export const memeLook = z
           .regex(
             /^\/meme-looks\/[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$(?![\s\S])/,
           ),
-        alt: z.string().trim().min(1).max(160),
+        alt: visibleText(160),
         provenance: z.enum(["curated", "generated", "owner_provided"]),
       })
       .strict()
