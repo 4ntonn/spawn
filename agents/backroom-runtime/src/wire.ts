@@ -11,16 +11,44 @@ import {
 const TOOL_CALL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const TOOL_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
-function readDenseParts(content: unknown, code: string): unknown[] {
-  requireCondition(Array.isArray(content), code);
-  const len = content.length;
-  const items: unknown[] = [];
-  for (let i = 0; i < len; i++) {
-    const desc = Object.getOwnPropertyDescriptor(content, String(i));
-    requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, code);
-    items.push(desc.value);
+function readOwnData(obj: object, key: string, code: string): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    throw new Error(code);
   }
-  return items;
+  requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, code);
+  return desc.value;
+}
+
+function readOptionalOwnData(obj: object, key: string, code: string): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    throw new Error(code);
+  }
+  if (desc === undefined) return undefined;
+  requireCondition('value' in desc && desc.enumerable, code);
+  return desc.value;
+}
+
+function readDenseParts(content: unknown, code: string): unknown[] {
+  try {
+    requireCondition(Array.isArray(content), code);
+    const len = content.length;
+    const items: unknown[] = [];
+    for (let i = 0; i < len; i++) {
+      const desc = Object.getOwnPropertyDescriptor(content, String(i));
+      requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, code);
+      items.push(desc.value);
+    }
+    return items;
+  } catch (error) {
+    if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+    throw new Error(code);
+  }
 }
 
 function textContent(content: string | readonly { type: string; text?: string }[]): string {
@@ -96,14 +124,28 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     'NATIVE_TOOL_CHOICE_INVALID');
   requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
-  const snapshotMessages = readDenseParts(context.messages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED') as TranscriptContext['messages'];
+  let rawMessages: unknown;
+  try {
+    rawMessages = context.messages;
+  } catch {
+    throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+  }
+  const snapshotMessages = readDenseParts(rawMessages, 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED') as TranscriptContext['messages'];
+  const roles: unknown[] = [];
   for (const item of snapshotMessages) {
-    requireCondition(item !== null && typeof item === 'object' && !Array.isArray(item),
-      'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+    try {
+      requireCondition(item !== null && typeof item === 'object' && !Array.isArray(item),
+        'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+    } catch (error) {
+      if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+      throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+    }
+    roles.push(readOwnData(item, 'role', 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED'));
   }
   const systemMessages: TranscriptContext['messages'] = [];
-  for (const message of snapshotMessages) {
-    if (message.role !== 'system') continue;
+  for (let i = 0; i < snapshotMessages.length; i++) {
+    if (roles[i] !== 'system') continue;
+    const message = snapshotMessages[i];
     let text: string;
     let sections: Record<string, string | null> | undefined;
     let ts: unknown;
@@ -136,55 +178,91 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   }
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
   const declaredCallIds = new Set<string>();
-  for (const message of snapshotMessages) {
-    if (message.role === 'system') continue;
-    if (message.role === 'user') messages.push({ role: 'user', content: textContent(message.content) });
-    else if (message.role === 'toolResult') {
-      requireCondition(typeof message.toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(message.toolCallId),
+  for (let i = 0; i < snapshotMessages.length; i++) {
+    const role = roles[i];
+    const message = snapshotMessages[i];
+    if (role === 'system') continue;
+    if (role === 'user') {
+      let userText: string;
+      try {
+        const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
+        userText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+      } catch (error) {
+        if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+        throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
+      }
+      messages.push({ role: 'user', content: userText });
+    } else if (role === 'toolResult') {
+      const toolCallId = readOwnData(message, 'toolCallId', 'NATIVE_TOOL_CALL_ID_INVALID');
+      requireCondition(typeof toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(toolCallId),
         'NATIVE_TOOL_CALL_ID_INVALID');
-      if (!declaredCallIds.has(message.toolCallId)) continue;
+      if (!declaredCallIds.has(toolCallId)) continue;
       // One declared call takes one result; a duplicate result for the same
       // id is an orphan, and the id may be declared again by a later turn.
-      declaredCallIds.delete(message.toolCallId);
-      messages.push({ role: 'tool', tool_call_id: message.toolCallId, content: textContent(message.content) });
-    } else if (message.role === 'assistant') {
+      declaredCallIds.delete(toolCallId);
+      let toolText: string;
+      try {
+        const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
+        toolText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+      } catch (error) {
+        if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+        throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
+      }
+      messages.push({ role: 'tool', tool_call_id: toolCallId, content: toolText });
+    } else if (role === 'assistant') {
       // A turn that ended in an error or an abort is not a reply. The provider
       // below records every refused call as such a turn with no content, and
       // pi-ai's own serializers leave these turns out of the next request.
-      if (message.stopReason === 'error' || message.stopReason === 'aborted') continue;
-      const parts = readDenseParts(message.content, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+      const stopReason = readOptionalOwnData(message, 'stopReason', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+      if (stopReason === 'error' || stopReason === 'aborted') continue;
+      const rawContent = readOwnData(message, 'content', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+      const parts = readDenseParts(rawContent, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
       const texts: string[] = [];
       const calls: { id: string; type: 'function'; function: { name: string; arguments: string } }[] = [];
       const callIds = new Set<string>();
       for (const part of parts) {
-        requireCondition(part !== null && typeof part === 'object' && !Array.isArray(part),
-          'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-        const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
-        requireCondition(typeDesc !== undefined && 'value' in typeDesc, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-        const partType = typeDesc.value;
-        if (partType === 'text') {
-          const textDesc = Object.getOwnPropertyDescriptor(part, 'text');
-          requireCondition(textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
+        let partType: unknown;
+        try {
+          requireCondition(part !== null && typeof part === 'object' && !Array.isArray(part),
             'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-          texts.push(textDesc.value);
+          const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
+          requireCondition(typeDesc !== undefined && 'value' in typeDesc, 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          partType = typeDesc.value;
+        } catch (error) {
+          if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+          throw new Error('NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+        }
+        if (partType === 'text') {
+          const textVal = readOwnData(part, 'text', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          requireCondition(typeof textVal === 'string', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          texts.push(textVal);
         } else if (partType === 'toolCall') {
-          const idDesc = Object.getOwnPropertyDescriptor(part, 'id');
-          const nameDesc = Object.getOwnPropertyDescriptor(part, 'name');
-          const argsDesc = Object.getOwnPropertyDescriptor(part, 'arguments');
-          requireCondition(idDesc !== undefined && 'value' in idDesc && typeof idDesc.value === 'string' &&
-            nameDesc !== undefined && 'value' in nameDesc && typeof nameDesc.value === 'string' &&
-            argsDesc !== undefined && 'value' in argsDesc,
-          'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-          requireCondition(TOOL_CALL_ID_PATTERN.test(idDesc.value) && !callIds.has(idDesc.value) && !declaredCallIds.has(idDesc.value),
+          const idVal = readOwnData(part, 'id', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          const nameVal = readOwnData(part, 'name', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          const argsVal = readOwnData(part, 'arguments', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          requireCondition(typeof idVal === 'string' && typeof nameVal === 'string',
+            'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          requireCondition(TOOL_CALL_ID_PATTERN.test(idVal) && !callIds.has(idVal) && !declaredCallIds.has(idVal),
             'NATIVE_TOOL_CALL_ID_INVALID');
-          callIds.add(idDesc.value);
-          requireCondition(TOOL_NAME_PATTERN.test(nameDesc.value), 'NATIVE_TOOL_NAME_INVALID');
-          requireCondition(argsDesc.value !== null && typeof argsDesc.value === 'object' && !Array.isArray(argsDesc.value),
-            'NATIVE_TOOL_ARGUMENTS_INVALID');
+          callIds.add(idVal);
+          requireCondition(TOOL_NAME_PATTERN.test(nameVal), 'NATIVE_TOOL_NAME_INVALID');
+          try {
+            requireCondition(argsVal !== null && typeof argsVal === 'object' && !Array.isArray(argsVal),
+              'NATIVE_TOOL_ARGUMENTS_INVALID');
+          } catch (error) {
+            if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+            throw new Error('NATIVE_TOOL_ARGUMENTS_INVALID');
+          }
+          let canonicalArgs: string;
+          try {
+            canonicalArgs = canonicalJson(argsVal);
+          } catch {
+            throw new Error('NATIVE_TOOL_ARGUMENTS_INVALID');
+          }
           calls.push({
-            id: idDesc.value,
+            id: idVal,
             type: 'function',
-            function: { name: nameDesc.value, arguments: canonicalJson(argsDesc.value) },
+            function: { name: nameVal, arguments: canonicalArgs },
           });
         } else {
           throw new Error('NATIVE_REASONING_REPLAY_NOT_QUALIFIED');

@@ -377,4 +377,60 @@ test('prepareModelRequest and selectResearchOriginal normalize throwing system-m
     messages: [singleReadResearchSys, { role: 'user', content: researchBinding.message, timestamp: 0 }],
   } as unknown as TranscriptContext);
   assert.equal(researchTsReads, 1);
+
+  // Guard message.role throwing getter, mutating role getter, revoked-proxy message, and hostile user content getter.
+  const revokedMessage = Proxy.revocable({ role: 'user', content: 'Hello', timestamp: 0 }, {});
+  revokedMessage.revoke();
+
+  const throwingRoleMsg = {
+    get role() {
+      throw new TypeError('hostile role getter');
+    },
+    content: 'Hello',
+    timestamp: 0,
+  };
+  let roleFlip = 0;
+  const mutatingRoleMsg = {
+    get role() {
+      roleFlip += 1;
+      return roleFlip === 1 ? 'user' : 'system';
+    },
+    content: 'Hello',
+    timestamp: 0,
+  };
+
+  for (const hostileMsg of [throwingRoleMsg, mutatingRoleMsg, revokedMessage.proxy]) {
+    await assert.rejects(
+      prepareModelRequest(fundedBinding, hash, 'root', fundedModel, {
+        messages: [{ role: 'system', content: 'System instructions.', timestamp: 0 }, hostileMsg],
+      } as unknown as TranscriptContext),
+      /NATIVE_MESSAGE_ROLE_NOT_QUALIFIED/,
+    );
+    await assert.rejects(
+      selectResearchOriginal(researchBinding, 'root', researchModel, {
+        messages: [{ role: 'system', content: validSys, toolsAdded: [structuredClone(task)], timestamp: 0 }, hostileMsg],
+      } as unknown as TranscriptContext),
+      /NATIVE_RESEARCH_SINGLE_CALL_REQUIRED/,
+    );
+  }
+
+  const throwingUserContent = {
+    role: 'user',
+    get content() {
+      throw new TypeError('hostile user content getter');
+    },
+    timestamp: 0,
+  };
+  await assert.rejects(
+    prepareModelRequest(fundedBinding, hash, 'root', fundedModel, {
+      messages: [{ role: 'system', content: 'System instructions.', timestamp: 0 }, throwingUserContent],
+    } as unknown as TranscriptContext),
+    /NATIVE_TEXT_CONTENT_REQUIRED/,
+  );
+  await assert.rejects(
+    selectResearchOriginal(researchBinding, 'root', researchModel, {
+      messages: [{ role: 'system', content: validSys, toolsAdded: [structuredClone(task)], timestamp: 0 }, throwingUserContent],
+    } as unknown as TranscriptContext),
+    /NATIVE_RESEARCH_INPUT_CHANGED/,
+  );
 });
