@@ -99,7 +99,8 @@ describe("research-local-capacity input and single-read guards", () => {
 
       // Single-read packet fields on valid terminal=true call
       prepareLocalResearchCapacity(sql, [["outbox", "coord-1"]]);
-      db.exec(`CREATE TABLE research_outbox_v1(ns TEXT, id TEXT, thread TEXT, seq INTEGER, target TEXT, packet TEXT, state TEXT, attempts INTEGER)`);
+      db.exec(`CREATE TABLE research_outbox_v1(ns TEXT, id TEXT, thread TEXT, seq INTEGER, target TEXT, packet TEXT, state TEXT, attempts INTEGER);
+        CREATE TABLE research_workspace_consents_v1(ns TEXT, ref TEXT, decision TEXT, body TEXT);`);
       let threadReads = 0;
       const singleReadPacket = {
         envelope: {
