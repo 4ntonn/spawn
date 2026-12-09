@@ -45,9 +45,14 @@ const path = v => {
   // Windows rewrites drive/ADS colons and trailing dots or spaces in a
   // segment ("C:/x", "file.txt:stream", ".. ", ".git."), so a segment that
   // only becomes ".", ".." or ".git" after that rewrite — or that would be
-  // rewritten at all — is refused rather than normalized.
-  check(!v.startsWith("/") && !v.includes("\\") && !v.includes(":") && !/[\x00-\x1f\x7f]/.test(v) &&
-    v.split("/").every(s => s && !/[. ]$/.test(s) && s !== "." && s !== ".." && s.toLowerCase() !== ".git"));
+  // rewritten at all — is refused rather than normalized. The same reader
+  // cannot create a segment whose stem is a reserved device name ("CON",
+  // "con.txt", "dir/NUL", "COM1", "lpt9.md") or one carrying a character
+  // Windows forbids in file names (< > " | ? *), so those are refused too
+  // rather than accepted here and failing or aliasing a device there.
+  check(!v.startsWith("/") && !/[\\:"<>|?*\x00-\x1f\x7f]/.test(v) &&
+    v.split("/").every(s => s && !/[. ]$/.test(s) && s !== "." && s !== ".." && s.toLowerCase() !== ".git" &&
+      !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split(".")[0])));
 };
 function source(v) {
   if (v?.kind === "file") {
@@ -63,7 +68,10 @@ function source(v) {
       object(f,["path","sha256","size_bytes"]); path(f.path); digest(f.sha256);
       integer(f.size_bytes,1); check(f.size_bytes<=5*1024*1024);
     }
-    check(new Set(v.files.map(f=>f.path)).size===v.files.length);
+    // A case-insensitive reader (Windows, default macOS) maps "Notes.txt"
+    // and "notes.txt" to one file, so paths that differ only by case would
+    // collide there even though they are distinct entries here.
+    check(new Set(v.files.map(f=>f.path.toLowerCase())).size===v.files.length);
   }
 }
 function budget(v) {
