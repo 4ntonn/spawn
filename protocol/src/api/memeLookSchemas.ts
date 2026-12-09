@@ -32,7 +32,7 @@ export const memeLook = z
   .object({
     look_id: lookId,
     name: visibleText(32),
-    prompt: z.string().trim().min(1).max(600),
+    prompt: visibleText(600),
     products: z
       .array(memeProduct)
       .min(1)
