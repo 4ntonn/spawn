@@ -17,13 +17,17 @@ const pinKeys=['owner_id','project_id','room_id','room_revision','installation_i
 const submitted=['submitted','accepted','rejected'];
 const ended=['cancelled','abandoned','expired'];
 export function isReviewAutomation(p,t){
-  const r=p?.reviewer;
-  return !!(keys(p,['version','reviewer','candidate_name','candidate_schema','verdict_name','delivery_ms','release_verdict'])&&p.version===VERSION&&
-    keys(r,pinKeys)&&pinKeys.filter(k=>!['room_revision','grant_epoch','room_policy_revision'].includes(k)).every(k=>id(r[k]))&&
-    nat(r.room_revision)&&nat(r.grant_epoch)&&r.grant_epoch>0&&nat(r.room_policy_revision)&&same(r,t?.coordinator)&&r.owner_id!==t?.engineering?.owner_id&&
-    [t?.coordinator,t?.executor].every(x=>x&&x.installation_id!==r.installation_id&&x.bot_id!==r.bot_id)&&
-    name(p.candidate_name)&&p.candidate_schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&name(p.verdict_name)&&nat(p.delivery_ms)&&p.delivery_ms>=60000&&p.delivery_ms<=604800000&&
-    typeof p.release_verdict==='boolean'&&t?.review_verification?.entry_point&&t?.review_verification?.node_version);
+  try{
+    const r=p?.reviewer;
+    return !!(keys(p,['version','reviewer','candidate_name','candidate_schema','verdict_name','delivery_ms','release_verdict'])&&p.version===VERSION&&
+      keys(r,pinKeys)&&pinKeys.filter(k=>!['room_revision','grant_epoch','room_policy_revision'].includes(k)).every(k=>id(r[k]))&&
+      nat(r.room_revision)&&nat(r.grant_epoch)&&r.grant_epoch>0&&nat(r.room_policy_revision)&&same(r,t?.coordinator)&&r.owner_id!==t?.engineering?.owner_id&&
+      [t?.coordinator,t?.executor].every(x=>x&&x.installation_id!==r.installation_id&&x.bot_id!==r.bot_id)&&
+      name(p.candidate_name)&&p.candidate_schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&name(p.verdict_name)&&nat(p.delivery_ms)&&p.delivery_ms>=60000&&p.delivery_ms<=604800000&&
+      typeof p.release_verdict==='boolean'&&t?.review_verification?.entry_point&&t?.review_verification?.node_version);
+  }catch{
+    return false;
+  }
 }
 function denseArtifacts(artifacts){
   if(!Array.isArray(artifacts)||artifacts.length===0||artifacts.length>10)return false;
@@ -37,21 +41,27 @@ function denseArtifacts(artifacts){
   return true;
 }
 function selectedPin(a,filename,hash,canonicalJson){
-  const sub=a?.submission,m=sub?.manifest;
-  need(submitted.includes(a?.state)&&raw(sub?.manifest_hash)&&m?.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
-    m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&m.lease_generation===a.lease_generation&&hash(canonicalJson(m)).slice(7)===sub.manifest_hash&&
-    denseArtifacts(m.artifacts),'FILE');
-  const choices=m.artifacts.filter(x=>x.descriptor?.name===filename);
-  need(choices.length===1,'FILE');const {upload_id,descriptor:d}=choices[0];
-  need(d.media_type==='text/plain'&&raw(d.sha256)&&nat(d.size_bytes)&&d.size_bytes>0&&d.size_bytes<=8192,'FILE');
-  return {submission_hash:sub.manifest_hash,upload_id,sha256:'sha256:'+d.sha256,size_bytes:d.size_bytes};
+  try{
+    const sub=a?.submission,m=sub?.manifest;
+    need(submitted.includes(a?.state)&&raw(sub?.manifest_hash)&&m?.version===1&&m.provenance_kind==='external_executor'&&m.job_id===a.assignment_id&&
+      m.installation_id===a.installation_id&&m.grant_epoch===a.grant_epoch&&m.lease_generation===a.lease_generation&&hash(canonicalJson(m)).slice(7)===sub.manifest_hash&&
+      denseArtifacts(m.artifacts),'FILE');
+    const choices=m.artifacts.filter(x=>x.descriptor?.name===filename);
+    need(choices.length===1,'FILE');const {upload_id,descriptor:d}=choices[0];
+    need(d.media_type==='text/plain'&&raw(d.sha256)&&nat(d.size_bytes)&&d.size_bytes>0&&d.size_bytes<=8192,'FILE');
+    return {submission_hash:sub.manifest_hash,upload_id,sha256:'sha256:'+d.sha256,size_bytes:d.size_bytes};
+  }catch{
+    need(false,'FILE');
+  }
 }
 function matches(a,original,seat){return a&&original&&seat&&a.assignment_id===original.assignment_id&&a.assignment_hash===original.assignment_hash&&same(a,seat)&&a.installation_id===seat.installation_id&&a.bot_id===seat.bot_id&&a.grant_epoch===seat.grant_epoch&&a.room_id===seat.room_id;}
 export function planAutomaticReview({root,source,selection,reviewAssignment,now,hash,canonicalJson}){
   const t=root?.terms,p=t?.review_automation;
   if(!p)return {state:'manual'};
   need(nat(now),'CLOCK');
-  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id)&&hash(canonicalJson(t))===root.id,'TERMS');
+  need(isReviewAutomation(p,t)&&nat(t.expires_at_ms)&&dig(root.id),'TERMS');
+  let rootDigest;try{rootDigest=hash(canonicalJson(t));}catch{need(false,'TERMS');}
+  need(rootDigest===root.id,'TERMS');
   if(root.state==='revoked'||now>=t.expires_at_ms)return {state:'stopped'};
   if(root.state!=='dispatched')return {state:'waiting'};
   need(matches(source,root.original,t.executor),'ORIGINAL');
@@ -61,14 +71,25 @@ export function planAutomaticReview({root,source,selection,reviewAssignment,now,
   const terms={version:'spawn.private-engineering-review.v1',root_id:root.id,source:root.original,candidate,reviewer:p.reviewer,delivery_ms:p.delivery_ms,expires_at_ms:t.expires_at_ms};
   const reviewId=hash(canonicalJson(terms));
   if(!selection){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'offer_review',terms}};}
-  need(typeof selection==='object'&&!Array.isArray(selection),'CONFLICT');
-  if(selection.state==='revoked')return {state:'stopped'};
-  need(selection.id===reviewId&&selection.terms&&typeof selection.terms==='object'&&!Array.isArray(selection.terms),'CONFLICT');
-  let selectionTermsJson;try{selectionTermsJson=canonicalJson(selection.terms);}catch{need(false,'CONFLICT');}
+  let selectionState,selectionId,selectionTermsJson,selectionReview;
+  try{
+    need(typeof selection==='object'&&!Array.isArray(selection),'CONFLICT');
+    selectionState=selection.state;
+    if(selectionState!=='revoked'){
+      selectionId=selection.id;
+      const rawSelTerms=selection.terms;
+      need(selectionId===reviewId&&rawSelTerms&&typeof rawSelTerms==='object'&&!Array.isArray(rawSelTerms),'CONFLICT');
+      selectionTermsJson=canonicalJson(rawSelTerms);
+      selectionReview=selection.review;
+    }
+  }catch{
+    need(false,'CONFLICT');
+  }
+  if(selectionState==='revoked')return {state:'stopped'};
   need(selectionTermsJson===canonicalJson(terms),'CONFLICT');
-  if(selection.state==='released')return {state:'complete'};
-  if(selection.state==='offered'){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'accept_review',review_id:reviewId}};}
-  need(selection.state==='reviewing'&&matches(reviewAssignment,selection.review,p.reviewer),'ORIGINAL');
+  if(selectionState==='released')return {state:'complete'};
+  if(selectionState==='offered'){if(now+p.delivery_ms>t.expires_at_ms)return {state:'stopped'};return {state:'action',command:{action:'accept_review',review_id:reviewId}};}
+  need(selectionState==='reviewing'&&matches(reviewAssignment,selectionReview,p.reviewer),'ORIGINAL');
   if(!p.release_verdict)return {state:'manual'};
   if(ended.includes(reviewAssignment.state))return {state:'stopped'};
   if(!submitted.includes(reviewAssignment.state))return {state:'waiting'};
@@ -79,10 +100,14 @@ export function planAutomaticReview({root,source,selection,reviewAssignment,now,
 export function verifyAutomaticCandidate(text,t,source){
   need(typeof text==='string','EVIDENCE');
   let e;try{e=JSON.parse(text)}catch{throw Error('ENGINEERING_REVIEW_AUTOMATION_EVIDENCE');}
-  need(t&&typeof t==='object'&&source&&typeof source==='object'&&
-    typeof t.repository==='string'&&git(t.commit)&&id(source.assignment_id)&&raw(source.assignment_hash)&&
-    typeof t.review_verification?.entry_point==='string'&&typeof t.review_verification?.node_version==='string'&&
-    keys(e,evidenceKeys)&&text===JSON.stringify(e,evidenceKeys)&&e.schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&e.schema===t.review_automation?.candidate_schema&&e.repository===t.repository&&e.base_commit===t.commit&&
-    git(e.candidate_commit)&&git(e.candidate_tree)&&e.assignment_id===source.assignment_id&&e.assignment_sha256==='sha256:'+source.assignment_hash&&
-    e.entry_point===t.review_verification.entry_point&&e.node_version===t.review_verification.node_version,'EVIDENCE');
+  try{
+    need(t&&typeof t==='object'&&source&&typeof source==='object'&&
+      typeof t.repository==='string'&&git(t.commit)&&id(source.assignment_id)&&raw(source.assignment_hash)&&
+      typeof t.review_verification?.entry_point==='string'&&typeof t.review_verification?.node_version==='string'&&
+      keys(e,evidenceKeys)&&text===JSON.stringify(e,evidenceKeys)&&e.schema===ENGINEERING_AUTOMATIC_CANDIDATE_SCHEMA&&e.schema===t.review_automation?.candidate_schema&&e.repository===t.repository&&e.base_commit===t.commit&&
+      git(e.candidate_commit)&&git(e.candidate_tree)&&e.assignment_id===source.assignment_id&&e.assignment_sha256==='sha256:'+source.assignment_hash&&
+      e.entry_point===t.review_verification.entry_point&&e.node_version===t.review_verification.node_version,'EVIDENCE');
+  }catch{
+    throw Error('ENGINEERING_REVIEW_AUTOMATION_EVIDENCE');
+  }
 }
