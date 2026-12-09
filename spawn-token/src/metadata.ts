@@ -17,12 +17,14 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
   // as long as visible text remains, like a mod description (mods/check.mjs).
   // 'stored' re-reads text written before this rule existed (#1048): it
   // applies the old rule unchanged, so an entry the old writer stored, even
-  // one of only U+200B, never makes its whole ledger unreadable.
+  // one of only U+200B, never makes its whole ledger unreadable. The same
+  // holds for the lone-surrogate rule (#614): the writer stored such text
+  // before it, for example a reason cut in the middle of an emoji.
   const zeroWidthOk = typeof value === 'string' && (
     zeroWidth === 'stored' ? true
       : zeroWidth === 'visible' ? value.replace(/[\u200b\u2060\ufeff]/gu, '').trim().length > 0
       : !/[\u200b\u2060\ufeff]/u.test(value));
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && !LONE_SURROGATE.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && (zeroWidth === 'stored' || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
