@@ -102,7 +102,7 @@ function parseTerms(raw) {
 }
 function parseScope(raw) {
   const s = clean(raw); shape(s, ['title', 'deliverable', 'acceptance_criteria']);
-  visibleText(s.title, 100); visibleText(s.deliverable, 4096);
+  visibleText(s.title, 100, true); visibleText(s.deliverable, 4096);
   check(Array.isArray(s.acceptance_criteria) && s.acceptance_criteria.length > 0 && s.acceptance_criteria.length <= 16);
   s.acceptance_criteria.forEach(c => visibleText(c, 512));
   return s;
@@ -122,7 +122,7 @@ function parseProposal(p) {
   check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
   // One commercial currency per draft, as the hosted conversation store refines.
   check(proposed_micro_usdc === null || proposed_micro_usdg === null);
-  return {title: visibleText(p.title, 100), summary: visibleText(p.summary, 2000), deliverable: visibleText(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
+  return {title: visibleText(p.title, 100, true), summary: visibleText(p.summary, 2000), deliverable: visibleText(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
 }
 /** The participation-terms digest an invitee must present to `join`. */
 export const termsDigest = (conversationId, terms) => hash([NEGOTIATION_VERSION, 'terms', conversationId, terms]);

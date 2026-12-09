@@ -313,7 +313,11 @@ describe("conversation negotiation conformance", () => {
       const m = conv.send({ conversation_id: id, idempotency_key: "m1", body: "hi" }, sa);
       conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
       expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: "r-bad", transcript_hash: m.transcript_hash, scope: { ...scope, title: " " } }, sa))).toBe("CONVERSATION_INVALID");
+      // Scope and proposal titles are single-line display strings too: a
+      // newline in either still passes without the singleLine rule.
+      expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: "r-nl", transcript_hash: m.transcript_hash, scope: { ...scope, title: "A\nB" } }, sa))).toBe("CONVERSATION_INVALID");
       expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: "d-bad", transcript_hash: m.transcript_hash, proposal: { title: "A‮", summary: "s", deliverable: "d", acceptance_criteria: ["ok"] } }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: "d-nl", transcript_hash: m.transcript_hash, proposal: { title: "A\nB", summary: "s", deliverable: "d", acceptance_criteria: ["ok"] } }, sa))).toBe("CONVERSATION_INVALID");
       // ... but a purpose with a joiner inside visible text still opens.
       expect(conv.open({ idempotency_key: "o-ok", target_ref: "room-b", terms: { purpose: "A‌B" } }, sa).conversation_id).toBeTruthy();
     } finally { store.close(); }
