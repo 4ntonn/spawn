@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { friendlyModelName } from "../../src/features/models/modelCatalogue";
+import {
+  friendlyModelName,
+  friendlyRouteName,
+  priceDetails,
+  type CatalogueModel,
+} from "../../src/features/models/modelCatalogue";
 
 describe("friendlyModelName runtime input guard", () => {
   it("strips OpenRouter prefixes and falls back on blank strings", () => {
@@ -27,5 +32,38 @@ describe("friendlyModelName runtime input guard", () => {
     for (const invalid of [null, undefined, 123, {}, []]) {
       expect(friendlyModelName(invalid)).toBe("Model name unavailable");
     }
+  });
+});
+
+describe("friendlyRouteName blank-rendering fallback", () => {
+  it("falls back on a route id that renders blank, keeps visible ids", () => {
+    for (const blankOnly of ["\u2800", "openai/\u2800", "\u115F", "\u200B", "   "]) {
+      expect(friendlyRouteName({ model: blankOnly })).toBe("Model name unavailable");
+    }
+    expect(friendlyRouteName({ model: "openai/gpt-4o" })).toBe("GPT 4o");
+    expect(friendlyRouteName({ model: "anthropic/claude-3.7-sonnet" })).toBe("claude 3.7 sonnet");
+    expect(friendlyRouteName({ model: "x/گزارش" })).toBe("گزارش");
+  });
+});
+
+describe("priceDetails blank-rendering unit fallback", () => {
+  it("falls back on a blank-only unit, keeps visible and null units", () => {
+    const withUnit = (unit: string | null) =>
+      ({
+        display: {
+          additional_prices: [
+            { dimension: "image_output", unit, usd_per_unit: "0.01", status: "known" },
+          ],
+        },
+      }) as unknown as CatalogueModel;
+    expect(priceDetails(withUnit("\u2800"))).toEqual([
+      { key: "image_output", label: "image output", price: "$0.01", unit: "Unit unavailable" },
+    ]);
+    expect(priceDetails(withUnit("image"))).toEqual([
+      { key: "image_output", label: "image output", price: "$0.01", unit: "image" },
+    ]);
+    expect(priceDetails(withUnit(null))).toEqual([
+      { key: "image_output", label: "image output", price: "$0.01", unit: null },
+    ]);
   });
 });
