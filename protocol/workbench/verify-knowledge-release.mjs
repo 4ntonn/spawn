@@ -1,7 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { buffer } from 'node:stream/consumers';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { verifyOfflineKnowledgeRelease } from '../spawn-backend/src/backroom-privacy/knowledge-release-offline.ts';
@@ -11,12 +10,21 @@ const usage = 'node verify-knowledge-release.mjs --rings <trusted-built-backroom
 const maxJsonBytes = 512 * 1024;
 
 async function readJson(path) {
-  const info = await stat(path);
-  if (!info.isFile()) throw Error('not_a_regular_file');
-  // The stream end is inclusive. Detect oversized files without reading them in full.
-  const bytes = await buffer(createReadStream(path, { start: 0, end: maxJsonBytes }));
-  if (bytes.length > maxJsonBytes) throw Error('input_too_large');
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+  const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    if (!(await file.stat()).isFile()) throw Error('not_a_regular_file');
+    const bytes = Buffer.alloc(maxJsonBytes + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    if (length > maxJsonBytes) throw Error('input_too_large');
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
+  } finally {
+    await file.close();
+  }
 }
 
 async function main() {
