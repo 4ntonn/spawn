@@ -70,6 +70,22 @@ function shape(x, required, optional = []) {
 /** Canonical plain-JSON copy; canonical-form failures become a typed refusal. */
 function clean(raw, code = 'CONVERSATION_INVALID') { try { return JSON.parse(canonicalJson(raw)); } catch { fail(code); } }
 function text(x, max) { check(typeof x === 'string' && x.isWellFormed() && x.length > 0 && [...x].length <= max); return x; }
+// Visible content, the same rule as commissioning's bounded text: a value of
+// only U+200C/U+200D (or joiners wrapped in spaces) is still blank, and format
+// or control characters can spoof what the counterparty sees. U+200C/U+200D
+// themselves stay allowed inside visible text — ordinary script shaping in
+// Persian/Arabic writing, not direction overrides. Labels are single-line
+// display strings, so tab, newline and CR have no legitimate use in them.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
+function visibleText(x, max, singleLine = false) {
+  text(x, max);
+  // Strip the allowed joiners from the validation copy only; the original
+  // text is returned and stored unchanged.
+  check(x.replace(/[\u200C\u200D]/g, '').trim().length > 0);
+  check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
+  return x;
+}
 function parseRow(raw) { if (typeof raw !== 'string') fail('CONVERSATION_CORRUPT'); try { return JSON.parse(raw); } catch { fail('CONVERSATION_CORRUPT'); } }
 const shortId = (prefix, value) => prefix + '_' + hash(value).slice(7, 47);
 
@@ -81,14 +97,14 @@ function principal(raw) {
 }
 function parseTerms(raw) {
   const t = clean(raw); shape(t, ['purpose']);
-  text(t.purpose, 1000);
+  visibleText(t.purpose, 1000);
   return t;
 }
 function parseScope(raw) {
   const s = clean(raw); shape(s, ['title', 'deliverable', 'acceptance_criteria']);
-  text(s.title, 100); text(s.deliverable, 4096);
+  visibleText(s.title, 100); visibleText(s.deliverable, 4096);
   check(Array.isArray(s.acceptance_criteria) && s.acceptance_criteria.length > 0 && s.acceptance_criteria.length <= 16);
-  s.acceptance_criteria.forEach(c => text(c, 512));
+  s.acceptance_criteria.forEach(c => visibleText(c, 512));
   return s;
 }
 /** An unfunded proposal draft, bounded as `spawn_draft_conversation_proposal`
@@ -99,14 +115,14 @@ function parseProposal(p) {
   shape(p, ['title', 'summary', 'deliverable', 'acceptance_criteria'], ['proposed_micro_usdc', 'proposed_micro_usdg']);
   const c = p.acceptance_criteria;
   check(Array.isArray(c) && Object.getPrototypeOf(c) === Array.prototype && c.length > 0 && c.length <= 16 && Reflect.ownKeys(c).length === c.length + 1);
-  const acceptance_criteria = c.map((_, i) => { const d = Object.getOwnPropertyDescriptor(c, String(i)); check(d && 'value' in d && d.enumerable); return text(d.value, 4096); });
+  const acceptance_criteria = c.map((_, i) => { const d = Object.getOwnPropertyDescriptor(c, String(i)); check(d && 'value' in d && d.enumerable); return visibleText(d.value, 4096); });
   const proposed_micro_usdc = Object.hasOwn(p, 'proposed_micro_usdc') ? p.proposed_micro_usdc : null;
   check(proposed_micro_usdc === null || (typeof proposed_micro_usdc === 'string' && MICRO_USDC.test(proposed_micro_usdc)));
   const proposed_micro_usdg = Object.hasOwn(p, 'proposed_micro_usdg') ? p.proposed_micro_usdg : null;
   check(proposed_micro_usdg === null || (typeof proposed_micro_usdg === 'string' && MICRO_USDC.test(proposed_micro_usdg)));
   // One commercial currency per draft, as the hosted conversation store refines.
   check(proposed_micro_usdc === null || proposed_micro_usdg === null);
-  return {title: text(p.title, 100), summary: text(p.summary, 2000), deliverable: text(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
+  return {title: visibleText(p.title, 100), summary: visibleText(p.summary, 2000), deliverable: visibleText(p.deliverable, 4096), acceptance_criteria, proposed_micro_usdc, proposed_micro_usdg};
 }
 /** The participation-terms digest an invitee must present to `join`. */
 export const termsDigest = (conversationId, terms) => hash([NEGOTIATION_VERSION, 'terms', conversationId, terms]);
@@ -219,7 +235,7 @@ export class ConversationNegotiation {
    * reachable and visible only from the same project. */
   registerTarget(raw, subject) {
     const r = clean(raw); shape(r, ['target_ref', 'visibility', 'label']);
-    check(typeof r.target_ref === 'string' && CONVERSATION_ID.test(r.target_ref) && ['public', 'private'].includes(r.visibility)); text(r.label, 100);
+    check(typeof r.target_ref === 'string' && CONVERSATION_ID.test(r.target_ref) && ['public', 'private'].includes(r.visibility)); visibleText(r.label, 100, true);
     return this.store.atomic(() => {
       const who = this.gate('register_target', subject);
       const body = {target_ref: r.target_ref, principal: who, visibility: r.visibility, label: r.label};

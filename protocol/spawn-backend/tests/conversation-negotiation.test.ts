@@ -294,4 +294,28 @@ describe("conversation negotiation conformance", () => {
       expect(errorOf(() => conv.read(id, {}, sa))).toBe("CONVERSATION_CORRUPT");
     } finally { store.close(); }
   });
+
+  it("refuses blank, bidi or control text in negotiation labels, purpose and scopes", () => {
+    const { store, conv } = openHost();
+    try {
+      // Labels are single-line display strings shown to the counterparty.
+      for (const label of [" ", "‌", "Room A‮", "AB", "A​B"]) {
+        expect(errorOf(() => conv.registerTarget({ target_ref: "room-x", visibility: "public", label }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      // A joiner inside visible text is ordinary script shaping, not spoofing.
+      // (Registered under a third principal: one principal holds one target.)
+      expect(conv.registerTarget({ target_ref: "room-z", visibility: "public", label: "A‌B" }, sc).label).toBe("A‌B");
+      // Purpose takes the same visible-text rule as the front door's purpose guard.
+      for (const purpose of ["‌", "A‮"]) {
+        expect(errorOf(() => conv.open({ idempotency_key: "o-bad", target_ref: "room-b", terms: { purpose } }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      const id = activePair(conv);
+      const m = conv.send({ conversation_id: id, idempotency_key: "m1", body: "hi" }, sa);
+      conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
+      expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: "r-bad", transcript_hash: m.transcript_hash, scope: { ...scope, title: " " } }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: "d-bad", transcript_hash: m.transcript_hash, proposal: { title: "A‮", summary: "s", deliverable: "d", acceptance_criteria: ["ok"] } }, sa))).toBe("CONVERSATION_INVALID");
+      // ... but a purpose with a joiner inside visible text still opens.
+      expect(conv.open({ idempotency_key: "o-ok", target_ref: "room-b", terms: { purpose: "A‌B" } }, sa).conversation_id).toBeTruthy();
+    } finally { store.close(); }
+  });
 });
