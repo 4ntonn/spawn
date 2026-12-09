@@ -24,7 +24,8 @@ export interface FrontendWalletBridge {
 /** Narrow adapter matching SPAWN UI's injected WalletBridge; not an authentication or wallet-connection mechanism. */
 export function createFrontendWalletBridge(options:FrontendWalletOptions):FrontendWalletBridge {
   requireCondition(options!==null && typeof options==='object' && !Array.isArray(options),'INVALID_LAUNCH_CALLBACKS');
-  const bridge=createWalletBridge(options.wallet,options.rpc,options.clock);
+  const clock=options.clock;
+  const bridge=createWalletBridge(options.wallet,options.rpc,clock);
   const attempts=new Set<string>();
   const availability=()=>typeof options.wallet?.signTransaction==='function' && typeof options.wallet.public_key==='string' && options.wallet.public_key.trim().length>0 && Array.isArray(options.wallet.supported_networks) && options.wallet.supported_networks.length>0
     ?{available:true}:{available:false,reason:'A connected wallet with explicit transaction signing and supported network is required'};
@@ -46,11 +47,23 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       attempts.add(envelope.intent_id);
       try {
         await validatePreparedLaunch(launch);
-        // A malformed injected clock is a LaunchError, as in verifyLaunchReceipt; never a TypeError or a stale-quote verdict.
-        requireCondition(options.clock===undefined||(options.clock!==null&&typeof options.clock==='object'&&typeof options.clock.now==='function'),'INVALID_QUOTE_CLOCK');
-        const reading:unknown=options.clock===undefined?new Date():options.clock.now();
-        requireCondition(reading!==null&&typeof reading==='object'&&typeof (reading as Date).getTime==='function'&&Number.isFinite((reading as Date).getTime()),'INVALID_QUOTE_CLOCK');
-        const now=(reading as Date).getTime();
+        // Snapshot the clock and reading once, rejecting array-backed clocks/readings and timestamps
+        // outside the ECMAScript Date range (+/-8.64e15 ms), matching createWalletBridge and verifyLaunchReceipt.
+        let now:number;
+        if (clock===undefined) {
+          now=Date.now();
+        } else {
+          requireCondition(clock!==null&&typeof clock==='object'&&!Array.isArray(clock),'INVALID_QUOTE_CLOCK');
+          const nowFn=clock.now;
+          requireCondition(typeof nowFn==='function','INVALID_QUOTE_CLOCK');
+          const reading:unknown=nowFn.call(clock);
+          requireCondition(reading!==null&&typeof reading==='object'&&!Array.isArray(reading),'INVALID_QUOTE_CLOCK');
+          const getTimeFn=(reading as Date).getTime;
+          requireCondition(typeof getTimeFn==='function','INVALID_QUOTE_CLOCK');
+          const ms:unknown=getTimeFn.call(reading);
+          requireCondition(typeof ms==='number'&&Number.isFinite(ms)&&Math.abs(ms)<=8.64e15,'INVALID_QUOTE_CLOCK');
+          now=ms;
+        }
         requireCondition(now>=Date.parse(launch.quote.quoted_at)&&now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
       } catch (error) {
         // Nothing was shown or signed yet, so a refused check must not use up the intent:

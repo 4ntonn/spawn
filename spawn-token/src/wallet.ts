@@ -33,8 +33,8 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
     requireCondition(reading !== null && typeof reading === 'object' && !Array.isArray(reading), 'INVALID_QUOTE_CLOCK');
     const getTimeFn = (reading as Date).getTime;
     requireCondition(typeof getTimeFn === 'function', 'INVALID_QUOTE_CLOCK');
-    const now = getTimeFn.call(reading);
-    requireCondition(Number.isFinite(now), 'INVALID_QUOTE_CLOCK');
+    const now: unknown = getTimeFn.call(reading);
+    requireCondition(typeof now === 'number' && Number.isFinite(now) && Math.abs(now) <= 8.64e15, 'INVALID_QUOTE_CLOCK');
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
     requireCondition(wallet !== null && typeof wallet === 'object' && !Array.isArray(wallet) && wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
     const supportedNetworks = wallet.supported_networks;
