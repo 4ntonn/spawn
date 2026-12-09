@@ -59,9 +59,31 @@ describe('stored economy audit entries with a lone surrogate', () => {
   expect(recordEconomyProposal(after,after[0]!)).toBe(after);
  });
 
- it('saving back a stored entry whose reason the #1048 writer kept (only U+200B) is a replay',()=>{
+ it('an entry whose own reason holds a lone surrogate still loads and saves back as a replay',()=>{
+  const audit=[{...legacyEntry({proposal_id:'p_top'}),reason:'Held \ud83d'}];
+  const next=evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit);
+  expect(next.status).toBe('eligible_human_review');
+  expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+ });
+
+ it('a blocked entry with a lone surrogate in its proposal reason saves back as a replay',()=>{
+  const audit=[{...legacyEntry({agent_id:'agent_02',proposal_id:'p_blocked',reason:'Wrong agent \ud83d'}),status:'blocked' as const,reason:'PROPOSAL_IDENTITY_MISMATCH'}];
+  expect(evaluateEconomyProposal(binding,policy,proposal('p_next','Renew hosting'),audit).status).toBe('eligible_human_review');
+  expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+ });
+
+ it('saving back a stored entry with a zero-width-only reason (written before #1048) is a replay',()=>{
   const audit=[legacyEntry({proposal_id:'p_zw',reason:'\u200b'})];
   expect(recordEconomyProposal(audit,audit[0]!)).toBe(audit);
+ });
+
+ it('keeps the error code of a new item when a stored entry cannot be compared',()=>{
+  // A writer before #165 stored blocked entries without validation (see economy-proposal-audit.test.ts).
+  const audit=[{...legacyEntry({proposal_id:'p_old',policy_version:1.5}),status:'blocked' as const,reason:'POLICY_VERSION_MISMATCH'}];
+  const item=evaluateEconomyProposal(binding,policy,proposal('p_old','Renew hosting'),[]);
+  expect(()=>recordEconomyProposal(audit,{...item,proposal:{...item.proposal,agent_id:'agent\udc0001'}})).toThrow(
+   expect.objectContaining({name:'LaunchError',code:'INVALID_EVALUATED_PROPOSAL'}),
+  );
  });
 
  it('still refuses a lone surrogate in a new proposal or a new item',()=>{

@@ -141,21 +141,26 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  if(!reason&&reserved+requested>lamports(policy.max_reserved_lamports))reason='RESERVED_BUDGET_EXCEEDED';
  return frozen({proposal:cloneStructured(proposal,'UNKNOWN_PROPOSAL_FIELD'),status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
 }
+// Any item that is not a stored entry falls through to the checks below with the codes they give.
 function isStoredEntry(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):boolean{
  let encoded:string;
  try{encoded=canonicalJson(item);}catch{return false;}
- return audit.some(entry=>entry.proposal.proposal_id===item.proposal.proposal_id&&canonicalJson(entry)===encoded);
+ const id=item.proposal!==null&&typeof item.proposal==='object'?item.proposal.proposal_id:undefined;
+ return audit.some(entry=>{
+  if(entry.proposal.proposal_id!==id)return false;
+  try{return canonicalJson(entry)===encoded;}catch{return false;}
+ });
 }
 export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],item:EvaluatedEconomyProposal):readonly Readonly<EvaluatedEconomyProposal>[] {
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  for(let i=0;i<audit.length;i++){requireCondition(i in audit,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(audit[i]);}requireUniqueEligibleProposalIds(audit);
  onlyFields(item,['proposal','status','reason','can_sign','can_execute'],'INVALID_EVALUATED_PROPOSAL');
  requireCondition(item.can_sign===false&&item.can_execute===false&&(item.status==='blocked'||item.status==='eligible_human_review'),'INVALID_EVALUATED_PROPOSAL');
- validateText(item.reason,160,'INVALID_EVALUATED_PROPOSAL');
- onlyFields(item.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
  // Saving a stored entry back unchanged is an idempotent replay. It is checked
  // before the new-item text rules, which that entry's older writer did not apply.
  if(isStoredEntry(audit,item))return audit;
+ validateText(item.reason,160,'INVALID_EVALUATED_PROPOSAL');
+ onlyFields(item.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
  validateText(item.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(item.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(item.proposal.policy_version)&&item.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(item.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(item.proposal.requested_lamports);
  if(item.status==='eligible_human_review'){
   requireCondition(actions.includes(item.proposal.action),'INVALID_EVALUATED_PROPOSAL');
