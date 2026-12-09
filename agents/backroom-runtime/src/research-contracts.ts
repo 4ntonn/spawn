@@ -85,8 +85,10 @@ function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
   requireCondition(isPlainObject(value), 'NATIVE_RESEARCH_BINDING_CHANGED');
   const copy: Record<string, unknown> = Object.create(null);
   for (const key of Reflect.ownKeys(value)) {
-    requireCondition(typeof key === 'string', 'NATIVE_RESEARCH_BINDING_CHANGED');
     const desc = Object.getOwnPropertyDescriptor(value, key);
+    // Workers RPC adds a non-enumerable disposer to every object it returns.
+    if (key === Symbol.dispose && desc?.enumerable === false) continue;
+    requireCondition(typeof key === 'string', 'NATIVE_RESEARCH_BINDING_CHANGED');
     requireCondition(desc !== undefined && desc.enumerable && 'value' in desc, 'NATIVE_RESEARCH_BINDING_CHANGED');
     copy[key] = desc.value;
   }
