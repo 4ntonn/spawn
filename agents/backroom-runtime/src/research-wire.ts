@@ -145,13 +145,22 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
   requireCondition(systemMessages.length === 1 && snapshotMessages[0]?.role === 'system',
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const sysMsg = systemMessages[0] as { content?: unknown; sections?: unknown; timestamp?: unknown };
-  const sysText = readResearchSystemContent(sysMsg.content);
-  const sysSections = readResearchSystemSections(sysMsg.sections);
+  let sysText: string;
+  let sysSections: Record<string, string | null> | undefined;
+  let sysTimestamp: unknown;
+  try {
+    sysText = readResearchSystemContent(sysMsg.content);
+    sysSections = readResearchSystemSections(sysMsg.sections);
+    sysTimestamp = sysMsg.timestamp;
+  } catch (error) {
+    if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+    throw new Error('NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
   const researchSystemMessages: TranscriptContext['messages'] = [{
     role: 'system',
     content: sysText,
     ...(sysSections !== undefined ? { sections: sysSections } : {}),
-    timestamp: typeof sysMsg.timestamp === 'number' ? sysMsg.timestamp : 0,
+    timestamp: typeof sysTimestamp === 'number' ? sysTimestamp : 0,
   }];
   let system: string;
   try {

@@ -269,3 +269,112 @@ test('selectResearchOriginal snapshots context.messages once so a mutating gette
   assert.equal(reads, 1);
   assert.equal(selected.binding_hash, binding.binding_hash);
 });
+
+test('prepareModelRequest and selectResearchOriginal normalize throwing system-message getters and revoked proxies to contract errors', async () => {
+  const { binding: fundedBinding, hash } = await makeFundedBinding();
+  const researchBinding = await makeResearchBinding();
+  const validSys = nativeResearchSystem(researchBinding.system_instructions, 'Thu, Nov 12, 2026');
+
+  const revokedContent = Proxy.revocable([], {});
+  revokedContent.revoke();
+  const revokedSections = Proxy.revocable({}, {});
+  revokedSections.revoke();
+
+  const makeHostileSystemMessages = (baseText: string, extra: Record<string, unknown> = {}) => {
+    let tsReads = 0;
+    return [
+      {
+        role: 'system',
+        ...extra,
+        get content() {
+          throw new TypeError('hostile content getter');
+        },
+        timestamp: 0,
+      },
+      {
+        role: 'system',
+        ...extra,
+        content: baseText,
+        get sections() {
+          throw new TypeError('hostile sections getter');
+        },
+        timestamp: 0,
+      },
+      {
+        role: 'system',
+        ...extra,
+        content: baseText,
+        get timestamp() {
+          tsReads += 1;
+          if (tsReads === 1) throw new TypeError('hostile timestamp getter');
+          return 0;
+        },
+      },
+      {
+        role: 'system',
+        ...extra,
+        content: revokedContent.proxy,
+        timestamp: 0,
+      },
+      {
+        role: 'system',
+        ...extra,
+        content: baseText,
+        sections: revokedSections.proxy,
+        timestamp: 0,
+      },
+    ];
+  };
+
+  for (const hostileSys of makeHostileSystemMessages('System instructions.')) {
+    const context = {
+      messages: [hostileSys, { role: 'user', content: 'Hello', timestamp: 0 }],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(fundedBinding, hash, 'root', fundedModel, context),
+      /NATIVE_TEXT_CONTENT_REQUIRED/,
+    );
+  }
+
+  for (const hostileSys of makeHostileSystemMessages(validSys, { toolsAdded: [structuredClone(task)] })) {
+    const context = {
+      messages: [hostileSys, { role: 'user', content: researchBinding.message, timestamp: 0 }],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      selectResearchOriginal(researchBinding, 'root', researchModel, context),
+      /NATIVE_RESEARCH_SYSTEM_CHANGED/,
+    );
+  }
+
+  // Also verify single-read timestamp getter (number on read 1, throws on read 2) succeeds cleanly.
+  let fundedTsReads = 0;
+  const singleReadFundedSys = {
+    role: 'system',
+    content: 'System instructions.',
+    get timestamp() {
+      fundedTsReads += 1;
+      if (fundedTsReads > 1) throw new TypeError('timestamp read twice');
+      return 0;
+    },
+  };
+  await prepareModelRequest(fundedBinding, hash, 'root', fundedModel, {
+    messages: [singleReadFundedSys, { role: 'user', content: 'Hello', timestamp: 0 }],
+  } as unknown as TranscriptContext);
+  assert.equal(fundedTsReads, 1);
+
+  let researchTsReads = 0;
+  const singleReadResearchSys = {
+    role: 'system',
+    content: validSys,
+    toolsAdded: [structuredClone(task)],
+    get timestamp() {
+      researchTsReads += 1;
+      if (researchTsReads > 1) throw new TypeError('timestamp read twice');
+      return 0;
+    },
+  };
+  await selectResearchOriginal(researchBinding, 'root', researchModel, {
+    messages: [singleReadResearchSys, { role: 'user', content: researchBinding.message, timestamp: 0 }],
+  } as unknown as TranscriptContext);
+  assert.equal(researchTsReads, 1);
+});

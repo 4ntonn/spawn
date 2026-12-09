@@ -104,9 +104,17 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   const systemMessages: TranscriptContext['messages'] = [];
   for (const message of snapshotMessages) {
     if (message.role !== 'system') continue;
-    const text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[]);
-    const sections = readSystemSections((message as { sections?: unknown }).sections, 'NATIVE_TEXT_CONTENT_REQUIRED');
-    const ts = (message as { timestamp?: unknown }).timestamp;
+    let text: string;
+    let sections: Record<string, string | null> | undefined;
+    let ts: unknown;
+    try {
+      text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[]);
+      sections = readSystemSections((message as { sections?: unknown }).sections, 'NATIVE_TEXT_CONTENT_REQUIRED');
+      ts = (message as { timestamp?: unknown }).timestamp;
+    } catch (error) {
+      if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+      throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
+    }
     systemMessages.push({
       role: 'system',
       content: text,
