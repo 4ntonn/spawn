@@ -772,8 +772,18 @@ class Mp4Inspection {
         const ctts = cttsBoxes[0];
         const entries = this.table(ctts, 8);
         requireValue(this.u32(ctts.data) === 0 && entries > 0);
-        for (let i = 0; i < entries; i++)
-          requireValue(this.u32(ctts.data + 12 + i * 8) === 0);
+        // Like the video branch above, the counts must tile exactly every
+        // sample: a table claiming 1 of 88 samples, none of them, or 200 of
+        // them is not a composition table for this track. Offsets alone say
+        // nothing about coverage.
+        let covered = 0;
+        for (let i = 0; i < entries; i++) {
+          const count = this.u32(ctts.data + 8 + i * 8);
+          requireValue(count > 0 && this.u32(ctts.data + 12 + i * 8) === 0);
+          covered += count;
+          requireValue(covered <= samples);
+        }
+        requireValue(covered === samples);
       }
     }
     const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
