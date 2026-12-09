@@ -53,9 +53,16 @@ export const catalogueSchema = z
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
 const nonBlankString = z.string().trim().min(1);
+// Route identifiers need visible content while retaining script shaping.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+const nonBlankVisible = z
+  .string()
+  .trim()
+  .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
 // Retained reasons keep the reader's previous shape; blank-rendering text
 // gets a display fallback without rejecting healthy rows in the snapshot.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
 const nonBlankReason = z
   .string()
   .refine((value) => value.trim().length > 0, {
@@ -106,8 +113,8 @@ export const modelOptionsSchema = z
         generation_routes: z
           .array(
             z.object({
-              route_id: nonBlankString,
-              pricing_version: nonBlankString,
+              route_id: nonBlankVisible,
+              pricing_version: nonBlankVisible,
             }),
           )
           .refine(
