@@ -524,5 +524,44 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
       }),
     ).toBe(false);
   });
+
+  it.each(["unavailable_reason", "coordinator_unavailable_reason"] as const)("keeps a healthy selectable sibling when %s needs a display fallback", async field => {
+    const { modelOptionsSchema } = await import("../../src/features/models/modelCatalogue");
+    const baseDisplay = makeModel().display;
+    const healthy = {
+      ...baseDisplay,
+      available: true,
+      unavailable_reason: null,
+      generation_routes: [{ route_id: "route_1", pricing_version: "v1" }],
+    };
+    const parseOptions = (reason: string, displayedReason: string) => {
+      const other = {
+        ...baseDisplay,
+        model_selection_id: "vendor/other",
+        name: "Other",
+        available: field === "coordinator_unavailable_reason",
+        unavailable_reason: field === "unavailable_reason" ? reason : null,
+        ...(field === "coordinator_unavailable_reason"
+          ? { coordinator_available: false, coordinator_unavailable_reason: reason }
+          : {}),
+        generation_routes: [],
+      };
+      const snapshot = {
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [healthy, other],
+      };
+      const result = modelOptionsSchema.parse(snapshot);
+      expect(result.models).toEqual([healthy, { ...other, [field]: displayedReason }]);
+      expect(result.snapshot_sha256).toBe(snapshot.snapshot_sha256);
+      expect(other[field]).toBe(reason);
+    };
+    for (const blank of [
+      "\u200C", "\u200B", "\u2800", "\u3164", " \u200C ", "\u200E",
+      "\uFE0E", "\u2063", "\u2061", "\u00AD", "\u061C", "\u034F",
+    ]) parseOptions(blank, "Reason unavailable");
+    for (const reason of ["provider quota exceeded", "می‌خواهم"]) parseOptions(reason, reason);
+  });
 });
 
