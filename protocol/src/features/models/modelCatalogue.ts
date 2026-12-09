@@ -58,9 +58,10 @@ const nonBlankString = z.string().trim().min(1);
 // nothing — the same hole #1078 closed for model_selection_id and #1080
 // for unavailable reasons, here in generation_routes, which has no
 // referential check to catch it (unlike recommended/alternative model ids,
-// which must name a model in the catalogue). Property form, same literal
-// as the reasons guard, so the two cannot drift apart.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+// which must name a model in the catalogue). Property form, plus the two
+// blank/filler chars outside that property (U+2800 Braille blank, U+115F
+// Hangul choseong filler, U+11FF Hangul jongseong filler).
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F\u11FF]/gu;
 const nonBlankVisible = z
   .string()
   .trim()

@@ -476,7 +476,7 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
     // identifier — the same hole #1078 closed for model_selection_id and
     // price dimensions, here in generation_routes, which has no referential
     // check to catch it.
-    for (const blankOnly of ["\u200C\u200D", "\u2800", "\u200E", "\u00AD"]) {
+    for (const blankOnly of ["\u200C\u200D", "\u2800", "\u200E", "\u00AD", "\u11FF"]) {
       expect(parseOptions([{ route_id: blankOnly, pricing_version: "v1" }])).toBe(
         false,
       );
