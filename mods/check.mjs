@@ -236,11 +236,12 @@ async function main() {
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
 // Run only when Node started this file as the main module. import.meta.main (Node >= 24.2)
-// is false when another module imports this one. Older Node 24 releases lack it: compare
-// real paths, because Node resolves symlinks for import.meta.url but keeps process.argv[1]
-// as typed, and skip eval callers.
+// is false when another module imports this one, but a preloaded module keeps it false
+// when Node then runs it as the entry point, so fall through to the path check below.
+// Older Node 24 releases lack it: compare real paths, because Node resolves symlinks
+// for import.meta.url but keeps process.argv[1] as typed, and skip eval callers.
 function isCliEntry(entryArg) {
-  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (typeof import.meta.main === 'boolean' && import.meta.main) return true;
   if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url);
   const entry = resolve(entryArg);
