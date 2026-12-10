@@ -123,6 +123,8 @@ class PolicyTest(unittest.TestCase):
             "http://127.0.0.2:11434/v1",
             "http://[0:0:0:0:0:0:0:1]:8000/v1",
             "http://localhost.:8000/v1",
+            "http://llm.localhost:8000/v1",
+            "http://llm.localhost.:8000/v1",
             "http://127.1:11434/v1",
             "http://0x7f000001:11434/v1",
             "http://2130706433:11434/v1",

@@ -523,7 +523,8 @@ def _is_local_host(host: str) -> bool:
     loopback, so those are parsed by hand below.
     """
     host = host.removesuffix(".")
-    if host == "localhost":
+    # RFC 6761: *.localhost names resolve to loopback.
+    if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         address = ipaddress.ip_address(host)
