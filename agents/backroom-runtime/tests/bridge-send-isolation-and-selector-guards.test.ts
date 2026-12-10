@@ -255,6 +255,56 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on revoked proxy 
   );
 });
 
+test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conversation function', async () => {
+  const { proxy: revokedFn, revoke } = Proxy.revocable(
+    () => { throw new Error('must not be called'); },
+    {},
+  );
+  revoke();
+  // A revoked proxy function still reports typeof 'function', so the
+  // constructor accepts it; opening it must fail closed instead.
+  assert.equal(typeof revokedFn, 'function');
+
+  const binding = await fixtureBinding('bridge_revoked_conv');
+  const runtimeBridge = new NativeRuntimeBridge(
+    {
+      resolveWork: async () => binding,
+      prepareDispatch: async () => {},
+      recordAdmission: async () => {},
+      readAdmission: async () => null,
+      resolveConversation: async () => binding,
+      executeModel: async () => { throw new Error('unused'); },
+      executeTool: async () => { throw new Error('unused'); },
+      stop: async () => {},
+    },
+    revokedFn as never,
+  );
+  await assert.rejects(
+    () => runtimeBridge.send(binding.binding_ref),
+    /NATIVE_CONVERSATION_UNAVAILABLE/,
+  );
+  await assert.rejects(
+    () => runtimeBridge.abort(binding.binding_ref),
+    /NATIVE_CONVERSATION_UNAVAILABLE/,
+  );
+
+  const researchBinding = await makeValidResearchBinding('revoked_conv_fn');
+  const researchBridge = new NativeResearchBridge(
+    {
+      resolve: async () => researchBinding,
+      prepare: async () => {},
+      admitted: async () => {},
+      admission: async () => null,
+      stop: async () => {},
+    } as unknown as NativeResearchAuthority,
+    revokedFn as never,
+  );
+  await assert.rejects(
+    () => researchBridge.send(researchBinding.selector),
+    /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/,
+  );
+});
+
 test('NativeRuntimeBridge invokes preference RPC stubs via Reflect.apply without looking up .call', async () => {
   const binding = await fixtureBinding('bridge_rpc_stub_pref', { work_preference: pin });
   // Mimic Cloudflare Workers RPC method stubs, where accessing `.call` triggers a remote
