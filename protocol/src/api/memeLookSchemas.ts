@@ -133,9 +133,10 @@ const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
 export const retainedMemeLookCatalogue = z.preprocess(
   normalizeLegacyCatalogueLabels,
   memeLookCatalogue.safeExtend({
-    looks: z.array(
-      memeLook.extend({ prompt: z.string().trim().min(1).max(600) }),
-      ).min(1).max(12),
+    looks: z
+      .array(memeLook.extend({ prompt: z.string().trim().min(1).max(600) }))
+    .min(1)
+    .max(12),
   }),
 );
 
