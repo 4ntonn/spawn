@@ -15,7 +15,7 @@
     "protocol/spawn-backend/src/core/private-engineering-coordination.mjs": "dcacc0c4b667939ee2e6796793b5e8a268ec4d76",
     "protocol/spawn-backend/src/core/research-cross-workspace.mjs": "d9b6a34887c77fe02b88ca7099b6722ee77b99bc",
     "protocol/spawn-backend/src/core/research-file-handoff.mjs": "53cc3ded149c92a65395f2d233082835831e8cc3",
-    "protocol/spawn-backend/src/core/research-git-handoff.mjs": "e59cb9b4053ed9bd59ce821244b6e6c01e478749",
+    "protocol/spawn-backend/src/core/research-git-handoff.mjs": "bd4de24d77e45d090cfa05fdf015f77dbef6edd4",
     "protocol/spawn-backend/src/core/research-participation-authority.mjs": "4c5bc2664373d91d7c0030aebda1e8c513286c47",
     "protocol/spawn-backend/src/core/research-private-release.mjs": "1f57d55965cf008f26075f3972c75d1903044774",
     "protocol/spawn-backend/tests/private-engineering-automation.test.mjs": "a18b34c19b515b80d43f51a18bd4c64f2d67862c",

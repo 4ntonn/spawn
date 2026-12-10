@@ -5,6 +5,22 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(x);
 const dig=x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x);
 const oid=x=>typeof x==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
 const nat=x=>Number.isSafeInteger(x)&&x>=0;
+const typedArrayPrototype=Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayPrototype,Symbol.toStringTag).get;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayPrototype,'length').get;
+const typedArraySet=typedArrayPrototype.set;
+function snapshotUint8Array(value,code){
+  try{
+    if(typedArrayTag.call(value)!=='Uint8Array')throw TypeError();
+    const length=typedArrayLength.call(value);
+    if(length>MAX_BYTES)throw RangeError();
+    const out=new Uint8Array(length);
+    typedArraySet.call(out,value);
+    return out;
+  }catch{
+    throw Error(code);
+  }
+}
 const denseEvery=(arr,fn)=>{if(!Array.isArray(arr))return false;for(let i=0;i<arr.length;i++)if(!Object.hasOwn(arr,i)||!fn(arr[i]))return false;return true;};
 const shape=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const scope=x=>shape(x,['owner_id','project_id','room_id'])&&Object.values(x).every(id);
@@ -111,8 +127,11 @@ export class ResearchGitHandoff {
   #manifest(s){return {version:V,selection_ref:s.ref,selection_epoch:s.epoch,assignment:s.assignment,candidate_sha256:s.candidate_sha256,author:s.author,recipient:s.recipient,source:s.source,policy_sha256:s.policy_sha256,retain_until_ms:s.retain_until_ms}}
   #files(raw,s,observed=false){
     need(Array.isArray(raw)&&raw.length===s.files.length,'RESEARCH_GIT_FILES');const byPath=new Map();
-    for(const f of raw){need(shape(f,observed?['path','mode','bytes']:['path','bytes'])&&(!observed||['100644','100755'].includes(f.mode))&&f.bytes instanceof Uint8Array&&!byPath.has(f.path),'RESEARCH_GIT_FILES');byPath.set(f.path,f);}
-    return s.files.map(p=>{const f=byPath.get(p.path);need(f&&f.bytes.byteLength===p.size_bytes&&this.hashBytes(f.bytes)===p.sha256,'RESEARCH_GIT_BYTES');return {path:p.path,bytes:new Uint8Array(f.bytes)};});
+    for(const f of raw){
+      need(shape(f,observed?['path','mode','bytes']:['path','bytes'])&&(!observed||['100644','100755'].includes(f.mode))&&!byPath.has(f.path),'RESEARCH_GIT_FILES');
+      byPath.set(f.path,snapshotUint8Array(f.bytes,'RESEARCH_GIT_FILES'));
+    }
+    return s.files.map(p=>{const bytes=byPath.get(p.path);need(bytes&&bytes.byteLength===p.size_bytes&&this.hashBytes(bytes)===p.sha256,'RESEARCH_GIT_BYTES');return {path:p.path,bytes};});
   }
   #record(raw,key){
     need(shape(raw,['manifest','files'])&&this.#hash(raw.manifest)===key,'RESEARCH_GIT_RETAINED');const m=this.#copy(raw.manifest);
