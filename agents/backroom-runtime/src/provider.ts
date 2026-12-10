@@ -36,12 +36,22 @@ function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
+function safeModelId(model: unknown): string {
+  try {
+    if (model === null || typeof model !== 'object') return '';
+    const id = (model as { id?: unknown }).id;
+    return typeof id === 'string' ? id : '';
+  } catch {
+    return '';
+  }
+}
+
 export function nativeFundedProvider(authority: () => NativeAuthority): Provider {
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream();
     const execution = nativeExecutionContext();
-    const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
     void (async () => {
+      const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
       requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
@@ -122,7 +132,7 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)
         ? error.message : 'NATIVE_PROVIDER_FAILED';
       const reason = code === 'NATIVE_MODEL_ABORTED' ? 'aborted' : 'error';
-      const modelId = model !== null && typeof model === 'object' && typeof model.id === 'string' ? model.id : '';
+      const modelId = safeModelId(model);
       const message: AssistantMessage = {
         role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
