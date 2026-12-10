@@ -209,8 +209,15 @@ export function prepareDecision(
     };
   }
   if (decision.reason === "DAILY_LOSS_PAUSED") state.loss_paused_at_ms ??= at;
+  // Only a read at a scheduled time inside the session uses the decision slot. A refused read before
+  // the open or between scheduled times must not delay the next scheduled decision.
+  const session = input.snapshot.session,
+    interval = state.strategy.definition.decision_interval_ms;
   if (
     decision.reason !== "DECISION_NOT_DUE" &&
+    at >= session.opens_at_ms &&
+    at < session.closes_at_ms &&
+    (at - session.opens_at_ms) % interval === 0 &&
     (state.last_decision_at_ms === null ||
       at - state.last_decision_at_ms >=
         state.strategy.definition.decision_interval_ms)
