@@ -15,9 +15,11 @@ function signature(value:unknown):string {
  requireCondition(typeof value==='string'&&value.length<=128,'INVALID_ECONOMY_READ_REQUEST');
  const bytes=Buffer.from(bs58.decode(value));requireCondition(bytes.length===64&&!bytes.equals(Buffer.alloc(64))&&bs58.encode(bytes)===value,'INVALID_ECONOMY_READ_REQUEST');return value;
 }
+// The binding is the host's stored one (see createEconomyReadOnlyService); it is read as
+// requireLedger reads it, so a binding written before #1048 with zero-width ids still resolves.
 function binding(value:unknown):EconomyBinding {
  onlyFields(value as object,bindingFields,'INVALID_ECONOMY_READ_REQUEST');const input=value as EconomyBinding;
- for(const field of ['economy_id','agent_id','owner_id','launch_intent_id','genesis_hash','launch_signature'] as const)validateText(input[field],160,'INVALID_ECONOMY_READ_REQUEST');
+ for(const field of ['economy_id','agent_id','owner_id','launch_intent_id','genesis_hash','launch_signature'] as const)validateText(input[field],160,'INVALID_ECONOMY_READ_REQUEST',{zeroWidth:'stored'});
  publicKey(input.mint_address);publicKey(input.creator_public_key);
  requireCondition((input.network==='devnet'||input.network==='mainnet-beta')&&Number.isSafeInteger(input.launch_slot)&&input.launch_slot>=0,'INVALID_ECONOMY_READ_REQUEST');return input;
 }

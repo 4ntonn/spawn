@@ -104,13 +104,32 @@ export function parseCommissioningJson(source: string): unknown {
   }
 }
 
-function splitMediaTypeParams(header: string): string[] {
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  Symbol.toStringTag,
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "byteLength",
+)?.get;
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  try {
+    return typedArrayTag?.call(value) === "Uint8Array";
+  } catch {
+    return false;
+  }
+}
+
+function splitMediaTypeParams(header: string): string[] | null {
   const parts: string[] = [];
   let current = "";
   let inQuotes = false;
   for (let index = 0; index < header.length; index++) {
     const character = header[index]!;
-    if (inQuotes && character === "\\" && index + 1 < header.length) {
+    if (inQuotes && character === "\\") {
+      if (index + 1 >= header.length) return null;
       current += character + header[++index];
       continue;
     }
@@ -122,13 +141,16 @@ function splitMediaTypeParams(header: string): string[] {
     }
     current += character;
   }
+  if (inQuotes) return null;
   parts.push(current);
   return parts;
 }
 
 function isUtf8JsonContentType(header: string | null): boolean {
   if (!header) return false;
-  const [mediaType, ...params] = splitMediaTypeParams(header);
+  const split = splitMediaTypeParams(header);
+  if (!split) return false;
+  const [mediaType, ...params] = split;
   if (mediaType?.trim().toLowerCase() !== "application/json") return false;
   for (const param of params) {
     const trimmed = param.trim();
@@ -174,17 +196,36 @@ export async function commissioningJsonBody(
   let source = "";
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
+      const item = await reader.read();
+      if (!item || typeof item !== "object") {
+        throw new DomainError("INVALID_JSON", 400);
+      }
+      if (item.done) break;
+      const value = item.value;
+      if (!isUint8Array(value)) {
+        throw new DomainError("INVALID_JSON", 400);
+      }
+      const chunkLength = typedArrayByteLength?.call(value);
+      if (
+        typeof chunkLength !== "number" ||
+        !Number.isSafeInteger(chunkLength) ||
+        chunkLength < 0
+      ) {
+        throw new DomainError("INVALID_JSON", 400);
+      }
+      total += chunkLength;
       if (total > MAX_BYTES) {
         throw new DomainError("BODY_TOO_LARGE", 413);
       }
-      source += decoder.decode(value, { stream: true });
+      const copy = new Uint8Array(chunkLength);
+      copy.set(value);
+      source += decoder.decode(copy, { stream: true });
     }
     source += decoder.decode();
   } catch (error) {
-    void reader.cancel().catch(() => {});
+    try {
+      void Promise.resolve(reader.cancel()).catch(() => {});
+    } catch {}
     if (error instanceof DomainError) throw error;
     throw new DomainError("INVALID_JSON", 400);
   } finally {

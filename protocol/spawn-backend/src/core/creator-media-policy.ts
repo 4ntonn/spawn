@@ -32,11 +32,34 @@ const text = (bytes: Uint8Array, offset: number, value: string) =>
     (char, index) => bytes[offset + index] === char.charCodeAt(0),
   );
 
+const TypedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const getTypedArrayBuffer = Object.getOwnPropertyDescriptor(TypedArrayPrototype, "buffer")!.get!;
+const getTypedArrayByteOffset = Object.getOwnPropertyDescriptor(TypedArrayPrototype, "byteOffset")!.get!;
+const getTypedArrayByteLength = Object.getOwnPropertyDescriptor(TypedArrayPrototype, "byteLength")!.get!;
+const getTypedArrayToStringTag = Object.getOwnPropertyDescriptor(TypedArrayPrototype, Symbol.toStringTag)!.get!;
+
+function readIntrinsicUint8View(value: unknown, code: string): Uint8Array {
+  assert(
+    ArrayBuffer.isView(value) &&
+      getTypedArrayToStringTag.call(value) === "Uint8Array",
+    code,
+    422,
+  );
+  try {
+    const buffer = getTypedArrayBuffer.call(value) as ArrayBufferLike;
+    const byteOffset = getTypedArrayByteOffset.call(value) as number;
+    const byteLength = getTypedArrayByteLength.call(value) as number;
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    assert(false, code, 422);
+  }
+}
+
 export function assertCreatorVideoHeader(
-  bytes: Uint8Array,
+  rawBytes: Uint8Array,
   mime: "video/mp4" | "video/webm",
 ) {
-  assert(bytes instanceof Uint8Array, "CREATOR_CLIP_CONTAINER_INVALID", 422);
+  const bytes = readIntrinsicUint8View(rawBytes, "CREATOR_CLIP_CONTAINER_INVALID");
   if (mime === "video/mp4") {
     assert(
       bytes.length >= 16 && text(bytes, 4, "ftyp"),
@@ -118,29 +141,41 @@ export function assertCreatorVideoHeader(
 }
 
 export function assertCreatorSourceHeader(
-  bytes: Uint8Array,
+  rawBytes: Uint8Array,
   expected: CreatorObjectDescriptor,
   offset = 0,
 ): { state: "verified" } | { state: "next"; offset: number } {
+  const bytes = readIntrinsicUint8View(rawBytes, "CREATOR_SOURCE_CONTAINER_INVALID");
   assert(
-    bytes instanceof Uint8Array &&
-      expected !== null &&
-      typeof expected === "object" &&
-      Number.isSafeInteger(expected.bytes) &&
-      expected.bytes > 0 &&
-      Number.isSafeInteger(offset) &&
-      offset >= 0 &&
-      offset < expected.bytes,
+    expected !== null && typeof expected === "object",
     "CREATOR_SOURCE_CONTAINER_INVALID",
     422,
   );
-  if (expected.mime_type === "video/mp4" || expected.mime_type === "video/webm") {
+  let expectedBytes: unknown;
+  let mimeType: unknown;
+  try {
+    expectedBytes = expected.bytes;
+    mimeType = expected.mime_type;
+  } catch {
+    assert(false, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  }
+  assert(
+    typeof expectedBytes === "number" &&
+      Number.isSafeInteger(expectedBytes) &&
+      expectedBytes > 0 &&
+      Number.isSafeInteger(offset) &&
+      offset >= 0 &&
+      offset < expectedBytes,
+    "CREATOR_SOURCE_CONTAINER_INVALID",
+    422,
+  );
+  if (mimeType === "video/mp4" || mimeType === "video/webm") {
     assert(offset === 0, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
-    assertCreatorVideoHeader(bytes, expected.mime_type);
+    assertCreatorVideoHeader(bytes, mimeType);
     return { state: "verified" };
   }
-  assert(expected.mime_type === "video/quicktime", "CREATOR_SOURCE_CONTAINER_INVALID", 422);
-  assert(expected.bytes - offset >= 8 && bytes.length >= 8, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  assert(mimeType === "video/quicktime", "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  assert(expectedBytes - offset >= 8 && bytes.length >= 8, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let size = view.getUint32(0);
   let headerBytes = 8;
@@ -151,9 +186,9 @@ export function assertCreatorSourceHeader(
     size = Number(extended);
     headerBytes = 16;
   } else if (size === 0) {
-    size = expected.bytes - offset;
+    size = expectedBytes - offset;
   }
-  assert(size >= headerBytes && size <= expected.bytes - offset, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  assert(size >= headerBytes && size <= expectedBytes - offset, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   if (text(bytes, 4, "ftyp")) {
     assert(size >= headerBytes + 8 && bytes.length >= headerBytes + 8 && text(bytes, headerBytes, "qt  "),
       "CREATOR_SOURCE_CONTAINER_INVALID", 422);
@@ -161,7 +196,7 @@ export function assertCreatorSourceHeader(
   }
   if (text(bytes, 4, "moov") || text(bytes, 4, "mdat")) return { state: "verified" };
   assert(text(bytes, 4, "wide") || text(bytes, 4, "free") || text(bytes, 4, "skip"), "CREATOR_SOURCE_CONTAINER_INVALID", 422);
-  assert(offset + size < expected.bytes, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  assert(offset + size < expectedBytes, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   return { state: "next", offset: offset + size };
 }
 
@@ -207,8 +242,13 @@ function acquireStreamReader(
   );
   return {
     read: () => (readFn as () => Promise<ReadableStreamReadResult<Uint8Array>>).call(rawReader),
-    cancel: (reason?: unknown) =>
-      Promise.resolve().then(() => (cancelFn as (r?: unknown) => unknown).call(rawReader, reason)).then(() => undefined),
+    cancel: (reason?: unknown) => {
+      try {
+        return Promise.resolve((cancelFn as (r?: unknown) => unknown).call(rawReader, reason)).then(() => undefined);
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    },
     releaseLock: () => {
       (releaseLockFn as () => void).call(rawReader);
     },
@@ -229,12 +269,20 @@ export async function readCreatorSourceHeader(
     "CREATOR_SOURCE_CONTAINER_INVALID",
     422,
   );
-  const expectedBytes = identity.bytes;
-  const mimeType = identity.mime_type;
-  const etag = identity.etag;
+  let expectedBytes: unknown;
+  let mimeType: unknown;
+  let etag: unknown;
+  try {
+    expectedBytes = identity.bytes;
+    mimeType = identity.mime_type;
+    etag = identity.etag;
+  } catch {
+    assert(false, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+  }
   assert(
     typeof etag === "string" &&
       etag.length > 0 &&
+      typeof expectedBytes === "number" &&
       Number.isSafeInteger(expectedBytes) &&
       expectedBytes > 0 &&
       Number.isSafeInteger(offset) &&
@@ -249,25 +297,44 @@ export async function readCreatorSourceHeader(
   const reader = acquireStreamReader(stream, "CREATOR_SOURCE_CONTAINER_INVALID");
   const bytes = new Uint8Array(length);
   let count = 0;
+  let finished = false;
   try {
     for (;;) {
       const part = await reader.read();
-      if (part.done) break;
+      assert(part !== null && typeof part === "object", "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+      let done: unknown;
+      let rawValue: unknown;
+      try {
+        done = part.done;
+        rawValue = part.value;
+      } catch {
+        assert(false, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
+      }
+      if (done) {
+        finished = true;
+        break;
+      }
+      const view = readIntrinsicUint8View(rawValue, "CREATOR_SOURCE_CONTAINER_INVALID");
       assert(
-        part.value instanceof Uint8Array &&
-          part.value.byteLength > 0 &&
-          part.value.byteLength <= length - count,
+        view.byteLength > 0 && view.byteLength <= length - count,
         "CREATOR_SOURCE_CONTAINER_INVALID",
         422,
       );
-      bytes.set(part.value, count);
-      count += part.value.byteLength;
+      bytes.set(view, count);
+      count += view.byteLength;
     }
     assert(count === length, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
     return bytes;
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    try {
+      if (!finished) void reader.cancel().catch(() => undefined);
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // best-effort lock cleanup
+      }
+    }
   }
 }
 
@@ -280,10 +347,17 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
     "CREATOR_UPLOAD_INTEGRITY_FAILED",
     422,
   );
-  const expectedBytes = expected.bytes;
-  const expectedSha256 = expected.sha256;
+  let expectedBytes: unknown;
+  let expectedSha256: unknown;
+  try {
+    expectedBytes = expected.bytes;
+    expectedSha256 = expected.sha256;
+  } catch {
+    assert(false, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
+  }
   assert(
-    Number.isSafeInteger(expectedBytes) &&
+    typeof expectedBytes === "number" &&
+      Number.isSafeInteger(expectedBytes) &&
       expectedBytes > 0 &&
       typeof expectedSha256 === "string" &&
       /^[0-9a-f]{64}$/.test(expectedSha256),
@@ -298,14 +372,27 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
   const release = () => {
     if (!released) {
       released = true;
-      reader.releaseLock();
+      try {
+        reader.releaseLock();
+      } catch {
+        // best-effort lock cleanup
+      }
     }
   };
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         const item = await reader.read();
-        if (item.done) {
+        assert(item !== null && typeof item === "object", "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
+        let done: unknown;
+        let rawValue: unknown;
+        try {
+          done = item.done;
+          rawValue = item.value;
+        } catch {
+          assert(false, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
+        }
+        if (done) {
           const actual = Array.from(digest.digest(), (b) =>
             b.toString(16).padStart(2, "0"),
           ).join("");
@@ -319,24 +406,22 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
           controller.close();
           return;
         }
-        assert(item.value instanceof Uint8Array, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
-        const chunk = new Uint8Array(item.value);
+        const view = readIntrinsicUint8View(rawValue, "CREATOR_UPLOAD_INTEGRITY_FAILED");
+        assert(view.byteLength <= expectedBytes - count, "CREATOR_UPLOAD_TOO_LARGE", 413);
+        const chunk = new Uint8Array(view.byteLength);
+        chunk.set(view);
         count += chunk.byteLength;
-        assert(count <= expectedBytes, "CREATOR_UPLOAD_TOO_LARGE", 413);
         digest.update(chunk);
         controller.enqueue(chunk);
       } catch (error) {
-        await reader.cancel(error).catch(() => undefined);
+        void reader.cancel(error).catch(() => undefined);
         release();
         controller.error(error);
       }
     },
-    async cancel(reason) {
-      try {
-        await reader.cancel(reason);
-      } finally {
-        release();
-      }
+    cancel(reason) {
+      void reader.cancel(reason).catch(() => undefined);
+      release();
     },
   });
   return { stream, complete: () => complete };

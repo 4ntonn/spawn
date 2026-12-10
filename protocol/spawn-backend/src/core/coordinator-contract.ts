@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, hash, noSecrets } from "../common";
+import { assert, bytes, DomainError, hash, noSecrets } from "../common";
 import { LIMITS } from "../contracts";
 import type { RoomKind, RoomRoleName } from "../room-contracts";
 import { parseCommissioningJson } from "../commissioning/raw-json";
@@ -158,9 +158,14 @@ export const coordinatorReviewSchema = z
 /** A malformed output contract is caller input, refused with a typed error
  * like every other coordinator argument rather than a raw ZodError. */
 function checkedOutputContract<T>(schema: z.ZodType<T>, value: unknown): T {
-  const parsed = schema.safeParse(value);
-  assert(parsed.success, "COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
-  return parsed.data;
+  try {
+    const parsed = schema.safeParse(value);
+    assert(parsed.success, "COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
+  }
 }
 
 export function coordinatorPlanningContract(
@@ -206,7 +211,10 @@ export function coordinatorWorkDecisionContract(
 export function coordinatorWorkDecisionJsonSchema(
   contract: CoordinatorWorkDecisionOutputContract,
 ) {
-  checkedOutputContract(coordinatorWorkDecisionOutputContractSchema, contract);
+  const checked = checkedOutputContract(
+    coordinatorWorkDecisionOutputContractSchema,
+    contract,
+  );
   return {
     type: "object",
     additionalProperties: false,
@@ -242,7 +250,7 @@ export function coordinatorWorkDecisionJsonSchema(
       plan: {
         anyOf: [
           coordinatorPlanJsonSchema({
-            ...contract,
+            ...checked,
             kind: "coordinator_plan_json_v2",
           }),
           { type: "null" },
@@ -256,7 +264,10 @@ export function coordinatorWorkDecisionOutput(
   contract: CoordinatorWorkDecisionOutputContract,
   diagnostic?: (update: DiagnosticUpdate) => void,
 ) {
-  checkedOutputContract(coordinatorWorkDecisionOutputContractSchema, contract);
+  const checked = checkedOutputContract(
+    coordinatorWorkDecisionOutputContractSchema,
+    contract,
+  );
   const parsed = coordinatorWorkDecisionOutputSchema.safeParse(
     parseStructuredOutput(source, diagnostic),
   );
@@ -270,7 +281,7 @@ export function coordinatorWorkDecisionOutput(
     coordinatorPlanOutput(
       JSON.stringify(parsed.data.plan),
       {
-        ...contract,
+        ...checked,
         kind: "coordinator_plan_json_v2",
       },
       diagnostic,

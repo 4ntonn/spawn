@@ -76,3 +76,62 @@ test('legitimate summary call site and genuine tool:task frame continue to work'
     /NATIVE_TASK_CALL_SITE_REQUIRED/,
   );
 });
+
+test('interceptor reads operation fields once to block mutable getter callSite TOCTOU spoofing', async () => {
+  const instrumentation = nativeExecutionInstrumentation();
+  let typeReads = 0;
+  let nameReads = 0;
+  let idReads = 0;
+  const op = {
+    get type() {
+      typeReads += 1;
+      return typeReads === 1 ? 'tool' : 'task';
+    },
+    get toolName() {
+      nameReads += 1;
+      return nameReads === 1 ? 'other' : 'task';
+    },
+    get toolCallId() {
+      idReads += 1;
+      return idReads === 1 ? 'safe_1' : 'safe_1/tool:task:spoofed';
+    },
+  };
+  await assert.rejects(
+    () => instrumentation.interceptor(op as never, flue, async () => {
+      assert.equal(nativeExecutionContext().callSite, 'root/tool:other:safe_1');
+      return instrumentation.interceptor({ type: 'task' } as never, flue, async () => 'bypassed');
+    }),
+    /NATIVE_TASK_CALL_SITE_REQUIRED/,
+  );
+  assert.equal(typeReads, 1);
+  assert.equal(nameReads, 1);
+  assert.equal(idReads, 1);
+});
+
+test('interceptor normalizes revoked Proxies and throwing operation getters', async () => {
+  const instrumentation = nativeExecutionInstrumentation();
+  const { proxy: revokedOp, revoke: revokeOp } = Proxy.revocable({ type: 'model' }, {});
+  revokeOp();
+  await assert.rejects(
+    () => instrumentation.interceptor(revokedOp as never, flue, async () => 'nope'),
+    /NATIVE_CALL_SITE_INVALID/,
+  );
+
+  const { proxy: revokedFlue, revoke: revokeFlue } = Proxy.revocable({ instanceId: 'f1' }, {});
+  revokeFlue();
+  await assert.rejects(
+    () => instrumentation.interceptor({ type: 'model' } as never, revokedFlue as never, async () => 'nope'),
+    /NATIVE_MODEL_CONTEXT_REQUIRED/,
+  );
+
+  for (const badOp of [
+    { get type() { throw new Error('type boom'); } },
+    { type: 'tool', get toolName() { throw new Error('name boom'); }, toolCallId: '1' },
+    { type: 'tool', toolName: 'other', get toolCallId() { throw new Error('id boom'); } },
+  ]) {
+    await assert.rejects(
+      () => instrumentation.interceptor(badOp as never, flue, async () => 'nope'),
+      /NATIVE_CALL_SITE_INVALID/,
+    );
+  }
+});

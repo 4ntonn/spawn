@@ -70,6 +70,8 @@ describe("commissioning raw-json guards", () => {
       'application/json; charset=""',
       "application/json; charset='utf-8'",
       'application/json; charset="utf-8',
+      'application/json; note="a; charset=iso-8859-1',
+      'application/json; note="a\\',
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",
@@ -110,5 +112,46 @@ describe("commissioning raw-json guards", () => {
 
     await expectAsyncDomainError(() => commissioningJsonBody(req), "BODY_TOO_LARGE", 413);
     expect(cancelCalled).toBe(true);
+  });
+
+  it("rejects non-Uint8Array chunks and spoofed byteLength getters instead of bypassing MAX_BYTES", async () => {
+    const oversized = new Uint8Array(131073).fill(0x20);
+    oversized[0] = 0x7b;
+    oversized[131072] = 0x7d;
+    Object.defineProperty(oversized, "byteLength", { value: 0 });
+    const reqSpoof = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: {
+        getReader() {
+          let read = false;
+          return {
+            async read() {
+              if (read) return { done: true, value: undefined };
+              read = true;
+              return { done: false, value: oversized };
+            },
+            async cancel() {},
+            releaseLock() {},
+          };
+        },
+      },
+    } as unknown as Request;
+    await expectAsyncDomainError(() => commissioningJsonBody(reqSpoof), "BODY_TOO_LARGE", 413);
+
+    const reqNanChunk = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: {
+        getReader() {
+          return {
+            async read() {
+              return { done: false, value: { byteLength: Number.NaN } };
+            },
+            async cancel() {},
+            releaseLock() {},
+          };
+        },
+      },
+    } as unknown as Request;
+    await expectAsyncDomainError(() => commissioningJsonBody(reqNanChunk), "INVALID_JSON", 400);
   });
 });
