@@ -42,7 +42,13 @@ export class NativeRuntimeBridge {
   }
 
   private openConversation(id: string): RuntimeConversation {
-    const conv = this.conversation(id);
+    let conv: RuntimeConversation;
+    try {
+      conv = this.conversation(id);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('NATIVE_')) throw error;
+      throw new Error('NATIVE_CONVERSATION_UNAVAILABLE');
+    }
     requireCondition(hasMethods(conv, ['dispatch', 'read', 'abort']), 'NATIVE_CONVERSATION_UNAVAILABLE');
     return conv;
   }
@@ -54,11 +60,7 @@ export class NativeRuntimeBridge {
     const pin = binding.work_preference;
     // Validate the conversation handle before any authority side-effect: a
     // failed send must not leave a prepared intent with no dispatch behind.
-    const conversation = this.openConversation(intent.conversation_id);
-    let message = binding.message;
-    if (pin) {
-      const preparePreferenceDispatch = this.native.preparePreferenceDispatch;
-      requireCondition(typeof preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+    
       const text = await Reflect.apply(preparePreferenceDispatch, this.native, [structuredClone(intent), structuredClone(pin)]);
       message = preferenceTaskMessage(binding.message, text, pin);
     } else {
