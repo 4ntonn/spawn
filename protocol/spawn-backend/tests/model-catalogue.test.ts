@@ -99,6 +99,56 @@ describe("modelCatalogue executionRoute and outputPriceSummary", () => {
     expect(options.models).toEqual(models);
   });
 
+    it("checks the price label through the catalogue reader", () => {
+      const model = makeModel();
+      const snapshot = {
+        schema_version: "spawn.model-catalogue.v1",
+        fetched_at: "2026-12-01T00:00:00Z",
+        source_catalogue_sha256: "a".repeat(64),
+        total_count: 1,
+        complete: true,
+        links: { next: null },
+        models: [model],
+      };
+      for (const dimension of ["_", "__"]) {
+        const row = {
+          dimension,
+          unit: null as string | null,
+          usd_per_unit: "0.01",
+          status: "unit_unavailable" as const,
+        };
+        model.display.additional_price_dimensions = [row.dimension];
+        model.display.additional_prices = [{ ...row }];
+        const [detail] = priceDetails(catalogueSchema.parse(snapshot).models[0]);
+        expect(detail.key).toBe(dimension);
+        expect(detail.label).toBe("Price dimension unavailable");
+        expect(detail).toEqual({
+          key: dimension,
+          label: "Price dimension unavailable",
+          price: "Unit unverified",
+          unit: null,
+        });
+      }
+      const row = {
+        dimension: "_",
+        unit: null as string | null,
+        usd_per_unit: "0.01",
+        status: "unit_unavailable" as const,
+      };
+      model.display.additional_price_dimensions = ["image_output"];
+      for (const unit of ["\u2800", "image", null]) {
+        model.display.additional_prices = [
+          { ...row, dimension: "image_output", status: "known" as const, unit },
+      ];
+        const result = catalogueSchema.safeParse(snapshot);
+        expect(result.success).toBe(false);
+        if (!result.success)
+          expect(result.error.issues[0].message).toBe(
+            "Inconsistent additional price unit",
+        );
+      }
+    });
+  
   it("keeps both provider rows readable when one name needs a display fallback", () => {
     // One provider's display name is only U+200C, which renders as nothing.
     // The catalogue must still read — both models — and the blank name must
