@@ -34,6 +34,21 @@ function readOptionalOwnData(obj: object, key: string, code: string): unknown {
   return desc.value;
 }
 
+// The model is caller-supplied: pi-ai forwards whatever the caller passes to
+// stream, so a revoked Proxy or a throwing getter must fail the
+// qualification gate with NATIVE_MODEL_NOT_QUALIFIED, not surface a raw
+// TypeError that the provider would reclassify as NATIVE_PROVIDER_FAILED.
+// Each field is read once, and the snapshot is reused below, so an unstable
+// getter cannot change the model between the gate and the wire text.
+function safeModelField(model: unknown, key: 'provider' | 'api' | 'id'): unknown {
+  try {
+    if (model === null || typeof model !== 'object') return undefined;
+    return (model as { provider?: unknown; api?: unknown; id?: unknown })[key];
+  } catch {
+    return undefined;
+  }
+}
+
 function readDenseParts(content: unknown, code: string): unknown[] {
   try {
     requireCondition(Array.isArray(content), code);
@@ -97,12 +112,20 @@ function readSystemSections(rawSections: unknown, code: string): Record<string, 
 export async function prepareModelRequest(binding: NativeWorkBinding, bindingHash: string,
   callSite: string, model: Model<Api>, context: TranscriptContext,
   options?: SimpleStreamOptions): Promise<NativeModelRequest> {
-  requireCondition(
-    model !== null && typeof model === 'object' && !Array.isArray(model) &&
-    model.provider === PROVIDER_ID && model.api === WIRE_PROTOCOL &&
-    [MODEL_ID, SUMMARY_MODEL_ID].includes(model.id as typeof MODEL_ID),
-    'NATIVE_MODEL_NOT_QUALIFIED',
-  );
+  const modelProvider = safeModelField(model, 'provider');
+  const modelApi = safeModelField(model, 'api');
+  const modelId = safeModelField(model, 'id');
+  // Array.isArray on a revoked Proxy throws, so the whole shape check runs
+  // inside the guard: any hostile read fails as not-qualified.
+  let modelQualified = false;
+  try {
+    modelQualified = model !== null && typeof model === 'object' && !Array.isArray(model) &&
+      modelProvider === PROVIDER_ID && modelApi === WIRE_PROTOCOL &&
+      (modelId === MODEL_ID || modelId === SUMMARY_MODEL_ID);
+  } catch {
+    modelQualified = false;
+  }
+  requireCondition(modelQualified, 'NATIVE_MODEL_NOT_QUALIFIED');
   requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
     'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
   const opts = options as (SimpleStreamOptions & {
@@ -290,7 +313,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       name: tool.name, description: tool.description, parameters: tool.parameters,
     } };
   });
-  const wireText = canonicalJson({ model: model.id, messages,
+  const wireText = canonicalJson({ model: modelId, messages,
     max_tokens: Math.min(binding.max_output_tokens, options?.maxTokens ?? binding.max_output_tokens),
     ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
     ...(options?.toolChoice === undefined ? {} : { tool_choice: options.toolChoice }),
@@ -300,7 +323,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   const wireBytes = new TextEncoder().encode(wireText).byteLength;
   requireCondition(wireBytes <= MAX_WIRE_BYTES, 'NATIVE_REQUEST_TOO_LARGE');
   const wireHash = await sha256(wireText);
-  const purpose = model.id === SUMMARY_MODEL_ID ? 'compaction' : 'agent';
+  const purpose = modelId === SUMMARY_MODEL_ID ? 'compaction' : 'agent';
   const semanticSite = `${callSite}/${purpose}`;
   return {
     protocol: WIRE_PROTOCOL, binding_ref: binding.binding_ref, binding_hash: bindingHash,
