@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import vm from 'node:vm';
 import { evaluateFiles, receiptProfile, replayDeliveryBytes } from './evaluate.mjs';
-import { RULE, PROFILE } from './handoff.mjs';
+import { RULE, PROFILE, prepare, verifyRiscZeroReceipt } from './handoff.mjs';
 import { RULE as DELTA_RULE, STAGE } from './delta/verify.mjs';
 import { DELTA_OPENVM_PROFILE, DELTA_RISC_ZERO_PROFILE, OPENVM_PROFILE } from './verify.mjs';
 
@@ -49,4 +52,62 @@ test('durable policy selects the approved engine for the rule and never falls ba
   await assert.rejects(evaluateFiles(RULE, ...count, '--require-receipt', file('fixtures/missing'), '/bin/true'), /ENOENT/);
   const proof = file('fixtures/count-lf.receipt');
   await assert.rejects(evaluateFiles(RULE, ...count, '--require-receipt', proof, '/bin/true'), /unapproved local verifier/);
+});
+
+test('handoff prepare and verifyRiscZeroReceipt validate and snapshot Uint8Array bytes fail-closed', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'risc0-handoff-guards-'));
+  const inertVerifier = join(tempDir, 'inert-verifier');
+  writeFileSync(inertVerifier, 'not-a-pinned-verifier\n');
+  try {
+    const original = { envelope_sha256: 'sha256:00', stage: 'stage-01', rule: RULE };
+    const valid = new Uint8Array([1, 2, 3, 4]);
+
+    for (const bad of [null, undefined, 'abcd', [1, 2], new Uint16Array([1, 2])]) {
+      assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: bad }, valid, inertVerifier), /invalid expectedJournal/);
+      assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: valid }, bad, inertVerifier), /invalid receipt/);
+    }
+
+    const ab1 = new ArrayBuffer(4);
+    const detachedJournal = new Uint8Array(ab1);
+    ab1.transfer();
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: detachedJournal }, valid, inertVerifier), /invalid expectedJournal/);
+
+    const ab2 = new ArrayBuffer(4);
+    const detachedReceipt = new Uint8Array(ab2);
+    ab2.transfer();
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: valid }, detachedReceipt, inertVerifier), /invalid receipt/);
+
+    const crossRealmDetached = vm.runInNewContext('const ab = new ArrayBuffer(4); const u = new Uint8Array(ab); ab.transfer(); u');
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: crossRealmDetached }, valid, inertVerifier), /invalid expectedJournal/);
+
+    const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array([1, 2, 3, 4]), {});
+    revoke();
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: revoked }, valid, inertVerifier), /invalid expectedJournal/);
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: valid }, revoked, inertVerifier), /invalid receipt/);
+
+    const crossRealmJournal = vm.runInNewContext('new Uint8Array([0xde, 0xad, 0xbe, 0xef])');
+    const crossRealmReceipt = vm.runInNewContext('new Uint8Array([0x01, 0x02, 0x03])');
+    assert.throws(() => verifyRiscZeroReceipt({ original, expectedJournal: crossRealmJournal }, crossRealmReceipt, inertVerifier), /unapproved local verifier/);
+
+    const countWork = selected(count);
+    const crossInput = vm.runInNewContext(`new Uint8Array(${JSON.stringify([...countWork.input])})`);
+    const crossArtifact = vm.runInNewContext(`new Uint8Array(${JSON.stringify([...countWork.artifact])})`);
+    const prepared = await prepare(countWork.delivery, countWork.stage, crossInput, crossArtifact);
+    assert.ok(Buffer.isBuffer(prepared.expectedJournal) && prepared.expectedJournal.length > 0);
+
+    await assert.rejects(prepare(countWork.delivery, countWork.stage, detachedJournal, countWork.artifact), /wrong fixture size/);
+    await assert.rejects(prepare(countWork.delivery, countWork.stage, countWork.input, detachedReceipt), /wrong fixture size/);
+    await assert.rejects(prepare(countWork.delivery, countWork.stage, revoked, countWork.artifact), /wrong fixture size/);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('prepare accepts attached input buffers with application metadata', async () => {
+  const work = selected(count);
+  const input = Uint8Array.from(work.input);
+  Object.defineProperty(input.buffer, 'detached', { value: 'workbench metadata' });
+  const prepared = await prepare(work.delivery, work.stage, input, work.artifact);
+  const expected = await prepare(work.delivery, work.stage, work.input, work.artifact);
+  assert.deepEqual(prepared, expected);
 });
