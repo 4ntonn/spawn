@@ -64,7 +64,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/paper-input-boundary.mjs",
-      "git_blob_sha1": "6ae7ebdd9019a044472338d267a29779cc733a3a"
+      "git_blob_sha1": "4162a59c8e4b1e648ed34c051392492809c8f0f3"
     },
     {
       "path": "protocol/spawn-backend/src/trading/paper.ts",
@@ -92,7 +92,7 @@
     },
     {
       "path": "protocol/spawn-backend/tests/markets-causal-oracle.test.mjs",
-      "git_blob_sha1": "f98aa850d780c18e736e0988b041b397ab62bf90"
+      "git_blob_sha1": "bb15f1864ec56758657db1a3bec28c0d59fdd531"
     },
     {
       "path": "protocol/spawn-backend/tests/markets-offline-boundary.test.ts",
@@ -100,7 +100,7 @@
     },
     {
       "path": "protocol/spawn-backend/tests/paper-input-boundary.test.mjs",
-      "git_blob_sha1": "95810843b63073881ab768a98f352e0ff8046741"
+      "git_blob_sha1": "b64adf34e065827cd8d3c14bd99c5591c9a2b3ce"
     },
     {
       "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",

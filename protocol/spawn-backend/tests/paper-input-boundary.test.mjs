@@ -62,6 +62,13 @@ test("pre-decision quote ignores future observation and wrong scope",()=>{
   assert.equal(selectPaperAdmissionQuote(v,decision).quote_id,"a");
   v.quote_observations=v.quote_observations.filter(q=>q.quote_id!=="a");assert.equal(selectPaperAdmissionQuote(v,decision),null);
 });
+test("fill observation must be observed after latency, not merely available then",()=>{
+  const v=input();v.quote_observations=[quote("a"),quote("stale",600,99),quote("fill",700)];
+  const q=selectPaperAdmissionQuote(v,decision);
+  assert.equal(selectPaperFillObservation(v,q,500).quote_id,"fill");
+  v.quote_observations=v.quote_observations.filter(x=>x.quote_id!=="fill");
+  assert.equal(selectPaperFillObservation(v,q,500),null);
+});
 test("tied quotes and first post-latency fill have locale-independent ordering",()=>{
   const v=input();v.quote_observations=[quote("z"),quote("A"),quote("a"),quote("_",600),quote("Z",600),quote("later",700),quote("early",599)];
   const q=selectPaperAdmissionQuote(v,decision);assert.equal(q.quote_id,"A");

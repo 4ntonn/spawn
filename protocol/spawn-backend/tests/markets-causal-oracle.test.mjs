@@ -46,7 +46,7 @@ test("4096 independently ranked fixture sets preserve decision and first-fill se
     assert.deepEqual(selectPaperAdmissionQuote({ ...input, quote_observations: [...rows].reverse() }, decision), admitted, `reversed admission ${i}`);
     if (admitted) {
       admissions++;
-      const fill = choose(rows, (q) => matches(q) && q.available_at_ms - at >= latency, false);
+      const fill = choose(rows, (q) => matches(q) && q.available_at_ms - at >= latency && q.observed_at_ms - at >= latency, false);
       assert.deepEqual(selectPaperFillObservation(input, admitted, latency), fill, `fill ${i}`);
       assert.deepEqual(selectPaperFillObservation({ ...input, quote_observations: [...rows].reverse() }, admitted, latency), fill, `reversed fill ${i}`);
       if (fill) fills++;

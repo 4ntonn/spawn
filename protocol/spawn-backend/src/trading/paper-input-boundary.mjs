@@ -97,7 +97,8 @@ export function selectPaperAdmissionQuote(input, decision) {
 }
 export function selectPaperFillObservation(input, accepted, latency) {
   return input.quote_observations.filter(q =>
-    q.available_at_ms >= input.decision_at_ms + latency && q.side === accepted.side &&
+    q.available_at_ms >= input.decision_at_ms + latency &&
+    q.observed_at_ms >= input.decision_at_ms + latency && q.side === accepted.side &&
     q.stock_raw_units === accepted.stock_raw_units && q.snapshot_id === input.snapshot.snapshot_id
   ).sort((a,b) => a.available_at_ms - b.available_at_ms || compareId(a.quote_id,b.quote_id))[0] ?? null;
 }
