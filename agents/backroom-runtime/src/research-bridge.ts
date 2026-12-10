@@ -27,7 +27,13 @@ export class NativeResearchBridge {
     this.conversation = conversation;
   }
   private openConversation(id: string): RuntimeConversation {
-    const conv = this.conversation(id);
+    let conv: RuntimeConversation;
+    try {
+      conv = this.conversation(id);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('NATIVE_')) throw error;
+      throw new Error('NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
+    }
     requireCondition(hasMethods(conv, ['dispatch', 'read', 'abort']), 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
     return conv;
   }
