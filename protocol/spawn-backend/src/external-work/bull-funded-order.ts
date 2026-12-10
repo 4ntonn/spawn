@@ -240,11 +240,17 @@ export interface BullFundingVerifier {
 /** Host-side journal. Approval, artifact, decision and finalized chain evidence are trusted host inputs.
  * No caller-supplied HTTP payload or provider webhook may stand in for a verifier. */
 export class BullFundedOrderStore {
+  private sql: SqlLike;
+  private tx: <T>(fn: () => T) => T;
+  private now: () => number;
   constructor(
-    private sql: SqlLike,
-    private tx: <T>(fn: () => T) => T,
-    private now = Date.now,
+    sql: SqlLike,
+    tx: <T>(fn: () => T) => T,
+    now: () => number = Date.now,
   ) {
+    this.sql = sql;
+    this.tx = tx;
+    this.now = now;
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_funded_orders(
       order_id TEXT PRIMARY KEY, chain TEXT NOT NULL, funding_tx TEXT, agreement_id TEXT, terminal_tx TEXT, body TEXT NOT NULL,
       UNIQUE(chain,funding_tx), UNIQUE(chain,agreement_id), UNIQUE(chain,terminal_tx))`);
