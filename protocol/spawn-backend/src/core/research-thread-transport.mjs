@@ -55,7 +55,7 @@ export class ResearchThreadTransport {
   }
   #envelope(raw) {
     let e;
-    try { e=this.#wire.parseEnvelope(raw); }
+    try { e=this.#wire.parseRetainedEnvelope(raw); }
     catch (err) {
       let code=null;
       try { if (err instanceof Error && /^RESEARCH_[A-Z0-9_]+$/.test(err.message)) code=err.message; } catch {}
@@ -106,6 +106,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const prior=this.#one('SELECT packet FROM research_outbox_v1 WHERE ns=? AND original=?',this.#ns,original);
       if(prior){ const p=this.#stored(prior.packet); this.#gate('append_replay',subject,p); require(p.envelope_sha256===h,'RESEARCH_ORIGINAL_CONFLICT'); return this.#receipt(p); }
+      this.#wire.parseEnvelope(e);
       const kind=e.payload.kind, stop=stopsWork(kind);
       // Never link a stop to a packet we can prove never left this sequencer.
       const prev=this.#one('SELECT id FROM research_outbox_v1 WHERE ns=? AND thread=? AND target=? AND (?=0 OR attempts>0) ORDER BY seq DESC LIMIT 1',this.#ns,e.thread_id,key(e.target),Number(stop));
@@ -258,6 +259,7 @@ export class ResearchThreadTransport {
     return this.#atomic(()=>{
       const old=this.#one('SELECT packet FROM research_inbox_v1 WHERE ns=? AND id=?',this.#ns,p.delivery_id);
       if(old){this.#gate('receive_replay',subject,p);require(JSON.stringify(this.#stored(old.packet))===JSON.stringify(p),'RESEARCH_INBOX_CONFLICT');return this.#receipt(p);}
+      this.#wire.parseEnvelope(e);
       this.#gate('receive',subject,p);require(e.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
       const last=this.#one("SELECT id,seq,json_extract(packet,'$.envelope.payload.kind') AS kind FROM research_inbox_v1 WHERE ns=? AND coordinator=? AND thread=? ORDER BY seq DESC LIMIT 1",this.#ns,key(p.coordinator),e.thread_id);
       require((last?.id??null)===p.previous_delivery_id && (!last||last.seq<e.sequence),'RESEARCH_INBOX_ORDER');

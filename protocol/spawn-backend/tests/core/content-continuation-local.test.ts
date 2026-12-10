@@ -141,6 +141,25 @@ describe("local Creator record and held-effect boundaries", () => {
     expect(local.records.read("run", room, "run")).toEqual(failed);
     expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
   });
+  // The handler before the terminal guard rescheduled such a run: body
+  // "ready" at now + 30 s (revision 2) and a schedule row with attempts 1.
+  it.each([["completed", "created"], ["failed", "running"]])(
+    "stops delivering a %s run with a %s node that an older failure rescheduled", (state, nodeState) => {
+    const f = database(); let local = f.reopen();
+    local.atomic(() => local.records.put("run", room, "run", stored()));
+    const original = creatorContinuations(local.sql, scope, now)[0];
+    const legacy = stored(state, nodeState, now + 30000);
+    legacy.run.revision = 2;
+    local.atomic(() => local.records.put("run", room, "run", legacy));
+    local.sql.exec("UPDATE creator_run_continuations SET attempts=1 WHERE run_id='run'");
+    local = f.reopen();
+    const [due] = creatorContinuations(local.sql, scope, now + 30000);
+    expect(due).toEqual({ ...original, next_at: now + 30000, attempts: 1 });
+    local.atomic(() => recordCreatorContinuationFailure(local.sql, scope, due, { code: "TEMPORARY" }, now + 30000));
+    expect(local.records.read("run", room, "run")).toEqual(legacy);
+    expect(creatorContinuationNextAt(local.sql, scope)).toBeNull();
+    expect(creatorContinuations(local.sql, scope, now + 30000)).toEqual([]);
+  });
   it.each([null, now])("backs off pending cancellation after a transient failure (previous due %s)", (next) => {
     const local = database().reopen();
     const put = (record: ReturnType<typeof stored>) =>

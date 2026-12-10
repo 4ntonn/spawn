@@ -30,5 +30,6 @@ export type Hash = (text:string)=>Digest|Promise<Digest>;
 export function canonicalJson(value:unknown):string;
 export function parseCapability(value:unknown):Capability;
 export function parseEnvelope(value:unknown):Envelope;
+export function parseRetainedEnvelope(value:unknown):Envelope;
 export function verifyEnvelope(value:unknown,sha256:Hash):Promise<{envelope:Envelope;envelope_sha256:Digest}>;
 export function originalScope(value:Envelope):string;

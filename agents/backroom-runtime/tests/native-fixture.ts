@@ -245,7 +245,10 @@ export class SyntheticNativeAuthority implements NativeAuthority {
   }
 
   snapshot(ref: string) {
-    return { ...this.work(ref), effects: this.store.list<FixtureEffect>(`effect:${ref}:`),
+    // Effect keys hash the wire, which carries the date, so list them in operation order.
+    const effects = this.store.list<FixtureEffect>(`effect:${ref}:`)
+      .sort((a, b) => a.result.operation_ordinal - b.result.operation_ordinal);
+    return { ...this.work(ref), effects,
       tools: this.store.list<NativeReadResult>(`tool:${ref}:`) };
   }
 }
