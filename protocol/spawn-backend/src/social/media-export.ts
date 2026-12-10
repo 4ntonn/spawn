@@ -204,6 +204,7 @@ function jpeg(bytes: Uint8Array): Measurement {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2;
   let frames = 0;
+  let frameMarker = 0;
   let scans = 0;
   let components = 0;
   let componentIds: number[] = [];
@@ -235,6 +236,7 @@ function jpeg(bytes: Uint8Array): Measurement {
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
       requireValue([0xc0, 0xc1, 0xc2].includes(marker));
+      frameMarker = marker;
       requireValue(++frames === 1 && length >= 11 && bytes[payload] === 8);
       height = view.getUint16(payload + 1);
       width = view.getUint16(payload + 3);
@@ -357,6 +359,18 @@ function jpeg(bytes: Uint8Array): Measurement {
         new Set(selectors).size === count &&
           selectors.every((id) => componentIds.includes(id)),
       );
+      // Each selector's second byte packs the DC and AC Huffman table
+      // identifiers (Td/Ta, ITU-T T.81 Annex B.2.3), each 0 to 3 like
+      // the DHT identifiers above; a larger nibble names a table no
+      // DHT segment could define. A baseline (SOF0) scan is narrower
+      // still: Table B.3 limits each of Td/Ta to 0 or 1 there.
+      const tableLimit = frameMarker === 0xc0 ? 1 : 3;
+      for (let i = 0; i < count; i++) {
+        const tables = bytes[payload + 2 + 2 * i];
+        requireValue(
+          (tables >> 4) <= tableLimit && (tables & 0x0f) <= tableLimit,
+        );
+      }
       scans++;
       let entropy = 0;
       // Stuffed bytes and restart markers belong to the scan. Every other marker
