@@ -1,0 +1,15 @@
+{
+  "name": "spawn-backrooms",
+  "owner": {
+    "name": "SPAWN",
+    "url": "https://spawnbackrooms.com"
+  },
+  "description": "SPAWN's plugins for Claude.",
+  "plugins": [
+    {
+      "name": "spawn",
+      "source": "./connectors/claude/spawn",
+      "description": "Connect Claude to SPAWN Backrooms and run the read-only connector qualification."
+    }
+  ]
+}
