@@ -80,6 +80,7 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn", win32), false);
   assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn\\nested", win32), false);
   assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo\\spawn\\..nested", win32), false);
+
   assert.equal(isOutsideTemplate("/repo/spawn", "/tmp/pkg", posix), true);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo", posix), true);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn", posix), false);
@@ -122,7 +123,7 @@ test("CLI runs when invoked through a symlinked directory path", async () => {
 
 test("CLI still reports its usage when it is reached through a symlinked directory", async () => {
   // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
-  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts and Windows junctions can all produce that mismatch). The CLI must still validate its arguments.
+  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts).
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
   try {
     const aliasDir = join(dir, "linked-connectors");
