@@ -184,12 +184,41 @@ export const digest = (value: unknown) => hash(canonical(value));
 export function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
-export function parse<T>(bytes: Uint8Array, schema: z.ZodType<T>): T {
-  if (!(bytes instanceof Uint8Array) || bytes.length > LIMITS.bytes)
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag,
+)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  "length",
+)!.get!;
+const typedArraySet = typedArrayPrototype.set as (
+  this: Uint8Array,
+  array: ArrayLike<number>,
+) => void;
+
+function snapshotBytes(bytes: unknown, maxBytes: number): Uint8Array {
+  let out: Uint8Array;
+  try {
+    if (typedArrayTag.call(bytes) !== "Uint8Array") fail("INPUT_BYTES_LIMIT");
+    const length = typedArrayLength.call(bytes) as number;
+    if (length > maxBytes) fail("INPUT_BYTES_LIMIT");
+    out = new Uint8Array(length);
+    typedArraySet.call(out, bytes as Uint8Array);
+  } catch {
     fail("INPUT_BYTES_LIMIT");
+  }
+  return out;
+}
+
+export function parse<T>(bytes: Uint8Array, schema: z.ZodType<T>): T {
+  const snapshot = snapshotBytes(bytes, LIMITS.bytes);
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    value = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(snapshot),
+    );
   } catch {
     fail("INVALID_JSON");
   }
