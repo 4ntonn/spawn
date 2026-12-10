@@ -60,6 +60,11 @@ export class NativeRuntimeBridge {
     const pin = binding.work_preference;
     // Validate the conversation handle before any authority side-effect: a
     // failed send must not leave a prepared intent with no dispatch behind.
+    const conversation = this.openConversation(intent.conversation_id);
+    let message = binding.message;
+    if (pin) {
+      const preparePreferenceDispatch = this.native.preparePreferenceDispatch;
+      requireCondition(typeof preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
     
       const text = await Reflect.apply(preparePreferenceDispatch, this.native, [structuredClone(intent), structuredClone(pin)]);
       message = preferenceTaskMessage(binding.message, text, pin);
