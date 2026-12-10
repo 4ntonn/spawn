@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 import { preferenceTaskMessage } from './work-preference.ts';
 import {
-  bindingIdentity, parseBinding, receiptSchema, requireCondition,
+  bindingIdentity, nativeConversationError, parseBinding, receiptSchema, requireCondition,
   type NativeAuthority, type NativeDispatchReceipt,
 } from './contracts.ts';
 
@@ -46,8 +46,7 @@ export class NativeRuntimeBridge {
     try {
       conv = this.conversation(id);
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith('NATIVE_')) throw error;
-      throw new Error('NATIVE_CONVERSATION_UNAVAILABLE');
+      throw nativeConversationError(error, 'NATIVE_CONVERSATION_UNAVAILABLE');
     }
     requireCondition(hasMethods(conv, ['dispatch', 'read', 'abort']), 'NATIVE_CONVERSATION_UNAVAILABLE');
     return conv;

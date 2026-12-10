@@ -255,7 +255,7 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on revoked proxy 
   );
 });
 
-test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conversation function', async () => {
+test('NativeRuntimeBridge and NativeResearchBridge normalize conversation failures and preserve native errors', async () => {
   const { proxy: revokedFn, revoke } = Proxy.revocable(
     () => { throw new Error('must not be called'); },
     {},
@@ -266,7 +266,7 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conv
   assert.equal(typeof revokedFn, 'function');
 
   const binding = await fixtureBinding('bridge_revoked_conv');
-  const runtimeBridge = new NativeRuntimeBridge(
+  const runtimeBridgeWith = (open: () => RuntimeConversation) => new NativeRuntimeBridge(
     {
       resolveWork: async () => binding,
       prepareDispatch: async () => {},
@@ -277,8 +277,9 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conv
       executeTool: async () => { throw new Error('unused'); },
       stop: async () => {},
     },
-    revokedFn as never,
+    open,
   );
+  const runtimeBridge = runtimeBridgeWith(revokedFn);
   await assert.rejects(
     () => runtimeBridge.send(binding.binding_ref),
     /NATIVE_CONVERSATION_UNAVAILABLE/,
@@ -289,7 +290,7 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conv
   );
 
   const researchBinding = await makeValidResearchBinding('revoked_conv_fn');
-  const researchBridge = new NativeResearchBridge(
+  const researchBridgeWith = (open: () => RuntimeConversation) => new NativeResearchBridge(
     {
       resolve: async () => researchBinding,
       prepare: async () => {},
@@ -297,12 +298,25 @@ test('NativeRuntimeBridge and NativeResearchBridge fail closed on a revoked conv
       admission: async () => null,
       stop: async () => {},
     } as unknown as NativeResearchAuthority,
-    revokedFn as never,
+    open,
   );
+  const researchBridge = researchBridgeWith(revokedFn);
   await assert.rejects(
     () => researchBridge.send(researchBinding.selector),
     /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/,
   );
+
+  const nativeError = new Error('NATIVE_PROVIDER_UNAVAILABLE');
+  const malformed = Object.assign(new Error(), { message: 503 });
+  for (const failure of [malformed, nativeError]) {
+    const open = () => { throw failure; };
+    await assert.rejects(runtimeBridgeWith(open).send(binding.binding_ref),
+      (error: unknown) => failure === nativeError ? error === nativeError
+        : error instanceof Error && error.message === 'NATIVE_CONVERSATION_UNAVAILABLE');
+    await assert.rejects(researchBridgeWith(open).send(researchBinding.selector),
+      (error: unknown) => failure === nativeError ? error === nativeError
+        : error instanceof Error && error.message === 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
+  }
 });
 
 test('NativeRuntimeBridge invokes preference RPC stubs via Reflect.apply without looking up .call', async () => {
