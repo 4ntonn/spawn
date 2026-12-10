@@ -13,12 +13,38 @@ export async function verifyOpenVmDelivery(delivery, stage, input, artifact, pro
   return verifyOpenVmReceipt(prepared, receipt, localVerifier);
 }
 
+const TypedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const getTypedArrayTag = Object.getOwnPropertyDescriptor(TypedArrayProto, Symbol.toStringTag).get;
+const getTypedArrayBuffer = Object.getOwnPropertyDescriptor(TypedArrayProto, 'buffer').get;
+const getTypedArrayOffset = Object.getOwnPropertyDescriptor(TypedArrayProto, 'byteOffset').get;
+const getTypedArrayLength = Object.getOwnPropertyDescriptor(TypedArrayProto, 'byteLength').get;
+const getArrayBufferDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
+
+function snapshotBytes(value, label) {
+  let tag, buffer, byteOffset, byteLength;
+  try {
+    tag = getTypedArrayTag.call(value);
+    if (tag !== 'Uint8Array') throw TypeError('not Uint8Array');
+    buffer = getTypedArrayBuffer.call(value);
+    if (getArrayBufferDetached && Object.prototype.toString.call(buffer) === '[object ArrayBuffer]' && getArrayBufferDetached.call(buffer)) {
+      throw TypeError('detached buffer');
+    }
+    byteOffset = getTypedArrayOffset.call(value);
+    byteLength = getTypedArrayLength.call(value);
+    return Buffer.from(Uint8Array.prototype.slice.call(new Uint8Array(buffer, byteOffset, byteLength)));
+  } catch {
+    throw Error(`invalid ${label}: expected non-detached Uint8Array`);
+  }
+}
+
 export function verifyOpenVmReceipt({ original, expectedJournal }, receipt, localVerifier) {
+  const journalBytes = snapshotBytes(expectedJournal, 'expectedJournal');
+  const receiptBytes = snapshotBytes(receipt, 'receipt');
   runPinnedVerifier(localVerifier, policy.verifierSha256, [
-    verifyingKey, policy.verifyingKeySha256, policy.exeCommit, expectedJournal.toString('hex'),
-  ], receipt, 'OpenVM application proof');
+    verifyingKey, policy.verifyingKeySha256, policy.exeCommit, journalBytes.toString('hex'),
+  ], receiptBytes, 'OpenVM application proof');
   return { ...original, profile: policy.profile, exe_commit: policy.exeCommit,
-    receipt_sha256: 'sha256:' + createHash('sha256').update(receipt).digest('hex'), verdict: 'execution_verified' };
+    receipt_sha256: 'sha256:' + createHash('sha256').update(receiptBytes).digest('hex'), verdict: 'execution_verified' };
 }
 
 // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file

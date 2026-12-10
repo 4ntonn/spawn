@@ -10,9 +10,10 @@
   "scripts": {
     "test": "vitest run",
     "check:types": "tsc --noEmit -p .",
-    "check": "npm run check:types && npm test && npm run test:bull-ops && npm run test:bull-runtime-rpc",
+    "check": "npm run check:types && npm test && npm run test:bull-ops && npm run test:bull-runtime-rpc && npm run test:openvm-guards",
     "test:bull-ops": "node --experimental-strip-types --test spawn-backend/tests/bull-observation-queue.node.test.mjs spawn-backend/tests/bull-provider-rate.node.test.mjs spawn-backend/tests/bull-original-recovery.node.test.mjs",
     "test:bull-runtime-rpc": "node --test verification/bull-base-runtime-rpc.node.test.mjs",
+    "test:openvm-guards": "node --test verification/execution/openvm/verify-receipt-guards.test.mjs",
     "test:knowledge": "node --experimental-strip-types --test spawn-backend/tests/knowledge-fork-coordinator.node.test.mjs spawn-backend/tests/knowledge-fork-admission.node.test.mjs spawn-backend/tests/knowledge-recipient-lifecycle.node.test.mjs spawn-backend/tests/knowledge-correction-delivery.node.test.mjs spawn-backend/tests/knowledge-process-recovery.node.test.mjs spawn-backend/tests/knowledge-composed.node.test.mjs spawn-backend/tests/knowledge-definition-transfer.node.test.mjs spawn-backend/tests/encrypted-journal.node.test.mjs spawn-backend/tests/knowledge-run-preference.node.test.mjs tests/knowledge-release-preview.node-check.mjs",
     "perf:capacity": "node workbench/capacity-perf.mjs"
   },
