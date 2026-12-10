@@ -1,0 +1,177 @@
+{
+  "schema": "spawn.public-source-inventory.v1",
+  "scope": "offline-paper-historical-risk",
+  "files": [
+    {
+      "path": "protocol/spawn-backend/src/stock-assets/amounts.ts",
+      "git_blob_sha1": "585790ae8b911dd54b929fa6583ddd647bdd8a7e"
+    },
+    {
+      "path": "protocol/spawn-backend/src/stock-assets/contracts.ts",
+      "git_blob_sha1": "c90dbef4c05ae84185b9f23b64e46f2b41f2c3b9"
+    },
+    {
+      "path": "protocol/spawn-backend/src/stock-assets/xstocks.ts",
+      "git_blob_sha1": "09c4fa24dfd3085e2807a2a94f5b756563019d92"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/autonomous-contracts.ts",
+      "git_blob_sha1": "0435ec28b7a9139173d2eed156053877c0f0cdc2"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",
+      "git_blob_sha1": "c12b19ea6e12dc5de206900b037f7372c6d6582b"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/causal/domain.ts",
+      "git_blob_sha1": "eca6ffc8d2c0351d4e8fe3ca2c1f2d904868a8ce"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/contracts.ts",
+      "git_blob_sha1": "234e65b9135be438074a2e6261316c1e5ea950bb"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/fixtures.ts",
+      "git_blob_sha1": "3e642fedd8247f3a3e2c28e47eb03b33d9ad7e03"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-clock.d.mts",
+      "git_blob_sha1": "325bad6b7f39934865e8a0a45c31e8cfe4a33a49"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-clock.mjs",
+      "git_blob_sha1": "d5434055dc81b83363a05ac78f563272f38383c8"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-evaluation-contracts.ts",
+      "git_blob_sha1": "8e2a1e84f2a9b30a3540a83b840edf7495d20fbf"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
+      "git_blob_sha1": "a70d9822bf106986f8ad14f93506277ec0cedd56"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/offline-boundary.d.mts",
+      "git_blob_sha1": "5bf673ee1980a3c5c4f2ab790ac213caf678ca6e"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/offline-boundary.mjs",
+      "git_blob_sha1": "a7c25f261c8600187b3464d95637971b3352f4f0"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/paper-input-boundary.d.mts",
+      "git_blob_sha1": "41f3339c9144c02b82121411ed9da079dcf83fd7"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/paper-input-boundary.mjs",
+      "git_blob_sha1": "6ae7ebdd9019a044472338d267a29779cc733a3a"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/paper.ts",
+      "git_blob_sha1": "4735c03ca3132c33dad0adb0c0c61a8abfc420cf"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/policy.ts",
+      "git_blob_sha1": "8c8f5e98988e80d1c3047c68590e9406b3468fe0"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/research-resolution.ts",
+      "git_blob_sha1": "d24c301f8dfd1c65ed32fcad40833b669a514267"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/trusted-research-contracts.ts",
+      "git_blob_sha1": "b198d759448e070c9c946a6f78974ec80d002b53"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/trusted-research-fixtures.ts",
+      "git_blob_sha1": "e3e0ed6c5fadb42552faec3497e010967ae8a323"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/historical-clock.test.mjs",
+      "git_blob_sha1": "43be10bdbc72c362523acdb7e3ebfbd759ce4a54"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/markets-causal-oracle.test.mjs",
+      "git_blob_sha1": "f98aa850d780c18e736e0988b041b397ab62bf90"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/markets-offline-boundary.test.ts",
+      "git_blob_sha1": "6fddf767ab0bf43616a8bcae8907a428b662fb6b"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/paper-input-boundary.test.mjs",
+      "git_blob_sha1": "95810843b63073881ab768a98f352e0ff8046741"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",
+      "git_blob_sha1": "e5b64bb07c7e6a133feac4502693a17aef14cf53"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
+      "git_blob_sha1": "c4d2679cb628676179012ee3db8c70ac22189f73"
+    }
+  ],
+  "adaptations": [
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
+      "source_blob": "78f937a2c69985ab67a91bcd9e03dae1915bc85c",
+      "change": "Resolve through the same pure research-resolution module directly, rather than importing its native host re-export."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/trusted-research-fixtures.ts",
+      "source_blob": "0d790c55999e02d294812a00e86c68c9b71552ff",
+      "change": "Keep the synthetic corpus; remove the native producer, grants, storage, and transport imports."
+    },
+    {
+      "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
+      "source_blob": "e398752d2cb9bc6b0940387a7b60520d0cbefa6a",
+      "change": "Retain the 20 pure tests and remove native host/session tests."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/contracts.ts",
+      "previous_public_blob": "c12ee60fb2f79c15652d6c302093de55a92b5ad9",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-evaluation-contracts.ts",
+      "previous_public_blob": "931de786716bd562eee72b7e9e0f8e761db0c5f5",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
+      "previous_public_blob": "8b443961655fb0537519a25737ba957ec2ce42a0",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/paper.ts",
+      "previous_public_blob": "dff5a1be768426273b172e4031ef0dbdda9de5dd",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/policy.ts",
+      "previous_public_blob": "64cc122ab6964d6b0d3a2892c06e48a92c5fd5c3",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",
+      "previous_public_blob": "e91fa9a4a65aa9bf446392e029049827af1f83c2",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    },
+    {
+      "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
+      "previous_public_blob": "1702bb60efe40e76aa9973517584901e8b2c4393",
+      "change": "Offline v2 paper / v3 historical hardening. See MARKETS-RESEARCH.md and candidate history; not byte-identical merged runtime."
+    }
+  ],
+  "shared_common": {
+    "public_blob": "ddf82823280cbe725587f5131ccccf9556abdb37",
+    "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
+    "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
+  },
+  "offline_candidate": {
+    "accounting_version": "risk-accounting.v2",
+    "historical_implementation": "historical-evaluation-kernel.v4",
+    "previous_public_revision": "02c9b9fcdce8754d9340cf9718ae22b605dbc9af",
+    "retained_originals": "Do not migrate old snapshots by relabeling. Reproduce with their original implementation/version."
+  }
+}
