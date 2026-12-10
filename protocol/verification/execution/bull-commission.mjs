@@ -15,6 +15,23 @@ const snapshot = value => JSON.parse(canonicalJson(value));
 const check = (ok, code) => { if (!ok) throw Error(code); };
 const validId = value => typeof value === 'string' && idPattern.test(value);
 const validDigest = value => typeof value === 'string' && digestPattern.test(value);
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
+const snapshotBytes = (value, min, max, code) => {
+  let out;
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(value);
+    if (length < min || length > max) throw RangeError();
+    out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+  } catch {
+    throw Error(code);
+  }
+  return out;
+};
 export function proofPolicy(profile) {
   check([PROFILE, OPENVM_PROFILE].includes(profile), 'BULL_PROOF_PROFILE_UNSUPPORTED');
   const path = profile === PROFILE ? 'profile.json' : 'openvm/profile.json';
@@ -89,9 +106,8 @@ async function inspect({ order, request, criteria, receiverProfile, delivery, in
   // Snapshot all selected records and bytes before the first asynchronous read.
   const original = snapshot(order), peer = snapshot(request);
   const binding = bindingFor(original, peer, snapshot(criteria), receiverProfile);
-  check(input instanceof Uint8Array && input.length <= 4096 &&
-    artifact instanceof Uint8Array && artifact.length === 4, 'BULL_PROOF_BYTE_LIMIT');
-  const selectedInput = Buffer.from(input), selectedArtifact = Buffer.from(artifact);
+  const selectedInput = snapshotBytes(input, 0, 4096, 'BULL_PROOF_BYTE_LIMIT');
+  const selectedArtifact = snapshotBytes(artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
   check(digest(selectedInput) === binding.input_sha256 &&
     digest(selectedArtifact) === binding.artifact_sha256, 'BULL_PROOF_BYTES_CHANGED');
   const { envelope, envelope_sha256 } = await verifyEnvelope(snapshot(delivery), hash);
@@ -131,9 +147,8 @@ export async function replayBullProof(work) {
 // Only the receiving host selects the local verifier path and profile. The
 // existing Core native adapter checks the pinned binary and exact guest journal.
 export async function verifyBullProof(work, receipt, localVerifier) {
-  check(receipt instanceof Uint8Array && receipt.length > 0 && receipt.length <= 8 * 1024 * 1024 &&
-    typeof localVerifier === 'string' && localVerifier.length > 0, 'BULL_PROOF_RECEIPT_REQUIRED');
-  const proof = Buffer.from(receipt);
+  check(typeof localVerifier === 'string' && localVerifier.length > 0, 'BULL_PROOF_RECEIPT_REQUIRED');
+  const proof = snapshotBytes(receipt, 1, 8 * 1024 * 1024, 'BULL_PROOF_RECEIPT_REQUIRED');
   const { binding, args, envelope_sha256 } = await inspect(work);
   const policy = proofPolicy(binding.profile);
   check(hash(policy) === binding.profile_policy_sha256, 'BULL_PROOF_POLICY_MISMATCH');
