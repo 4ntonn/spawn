@@ -40,10 +40,10 @@ function readOptionalOwnData(obj: object, key: string, code: string): unknown {
 // TypeError that the provider would reclassify as NATIVE_PROVIDER_FAILED.
 // Each field is read once, and the snapshot is reused below, so an unstable
 // getter cannot change the model between the gate and the wire text.
-function safeModelField(model: unknown, key: 'provider' | 'api' | 'id'): unknown {
+function safeModelField(model: unknown, key: 'provider' | 'api' | 'id' | 'contextWindow'): unknown {
   try {
     if (model === null || typeof model !== 'object') return undefined;
-    return (model as { provider?: unknown; api?: unknown; id?: unknown })[key];
+    return (model as { provider?: unknown; api?: unknown; id?: unknown; contextWindow?: unknown })[key];
   } catch {
     return undefined;
   }
@@ -337,19 +337,23 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
 export function assistantFromResponse(rawText: string, model: Model<Api>, httpStatus = 200): AssistantMessage {
   requireCondition(typeof rawText === 'string', 'NATIVE_RESPONSE_INVALID');
   requireCondition(new TextEncoder().encode(rawText).byteLength <= MAX_RESPONSE_BYTES, 'NATIVE_RESPONSE_TOO_LARGE');
+  const modelId = safeModelField(model, 'id');
+  const modelContextWindow = safeModelField(model, 'contextWindow');
+  requireCondition(typeof modelId === 'string' && modelId.length > 0, 'NATIVE_RESPONSE_INVALID');
   const raw = parseWireJson(rawText, 'NATIVE_RESPONSE_INVALID');
   if (httpStatus === 400 && raw?.error?.code === 'context_length_exceeded') {
     const responseId = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : undefined;
-    return { role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
+    requireCondition(Number.isSafeInteger(modelContextWindow), 'NATIVE_RESPONSE_INVALID');
+    return { role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
       responseId, stopReason: 'error',
-      errorMessage: `NATIVE_CONTEXT_LENGTH_EXCEEDED: maximum context length is ${model.contextWindow} tokens`,
+      errorMessage: `NATIVE_CONTEXT_LENGTH_EXCEEDED: maximum context length is ${modelContextWindow} tokens`,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, timestamp: 0 };
   }
   requireCondition(Number.isInteger(httpStatus) && httpStatus >= 200 && httpStatus < 300, 'NATIVE_PROVIDER_REJECTED');
   requireCondition(raw && typeof raw === 'object' && !Array.isArray(raw) &&
     typeof raw.id === 'string' && raw.id.length > 0 &&
-    raw.model === model.id && Array.isArray(raw.choices) && raw.choices.length === 1,
+    raw.model === modelId && Array.isArray(raw.choices) && raw.choices.length === 1,
     'NATIVE_RESPONSE_INVALID');
   const choice = raw.choices[0];
   requireCondition(choice && typeof choice === 'object' && !Array.isArray(choice), 'NATIVE_RESPONSE_INVALID');
@@ -381,7 +385,7 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
       Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
     Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens), 'NATIVE_USAGE_REQUIRED');
   return {
-    role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: model.id,
+    role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
     responseId: raw.id, stopReason: choice.finish_reason === 'tool_calls' ? 'toolUse' : choice.finish_reason,
     usage: { input: raw.usage.prompt_tokens, output: raw.usage.completion_tokens,
       cacheRead: 0, cacheWrite: 0, totalTokens: raw.usage.prompt_tokens + raw.usage.completion_tokens,
