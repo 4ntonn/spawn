@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
+import vm from 'node:vm';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -109,4 +110,46 @@ test('tampered ciphertext and substituted locator refuse without a plaintext fal
   const row=f.db().prepare('SELECT ciphertext FROM private_backroom_blobs').get(), bytes=Buffer.from(row.ciphertext,'base64');bytes[0]^=1;
   f.db().prepare('UPDATE private_backroom_blobs SET ciphertext=?').run(bytes.toString('base64'));
   await assert.rejects(f.memory().read(actor,scope,r),/OBJECT_CHANGED/);
+});
+test('write and read reject detached, out-of-bounds resized, revoked Proxy, and forged oversized subclass bytes while accepting cross-realm Uint8Array',async t=>{
+  const f=await fixture(t);
+
+  const ab=new ArrayBuffer(lesson.byteLength);const detached=new Uint8Array(ab);ab.transfer();
+  const rab=new ArrayBuffer(lesson.byteLength,{maxByteLength:lesson.byteLength+16});const oob=new Uint8Array(rab,0,lesson.byteLength);rab.resize(2);
+  const {proxy:revoked,revoke}=Proxy.revocable(new Uint8Array(lesson),{});revoke();
+  class ForgedOversized extends Uint8Array { get byteLength(){ return lesson.byteLength; } }
+
+  for (const bad of [detached,oob,revoked,new ForgedOversized(131_073),new Uint16Array([1,2])]) {
+    await assert.rejects(f.memory().write(actor,scope,bad),/PRIVATE_ROOM_MEMORY_SIZE_INVALID/);
+  }
+
+  const crossLesson=vm.runInNewContext(`new Uint8Array(${JSON.stringify([...lesson])})`);
+  const record=await f.memory().write(actor,scope,crossLesson);
+
+  const row=f.db().prepare('SELECT etag,ciphertext FROM private_backroom_blobs WHERE object_key=?').get(record.object.key);
+  const cipherBytes=new Uint8Array(Buffer.from(row.ciphertext,'base64'));
+  const crossCipher=vm.runInNewContext(`new Uint8Array(${JSON.stringify([...cipherBytes])})`);
+
+  let returnedBytes=crossCipher;
+  const customBlobs={
+    async put(){ throw Error('unused'); },
+    async get(){ return {bytes:returnedBytes,etag:row.etag,version:row.etag}; },
+  };
+  const customMem=new EncryptedRoomMemory(customBlobs,{
+    async resolve(_req,_who,_action,ref){ return {key_ref:ref,key:f.keys.get(ref)}; },
+  },{
+    async decodeAndVerify(bytes,expected){ assert.equal(hash(bytes),expected.content_commitment); return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes); },
+  },canonical);
+
+  assert.equal(await customMem.read(actor,scope,record),sentinel);
+
+  const rabRead=new ArrayBuffer(record.ciphertext_bytes,{maxByteLength:record.ciphertext_bytes+16});
+  const oobRead=new Uint8Array(rabRead,0,record.ciphertext_bytes);rabRead.resize(2);
+  const {proxy:revokedRead,revoke:revokeRead}=Proxy.revocable(new Uint8Array(cipherBytes),{});revokeRead();
+  class ForgedCipher extends Uint8Array { get byteLength(){ return record.ciphertext_bytes; } }
+
+  for (const badRead of [detached,oobRead,revokedRead,new ForgedCipher(record.ciphertext_bytes+64)]) {
+    returnedBytes=badRead;
+    await assert.rejects(customMem.read(actor,scope,record),/PRIVATE_ROOM_MEMORY_OBJECT_CHANGED/);
+  }
 });

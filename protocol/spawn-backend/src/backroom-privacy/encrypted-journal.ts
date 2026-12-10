@@ -64,6 +64,23 @@ const isPlainObject = (x: unknown): x is Record<string, unknown> => {
   return proto === Object.prototype || proto === null;
 };
 const maxPlaintext = 131_072;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length')!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+function snapshotBytes(value: unknown, min: number, max: number, code: string): Uint8Array<ArrayBuffer> {
+  let out: Uint8Array<ArrayBuffer>;
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(value) as number;
+    if (length < min || length > max) throw RangeError();
+    out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+  } catch {
+    throw new Error(code);
+  }
+  return out;
+}
 async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -135,10 +152,9 @@ export class EncryptedRoomMemory<T> {
   }
 
   async write(actorId: string, input: MemoryScope, plaintext: Uint8Array): Promise<EncryptedMemoryRecord> {
-    requireCondition(plaintext instanceof Uint8Array && plaintext.byteLength > 0 && plaintext.byteLength <= maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
+    const bytes = snapshotBytes(plaintext, 1, maxPlaintext, 'PRIVATE_ROOM_MEMORY_SIZE_INVALID');
     let scope: MemoryScope;
     try { scope = structuredClone(input); } catch { throw new Error('PRIVATE_ROOM_MEMORY_SCOPE_CHANGED'); }
-    const bytes = new Uint8Array(plaintext);
     const key = await this.key(scope, actorId, 'write');
     await this.codec.decodeAndVerify(new Uint8Array(bytes), structuredClone(scope));
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -178,8 +194,8 @@ export class EncryptedRoomMemory<T> {
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.key(expected, actorId, 'read', record.key_ref);
     const object = await this.blobs.get(structuredClone(record.object));
-    requireCondition(!!object && typeof object === 'object' && object.bytes instanceof Uint8Array && object.bytes.byteLength === record.ciphertext_bytes, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
-    const bytes = new Uint8Array(object.bytes);
+    requireCondition(!!object && typeof object === 'object', 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
+    const bytes = snapshotBytes(object.bytes, record.ciphertext_bytes, record.ciphertext_bytes, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     requireCondition(object.version === record.object.version && object.etag === record.object.etag && await digest(bytes) === record.ciphertext_sha256, 'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     const key = await this.recheck(expected,actorId,'read',record.key_ref);
     requireCondition(typeof record.iv_base64 === 'string' && /^[A-Za-z0-9+/]{16}$/.test(record.iv_base64), 'PRIVATE_ROOM_MEMORY_IV_INVALID');
