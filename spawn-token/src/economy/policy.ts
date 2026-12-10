@@ -62,20 +62,26 @@ export function validateRecipients(recipients:readonly FeeRecipient[],expectedTo
  for(const recipient of recipients){onlyFields(recipient,['address','share_bps'],'UNKNOWN_RECIPIENT_FIELD');publicKey(recipient.address);requireCondition(!seen.has(recipient.address),'DUPLICATE_RECIPIENT');seen.add(recipient.address);requireCondition(Number.isSafeInteger(recipient.share_bps)&&recipient.share_bps>0&&recipient.share_bps<=10000,'INVALID_RECIPIENT_SHARE');sum+=recipient.share_bps;}
  if(expectedTotal!==undefined)requireCondition(sum===expectedTotal,'INCOMPLETE_RECIPIENT_ALLOCATION');
 }
+export function snapshotOwnEnumerableObject<T>(value:T,code:string,cloneCode=code):T{
+ requireCondition(value!==null&&typeof value==='object'&&!Array.isArray(value),code);
+ let proto:unknown;
+ let ownKeys:(string|symbol)[];
+ try{proto=Object.getPrototypeOf(value);ownKeys=Reflect.ownKeys(value);}catch{throw new LaunchError(code);}
+ requireCondition(proto===Object.prototype||proto===null,code);
+ const materialized:Record<string,unknown>={};
+ for(const key of ownKeys){
+  requireCondition(typeof key==='string',code);
+  let desc:PropertyDescriptor|undefined;
+  try{desc=Object.getOwnPropertyDescriptor(value,key);}catch{throw new LaunchError(code);}
+  requireCondition(desc!==undefined&&desc.enumerable===true&&'value' in desc,code);
+  Object.defineProperty(materialized,key,{value:desc.value,enumerable:true,writable:true,configurable:true});
+ }
+ return cloneStructured(materialized,cloneCode) as T;
+}
 /** Internal compatibility reader: retain structural checks without imposing a new write invariant on stored policies. */
 export function normalizeEconomyPolicy(input:EconomyPolicyInput,{zeroWidth='refuse'}:{zeroWidth?:'refuse'|'visible'|'stored'}={}):Readonly<EconomyPolicy>{
  requireCondition(input!==null&&typeof input==='object'&&!Array.isArray(input),'UNKNOWN_POLICY_FIELD');
- let proto:unknown;
- let ownKeys:(string|symbol)[];
- try{proto=Object.getPrototypeOf(input);ownKeys=Reflect.ownKeys(input);}catch{throw new LaunchError('INVALID_ECONOMY_POLICY');}
- requireCondition(proto===Object.prototype||proto===null,'INVALID_ECONOMY_POLICY');
- for(const key of ownKeys){
-  requireCondition(typeof key==='string','INVALID_ECONOMY_POLICY');
-  let desc:PropertyDescriptor|undefined;
-  try{desc=Object.getOwnPropertyDescriptor(input,key);}catch{throw new LaunchError('INVALID_ECONOMY_POLICY');}
-  requireCondition(desc!==undefined&&desc.enumerable===true,'INVALID_ECONOMY_POLICY');
- }
- const raw=cloneStructured(input,'INVALID_ECONOMY_POLICY');
+ const raw=snapshotOwnEnumerableObject(input,'INVALID_ECONOMY_POLICY');
  onlyFields(raw,['economy_id','owner_id','version','fee_basis','basis_confirmed','approval_status','platform_recipient','other_recipients','allowed_actions','max_proposal_lamports','max_reserved_lamports','revoked','platform_share_bps','execution_mode'],'UNKNOWN_POLICY_FIELD');
  const supplied=raw as EconomyPolicy;requireCondition(supplied.platform_share_bps===undefined||supplied.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');requireCondition(supplied.execution_mode===undefined||supplied.execution_mode==='human_review_only','INVALID_EXECUTION_MODE');
  validateText(raw.economy_id,160,'INVALID_ECONOMY_ID',{zeroWidth});validateText(raw.owner_id,160,'INVALID_OWNER_ID',{zeroWidth});requireCondition(Number.isSafeInteger(raw.version)&&raw.version>0,'INVALID_POLICY_VERSION');

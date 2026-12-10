@@ -2,7 +2,7 @@ import {PublicKey,type TransactionInstruction} from '@solana/web3.js';
 import {NATIVE_MINT,TOKEN_PROGRAM_ID} from '@solana/spl-token';
 import {PUMP_SDK,feeSharingConfigPda,canonicalPumpPoolPda,type SharingConfig} from '@pump-fun/pump-sdk';
 import {canonicalJson,cloneStructured,requireCondition,sha256,validateText} from '../metadata.js';
-import {normalizeEconomyPolicy,frozen,onlyFields,policyBlockReason,publicKey,validateRecipients} from './policy.js';
+import {normalizeEconomyPolicy,frozen,onlyFields,policyBlockReason,publicKey,snapshotOwnEnumerableObject,validateRecipients} from './policy.js';
 import {validateBinding} from './ledger.js';
 import type {EconomyBinding,EconomyPolicy,EconomyChainState,InstructionDto,UnsignedEconomyPlan,FeeRecipient} from './types.js';
 export function instructionDto(instruction:TransactionInstruction):InstructionDto{return {program_id:instruction.programId.toBase58(),accounts:instruction.keys.map(key=>({public_key:key.pubkey.toBase58(),is_signer:key.isSigner,is_writable:key.isWritable})),data_base64:instruction.data.toString('base64')};}
@@ -13,8 +13,7 @@ function messageInstructionDtos(instructions:readonly TransactionInstruction[],f
  return instructions.map(instruction=>{const dto=instructionDto(instruction);return {...dto,accounts:dto.accounts.map(account=>({...account,...privileges.get(account.public_key)!}))};});
 }
 export function policyRecipients(policy:EconomyPolicy):readonly FeeRecipient[]{
- const snapshot=cloneStructured(policy,'INVALID_ECONOMY_POLICY');
- requireCondition(snapshot!==null&&typeof snapshot==='object'&&!Array.isArray(snapshot),'INVALID_ECONOMY_POLICY');
+ const snapshot=snapshotOwnEnumerableObject(policy,'INVALID_ECONOMY_POLICY');
  requireCondition(snapshot.platform_share_bps===2000,'INVALID_PLATFORM_SHARE');
  requireCondition(snapshot.platform_recipient!==null,'PLATFORM_RECIPIENT_REQUIRED');
  requireCondition(Array.isArray(snapshot.other_recipients),'INVALID_RECIPIENTS');
@@ -34,7 +33,7 @@ export async function distributionInstructions(mintAddress:string,feePayer:strin
 }
 /** Offline instruction-only builder. State must come from a backend-controlled finalized resolver, never client/agent claims. */
 export async function buildUnsignedEconomyPlan(binding:EconomyBinding,policy:EconomyPolicy,state:EconomyChainState,request:{plan_id:string;fee_payer:string;action:UnsignedEconomyPlan['action']}):Promise<Readonly<UnsignedEconomyPlan>>{
- binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'),{zeroWidth:'stored'});policy=normalizeEconomyPolicy(cloneStructured(policy,'INVALID_ECONOMY_POLICY'),{zeroWidth:'stored'});state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
+ binding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'),{zeroWidth:'stored'});policy=normalizeEconomyPolicy(policy,{zeroWidth:'stored'});state=cloneStructured(state,'INVALID_CHAIN_STATE');request=cloneStructured(request,'INVALID_PLAN_REQUEST');
  requireCondition(state!==null&&typeof state==='object'&&!Array.isArray(state),'INVALID_CHAIN_STATE');
  onlyFields(request,['plan_id','fee_payer','action'],'INVALID_PLAN_REQUEST');
  requireCondition(policyBlockReason(binding,policy)===null,'INACTIVE_ECONOMY_POLICY');validateText(request.plan_id,160,'INVALID_PLAN_ID');publicKey(request.fee_payer);

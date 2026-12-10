@@ -1,5 +1,5 @@
 import {LaunchError,canonicalJson,cloneStructured,requireCondition,validateText} from '../metadata.js';
-import {amount,lamports,frozen,policyBlockReason,normalizeEconomyPolicy,onlyFields,publicKey} from './policy.js';
+import {amount,lamports,frozen,policyBlockReason,normalizeEconomyPolicy,onlyFields,publicKey,snapshotOwnEnumerableObject} from './policy.js';
 import type {EconomyBinding,EconomyPolicy,EconomyLedger,FinalizedFeeReceipt,EvaluatedEconomyProposal,EconomyTreasuryReport} from './types.js';
 const RECEIPT_FIELDS=['receipt_id','economy_id','network','genesis_hash','mint_address','transaction_signature','slot','event_index','status','source','fee_basis','eligible_received_lamports','platform_received_lamports','source_distributed_lamports','source_dust_lamports','policy_version'];
 const sourceCoordinate=(receipt:Pick<FinalizedFeeReceipt,'network'|'transaction_signature'|'event_index'>):string=>`${receipt.network}\n${receipt.transaction_signature}\n${receipt.event_index}`;
@@ -62,7 +62,7 @@ function requireLedger(ledger:unknown):ValidatedLedgerSnapshot{
  // (revocation, approval, basis) are not re-applied; reconcileEconomyFee matches a new receipt to its version.
  // Writers before #101 checked platform_recipient only when truthy and stored '' (or another falsy value)
  // for "no recipient". This read-only copy reads that as null; createEconomyPolicy still refuses it.
- const stored=cloneStructured(rawPolicy,'INVALID_ECONOMY_LEDGER') as EconomyPolicy;
+ const stored=snapshotOwnEnumerableObject(rawPolicy,'INVALID_ECONOMY_POLICY','INVALID_ECONOMY_LEDGER') as EconomyPolicy;
  const policy=normalizeEconomyPolicy(stored.platform_recipient!=null&&!stored.platform_recipient?{...stored,platform_recipient:null}:stored,{zeroWidth:'stored'});
  requireCondition(policy.economy_id===binding.economy_id&&policy.owner_id===binding.owner_id,'POLICY_IDENTITY_MISMATCH');
  // A reloaded ledger is counted or extended only when every stored receipt still
@@ -88,7 +88,7 @@ function requireLedger(ledger:unknown):ValidatedLedgerSnapshot{
 }
 export function createEconomyLedger(binding:EconomyBinding,policy:EconomyPolicy):Readonly<EconomyLedger>{
  const snapshotBinding=validateBinding(cloneStructured(binding,'INVALID_ECONOMY_BINDING'));
- const normalizedPolicy=normalizeEconomyPolicy(cloneStructured(policy,'INVALID_ECONOMY_POLICY'));
+ const normalizedPolicy=normalizeEconomyPolicy(policy);
  requireCondition(policyBlockReason(snapshotBinding,normalizedPolicy)===null,'INACTIVE_ECONOMY_POLICY');
  return frozen({binding:snapshotBinding,policy:cloneStructured(normalizedPolicy,'INVALID_ECONOMY_POLICY'),receipts:[]});
 }
