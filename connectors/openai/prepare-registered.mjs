@@ -121,10 +121,17 @@ export async function prepareRegistered(appId, outputDirectory) {
   };
 }
 
-function isCliEntry() {
-  if (!process.argv[1]) return false;
+// Run only when Node started this file as the main module. import.meta.main (Node >= 24.2)
+// is false when another module imports this one. Older Node 24 releases lack it: compare
+// real paths, because Node resolves symlinks for import.meta.url but keeps process.argv[1]
+// as typed, and skip eval callers.
+// A preloaded module keeps import.meta.main false when Node then runs it as the entry
+// point, so fall through to the path check below instead of returning false.
+function isCliEntry(entryArg) {
+  if (typeof import.meta.main === 'boolean' && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url);
-  const entry = resolve(process.argv[1]);
+  const entry = resolve(entryArg);
   try {
     return realpathSync(self) === realpathSync(entry);
   } catch {
@@ -132,7 +139,7 @@ function isCliEntry() {
   }
 }
 
-if (isCliEntry()) {
+if (isCliEntry(process.argv[1])) {
   try {
     if (process.argv.length !== 4)
       throw new Error(
