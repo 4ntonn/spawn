@@ -568,3 +568,13 @@ test("CLI rejects duplicate JSON keys instead of validating only the last value"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI still validates when preloaded with --import", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["--import", join(here, "check.mjs"), join(here, "check.mjs"), join(here, "README.md")],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /mod manifest must be named "mod\.json"/);
+});
