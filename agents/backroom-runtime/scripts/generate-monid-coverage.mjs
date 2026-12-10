@@ -10,9 +10,9 @@
  * Deterministic: same atlas input always produces the same markdown.
  * Run: `node scripts/generate-monid-coverage.mjs` from agents/backroom-runtime.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(scriptDir, '..', '..', '..');
@@ -120,7 +120,23 @@ export function loadAtlas(path = atlasPath) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// Run only when Node started this file as the main module. import.meta.main (Node >= 24.2)
+// is false when another module imports this one. Older Node 24 releases lack it: compare
+// real paths, because Node resolves symlinks for import.meta.url but keeps process.argv[1]
+// as typed, and skip eval callers.
+function isCliEntry(entryArg) {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryArg);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
+}
+
+if (isCliEntry(process.argv[1])) {
   const atlas = loadAtlas();
   writeFileSync(outputPath, renderCoverageMarkdown(atlas));
   const summary = coverageSummary(atlas);

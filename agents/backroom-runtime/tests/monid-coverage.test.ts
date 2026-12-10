@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, URL as NodeURL } from 'node:url';
@@ -49,4 +51,40 @@ test('the checked-in coverage doc matches a fresh generation', () => {
   assert.equal(checkedIn, renderCoverageMarkdown(atlas));
   assert.match(checkedIn, /FIELDNOTE-26/);
   assert.match(checkedIn, /\| Authored Backroom blueprints \| 100 \|/);
+});
+
+// Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed. The entry
+// check compared the two, so a checkout reached through a directory alias or a file link
+// skipped generation, wrote nothing and still exited 0. The script runs from a copy in a
+// temporary tree so the checked-in doc is never rewritten by this test.
+test('the generator writes the doc through a direct path, a directory alias and a file link, and never on import', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'spawn-monid-coverage-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, 'repo');
+  const scripts = join(root, 'agents', 'backroom-runtime', 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(join(root, 'backrooms', 'catalogue'), { recursive: true });
+  mkdirSync(join(root, 'docs'));
+  const script = join(scripts, 'generate-monid-coverage.mjs');
+  copyFileSync(join(repoRoot, 'agents', 'backroom-runtime', 'scripts', 'generate-monid-coverage.mjs'), script);
+  copyFileSync(join(repoRoot, 'backrooms', 'catalogue', 'bull-atlas.v1.json'), join(root, 'backrooms', 'catalogue', 'bull-atlas.v1.json'));
+  symlinkSync(root, join(home, 'alias'), 'dir');
+  const link = join(home, 'link.mjs');
+  symlinkSync(script, link);
+  const doc = join(root, 'docs', 'monid-room-stage-coverage.md');
+  const expected = renderCoverageMarkdown(atlas);
+  for (const entry of [script, join(home, 'alias', 'agents', 'backroom-runtime', 'scripts', 'generate-monid-coverage.mjs'), link]) {
+    rmSync(doc, { force: true });
+    const run = spawnSync(process.execPath, [entry], { encoding: 'utf8' });
+    assert.equal(run.status, 0, `${entry}: ${run.stderr}`);
+    assert.ok(existsSync(doc), `${entry} wrote no coverage doc`);
+    assert.equal(readFileSync(doc, 'utf8'), expected);
+  }
+  rmSync(doc, { force: true });
+  for (const entry of [script, link]) {
+    const imported = spawnSync(process.execPath,
+      ['--input-type=module', '-e', "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href)", entry], { encoding: 'utf8' });
+    assert.equal(imported.status, 0, `${entry}: ${imported.stderr}`);
+    assert.equal(existsSync(doc), false, `importing ${entry} wrote the doc`);
+  }
 });
