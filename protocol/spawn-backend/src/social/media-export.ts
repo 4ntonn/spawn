@@ -298,9 +298,28 @@ function jpeg(bytes: Uint8Array): Measurement {
         requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
         requireValue(at + 17 <= offset + length);
         let symbols = 0;
-        for (let i = 0; i < 16; i++) symbols += bytes[at + 1 + i];
+        // The counts must describe a code a decoder could use: at
+        // least one symbol, at most the 256 byte values, and never
+        // more codes of a length than the code space left by the
+        // shorter lengths (the Kraft bound). A slot must also stay
+        // unused at every length: filling one exactly assigns the
+        // all-ones codeword JPEG reserves (ITU-T T.81 Annex C). Each
+        // symbol byte may appear once, or it would hold two codewords
+        // while another byte value holds none.
+        let slots = 1;
+        for (let i = 0; i < 16; i++) {
+          const count = bytes[at + 1 + i];
+          symbols += count;
+          slots = slots * 2 - count;
+          requireValue(slots > 0);
+        }
+        requireValue(symbols >= 1 && symbols <= 256);
+        requireValue(at + 17 + symbols <= offset + length);
+        requireValue(
+          new Set(bytes.subarray(at + 17, at + 17 + symbols)).size ===
+            symbols,
+        );
         at += 17 + symbols;
-        requireValue(at <= offset + length);
         tables++;
       }
       requireValue(tables > 0 && at === offset + length);
