@@ -82,6 +82,11 @@ if(existsSync(location)){
   assert.ok(rows.some(x=>x.context_kind==='stage'&&x.contributor==='agent'&&x.role==='arbiter'));
   assert.ok(rows.some(x=>x.context_kind==='peer_direction'&&x.target==='CLIPS-00'));
   assert.throws(()=>[...enumerateAcceptanceRows(r,{network:'imaginary'})]);
+});
+test('rows CLI rejects a repeated filter instead of silently keeping the last value',()=>{
+const result=spawnSync(process.execPath,[fileURLToPath(location),'--rows','network=base','network=solana'],{encoding:'utf8'});
+assert.notEqual(result.status,0);
+assert.match(result.stderr,/duplicate filter/);
  });
  test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
   const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
