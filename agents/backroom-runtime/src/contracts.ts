@@ -161,6 +161,18 @@ export function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 
+export function nativeConversationError(value: unknown, fallbackCode: string): Error {
+  try {
+    if (value instanceof Error) {
+      const message = value.message;
+      if (typeof message === 'string' && message.startsWith('NATIVE_')) return value;
+    }
+  } catch {
+    // Error inspection can itself throw when the conversation provider supplies the value.
+  }
+  return new Error(fallbackCode);
+}
+
 export function interruptible<T>(
   pending: Promise<T>,
   deadline: number,

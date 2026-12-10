@@ -1,7 +1,7 @@
 import * as v from 'valibot';
 import type { NativeResearchAuthority, NativeResearchSelector } from './native-research-contract.ts';
 import type { RuntimeConversation } from './bridge.ts';
-import { canonicalJson, requireCondition } from './contracts.ts';
+import { canonicalJson, nativeConversationError, requireCondition } from './contracts.ts';
 import { parseResearchBinding, researchAdmissionSchema, researchSelectorSchema } from './research-contracts.ts';
 
 function hasMethods(value: unknown, methods: readonly string[]): boolean {
@@ -27,7 +27,12 @@ export class NativeResearchBridge {
     this.conversation = conversation;
   }
   private openConversation(id: string): RuntimeConversation {
-    const conv = this.conversation(id);
+    let conv: RuntimeConversation;
+    try {
+      conv = this.conversation(id);
+    } catch (error) {
+      throw nativeConversationError(error, 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
+    }
     requireCondition(hasMethods(conv, ['dispatch', 'read', 'abort']), 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
     return conv;
   }
