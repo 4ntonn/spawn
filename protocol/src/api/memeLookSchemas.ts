@@ -37,7 +37,7 @@ export const memeLook = z
   .object({
     look_id: lookId,
     name: visibleText(32),
-    prompt: z.string().trim().min(1).max(600),
+    prompt: visibleText(600),
     products: z
       .array(memeProduct)
       .min(1)
@@ -128,10 +128,16 @@ const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
 
 // Read variant of the catalogue for the shared room-read parser: retained
 // rooms keep decoding, with legacy blank-only labels normalized to a
-// visible fallback. Writes use the strict `memeLookCatalogue` above.
+// visible fallback. Prompts retain the previous grammar because their text
+// is generation and catalogue-hash input. Writes keep the strict schema.
 export const retainedMemeLookCatalogue = z.preprocess(
   normalizeLegacyCatalogueLabels,
-  memeLookCatalogue,
+  memeLookCatalogue.safeExtend({
+    looks: z
+      .array(memeLook.extend({ prompt: z.string().trim().min(1).max(600) }))
+    .min(1)
+    .max(12),
+  }),
 );
 
 const defaults: MemeLookCatalogue = {
