@@ -4,15 +4,22 @@ import type { RuntimeConversation } from './bridge.ts';
 import { canonicalJson, requireCondition } from './contracts.ts';
 import { parseResearchBinding, researchAdmissionSchema, researchSelectorSchema } from './research-contracts.ts';
 
+function hasMethods(value: unknown, methods: readonly string[]): boolean {
+  try {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+    const record = value as Record<string, unknown>;
+    return methods.every(method => typeof record[method] === 'function');
+  } catch {
+    return false;
+  }
+}
+
 export class NativeResearchBridge {
   private native: NativeResearchAuthority;
   private conversation: (id: string) => RuntimeConversation;
   constructor(native: NativeResearchAuthority, conversation: (id: string) => RuntimeConversation) {
     requireCondition(
-      native !== null && typeof native === 'object' && !Array.isArray(native) &&
-      typeof native.resolve === 'function' && typeof native.prepare === 'function' &&
-      typeof native.admitted === 'function' && typeof native.admission === 'function' &&
-      typeof native.stop === 'function',
+      hasMethods(native, ['resolve', 'prepare', 'admitted', 'admission', 'stop']),
       'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE',
     );
     requireCondition(typeof conversation === 'function', 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
@@ -21,15 +28,17 @@ export class NativeResearchBridge {
   }
   private openConversation(id: string): RuntimeConversation {
     const conv = this.conversation(id);
-    requireCondition(
-      conv !== null && typeof conv === 'object' && !Array.isArray(conv) &&
-      typeof conv.dispatch === 'function' && typeof conv.read === 'function' && typeof conv.abort === 'function',
-      'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE',
-    );
+    requireCondition(hasMethods(conv, ['dispatch', 'read', 'abort']), 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
     return conv;
   }
   private async resolveBinding(selector: NativeResearchSelector, operation: 'dispatch' | 'read' | 'abort') {
-    const requestedJson = canonicalJson(selector);
+    let requestedJson: string;
+    try {
+      requestedJson = canonicalJson(selector);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('NATIVE_JSON_')) throw error;
+      throw new Error('NATIVE_RESEARCH_SELECTOR_INVALID');
+    }
     const parsed = v.safeParse(researchSelectorSchema, JSON.parse(requestedJson));
     requireCondition(parsed.success, 'NATIVE_RESEARCH_SELECTOR_INVALID');
     const requested = parsed.output;
@@ -45,13 +54,13 @@ export class NativeResearchBridge {
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
     const conversation = this.openConversation(binding.conversation_id);
-    await this.native.prepare(intent);
+    await this.native.prepare(structuredClone(intent));
     const receipt = v.parse(researchAdmissionSchema, await conversation.dispatch({
       message: binding.message, initialData: { binding_ref: binding.binding_ref,
         binding_hash: binding.binding_hash, system_instructions: binding.system_instructions },
       idempotencyKey: binding.delivery_key,
     }));
-    await this.native.admitted(intent, receipt);
+    await this.native.admitted(structuredClone(intent), structuredClone(receipt));
     return receipt;
   }
   async read(selector: NativeResearchSelector) {
