@@ -16,10 +16,13 @@ import {
   prepareRegistered,
   registeredAppMapping,
 } from "./prepare-registered.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
+
 const HEX32 = "a".repeat(32);
 const BARE = `asdk_app_${HEX32}`;
 const DISPLAYED = `plugin_asdk_app_${HEX32}`;
+
 test("accepts the plugin_-prefixed ID OpenAI displays and stores the bare form", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
   try {
@@ -31,11 +34,13 @@ test("accepts the plugin_-prefixed ID OpenAI displays and stores the bare form",
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 test("registeredAppMapping normalizes the displayed form to the bare form", () => {
   assert.deepEqual(registeredAppMapping(DISPLAYED), {
     apps: { spawn: { id: BARE } },
   });
 });
+
 test("still accepts the bare canonical ID unchanged", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
   try {
@@ -47,6 +52,7 @@ test("still accepts the bare canonical ID unchanged", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 test("still rejects a non-ID string", () => {
   assert.throws(() => registeredAppMapping("not-an-app-id"), /canonical asdk_app ID/);
   assert.throws(
@@ -54,6 +60,7 @@ test("still rejects a non-ID string", () => {
     /canonical asdk_app ID/,
   );
 });
+
 test("packages into a new nested output directory", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-nested-"));
   try {
@@ -65,6 +72,7 @@ test("packages into a new nested output directory", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\tmp\\pkg", win32), true);
   assert.equal(isOutsideTemplate("C:\\repo\\spawn", "C:\\repo", win32), true);
@@ -78,6 +86,7 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/nested", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/..nested", posix), false);
 });
+
 test("rejects missing, non-string, or blank outputDirectory before touching the filesystem", async () => {
   for (const badOut of ["", "   ", null, undefined, 42]) {
     await assert.rejects(
@@ -86,6 +95,7 @@ test("rejects missing, non-string, or blank outputDirectory before touching the 
     );
   }
 });
+
 test("CLI runs when invoked through a symlinked directory path", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-cli-"));
   try {
@@ -109,10 +119,10 @@ test("CLI runs when invoked through a symlinked directory path", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 test("CLI still reports its usage when it is reached through a symlinked directory", async () => {
   // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a lexical
-  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts
-  // and Windows junctions can all produce that mismatch). The CLI must still validate its arguments.
+  // entry comparison skipped the CLI body and exited 0 with no output (macOS TMPDIR, linked checkouts and Windows junctions can all produce that mismatch). The CLI must still validate its arguments.
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-"));
   try {
     const aliasDir = join(dir, "linked-connectors");
@@ -130,6 +140,7 @@ test("CLI still reports its usage when it is reached through a symlinked directo
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 test("importing the module from an inline caller does not run the CLI", async () => {
   const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-cli-entry-"));
   try {
