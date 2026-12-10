@@ -334,6 +334,19 @@ test("research questions must not repeat after NFC normalization", () => {
   assert.equal(errors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length, 1);
 });
 
+test("sparse template lists are reported, not skipped", () => {
+  const questions = researchTemplate(["Only one question?", ,]);
+  assert.ok(checkTemplate(questions, "test", "proposed").some((error) => error.includes(".config.questions[1]")), "sparse question");
+  const roles = researchTemplate(["Only one question?"]);
+  roles.roles = [{ role: "researcher", instructions: "Research." }, ,];
+  assert.ok(checkTemplate(roles, "test", "proposed").some((error) => error.includes(".roles[1]")), "sparse role");
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["Findings", ,];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[1]")), "sparse section");
+  const shots = videoTemplate([{ shot_id: "intro", description: "Open.", duration_seconds: 5 }, ,]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[1]")), "sparse shot");
+});
+
 test("input_brief must contain at least one [placeholder]", () => {
   const template = researchTemplate(["Only one question?"]);
   template.input_brief = "Ask the question.";
