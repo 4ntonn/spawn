@@ -34,6 +34,35 @@ describe("JPEG quantization table segments", () => {
     );
   });
 
+  it("rejects quantization tables containing a zero entry", () => {
+    // ITU-T T.81 Annex B.2.4.1: each Qk runs 1 to 255 at 8-bit
+    // precision and 1 to 65535 at 16-bit; a zero entry is the divisor
+    // dequantization multiplies by, so no decoder can use the table.
+    const zero8 = segment(0xdb, [0, ...Array(63).fill(16), 0]);
+    expect(() => inspectGeneratedMediaBytes(jpeg(zero8))).toThrow(
+      SocialMediaError,
+    );
+    const zero16 = segment(0xdb, [
+      0x10,
+      ...Array.from({ length: 63 }, () => [0, 16]).flat(),
+      0,
+      0,
+    ]);
+    expect(() => inspectGeneratedMediaBytes(jpeg(zero16))).toThrow(
+      SocialMediaError,
+    );
+    // A zero high byte alone is fine at 16-bit precision: 0x0010 is 16.
+    const small16 = segment(
+      0xdb,
+      [0x10, ...Array.from({ length: 64 }, () => [0, 16]).flat()],
+    );
+    expect(inspectGeneratedMediaBytes(jpeg(small16))).toMatchObject({
+      mime_type: "image/jpeg",
+      width: 1,
+      height: 1,
+    });
+  });
+
   it("accepts 8-bit and 16-bit quantization tables", () => {
     expect(inspectGeneratedMediaBytes(jpeg(table(0), table(1, 1)))).toMatchObject({
       mime_type: "image/jpeg",

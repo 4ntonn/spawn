@@ -263,13 +263,26 @@ function jpeg(bytes: Uint8Array): Measurement {
     if (marker === 0xdb) {
       // A DQT segment carries one or more quantization tables, each a
       // precision/identifier byte (precision 0 or 1, identifier 0 to 3)
-      // followed by 64 entries of that precision.
+      // followed by 64 entries of that precision. Every entry Qk runs
+      // 1 to 255 (8-bit) or 1 to 65535 (16-bit) (ITU-T T.81 Annex
+      // B.2.4.1); a zero entry leaves dequantization with no divisor
+      // step, so no decoder could use the table.
       let at = payload;
       requireValue(length > 2);
       while (at < offset + length) {
         const precision = bytes[at] >> 4;
         requireValue(precision <= 1 && (bytes[at] & 0x0f) <= 3);
-        at += 1 + 64 * (precision + 1);
+        const entryBytes = precision + 1;
+        requireValue(at + 1 + 64 * entryBytes <= offset + length);
+        for (let i = 0; i < 64; i++) {
+          const entry = at + 1 + i * entryBytes;
+          requireValue(
+            entryBytes === 1
+              ? bytes[entry] > 0
+              : bytes[entry] > 0 || bytes[entry + 1] > 0,
+          );
+        }
+        at += 1 + 64 * entryBytes;
       }
       requireValue(at === offset + length);
     }
