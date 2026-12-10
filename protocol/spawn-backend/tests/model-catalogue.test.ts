@@ -502,6 +502,52 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
     ).toBe(false);
   });
 
+  it("rejects NEL-only route identifiers and falls back on a NEL-only reason", async () => {
+    const { modelOptionsSchema } = await import(
+      "../../src/features/models/modelCatalogue"
+    );
+    const baseDisplay = makeModel().display;
+    const parseOptions = (model: Record<string, unknown>) =>
+      modelOptionsSchema.safeParse({
+        schema_version: "spawn.model-options.v1",
+        snapshot_sha256: "a".repeat(64),
+        observed_at: "2026-12-01T00:00:00Z",
+        models: [model],
+      });
+    // U+0085 (NEXT LINE) is Unicode White_Space, but JavaScript trim()
+    // does not remove it, so a route id / pricing version of only U+0085
+    // (or U+2800 + U+0085) otherwise survives the blank-rendering guard.
+    for (const blankOnly of ["\u0085", "\u2800\u0085"]) {
+      expect(
+        parseOptions({
+          ...baseDisplay,
+          available: true,
+          unavailable_reason: null,
+          generation_routes: [{ route_id: blankOnly, pricing_version: "v1" }],
+        }).success,
+      ).toBe(false);
+      expect(
+        parseOptions({
+          ...baseDisplay,
+          available: true,
+          unavailable_reason: null,
+          generation_routes: [{ route_id: "r1", pricing_version: blankOnly }],
+        }).success,
+      ).toBe(false);
+    }
+    const parsed = parseOptions({
+      ...baseDisplay,
+      available: false,
+      unavailable_reason: "\u2800\u0085",
+      generation_routes: [],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.models[0].unavailable_reason).toBe(
+        "Reason unavailable",
+      );
+  });
+
   it("rejects an unavailable model or coordinator with no reason, and accepts one with a reason", async () => {
     const { modelOptionsSchema } = await import(
       "../../src/features/models/modelCatalogue"

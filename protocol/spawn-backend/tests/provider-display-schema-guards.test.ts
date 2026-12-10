@@ -58,6 +58,9 @@ describe("providerDisplaySchema string, modality, and path invariants", () => {
       "\u200E",
       "\u00AD",
       "\u034F",
+      // U+0085 is Unicode White_Space but trim() does not remove it.
+      "\u0085",
+      "\u2800\u0085",
     ]) {
       expect(
         providerDisplaySchema.safeParse({ ...baseDisplay(), model_selection_id: blankOnly })

@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 // Check a validation copy so visible script shaping and wire values survive.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+// \p{White_Space} is stripped in this validation-only check because
+// JavaScript trim() does not remove U+0085 (NEXT LINE): a value of only
+// U+0085 (or U+2800 + U+0085) otherwise reads as visible content.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
 export const hasVisibleContent = (value: string): boolean =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 

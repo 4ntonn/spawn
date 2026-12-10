@@ -54,7 +54,9 @@ export const catalogueSchema = z
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
 const nonBlankString = z.string().trim().min(1);
 // Route identifiers need visible content while retaining script shaping.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115F]/gu;
+// \p{White_Space} covers U+0085 (NEXT LINE), which trim() does not remove.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
 const nonBlankVisible = z
   .string()
   .trim()
