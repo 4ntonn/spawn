@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +46,18 @@ export function runDemo({ keep = false, openWorkbench = openFixtureWorkbench, tm
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Run only when Node started this file as the main module. import.meta.main (Node >= 24.2)
+// is false when an inline or other caller imports the module, even through the path named
+// in argv[1]. Older Node 24 releases lack it: compare real paths, because Node resolves
+// symlinks for import.meta.url but keeps process.argv[1] as typed, and skip eval callers.
+function isCliEntry(entryArg) {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+}
+
+if (isCliEntry(process.argv[1])) {
   const args = process.argv.slice(2);
   if (args.length > 1 || (args.length === 1 && args[0] !== '--keep')) {
     throw Error('Usage: node protocol/workbench/demo.mjs [--keep]');
