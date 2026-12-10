@@ -77,6 +77,37 @@ export interface SocialMediaBucket {
 // Two owned byte buffers plus hashing/storage overhead must fit a Worker isolate.
 // Larger exports require an external service that measures and streams media.
 const INLINE_MAX_BYTES = 32 * 1024 * 1024;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+
+function snapshotBytes(value: unknown, expectedSize: number, maxBytes: number): Uint8Array<ArrayBuffer> {
+  let length: number;
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    length = typedArrayLength.call(value) as number;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+  requireValue(
+    Number.isSafeInteger(expectedSize) && expectedSize > 0 && expectedSize === length,
+    "SOCIAL_MEDIA_INTEGRITY_FAILED",
+    409,
+  );
+  requireValue(
+    expectedSize <= maxBytes,
+    "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
+    413,
+  );
+  try {
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+}
 const SCHEMA = "spawn-social-export-v1";
 const FETCH_PREFIX = "/_social/media/";
 const STORAGE_PREFIX = "social-exports/v1/";
@@ -1264,19 +1295,7 @@ export class ImmutableMediaExporter {
       "SOCIAL_MEDIA_INTEGRITY_FAILED",
       409,
     );
-    requireValue(
-      source.bytes instanceof Uint8Array &&
-        Number.isSafeInteger(source.size_bytes) &&
-        source.size_bytes > 0 &&
-        source.size_bytes === source.bytes.byteLength,
-      "SOCIAL_MEDIA_INTEGRITY_FAILED",
-      409,
-    );
-    requireValue(
-      source.size_bytes <= this.maxBytes,
-      "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
-      413,
-    );
+    const bytes = snapshotBytes(source.bytes, source.size_bytes, this.maxBytes);
     requireValue(
       MIMES.has(source.mime_type),
       "SOCIAL_MEDIA_FORMAT_UNSUPPORTED",
@@ -1289,8 +1308,6 @@ export class ImmutableMediaExporter {
     const isAigc = source.is_aigc;
     const declaredMime = source.mime_type;
     const provenance = provenanceSnapshot(source.provenance);
-    // Copy before hashing/awaiting storage so the source cannot mutate the export.
-    const bytes = new Uint8Array(source.bytes);
     const measured = measure(bytes);
     requireValue(
       measured.mime_type === declaredMime,
