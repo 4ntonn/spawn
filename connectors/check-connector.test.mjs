@@ -131,6 +131,12 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
   );
   for (const uri of [
     'https://foo.localhost/callback',
+    'https://printer.local/callback',
+    'https://invalid/callback',
+    'https://invalid./callback',
+    'https://foo.test/callback',
+    'https://db.internal/callback',
+    'https://router.home.arpa/callback',
     'https://localhost./callback',
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
@@ -525,7 +531,14 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://127.0.0.1/docs',
     'https://[::1]/docs',
     'https://foo.localhost/docs',
+    'https://printer.local/docs',
+    'https://printer.local./docs',
+    'https://foo.test/docs',
+    'https://db.internal/docs',
+    'https://router.home.arpa/docs',
     'https://foo.invalid/docs',
+    'https://invalid/docs',
+    'https://invalid./docs',
     'https://example.com/a b',
     // The same reserved hosts redirect_uris refuse: all of 127.0.0.0/8, the
     // whole 0.0.0.0/8 range, and reserved names with a trailing root dot.
