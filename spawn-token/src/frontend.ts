@@ -21,26 +21,47 @@ export interface FrontendWalletBridge {
   availability():{available:boolean;reason?:string};
   reviewAndSubmit(intent:BackendLaunchEnvelope):Promise<{transaction_signature:string;outcome:'submitted'|'unknown'}>;
 }
+const UNAVAILABLE_REASON='A connected wallet with explicit transaction signing and supported network is required';
+function readWalletSnapshot(wallet:unknown):{available:true;publicKey:string;supportedNetworks:readonly unknown[]}|{available:false;reason:string} {
+  try {
+    if (!isRecord(wallet)) return {available:false,reason:UNAVAILABLE_REASON};
+    const adapter=wallet as unknown as WalletAdapter;
+    const signTransaction=adapter.signTransaction;
+    const publicKey=adapter.public_key;
+    const supportedNetworks=adapter.supported_networks;
+    if (typeof signTransaction==='function' && typeof publicKey==='string' && publicKey.trim().length>0 && Array.isArray(supportedNetworks) && supportedNetworks.length>0) {
+      return {available:true,publicKey,supportedNetworks};
+    }
+  } catch {
+    // Fail closed on revoked proxies or throwing wallet getters.
+  }
+  return {available:false,reason:UNAVAILABLE_REASON};
+}
 /** Narrow adapter matching SPAWN UI's injected WalletBridge; not an authentication or wallet-connection mechanism. */
 export function createFrontendWalletBridge(options:FrontendWalletOptions):FrontendWalletBridge {
-  requireCondition(options!==null && typeof options==='object' && !Array.isArray(options),'INVALID_LAUNCH_CALLBACKS');
+  requireCondition(isRecord(options),'INVALID_LAUNCH_CALLBACKS');
+  const wallet=options.wallet;
+  const rpc=options.rpc;
   const clock=options.clock;
-  const bridge=createWalletBridge(options.wallet,options.rpc,clock);
+  const bridge=createWalletBridge(wallet,rpc,clock);
   const attempts=new Set<string>();
-  const availability=()=>typeof options.wallet?.signTransaction==='function' && typeof options.wallet.public_key==='string' && options.wallet.public_key.trim().length>0 && Array.isArray(options.wallet.supported_networks) && options.wallet.supported_networks.length>0
-    ?{available:true}:{available:false,reason:'A connected wallet with explicit transaction signing and supported network is required'};
+  const availability=()=>{
+    const snapshot=readWalletSnapshot(wallet);
+    return snapshot.available?{available:true}:{available:false,reason:snapshot.reason};
+  };
   return {
     availability,
     async reviewAndSubmit(intent){
-      requireCondition(availability().available,'UNSUPPORTED_WALLET_FEATURE');
-      requireCondition(intent!==null && typeof intent==='object' && !Array.isArray(intent),'INVALID_LAUNCH_STATE');
+      const walletSnapshot=readWalletSnapshot(wallet);
+      requireCondition(walletSnapshot.available,'UNSUPPORTED_WALLET_FEATURE');
+      requireCondition(isRecord(intent),'INVALID_LAUNCH_STATE');
       const envelope=cloneStructured(intent,'INVALID_LAUNCH_STATE');
       requireCondition(envelope.state==='prepared'||envelope.state==='awaiting_wallet','INVALID_LAUNCH_STATE');
-      requireCondition(envelope.prepared_launch!==null && typeof envelope.prepared_launch==='object' && !Array.isArray(envelope.prepared_launch),'FULL_PREPARED_LAUNCH_REQUIRED');
-      const launch=envelope.prepared_launch as PreparedLaunch;
+      requireCondition(isRecord(envelope.prepared_launch),'FULL_PREPARED_LAUNCH_REQUIRED');
+      const launch=envelope.prepared_launch as unknown as PreparedLaunch;
       requireCondition(typeof envelope.intent_id==='string' && envelope.intent_id.length>0 && envelope.intent_id===launch.intent_id && envelope.agent_id===launch.agent_id && envelope.agent_version===launch.agent_version && envelope.expected_wallet_public_key===launch.wallet_public_key && envelope.network===launch.network && envelope.parameters_hash===launch.parameters_hash,'LAUNCH_ENVELOPE_MISMATCH');
-      requireCondition(options.wallet.public_key===launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
-      requireCondition(options.wallet.supported_networks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
+      requireCondition(walletSnapshot.publicKey===launch.wallet_public_key,'CONNECTED_WALLET_MISMATCH');
+      requireCondition(walletSnapshot.supportedNetworks.includes(launch.network),'UNSUPPORTED_WALLET_NETWORK');
       const confirmReview=options.confirmReview,resolveMintSigner=options.resolveMintSigner,recordSigned=options.recordSigned,submitSigned=options.submitSigned;
       requireCondition(typeof confirmReview==='function' && typeof resolveMintSigner==='function' && typeof recordSigned==='function' && typeof submitSigned==='function','INVALID_LAUNCH_CALLBACKS');
       requireCondition(!attempts.has(envelope.intent_id),'LAUNCH_ALREADY_ATTEMPTED');
