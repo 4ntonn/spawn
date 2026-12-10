@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { memeLook, memeLookCatalogue } from "../../src/api/memeLookSchemas";
+import {
+  memeLook,
+  memeLookCatalogue,
+  retainedMemeLookCatalogue,
+} from "../../src/api/memeLookSchemas";
 
 function baseLook() {
   return {
@@ -60,7 +64,6 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       ).toBe(false);
     }
   });
-
   it("accepts visible text that merely contains a filler, unchanged", () => {
     const parsed = memeLook.safeParse({
       ...baseLook(),
@@ -74,5 +77,51 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     const consonant = memeLook.safeParse({ ...baseLook(), name: "\u11FF" });
     expect(consonant.success).toBe(true);
     if (consonant.success) expect(consonant.data.name).toBe("\u11FF");
+  });
+  it("rejects a look prompt made only of blank-rendering fillers", () => {
+    // Same gap as name/alt (#1154): trim().min(1) accepts a prompt that
+    // renders as nothing, so the look carries no generation instruction.
+    const blankOnly = [
+      "\u2800",
+      "\u115F",
+      "\u1160",
+      "\u3164",
+      "\uFFA0",
+      " \u2800 ",
+      "\u2800\u115F",
+    ];
+    for (const bad of blankOnly) {
+      expect(
+        memeLook.safeParse({ ...baseLook(), prompt: bad }).success,
+        `prompt ${JSON.stringify(bad)}`,
+      ).toBe(false);
+    }
+  });
+  it("accepts a prompt with visible text that merely contains a filler, unchanged", () => {
+    const parsed = memeLook.safeParse({
+      ...baseLook(),
+      prompt: "Make a classic \u2800 meme.",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.prompt).toBe("Make a classic \u2800 meme.");
+  });
+  it("preserves a retained look whose prompt is only a blank-rendering character", () => {
+    const parsed = retainedMemeLookCatalogue.parse({
+      schema: "spawn.meme-looks.v1",
+      looks: [{ ...baseLook(), prompt: "\u2800" }],
+      default_look_ids: ["classic"],
+    });
+    expect(parsed.schema).toBe("spawn.meme-looks.v1");
+    expect(parsed.default_look_ids).toEqual(["classic"]);
+    expect(parsed.looks[0].prompt).toBe("\u2800");
+    expect(parsed.looks[0].name).toBe("Classic");
+    expect(
+      memeLookCatalogue.safeParse({
+        schema: "spawn.meme-looks.v1",
+        looks: [{ ...baseLook(), prompt: "\u2800" }],
+        default_look_ids: ["classic"],
+      }).success,
+    ).toBe(false);
   });
 });
