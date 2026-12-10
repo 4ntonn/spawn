@@ -167,7 +167,9 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  requireCondition(binding!==null&&typeof binding==='object'&&!Array.isArray(binding),'INVALID_ECONOMY_BINDING');
  const bindingSnapshot=cloneStructured(binding,'INVALID_ECONOMY_BINDING');
  requireCondition(policy!==null&&typeof policy==='object'&&!Array.isArray(policy),'INVALID_ECONOMY_POLICY');
- const normalizedPolicy=normalizeEconomyPolicy(policy);
+ // The policy is the stored one, read as requireLedger and buildUnsignedEconomyPlan read it:
+ // a policy written before #1048 may hold U+200B/U+2060/U+FEFF in its ids. createEconomyPolicy stays strict.
+ const normalizedPolicy=normalizeEconomyPolicy(policy,{zeroWidth:'stored'});
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  const auditSnapshot=cloneStructured(audit,'INVALID_PROPOSAL_AUDIT');
  for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i],{binding:bindingSnapshot,policy:normalizedPolicy});}requireUniqueEligibleProposalIds(auditSnapshot);
@@ -206,8 +208,10 @@ export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],
  requireCondition(itemSnapshot.can_sign===false&&itemSnapshot.can_execute===false&&(itemSnapshot.status==='blocked'||itemSnapshot.status==='eligible_human_review'),'INVALID_EVALUATED_PROPOSAL');
  if(isStoredEntry(auditSnapshot,itemSnapshot))return alreadyFrozenAudit?audit:frozen(auditSnapshot);
  validateText(itemSnapshot.reason,160,'INVALID_EVALUATED_PROPOSAL');
+ // agent_id, owner_id and economy_id are copies of the stored binding ids, which a binding
+ // written before #1048 may hold with U+200B/U+2060/U+FEFF; proposal_id, action and both reasons stay strict.
  onlyFields(itemSnapshot.proposal,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
- validateText(itemSnapshot.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(itemSnapshot.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL');requireCondition(Number.isSafeInteger(itemSnapshot.proposal.policy_version)&&itemSnapshot.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(itemSnapshot.proposal.requested_lamports);
+ validateText(itemSnapshot.proposal.proposal_id,160,'INVALID_PROPOSAL_ID');validateText(itemSnapshot.proposal.agent_id,160,'INVALID_EVALUATED_PROPOSAL',{zeroWidth:'stored'});validateText(itemSnapshot.proposal.owner_id,160,'INVALID_EVALUATED_PROPOSAL',{zeroWidth:'stored'});validateText(itemSnapshot.proposal.economy_id,160,'INVALID_EVALUATED_PROPOSAL',{zeroWidth:'stored'});requireCondition(Number.isSafeInteger(itemSnapshot.proposal.policy_version)&&itemSnapshot.proposal.policy_version>0,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.action,160,'INVALID_EVALUATED_PROPOSAL');validateText(itemSnapshot.proposal.reason,2000,'INVALID_PROPOSAL_REASON',{zeroWidth:'visible'});const requested=lamports(itemSnapshot.proposal.requested_lamports);
  if(itemSnapshot.status==='eligible_human_review'){
   requireCondition(actions.includes(itemSnapshot.proposal.action),'INVALID_EVALUATED_PROPOSAL');
   requireCondition(itemSnapshot.proposal.action!=='report'||requested===0n,'INVALID_EVALUATED_PROPOSAL');
