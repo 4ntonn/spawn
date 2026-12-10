@@ -1,6 +1,6 @@
 import { createWalletBridge } from './wallet.js';
 import { validatePreparedLaunch } from './launch.js';
-import { cloneStructured, requireCondition } from './metadata.js';
+import { cloneStructured, isRecord, requireCondition } from './metadata.js';
 import type { PreparedLaunch,WalletAdapter,LaunchRpc,Clock,ClientMintSigner,LaunchReview,WalletSubmission } from './types.js';
 export interface BackendLaunchEnvelope {
   intent_id:string; agent_id:string; agent_version:number; state:string;
@@ -53,12 +53,12 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
         if (clock===undefined) {
           now=Date.now();
         } else {
-          requireCondition(clock!==null&&typeof clock==='object'&&!Array.isArray(clock),'INVALID_QUOTE_CLOCK');
+          requireCondition(isRecord(clock),'INVALID_QUOTE_CLOCK');
           const nowFn=clock.now;
           requireCondition(typeof nowFn==='function','INVALID_QUOTE_CLOCK');
           const reading:unknown=nowFn.call(clock);
-          requireCondition(reading!==null&&typeof reading==='object'&&!Array.isArray(reading),'INVALID_QUOTE_CLOCK');
-          const getTimeFn=(reading as Date).getTime;
+          requireCondition(isRecord(reading),'INVALID_QUOTE_CLOCK');
+          const getTimeFn=reading.getTime;
           requireCondition(typeof getTimeFn==='function','INVALID_QUOTE_CLOCK');
           const ms:unknown=getTimeFn.call(reading);
           requireCondition(typeof ms==='number'&&Number.isFinite(ms)&&Math.abs(ms)<=8.64e15,'INVALID_QUOTE_CLOCK');

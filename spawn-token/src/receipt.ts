@@ -4,7 +4,7 @@ import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validatePreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
-import { LaunchError,requireCondition,canonicalJson,validateText } from './metadata.js';
+import { LaunchError,isRecord,requireCondition,canonicalJson,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
@@ -104,14 +104,14 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:Buffer.isBuffer(curveData)?Buffer.from(curveData):curveData};
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
-    requireCondition(clock!==null&&typeof clock==='object'&&!Array.isArray(clock),'INVALID_VERIFICATION_CLOCK');
+    requireCondition(isRecord(clock),'INVALID_VERIFICATION_CLOCK');
     // Like prepareLaunch's quoteTime: duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm.
     const nowFn=clock.now;
     requireCondition(typeof nowFn==='function','INVALID_VERIFICATION_CLOCK');
     const verifiedAt:unknown=nowFn.call(clock);
-    requireCondition(verifiedAt !== null && typeof verifiedAt === 'object' && !Array.isArray(verifiedAt),'INVALID_VERIFICATION_CLOCK');
-    const getTimeFn=(verifiedAt as Date).getTime;
-    const toIsoFn=(verifiedAt as Date).toISOString;
+    requireCondition(isRecord(verifiedAt),'INVALID_VERIFICATION_CLOCK');
+    const getTimeFn=verifiedAt.getTime;
+    const toIsoFn=verifiedAt.toISOString;
     requireCondition(typeof getTimeFn === 'function' && typeof toIsoFn === 'function','INVALID_VERIFICATION_CLOCK');
     const ms=getTimeFn.call(verifiedAt);
     requireCondition(typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15,'INVALID_VERIFICATION_CLOCK');

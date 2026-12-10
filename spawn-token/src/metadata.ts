@@ -1,6 +1,9 @@
 import type { PublicMetadata } from './types.js';
 export class LaunchError extends Error { constructor(public readonly code: string) { super(code); this.name = 'LaunchError'; } }
 export function requireCondition(condition: unknown, code: string): asserts condition { if (!condition) throw new LaunchError(code); }
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  try { return value !== null && typeof value === 'object' && !Array.isArray(value); } catch { return false; }
+}
 export function cloneStructured<T>(value: T, code: string): T {
   try { return structuredClone(value); } catch { throw new LaunchError(code); }
 }
@@ -48,14 +51,31 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
-  requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value), 'INVALID_METADATA');
-  const proto = Object.getPrototypeOf(value);
-  requireCondition(proto === Object.prototype || proto === null, 'INVALID_METADATA');
+  let isObj: boolean;
+  let proto: unknown;
+  let ownKeys: (string | symbol)[];
+  try {
+    isObj = value !== null && typeof value === 'object' && !Array.isArray(value);
+    proto = isObj ? Object.getPrototypeOf(value) : null;
+  } catch {
+    throw new LaunchError('INVALID_METADATA');
+  }
+  requireCondition(isObj && (proto === Object.prototype || proto === null), 'INVALID_METADATA');
   const fields = new Set(['name','symbol','description','image','showName','createdOn','website']);
   const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  for (const key of Reflect.ownKeys(value)) {
+  try {
+    ownKeys = Reflect.ownKeys(value as object);
+  } catch {
+    throw new LaunchError('INVALID_METADATA');
+  }
+  for (const key of ownKeys) {
     requireCondition(typeof key === 'string' && fields.has(key), 'PRIVATE_OR_UNKNOWN_METADATA_FIELD');
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    let descriptor: PropertyDescriptor | undefined;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new LaunchError('INVALID_METADATA');
+    }
     requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'INVALID_METADATA');
     snapshot[key] = descriptor.value;
   }
@@ -81,27 +101,58 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
   requireCondition(typeof value === 'object' && !seen.has(value), 'NON_CANONICAL_VALUE');
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      requireCondition(Reflect.ownKeys(value).length === value.length + 1, 'NON_CANONICAL_VALUE');
+    let isArr: boolean;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new LaunchError('NON_CANONICAL_VALUE');
+    }
+    if (isArr) {
+      let arrayKeys: (string | symbol)[];
+      let arrayLen: number;
+      try {
+        arrayLen = (value as unknown[]).length;
+        arrayKeys = Reflect.ownKeys(value);
+      } catch {
+        throw new LaunchError('NON_CANONICAL_VALUE');
+      }
+      requireCondition(arrayKeys.length === arrayLen + 1, 'NON_CANONICAL_VALUE');
       const items: string[] = [];
-      for (let i = 0; i < value.length; i++) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+      for (let i = 0; i < arrayLen; i++) {
+        let descriptor: PropertyDescriptor | undefined;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(value, i);
+        } catch {
+          throw new LaunchError('NON_CANONICAL_VALUE');
+        }
         requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
         items.push(serializeCanonical(descriptor.value, seen));
       }
       return `[${items.join(',')}]`;
     }
-    requireCondition(Object.getPrototypeOf(value) === Object.prototype, 'NON_CANONICAL_VALUE');
-    const ownKeys = Reflect.ownKeys(value);
-    const keys: string[] = [];
+    let proto: unknown;
+    let ownKeys: (string | symbol)[];
+    try {
+      proto = Object.getPrototypeOf(value);
+      ownKeys = proto === Object.prototype ? Reflect.ownKeys(value) : [];
+    } catch {
+      throw new LaunchError('NON_CANONICAL_VALUE');
+    }
+    requireCondition(proto === Object.prototype, 'NON_CANONICAL_VALUE');
+    const entries: [string, unknown][] = [];
     for (const key of ownKeys) {
       requireCondition(typeof key === 'string', 'NON_CANONICAL_VALUE');
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      let descriptor: PropertyDescriptor | undefined;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch {
+        throw new LaunchError('NON_CANONICAL_VALUE');
+      }
       requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-      keys.push(key);
+      entries.push([key, descriptor.value]);
     }
-    keys.sort();
-    return `{${keys.map(key => `${JSON.stringify(key)}:${serializeCanonical(Object.getOwnPropertyDescriptor(value, key)!.value, seen)}`).join(',')}}`;
+    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen)}`).join(',')}}`;
   } finally {
     seen.delete(value);
   }
