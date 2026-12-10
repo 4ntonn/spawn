@@ -157,6 +157,41 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       'https://[fd00::1]/callback',
       'https://[fe80::1]/callback',
       'https://[::ffff:c0a8:101]/callback',
+    // IPv4 documentation, IETF-assignment and benchmarking ranges can
+    // never name a public https host: 192.0.0.0/24, 192.0.2.0/24,
+    // 198.51.100.0/24, 203.0.113.0/24 and 198.18.0.0/15 — plain, mapped
+    // and compatible forms alike.
+    'https://192.0.0.170/callback',
+    'https://192.0.2.1/callback',
+    'https://198.51.100.1/callback',
+    'https://203.0.113.1/callback',
+    'https://198.18.0.1/callback',
+    // The 192.0.0.0/24 rule excepts only its globally-reachable
+    // assignments (192.0.0.9 PCP anycast, 192.0.0.10 TURN anycast); the
+    // service-continuity prefix 192.0.0.0/29 is itself non-global, so
+    // 192.0.0.0, 192.0.0.3 and 192.0.0.7 refuse in plain, mapped and
+    // compatible forms. 198.19.0.1 pins the upper half of the
+    // benchmarking /15.
+    'https://192.0.0.0/callback',
+    'https://192.0.0.3/callback',
+    'https://192.0.0.7/callback',
+    'https://192.0.0.8/callback',
+    'https://192.0.0.11/callback',
+    'https://198.19.0.1/callback',
+    'https://[::ffff:c000:3]/callback',
+    'https://[::c000:3]/callback',
+    'https://[::ffff:c613:1]/callback',
+    'https://[::c613:1]/callback',
+    'https://[::ffff:c000:a1]/callback',
+    'https://[::ffff:c000:201]/callback',
+    'https://[::ffff:c633:6401]/callback',
+    'https://[::ffff:cb00:7101]/callback',
+    'https://[::ffff:c612:1]/callback',
+    'https://[::c000:a1]/callback',
+    'https://[::c000:201]/callback',
+    'https://[::c633:6401]/callback',
+    'https://[::cb00:7101]/callback',
+    'https://[::c612:1]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -565,6 +600,34 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
       'https://[fd00::1]/docs',
       'https://[fe80::1]/docs',
       'https://[::ffff:c0a8:101]/docs',
+    // Same five special-use IPv4 ranges as redirect_uris, including the
+    // non-global 192.0.0.0/29 service-continuity prefix in plain, mapped
+    // and compatible forms.
+    'https://192.0.0.170/docs',
+    'https://192.0.2.1/docs',
+    'https://198.51.100.1/docs',
+    'https://203.0.113.1/docs',
+    'https://198.18.0.1/docs',
+    'https://192.0.0.0/docs',
+    'https://192.0.0.3/docs',
+    'https://192.0.0.7/docs',
+    'https://192.0.0.8/docs',
+    'https://192.0.0.11/docs',
+    'https://198.19.0.1/docs',
+    'https://[::ffff:c000:3]/docs',
+    'https://[::c000:3]/docs',
+    'https://[::ffff:c613:1]/docs',
+    'https://[::c613:1]/docs',
+    'https://[::ffff:c000:a1]/docs',
+    'https://[::ffff:c000:201]/docs',
+    'https://[::ffff:c633:6401]/docs',
+    'https://[::ffff:cb00:7101]/docs',
+    'https://[::ffff:c612:1]/docs',
+    'https://[::c000:a1]/docs',
+    'https://[::c000:201]/docs',
+    'https://[::c633:6401]/docs',
+    'https://[::cb00:7101]/docs',
+    'https://[::c612:1]/docs',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
@@ -577,4 +640,55 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     validateConnectorManifest(makeManifest({ docs_url: 'https://[::ffff:800:1]/docs' }), ALLOWED_SCOPES).host_id,
     makeManifest().host_id,
   );
+  // Control: a public IPv4 address is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://8.8.8.8/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
+});
+
+test('accepts globally-reachable IANA assignments and neighbours of special-use ranges', () => {
+  // The IANA registry marks these globally reachable, so they stay public
+  // hosts: 192.0.0.9 PCP anycast and 192.0.0.10 TURN anycast — plain and
+  // mapped forms alike. The 192.0.0.0/29 service-continuity prefix is
+  // marked non-global, so it is NOT excepted (see the refusal lists).
+  for (const uri of [
+    'https://192.0.0.9/callback',
+    'https://192.0.0.10/callback',
+    'https://[::ffff:c000:9]/callback',
+    'https://[::ffff:c000:a]/callback',
+    // Accepted neighbours pin the ranges exact: a /16 widening of
+    // TEST-NET-2 or of the benchmarking /15 would refuse these.
+    'https://198.51.99.1/callback',
+    'https://198.51.101.1/callback',
+    'https://192.0.3.1/callback',
+    'https://198.17.0.1/callback',
+    'https://198.20.0.1/callback',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+  for (const docs_url of [
+    'https://192.0.0.9/docs',
+    'https://192.0.0.10/docs',
+    'https://[::ffff:c000:9]/docs',
+    'https://[::ffff:c000:a]/docs',
+    'https://198.51.99.1/docs',
+    'https://198.51.101.1/docs',
+    'https://192.0.3.1/docs',
+    'https://198.17.0.1/docs',
+    'https://198.20.0.1/docs',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
+      makeManifest().host_id,
+      docs_url,
+    );
+  }
 });
