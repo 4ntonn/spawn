@@ -65,7 +65,7 @@ export class NativeRuntimeBridge {
     if (pin) {
       const preparePreferenceDispatch = this.native.preparePreferenceDispatch;
       requireCondition(typeof preparePreferenceDispatch === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
-        const text = await Reflect.apply(preparePreferenceDispatch, this.native, [structuredClone(intent), structuredClone(pin)]);
+         const text = await Reflect.apply(preparePreferenceDispatch, this.native, [structuredClone(intent), structuredClone(pin)]);
       message = preferenceTaskMessage(binding.message, text, pin);
     } else {
       await this.native.prepareDispatch(structuredClone(intent));
