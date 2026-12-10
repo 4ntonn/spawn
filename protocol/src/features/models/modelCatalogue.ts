@@ -217,9 +217,10 @@ export function friendlyRouteName(
   );
   if (matched) return friendlyModelName(matched.display.name);
   // A variant suffix is meaningful; never reduce :free/:batch to the suffix alone.
-  return (model.model.split("/").at(-1) || model.model)
+  const shown = (model.model.split("/").at(-1) || model.model)
     .replace(/[-_]/g, " ")
     .replace(/^gpt\b/i, "GPT");
+  return hasVisibleContent(shown) ? shown : "Model name unavailable";
 }
 /** Exact decimal display; no floating-point conversion or billing mutation. */
 export function basePrice(value: unknown): string {
@@ -291,7 +292,7 @@ export function executionRoute(
 export function priceDetails(model: CatalogueModel) {
   return model.display.additional_prices.map((price) => ({
     key: price.dimension,
-    label: hasVisibleContent(price.dimension)
+    label: hasVisibleContent(price.dimension.replaceAll("_", " "))
       ? price.dimension.replaceAll("_", " ")
       : "Price dimension unavailable",
     price:
