@@ -16,17 +16,19 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
-const viewBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'buffer').get;
-const viewOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteOffset').get;
-const viewLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
 
 function snapshotUint8Array(value, min, max, message) {
   try {
     if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
-    const buf = viewBuffer.call(value);
-    const length = viewLength.call(value);
+    const length = typedArrayLength.call(value);
     if (length < min || length > max) throw Error();
-    return Buffer.from(new Uint8Array(buf, viewOffset.call(value), length));
+    // %TypedArray%.prototype.set copies via internal slots and rejects both detached
+    // ArrayBuffers and out-of-bounds views backed by resized ArrayBuffers.
+    const out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+    return out;
   } catch {
     throw Error(message);
   }

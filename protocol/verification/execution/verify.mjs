@@ -9,17 +9,18 @@ export const OPENVM_PROFILE = 'spawn.execution.count-lf.openvm-2.1.0-app.v1';
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
-const viewBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'buffer').get;
-const viewOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteOffset').get;
-const viewLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
 function snapshotBytes(value, min, max, message) {
   try {
     if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
-    const length = viewLength.call(value);
+    const length = typedArrayLength.call(value);
     if (length < min || length > max) throw Error();
-    // Intrinsic view metadata and a fresh view keep validation and copying together.
-    const view = new Uint8Array(viewBuffer.call(value), viewOffset.call(value), length);
-    return Buffer.from(view);
+    // %TypedArray%.prototype.set copies via internal slots and rejects both detached
+    // ArrayBuffers and out-of-bounds views backed by resized ArrayBuffers.
+    const out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+    return out;
   } catch {
     throw Error(message);
   }

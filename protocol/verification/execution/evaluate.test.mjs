@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { evaluateFiles, receiptProfile, replayDeliveryBytes } from './evaluate.mjs';
 import { RULE, PROFILE, prepare, verifyRiscZeroReceipt } from './handoff.mjs';
 import { RULE as DELTA_RULE, STAGE } from './delta/verify.mjs';
-import { DELTA_OPENVM_PROFILE, DELTA_RISC_ZERO_PROFILE, OPENVM_PROFILE } from './verify.mjs';
+import { DELTA_OPENVM_PROFILE, DELTA_RISC_ZERO_PROFILE, OPENVM_PROFILE, verifyDeliveryBytes } from './verify.mjs';
 
 const file = name => fileURLToPath(new URL(name, import.meta.url));
 const count = [file('fixtures/delivery.json'), 'stage-01', file('fixtures/input.txt'), file('fixtures/count.le32')];
@@ -98,6 +98,30 @@ test('handoff prepare and verifyRiscZeroReceipt validate and snapshot Uint8Array
     await assert.rejects(prepare(countWork.delivery, countWork.stage, detachedJournal, countWork.artifact), /wrong fixture size/);
     await assert.rejects(prepare(countWork.delivery, countWork.stage, countWork.input, detachedReceipt), /wrong fixture size/);
     await assert.rejects(prepare(countWork.delivery, countWork.stage, revoked, countWork.artifact), /wrong fixture size/);
+
+    // Out-of-bounds fixed-length Uint8Array backed by a still-attached shrunk resizable ArrayBuffer
+    const rab = new ArrayBuffer(8, { maxByteLength: 16 });
+    const oobResized = new Uint8Array(rab, 0, 4);
+    rab.resize(2);
+    assert.equal(rab.detached, false);
+
+    await assert.rejects(prepare(countWork.delivery, countWork.stage, oobResized, countWork.artifact), /wrong fixture size/);
+    await assert.rejects(replayDeliveryBytes(RULE, { ...countWork, input: oobResized }), /invalid execution input/);
+    await assert.rejects(
+      verifyDeliveryBytes(PROFILE, { ...countWork, input: oobResized, receipt: valid, localVerifier: inertVerifier }),
+      /invalid execution input/,
+    );
+
+    // Valid empty-input controls (both fixed and resizable ArrayBuffer backing) remain accepted
+    for (const validEmpty of [new Uint8Array(0), new Uint8Array(new ArrayBuffer(0, { maxByteLength: 16 }))]) {
+      const emptyPrepared = await prepare(countWork.delivery, countWork.stage, validEmpty, countWork.artifact);
+      assert.ok(Buffer.isBuffer(emptyPrepared.expectedJournal) && emptyPrepared.expectedJournal.length > 0);
+      await assert.rejects(replayDeliveryBytes(RULE, { ...countWork, input: validEmpty }), /disagrees/);
+      await assert.rejects(
+        verifyDeliveryBytes(PROFILE, { ...countWork, input: validEmpty, receipt: valid, localVerifier: inertVerifier }),
+        /unapproved local verifier/,
+      );
+    }
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
