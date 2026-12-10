@@ -43,7 +43,16 @@ export const researchAssetSchema = z.object({
   account_owner: researchId, token_program: researchId, decimals: z.number().int().min(0).max(18),
   classification: z.enum(["ordinary", "stock_backed"]), issuer_id: researchId.nullable(),
   instrument_id: researchId.nullable(), terms_version: researchId.nullable(),
-}).strict();
+}).strict().refine(v => {
+  // Issuer evidence is checked field-by-field against the asset, so a
+  // stock-backed asset with null issuer fields would match an equally
+  // empty "applicable" issuer record; an ordinary asset must carry none.
+  const identified = [v.issuer_id, v.instrument_id, v.terms_version]
+    .every(field => field !== null);
+  const unidentified = [v.issuer_id, v.instrument_id, v.terms_version]
+    .every(field => field === null);
+  return v.classification === "stock_backed" ? identified : unidentified;
+}, "Issuer identity must match asset classification");
 export const researchPayloadSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("identity"), asset: researchAssetSchema }).strict(),
   z.object({ kind: z.literal("controls"), asset_id: researchId, profile: researchId,

@@ -80,7 +80,7 @@ export function resolveResearchRecords(dataset: ResearchDataset, records: readon
         if (p.kind === "eligibility" && (p.decision !== "allowed" || p.principal_id !== dataset.scope.owner_id)) reason = "RESEARCH_ASSET_INELIGIBLE";
         if (p.kind === "multiplier" && BigInt(p.ratio.numerator) <= 0n) reason = "RESEARCH_MULTIPLIER_UNAVAILABLE";
         if (p.kind === "issuer" && (!p.active || (asset.classification === "ordinary" ?
-          p.applicability !== "ordinary_inapplicable" || p.issuer_id !== null || p.instrument_id !== null :
+          p.applicability !== "ordinary_inapplicable" || p.issuer_id !== null || p.instrument_id !== null || p.terms_version !== null :
           p.applicability !== "applicable" || p.issuer_id !== asset.issuer_id || p.instrument_id !== asset.instrument_id || p.terms_version !== asset.terms_version)))
           reason = "RESEARCH_ISSUER_UNAVAILABLE";
         if (p.kind === "session" && (asset.classification === "ordinary" && p.market !== "secondary" ?

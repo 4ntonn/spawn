@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { hash } from "../src/common";
 import { add, mul, rational } from "../src/trading/causal/domain";
+import { resolveResearchRecords } from "../src/trading/research-resolution";
 import { trustedResearchFixtureCorpus, TRUSTED_RESEARCH_FIXTURE_TIME } from "../src/trading/trusted-research-fixtures";
 import {
   researchDatasetSchema, trustedResearchRecordSchema, RESEARCH_FIXTURE_QUALIFICATION,
@@ -520,5 +521,20 @@ describe("synthetic resampling mechanics without inference or economic qualifica
     expect(next.state.results[0]).toMatchObject({ status: "unavailable", reason: "HISTORICAL_DEPENDENCE_UNAVAILABLE",
       conservative_p: null, inference_qualification: "unavailable", economic_claim: "unavailable" });
     expect(registration.inference.family).toEqual(HISTORICAL_FAMILY);
+  });
+});
+
+describe("issuer evidence agreement", () => {
+  it("requires ordinary issuer evidence to agree with the asset terms", () => {
+    const fixture = pureFixture(part => {
+      for (const { payload } of part.records) {
+        if (payload.kind === "issuer" && payload.applicability === "ordinary_inapplicable")
+          payload.terms_version = "fixture-terms-v1";
+      }
+    });
+    const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
+      TRUSTED_RESEARCH_FIXTURE_TIME);
+    expect(result.status).toBe("refused");
+    expect(result.reason).toBe("RESEARCH_ISSUER_UNAVAILABLE");
   });
 });
