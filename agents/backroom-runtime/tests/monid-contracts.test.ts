@@ -335,6 +335,22 @@ test('superseding a profile preserves historical originals', () => {
     /MONID_SUPERSEDE_MISMATCH/);
 });
 
+test('a profile for another room or with the old revision never supersedes this room profile', () => {
+  const previous = profile();
+  const admitted = [original()];
+  // Another room's profile names this room's revision in supersedes. It must
+  // not take over room-01's profile or carry room-01's admitted originals.
+  const otherRoom = profile({ roomId: 'room-other-01', profileRevision: D('f'), supersedes: D('b') });
+  assert.throws(() => supersedeProfile(previous, otherRoom, admitted), /MONID_SUPERSEDE_MISMATCH/);
+  // A successor that keeps the old revision would rewrite what that revision
+  // means for the originals admitted under it.
+  const sameRevision = profile({ allowedEffects: ['read', 'artifact', 'financial'], supersedes: D('b') });
+  assert.throws(() => supersedeProfile(previous, sameRevision, admitted), /MONID_SUPERSEDE_MISMATCH/);
+  // A new revision for the same room still supersedes, with a new profile id too.
+  const next = profile({ profileId: 'monid-profile-02', profileRevision: D('f'), supersedes: D('b') });
+  assert.equal(supersedeProfile(previous, next, admitted).profile, next);
+});
+
 test('examples cover a native room, a private room, a connected agent and a peer-room contribution without importing another room authority', () => {
   const native = profile({ roomId: 'room-native-01', actorAssignment: { actorId: 'agent-native-01', role: 'researcher' } });
   const privateRoom = profile({
