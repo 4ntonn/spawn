@@ -80,6 +80,8 @@ if(existsSync(location)){
   assert.ok(rows.some(x=>x.context_kind==='stage'&&x.contributor==='agent'&&x.role==='arbiter'));
   assert.ok(rows.some(x=>x.context_kind==='peer_direction'&&x.target==='CLIPS-00'));
   assert.throws(()=>[...enumerateAcceptanceRows(r,{network:'imaginary'})]);
+  for(const filter of [{kind:'imaginary'},{capability:'imaginary'},{role:'imaginary'},{room:'imaginary'},{asset_path:'imaginary'}])
+   assert.throws(()=>[...enumerateAcceptanceRows(r,filter)],/filter/,JSON.stringify(filter));
  });
  test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
   const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
