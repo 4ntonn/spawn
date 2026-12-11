@@ -83,24 +83,25 @@ function parseStrictJson(source:string):unknown {
  if(offset!==source.length)invalid();
  return JSON.parse(source);
 }
-const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype);
-const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)?.get;
-const typedArrayByteLength=Object.getOwnPropertyDescriptor(typedArrayProto,'byteLength')?.get;
-function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayByteLength=Object.getOwnPropertyDescriptor(typedArrayProto,'byteLength')!.get!;
+const typedArraySet=typedArrayProto.set;
 async function body(request:Request):Promise<Record<string,unknown>> {
  const reader=request.body?.getReader();requireCondition(reader,'INVALID_ECONOMY_READ_REQUEST');
  const chunks:Uint8Array[]=[];let length=0;
  try {
   while(true) {
    const item=await reader.read();if(item.done)break;
-   const value=item.value;
-   if(!isUint8Array(value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   const chunkLength=typedArrayByteLength?.call(value);
-   if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    let chunk:Uint8Array;
+   let chunkLength:number;
    try {
-    chunk=new Uint8Array(chunkLength);
-    chunk.set(value);
+    const value=item.value;
+    if(typedArrayTag.call(value)!=='Uint8Array')throw new TypeError();
+    chunkLength=typedArrayByteLength.call(value) as number;
+    if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192)throw new RangeError();
+    chunk=new Uint8Array(new ArrayBuffer(chunkLength));
+    typedArraySet.call(chunk,value as Uint8Array);
    } catch {
     void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');
    }

@@ -187,4 +187,30 @@ describe('createEconomyReadOnlyService request stream chunk validation', () => {
     }
     expect(f.getGenesisHash).not.toHaveBeenCalled();
   });
+
+  it('cancels the stream and returns 422 on revoked Proxy chunks and out-of-bounds resized ArrayBuffer views', async () => {
+    const f = fixture();
+    const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array([0x7b, 0x7d]), {});
+    revoke();
+    const ResizableArrayBuffer = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { maxByteLength?: number },
+    ) => ArrayBuffer & { resize(n: number): void };
+    const rab = new ResizableArrayBuffer(8, { maxByteLength: 16 });
+    const oob = new Uint8Array(rab, 0, 8);
+    rab.resize(2);
+
+    for (const bad of [revoked, oob]) {
+      let cancelCalled = false;
+      const response = await f.service.fetch(
+        streamRequest([bad], () => {
+          cancelCalled = true;
+        }),
+      );
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+      expect(cancelCalled).toBe(true);
+    }
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
 });
