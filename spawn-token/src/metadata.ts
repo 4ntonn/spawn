@@ -27,6 +27,18 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
       : !/[\u200b\u2060\ufeff]/u.test(value));
   requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
+// U+200C/U+200D and the other default-ignorable format characters render as
+// nothing on their own, as do the blank fillers outside that property
+// (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul fillers): a token name
+// or symbol made only of them passes validateText yet displays blank on the
+// token page and in wallets. Strip them from a validation copy only, so
+// joiners inside visible text (emoji sequences, Persian and Arabic shaping)
+// keep working. Same rule as mods/check.mjs (#1314). New writes only:
+// validatePreparedLaunch re-reads stored launches and keeps the old rule.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu;
+export function requireVisibleText(value: string, code: string): void {
+  requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
+}
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
   validateText(value, maxBytes, 'INVALID_URL');
@@ -81,6 +93,7 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   }
   const { name, symbol, description, image, showName, createdOn, website } = snapshot;
   validateText(name,32,'INVALID_NAME'); validateText(symbol,13,'INVALID_SYMBOL');
+  requireVisibleText(name,'INVALID_NAME'); requireVisibleText(symbol,'INVALID_SYMBOL');
   requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
   validatePublicHttps(image); validatePublicHttps(createdOn);
   if (website !== undefined) validatePublicHttps(website);
