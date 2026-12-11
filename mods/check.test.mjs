@@ -315,9 +315,9 @@ test("does not run the checker when imported by an inline caller", () => {
           "-e",
           "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);",
           entry,
-        ],
+          ],
         { encoding: "utf8" },
-      );
+        );
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stdout, "");
       assert.equal(result.stderr, "");
@@ -327,7 +327,7 @@ test("does not run the checker when imported by an inline caller", () => {
   }
 });
 
-  test("CLI default scan rejects broken symlinks and symlinked directories instead of crashing or skipping", () => {
+test("CLI default scan rejects broken symlinks and symlinked directories instead of crashing or skipping", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-scan-"));
   try {
     copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
