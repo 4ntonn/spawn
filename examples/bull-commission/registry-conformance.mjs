@@ -4,6 +4,7 @@
 // Raw-response digests still require this command on a network-enabled host.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const origin = 'https://www.bull.family';
@@ -219,12 +220,17 @@ export async function auditLiveRegistry(read = fetch) {
     response_sha256: Object.fromEntries(entries.map(([path, r]) => [path, r.sha256])) };
 }
 
-function isCli() {
-  if (!process.argv[1]) return false;
-  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
-  catch { return false; }
+// Run only when Node started this file as the main module. import.meta.main (Node >= 24.2)
+// is false when an inline or other caller imports the module, even through the path named
+// in argv[1]. Older Node 24 releases lack it: compare real paths, because Node resolves
+// symlinks for import.meta.url but keeps process.argv[1] as typed, and skip eval callers.
+function isCliEntry(entryArg) {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
-if (isCli()) {
+if (isCliEntry(process.argv[1])) {
   try { console.log(JSON.stringify(await auditLiveRegistry(), null, 2)); }
   catch (err) { console.error(err.message); process.exitCode = 1; }
 }
