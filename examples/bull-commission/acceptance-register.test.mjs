@@ -117,4 +117,12 @@ if(existsSync(location)){
   assert.equal(result.status,0,result.stderr);
   assert.equal(JSON.parse(result.stdout).schema,'spawn.bull-acceptance-register.v1');
  });
+ test('preloading the module itself does not suppress the direct CLI run',()=>{
+  const script=fileURLToPath(location);
+  const direct=spawnSync(process.execPath,[script],{encoding:'utf8'});
+  const preloaded=spawnSync(process.execPath,['--import',script,script],{encoding:'utf8'});
+  assert.equal(direct.status,0,direct.stderr);
+  assert.equal(preloaded.status,0,preloaded.stderr);
+  assert.deepEqual(JSON.parse(preloaded.stdout),JSON.parse(direct.stdout));
+ });
 }
