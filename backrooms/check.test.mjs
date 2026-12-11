@@ -945,3 +945,11 @@ test("a FIFO proposal is reported instead of being skipped", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("catalogue source path must be repository-relative", () => {
+  for (const path of ["/etc/passwd", "../outside.ts", "src/../../outside.ts", "src\\api\\demo.ts", "https://example.com/demo.ts", "./src/api/demo.ts", "src//api/demo.ts"]) {
+    const result = runChecker((catalogue) => { catalogue.source.path = path; });
+    assert.equal(result.status, 1, path);
+    assert.match(result.stderr, /source\.path: must be a repository-relative path/, path);
+  }
+});
