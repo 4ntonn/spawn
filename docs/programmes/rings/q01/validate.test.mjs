@@ -217,6 +217,34 @@ test('the CLI still validates when it is reached through a symlinked directory',
   assert.match(usage.stderr, /Usage: node validate\.mjs/);
 });
 
+test('the CLI does not run when imported by an inline caller', () => {
+  const entry = join(directory, 'validate.mjs');
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);",
+      entry,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('the CLI still validates when preloaded with --import', () => {
+  const entry = join(directory, 'validate.mjs');
+  const result = spawnSync(
+    process.execPath,
+    ['--import', entry, entry, '--require-reconciled'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(JSON.parse(result.stdout).valid, false);
+});
+
 test('prototype property names cannot bypass additionalProperties: false', () => {
   const data = copy();
   data.constructor = { injected: true };
