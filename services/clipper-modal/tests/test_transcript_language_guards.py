@@ -61,6 +61,12 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
             "e\u200bn",
             "en\u2028x",
             "en\u2029x",
+            # Blank-rendering but not format characters (Lo/So): Hangul
+            # fillers and braille pattern blank display as nothing too.
+            "\u3164",
+            "\u115f",
+            "\u2800",
+            "e\u2800n",
         ):
             with self.subTest(language=bad_language):
                 with self.assertRaises(PolicyError) as caught:

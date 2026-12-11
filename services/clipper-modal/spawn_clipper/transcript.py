@@ -64,11 +64,12 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
     # so a label of only those would pass as non-empty yet display as
     # nothing, and an embedded one makes distinct labels render the same.
     # ZWNJ/ZWJ stay allowed: real scripts need them. The line/paragraph
-    # separators split the label like a newline would.
+    # separators split the label like a newline would, and the Hangul
+    # fillers / braille pattern blank render blank without being Cf.
     if any(
         ord(char) < 0x20
         or 0x7F <= ord(char) <= 0x9F
-        or char in "\u2028\u2029"
+        or char in "\u2028\u2029\u115f\u2800\u3164"
         or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
         for char in language
     ):
