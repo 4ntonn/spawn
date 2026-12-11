@@ -288,6 +288,27 @@ test("template text rejects control characters but keeps prose whitespace", () =
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("template text must contain visible text, not only blank-rendering characters", () => {
+  for (const value of ["\u2800", "\u3164", "\u200d", "\ufe0f", " \u2800\u3164\u200d "]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["\u2800"];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[0]:") && error.includes("visible text")));
+  const shots = videoTemplate([{ shot_id: "\u2800", description: "Open.", duration_seconds: 5 }]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[0].shot_id:") && error.includes("visible text")));
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("template text rejects bidi embedding, override and isolate controls", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\u202ERoom";
