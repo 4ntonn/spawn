@@ -4,6 +4,16 @@ const str = z.string(),
   visibility = z.enum(["private", "public"]),
   nonneg = z.number().int().nonnegative(),
   decimal = str.regex(/^\d+(\.\d+)?$/);
+// Decimal strings name the same amount when their normalized spellings
+// match ("100" and "100.0"); compare textually so long amounts keep
+// full precision.
+const sameDecimal = (a: string, b: string) => {
+  const normalize = (value: string) => {
+    const [whole, fraction = ""] = value.split(".");
+    return `${whole.replace(/^0+(?=\d)/, "")}.${fraction.replace(/0+$/, "")}`;
+  };
+  return normalize(a) === normalize(b);
+};
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -108,6 +118,26 @@ export const run = z
       message: "run.attempt_count must be at least run.attempts.length",
     },
   )
+  // usage mirrors the top-level amounts (the transform below fills each
+  // from the other), so a payload carrying both spellings of one amount
+  // must not disagree about what was spent or held.
+  .superRefine((value, ctx) => {
+    for (const field of ["spent_micro_usd", "held_micro_usd"] as const) {
+      const mirrored = value.usage?.[field];
+      const topLevel = value[field];
+      if (
+        mirrored !== undefined &&
+        topLevel !== undefined &&
+        !sameDecimal(mirrored, topLevel)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["usage", field],
+          message: `run.usage.${field} must match run.${field}`,
+        });
+      }
+    }
+  })
   .transform((value) => {
     const attempt = value.attempts?.length
       ? value.attempts.reduce((latest, item) =>
