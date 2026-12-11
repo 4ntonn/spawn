@@ -89,4 +89,59 @@ describe("characterRequest artifact pin consistency", () => {
       );
     }
   });
+
+  it("rejects conflicting pins for the same artifact_id across input_references and frame_images", () => {
+    const parsed = characterRequest.safeParse({
+      ...base,
+      input_references: [
+        { type: "image", role: "identity", artifact: makePin("art-1") },
+      ],
+      frame_images: [
+        {
+          frame_type: "first_frame",
+          artifact: makePin("art-1", "b".repeat(64)),
+        },
+      ],
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["frame_images"],
+            message: "Conflicting pins for the same artifact_id",
+          }),
+        ]),
+      );
+    }
+  });
+
+  it("does not flag the same pin across input_references and frame_images as conflicting", () => {
+    const parsed = characterRequest.safeParse({
+      ...base,
+      input_references: [
+        { type: "image", role: "identity", artifact: makePin("art-1") },
+      ],
+      frame_images: [{ frame_type: "first_frame", artifact: makePin("art-1") }],
+    });
+    // Supplying both lists is still rejected by the pre-existing
+    // "Choose references or keyframes" rule, but the identical pin must
+    // not be reported as a conflicting pin.
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            message: "Choose references or keyframes",
+          }),
+        ]),
+      );
+      expect(
+        parsed.error.issues.some(
+          (issue) =>
+            issue.message === "Conflicting pins for the same artifact_id",
+        ),
+      ).toBe(false);
+    }
+  });
 });

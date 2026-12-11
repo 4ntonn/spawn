@@ -234,6 +234,10 @@ const characterRequestBase = z.discriminatedUnion("kind", [
       // first + last frame), but every pin naming that artifact_id must
       // describe the same artifact: a different owner, project, hash or
       // mime type is a contradictory pin, not a second reference.
+      // One shared map across both lists: the invariant is per request,
+      // so a pin in frame_images must also agree with any pin for the
+      // same artifact_id in input_references (and vice versa).
+      const pins = new Map<string, string>();
       const checkPins = (
         artifacts: readonly {
           artifact_id: string;
@@ -244,7 +248,6 @@ const characterRequestBase = z.discriminatedUnion("kind", [
         }[],
         path: string,
       ) => {
-        const pins = new Map<string, string>();
         for (const artifact of artifacts) {
           const pin = [
             artifact.owner_id,
