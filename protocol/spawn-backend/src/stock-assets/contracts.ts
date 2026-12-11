@@ -7,23 +7,33 @@ const reference = z.string().min(1).max(256);
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const slot = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const canonicalKeyPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+function isCanonicalNonzero32Bytes(value: string): boolean {
+  if (!canonicalKeyPattern.test(value)) return false;
+  try {
+    const bytes = bs58.decode(value);
+    return (
+      bytes.length === 32 &&
+      bytes.some((x) => x !== 0) &&
+      bs58.encode(bytes) === value
+    );
+  } catch {
+    return false;
+  }
+}
 export const stockPublicKeySchema = z
   .string()
   .regex(canonicalKeyPattern)
-  .refine((value) => {
-    if (!canonicalKeyPattern.test(value)) return false;
-    try {
-      const bytes = bs58.decode(value);
-      return (
-        bytes.length === 32 &&
-        bytes.some((x) => x !== 0) &&
-        bs58.encode(bytes) === value
-      );
-    } catch {
-      return false;
-    }
-  }, "Canonical nonzero Solana key required");
-const genesisHash = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  .refine(isCanonicalNonzero32Bytes, "Canonical nonzero Solana key required");
+// A genesis hash is a 32-byte hash, so the bare base58 length pattern is not
+// enough: it also admits the zero hash and strings decoding to 23 or 33
+// bytes. Hold it to the same canonical form as a public key.
+const genesisHash = z
+  .string()
+  .regex(canonicalKeyPattern)
+  .refine(
+    isCanonicalNonzero32Bytes,
+    "Canonical nonzero genesis hash required",
+  );
 const digits = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 const positiveDigits = digits.refine((value) => value !== "0");
 const canonicalRawPattern = /^(0|[1-9][0-9]{0,19})$/;
@@ -269,6 +279,19 @@ export const stockMintEvidenceSchema = z
   .refine(orderedTimes);
 export type StockMintEvidence = z.infer<typeof stockMintEvidenceSchema>;
 
+/** QuoteControl is conditional on the admission source, in evidence and in
+ * the snapshot admission alike: global admission has no quote control, and
+ * quote-control admission names the admission account itself. */
+function quoteControlMatchesSource(value: {
+  source: "global" | "quote_control";
+  admission_account: string;
+  quote_control: string | null;
+}): boolean {
+  return value.source === "global"
+    ? value.quote_control === null
+    : value.quote_control === value.admission_account;
+}
+
 export const stockPumpEvidenceSchema = z
   .object({
     identity: stockInstrumentIdentitySchema,
@@ -286,7 +309,11 @@ export const stockPumpEvidenceSchema = z
     ...chainObservation,
   })
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    quoteControlMatchesSource,
+    "QuoteControl is conditional on the admission source",
+  );
 export type StockPumpEvidence = z.infer<typeof stockPumpEvidenceSchema>;
 
 const pumpAdmissionSchema = z
@@ -302,10 +329,7 @@ const pumpAdmissionSchema = z
   })
   .strict()
   .refine(
-    (value) =>
-      value.source === "global"
-        ? value.quote_control === null
-        : value.quote_control === value.admission_account,
+    quoteControlMatchesSource,
     "QuoteControl is conditional on the admission source",
   );
 
