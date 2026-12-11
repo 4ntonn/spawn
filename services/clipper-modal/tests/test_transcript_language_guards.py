@@ -46,6 +46,40 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                 )
                 self.assertEqual(result["language"], expected)
 
+    def test_rejects_zero_width_and_format_characters_in_language(self):
+        # The language is an identifier-like evidence label: a zero-width or
+        # other format character renders blank (or not at all), so a label of
+        # only those passes as non-empty yet displays as nothing, and an
+        # embedded one makes distinct labels render identically. Line and
+        # paragraph separators split the label the same way a newline would.
+        for bad_language in (
+            "\u200b",
+            "\u2060",
+            "\ufeff",
+            "\u00ad",
+            "\u061c",
+            "e\u200bn",
+            "en\u2028x",
+            "en\u2029x",
+        ):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": []},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_joiners_in_a_visible_language_label_stay_allowed(self):
+        # ZWNJ/ZWJ are format characters too, but real scripts need them.
+        result = normalize_transcript(
+            {"language": "fa\u200cIR", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(result["language"], "fa\u200cIR")
+
 
 if __name__ == "__main__":
     unittest.main()
