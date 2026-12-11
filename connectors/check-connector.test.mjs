@@ -137,6 +137,18 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://foo.test/callback',
     'https://db.internal/callback',
     'https://router.home.arpa/callback',
+    // Remaining special-use TLDs (.example, .onion, .alt, non-home .arpa)
+    // and single-label hosts: none can name a public https host or carry a
+    // publicly trusted certificate, same as .local/.test/.internal above.
+    'https://agent.example/callback',
+    'https://agent.example./callback',
+    'https://example/callback',
+    'https://foo.onion/callback',
+    'https://foo.alt/callback',
+    'https://foo.arpa/callback',
+    'https://in-addr.arpa/callback',
+    'https://intranet/callback',
+    'https://intranet./callback',
     'https://localhost./callback',
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
@@ -234,7 +246,7 @@ test('rejects client_secret, unknown keys, none/loopback mismatch, and unverifie
     /loopback_redirect_forbidden_for_none_mode/,
   );
   assert.throws(
-    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example/callback'] }), ALLOWED_SCOPES),
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example.com/callback'] }), ALLOWED_SCOPES),
     /loopback_redirect_required/,
   );
   assert.throws(
@@ -591,6 +603,17 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://foo.test/docs',
     'https://db.internal/docs',
     'https://router.home.arpa/docs',
+    // Same remaining special-use TLDs and single-label hosts as
+    // redirect_uris refuse.
+    'https://agent.example/docs',
+    'https://agent.example./docs',
+    'https://example/docs',
+    'https://foo.onion/docs',
+    'https://foo.alt/docs',
+    'https://foo.arpa/docs',
+    'https://in-addr.arpa/docs',
+    'https://intranet/docs',
+    'https://intranet./docs',
     'https://foo.invalid/docs',
     'https://invalid/docs',
     'https://invalid./docs',
@@ -704,6 +727,9 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     'https://192.0.3.1/callback',
     'https://198.17.0.1/callback',
     'https://198.20.0.1/callback',
+    // The .example refusal is the TLD only: example.com is a second-level
+    // name under a public TLD and stays accepted.
+    'https://example.com/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(
@@ -724,6 +750,7 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     'https://192.0.3.1/docs',
     'https://198.17.0.1/docs',
     'https://198.20.0.1/docs',
+    'https://example.com/docs',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,

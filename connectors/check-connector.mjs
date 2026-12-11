@@ -299,7 +299,28 @@ function isReservedHttpsHost(hostname) {
     host === 'internal' ||
     host.endsWith('.internal') ||
     host === 'home.arpa' ||
-    host.endsWith('.home.arpa')
+    host.endsWith('.home.arpa') ||
+    // The rest of the special-use registry, same rationale: .example is
+    // reserved for documentation (RFC 2606 — the TLD only; example.com is a
+    // second-level name and is not refused here), .onion names Tor onion
+    // services rather than public DNS hosts (RFC 7686), .alt is reserved
+    // for alternative naming systems (RFC 9476), and .arpa is DNS
+    // infrastructure (in-addr.arpa, ip6.arpa, home.arpa above), never a
+    // public https host.
+    host === 'example' ||
+    host.endsWith('.example') ||
+    host === 'onion' ||
+    host.endsWith('.onion') ||
+    host === 'alt' ||
+    host.endsWith('.alt') ||
+    host === 'arpa' ||
+    host.endsWith('.arpa') ||
+    // A single-label host (https://intranet/…) is a local/search-domain
+    // name, not a public FQDN, so it cannot carry a publicly trusted
+    // certificate either. Bracketed IPv6 literals are exempt: they contain
+    // no dot when written without an embedded IPv4 part, and the private /
+    // special-use IPv6 checks above already judge them.
+    (!host.includes('.') && !host.startsWith('['))
   );
 }
 
