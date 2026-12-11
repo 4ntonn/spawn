@@ -152,9 +152,14 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
  // that reaches this policy's reserved sum and breaks either bound is forged
  // too — even when the action itself is real. Entries under another economy
  // or policy version never reach this reserved sum and are left alone.
+ // Identity is part of the same invariant: the writer blocks a proposal
+ // whose agent_id or owner_id differs from the binding
+ // (PROPOSAL_IDENTITY_MISMATCH), so an eligible entry under this economy and
+ // policy version carrying a foreign agent or owner is forged as well.
  if(context&&entry.proposal.economy_id===context.binding.economy_id&&entry.proposal.policy_version===context.policy.version){
   requireCondition(context.policy.allowed_actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
   requireCondition(requested<=lamports(context.policy.max_proposal_lamports),'INVALID_PROPOSAL_AUDIT');
+  requireCondition(entry.proposal.agent_id===context.binding.agent_id&&entry.proposal.owner_id===context.binding.owner_id,'INVALID_PROPOSAL_AUDIT');
  }
 }
 // recordEconomyProposal is idempotent by proposal_id, so a stored ledger can
