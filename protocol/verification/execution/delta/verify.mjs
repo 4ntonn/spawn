@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedFile, readDelivery, runPinnedVerifier } from '../handoff.mjs';
-import { canonicalJson, verifyEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
 
 const localJson = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const mission = localJson('./mission.json');
@@ -47,7 +47,7 @@ export async function prepareDelta(delivery, stage, input, artifact) {
     throw Error('expected Delta candidate delivery');
   }
   const inputDigest = sha(candidateBytes);
-  const { envelope, envelope_sha256 } = await verifyEnvelope(originalDelivery, tagged);
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(originalDelivery, tagged);
   const payload = envelope?.payload;
   if (!payload || typeof payload !== 'object' || !['candidate', 'correction'].includes(payload.kind)) {
     throw Error('expected Delta candidate delivery');
