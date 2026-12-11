@@ -140,6 +140,12 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
     await assert.rejects(replayBullProof({ ...reopened, request: { ...request, selected_input: { ...request.selected_input, revision: 2 } } }), /BULL_PROOF_ORIGINAL_MISMATCH/);
     assert.throws(() => proofCriterion(request, 'automatic'), /BULL_PROOF_PROFILE_UNSUPPORTED/);
     assert.throws(() => proofCriterion({ ...request, selected_input: { ...request.selected_input, classification: 'private' } }, PROFILE), /BULL_PROOF_INPUT_UNSUPPORTED/);
+    // A selected_input_policy commits the exact input size; above the proof
+    // path's 4096-byte cap no prepare/replay/verify call could ever accept
+    // the input, so the pin must not be minted.
+    const inputPolicy = byte_length => ({ schema: 'bull_peer_selected_input.v1', media_type: 'text/plain', byte_length, max_bytes: 8192 });
+    assert.throws(() => proofCriterion({ ...request, selected_input_policy: inputPolicy(4097) }, PROFILE), /BULL_PROOF_INPUT_UNSUPPORTED/);
+    assert.equal(typeof proofCriterion({ ...request, selected_input_policy: inputPolicy(4096) }, PROFILE), 'string');
   });
   await t.test('rejects unrelated research delivery and wrong commercial statement even with a valid envelope hash', async () => {
     const historical = JSON.parse(readFileSync(new URL('delivery.json', fixture), 'utf8'));
