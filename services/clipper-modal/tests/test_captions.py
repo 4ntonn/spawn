@@ -364,6 +364,12 @@ class RunnerFinalCaptionsTest(unittest.TestCase):
         unlisted["words"] = "not a list"
         clips = self._final_clips([unlisted])
         self.assertEqual([clip["captions"] for clip in clips], [[], []])
+        for words in ([{"end_ms": 10_000, "text": "alpha"}],
+                      [{"start_ms": 0, "text": "alpha"}]):
+            missing = _word_timed_segment()
+            missing["words"] = words
+            clips = self._final_clips([missing])
+            self.assertEqual([clip["captions"] for clip in clips], [[], []])
 
     def test_segments_fully_inside_a_clip_keep_their_caption(self):
         clips = self._final_clips([

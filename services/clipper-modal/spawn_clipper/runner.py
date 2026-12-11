@@ -381,7 +381,7 @@ def _words_between(segment: dict, start: int, end: int) -> list[dict]:
         try:
             word_start = int(word["start_ms"])
             word_end = int(word["end_ms"])
-        except (TypeError, ValueError, OverflowError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             return []
         text = str(word.get("text") or "").strip()
         if word_end <= word_start or not text:
