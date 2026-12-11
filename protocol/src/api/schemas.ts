@@ -388,10 +388,12 @@ export const publicRoom = z
     // one agent or once by two different agents. (A public_tasks entry
     // that mirrors a room-level task is the same task, not a duplicate.)
     const publicTaskIds = new Set<string>();
+    const roomTasks = new Map(value.tasks.map((task) => [task.task_id, task]));
     for (let i = 0; i < value.agents.length; i++) {
       const publicTasks = value.agents[i]!.public_tasks ?? [];
       for (let j = 0; j < publicTasks.length; j++) {
-        const taskId = publicTasks[j]!.task_id;
+        const publicTask = publicTasks[j]!;
+        const taskId = publicTask.task_id;
         if (publicTaskIds.has(taskId)) {
           ctx.addIssue({
             code: "custom",
@@ -400,6 +402,24 @@ export const publicRoom = z
           });
         }
         publicTaskIds.add(taskId);
+        // A public_tasks entry that mirrors a room-level task is the same
+        // task (see above), so it must carry the same title, output and
+        // agent — otherwise one task_id publishes two different tasks
+        // depending on which listing a reader renders.
+        const roomTask = roomTasks.get(taskId);
+        if (
+          roomTask &&
+          (roomTask.title !== publicTask.title ||
+            roomTask.output !== publicTask.output ||
+            roomTask.agent_id !== publicTask.agent_id)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "task_id"],
+            message:
+              "publicRoom public_tasks entry must match the room task it mirrors",
+          });
+        }
       }
     }
   });
