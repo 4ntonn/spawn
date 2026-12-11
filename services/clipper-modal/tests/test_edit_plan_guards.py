@@ -28,7 +28,7 @@ def _render_clip(manifest):
         "out_ms": plan["spans"][0]["source_out_ms"],
         "aspect": "9:16",
         "edit_manifest": manifest,
-        "put_url": "https://objects.example.test/output.mp4",
+        "put_url": "https://objects.example.com/output.mp4",
     }
 
 

@@ -219,7 +219,13 @@ for _host in ("tiktok.com", "www.tiktok.com", "m.tiktok.com"):
     _IMPORT_PLATFORMS[_host] = ("tiktok", ("tiktok",))
 _IMPORT_PLATFORMS["vm.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
 _IMPORT_PLATFORMS["vt.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
-_BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".corp", ".intranet", ".arpa")
+# .example/.invalid/.test (RFC 2606/6761), .onion (RFC 7686) and .alt
+# (RFC 9476) are special-use names that can never name a public host, the
+# same refusal connectors/check-connector.mjs applies to https hosts.
+_BLOCKED_SUFFIXES = (
+    ".localhost", ".local", ".internal", ".lan", ".home", ".corp",
+    ".intranet", ".arpa", ".example", ".invalid", ".test", ".onion", ".alt",
+)
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
@@ -269,6 +275,12 @@ def assert_public_addresses(addresses: list[str]) -> None:
             # link-local to ipaddress (it even reports is_global), yet it
             # names a local site, never a public import host.
             or getattr(address, "is_site_local", False)
+            # Documentation 3fff::/20 (RFC 9637) likewise reports
+            # is_global and neither private nor reserved in ipaddress.
+            or (
+                isinstance(address, ipaddress.IPv6Address)
+                and int(address) >> 108 == 0x3FFF0
+            )
             or address.is_private
             or address.is_unspecified
         ):
