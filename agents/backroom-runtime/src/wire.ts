@@ -66,8 +66,29 @@ function readDenseParts(content: unknown, code: string): unknown[] {
   }
 }
 
-function textContent(content: string | readonly { type: string; text?: string }[]): string {
-  if (typeof content === 'string') return content;
+// The finished wire text is capped at MAX_WIRE_BYTES, but that check runs
+// after every message has been joined and canonicalized. Repeated references
+// to one long string (shared message/part objects) expand far beyond the
+// in-memory graph before the check sees them: 5,000 messages sharing a
+// 100k string materialize ~500M characters. Charge each retained text piece
+// (plus a separator/overhead allowance) against the wire cap as it is read,
+// so an over-cap request is refused before the expansion is built. A text
+// piece contributes at least its UTF-16 length to the wire bytes, so this
+// never refuses a request the byte check would have accepted.
+class WireBudget {
+  private used = 0;
+  charge(units: number): void {
+    this.used += units;
+    requireCondition(this.used <= MAX_WIRE_BYTES, 'NATIVE_REQUEST_TOO_LARGE');
+  }
+}
+
+function textContent(content: string | readonly { type: string; text?: string }[],
+  budget: WireBudget): string {
+  if (typeof content === 'string') {
+    budget.charge(content.length);
+    return content;
+  }
   const parts = readDenseParts(content, 'NATIVE_TEXT_CONTENT_REQUIRED');
   const texts: string[] = [];
   for (const part of parts) {
@@ -78,6 +99,7 @@ function textContent(content: string | readonly { type: string; text?: string }[
     requireCondition(typeDesc !== undefined && 'value' in typeDesc && typeDesc.value === 'text' &&
       textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
     'NATIVE_TEXT_CONTENT_REQUIRED');
+    budget.charge(textDesc.value.length + 1);
     texts.push(textDesc.value);
   }
   return texts.join('\n');
@@ -165,6 +187,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     }
     roles.push(readOwnData(item, 'role', 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED'));
   }
+  const budget = new WireBudget();
   const systemMessages: TranscriptContext['messages'] = [];
   for (let i = 0; i < snapshotMessages.length; i++) {
     if (roles[i] !== 'system') continue;
@@ -173,7 +196,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     let sections: Record<string, string | null> | undefined;
     let ts: unknown;
     try {
-      text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[]);
+      text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[], budget);
       sections = readSystemSections((message as { sections?: unknown }).sections, 'NATIVE_TEXT_CONTENT_REQUIRED');
       ts = (message as { timestamp?: unknown }).timestamp;
     } catch (error) {
@@ -193,6 +216,19 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   } catch {
     throw new Error('NATIVE_TOOL_PARAMETERS_INVALID');
   }
+  // Only the sections that survive replay reach the prompt (a later message
+  // may replace or delete an earlier section), so charge the final values
+  // before getCurrentSystemPrompt joins them.
+  const finalSections = new Map<string, string>();
+  for (const message of systemMessages) {
+    const sections = (message as { sections?: Record<string, string | null> }).sections;
+    if (!sections) continue;
+    for (const [name, value] of Object.entries(sections)) {
+      if (value === null) finalSections.delete(name);
+      else finalSections.set(name, value);
+    }
+  }
+  for (const value of finalSections.values()) budget.charge(value.length + 2);
   let system: string;
   try {
     system = getCurrentSystemPrompt(systemMessages);
@@ -209,11 +245,12 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       let userText: string;
       try {
         const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
-        userText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+        userText = textContent(rawContent as string | readonly { type: string; text?: string }[], budget);
       } catch (error) {
         if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
         throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
       }
+      budget.charge(27);
       messages.push({ role: 'user', content: userText });
     } else if (role === 'toolResult') {
       const toolCallId = readOwnData(message, 'toolCallId', 'NATIVE_TOOL_CALL_ID_INVALID');
@@ -226,11 +263,12 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       let toolText: string;
       try {
         const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
-        toolText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+        toolText = textContent(rawContent as string | readonly { type: string; text?: string }[], budget);
       } catch (error) {
         if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
         throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
       }
+      budget.charge(45 + toolCallId.length);
       messages.push({ role: 'tool', tool_call_id: toolCallId, content: toolText });
     } else if (role === 'assistant') {
       // A turn that ended in an error or an abort is not a reply. The provider
@@ -258,6 +296,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
         if (partType === 'text') {
           const textVal = readOwnData(part, 'text', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
           requireCondition(typeof textVal === 'string', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          budget.charge(textVal.length + 1);
           texts.push(textVal);
         } else if (partType === 'toolCall') {
           const idVal = readOwnData(part, 'id', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
@@ -282,6 +321,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
           } catch {
             throw new Error('NATIVE_TOOL_ARGUMENTS_INVALID');
           }
+          budget.charge(canonicalArgs.length + idVal.length + nameVal.length + 64);
           calls.push({
             id: idVal,
             type: 'function',
@@ -295,6 +335,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       // The chat-completions wire refuses an assistant message that has neither
       // content nor tool calls, so a turn with nothing to replay is left out.
       if (!text && !calls.length) continue;
+      budget.charge(32);
       for (const id of callIds) declaredCallIds.add(id);
       messages.push({ role: 'assistant', content: text || null,
         ...(calls.length ? { tool_calls: calls } : {}) });
@@ -309,6 +350,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     requireCondition(typeof tool.description === 'string' &&
       tool.parameters !== null && typeof tool.parameters === 'object' && !Array.isArray(tool.parameters),
     'NATIVE_TOOL_PARAMETERS_INVALID');
+    budget.charge(tool.name.length + tool.description.length + 64);
     return { type: 'function', function: {
       name: tool.name, description: tool.description, parameters: tool.parameters,
     } };
