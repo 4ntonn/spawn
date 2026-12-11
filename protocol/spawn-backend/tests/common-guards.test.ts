@@ -51,6 +51,21 @@ describe("common.ts guards", () => {
     expect(noSecrets("secret: short")).toBe(true);
     expect(noSecrets("the secret ingredient is love and patience")).toBe(true);
     expect(noSecrets("client_secret is required in the config")).toBe(true);
+    // Pasted JSON/YAML quotes the label, so the closing quote sits between
+    // the label and the colon; *_secret labels (webhook_secret, app_secret)
+    // and secret_key are the same leak, and \bsecret alone cannot match
+    // after an underscore.
+    expect(noSecrets('"client_secret": "a1b2c3d4e5f6"')).toBe(false);
+    expect(noSecrets("'webhook_secret': 'a1b2c3d4e5f6a7b8'")).toBe(false);
+    expect(noSecrets("webhook_secret=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("app_secret=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("secret_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    // Short quoted values, redacted/placeholder markers and prose still pass.
+    expect(noSecrets('"client_secret": "short"')).toBe(true);
+    expect(noSecrets('"client_secret": "redacted"')).toBe(true);
+    expect(noSecrets("webhook_secret=redacted")).toBe(true);
+    expect(noSecrets('"secret": "placeholder"')).toBe(true);
+    expect(noSecrets("webhook_secret is required in the config")).toBe(true);
   });
 
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
