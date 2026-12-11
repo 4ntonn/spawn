@@ -208,6 +208,7 @@ function jpeg(bytes: Uint8Array): Measurement {
   let scans = 0;
   let components = 0;
   let componentIds: number[] = [];
+  let componentBlocks: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -260,6 +261,11 @@ function jpeg(bytes: Uint8Array): Measurement {
       // Annex B.2.2): a scan selector names its component by id, so a
       // repeated id leaves the scan ambiguous.
       requireValue(new Set(componentIds).size === components);
+      // Data units per MCU of each component: its sampling factors H x V.
+      componentBlocks = Array.from({ length: components }, (_, i) => {
+        const sampling = bytes[payload + 7 + 3 * i];
+        return (sampling >> 4) * (sampling & 0x0f);
+      });
       imageDimensions(width, height);
     }
     if (marker === 0xdb) {
@@ -358,6 +364,17 @@ function jpeg(bytes: Uint8Array): Measurement {
       requireValue(
         new Set(selectors).size === count &&
           selectors.every((id) => componentIds.includes(id)),
+      );
+      // An interleaved scan (more than one component) codes each MCU as
+      // the components' H x V data units together, at most 10 in all
+      // (ITU-T T.81 Annex B.2.3). libjpeg-turbo stops on a larger MCU
+      // ("Sampling factors too large for interleaved scan").
+      requireValue(
+        count === 1 ||
+          selectors.reduce(
+            (sum, id) => sum + componentBlocks[componentIds.indexOf(id)],
+            0,
+          ) <= 10,
       );
       // Each selector's second byte packs the DC and AC Huffman table
       // identifiers (Td/Ta, ITU-T T.81 Annex B.2.3), each 0 to 3 like
