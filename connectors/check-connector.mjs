@@ -424,6 +424,10 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   if (status === 'verified') {
     if (clientId === null) throw new Error('verified_requires_client_id');
     if (!verifiedHostVersion) throw new Error('verified_requires_host_version');
+  } else if (verifiedHostVersion) {
+    // The field asserts a host build was verified; a proposed/documented
+    // manifest carrying it claims verification its status denies.
+    throw new Error('verified_host_version_requires_verified_status');
   }
 
   if (Object.prototype.hasOwnProperty.call(manifest, 'setup_command')) {
