@@ -81,7 +81,12 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   }
   const { name, symbol, description, image, showName, createdOn, website } = snapshot;
   validateText(name,32,'INVALID_NAME'); validateText(symbol,13,'INVALID_SYMBOL');
-  requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
+  // The description is permanent public metadata like the name/symbol, so it
+  // gets the same rendering rules as validateText (blank-rendering text,
+  // controls, bidi overrides), while keeping ordinary multiline prose legal.
+  requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048
+    && description.replace(/[\u200b\u2060\ufeff]/gu, '').trim().length > 0
+    && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(description), 'INVALID_DESCRIPTION');
   validatePublicHttps(image); validatePublicHttps(createdOn);
   if (website !== undefined) validatePublicHttps(website);
   requireCondition(typeof showName === 'boolean', 'INVALID_METADATA');
