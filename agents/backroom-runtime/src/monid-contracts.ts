@@ -399,7 +399,14 @@ export function defaultProfileForRoom(input: {
   continuationPoint: string;
   actorAssignment: { actorId: string; role: string };
 }): MonidRoomCapabilityProfile {
-  return {
+  // Validate the constructed profile against its own schema instead of
+  // returning one the contract itself rejects: empty stageRequirements
+  // derived an empty allowedEffects (both require minLength 1), a roomId
+  // over 186 characters overflowed the identifier cap once prefixed, and
+  // malformed digests/identifiers in the input passed through unchecked.
+  // Such a profile was only refused later, at parse time, far from the
+  // construction that produced it.
+  return parseRoomCapabilityProfile({
     version: MONID_PROFILE_VERSION,
     profileId: `monid-default-${input.roomId}`,
     sourceDefinitionHash: input.sourceDefinitionHash,
@@ -418,7 +425,7 @@ export function defaultProfileForRoom(input: {
     reviewer: input.reviewer,
     continuationPoint: input.continuationPoint,
     supersedes: undefined,
-  };
+  });
 }
 
 /**
