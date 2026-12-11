@@ -332,7 +332,12 @@ async function main() {
   if (
     catalogueParsed &&
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
-    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+    // The catalogue is the seeded platform rooms (six in v1): an emptied
+    // or truncated templates list must fail here, not pass as a valid
+    // catalogue of zero rooms and seed nothing.
+    check(errors, `${catalogueWhere} templates`,
+      Array.isArray(catalogue.templates) && catalogue.templates.length >= 1,
+      "must be a list of at least one room")
   ) {
     check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
       'must be "spawn.platform-room-seeds.v1"');
