@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { observeRuntime } from './bull-base-runtime-rpc.mjs';
 
 const endpoints = ['https://a.example/rpc', 'https://b.example/rpc'];
@@ -175,4 +175,14 @@ test('same host and unsafe URL fail before dispatch', async () => {
   for (const bad of [['https://a.example/1','https://a.example/2'],['https://a.example','https://a.example.'],['http://a.example','https://b.example'],['https://user:secret@a.example','https://b.example']]) {
     await assert.rejects(observeRuntime({endpoints:bad,expectedRuntime:code,fetchImpl:()=>assert.fail('unexpected network')}),/ENDPOINT/);
   }
+});
+
+test('importing the module from an inline caller does not run the runtime observation', () => {
+  const script = fileURLToPath(new URL('./bull-base-runtime-rpc.mjs', import.meta.url));
+  const imported = spawnSync(process.execPath, ['--input-type=module', '-e',
+    "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.observeRuntime);",
+    script], { encoding:'utf8', env:{...process.env, BULL_BASE_RPC_A:'', BULL_BASE_RPC_B:''} });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, 'function\n');
+  assert.equal(imported.stderr, '');
 });
