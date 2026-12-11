@@ -317,6 +317,35 @@ test('unavailableCapabilities does not let another room’s binding shadow this 
   ]);
 });
 
+test('unavailableCapabilities does not let a stale same-room binding shadow an enabled one', () => {
+  const readRoute = route({ routeId: 'route-read-01' });
+  // profile() requires read + artifact; the read route covers only read, so
+  // artifact stays unavailable in every case below.
+  const artifactOnly = [
+    { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+  ];
+  // A disabled binding for the same room and route listed before the
+  // enabled one must not hide the enabled route.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ state: 'disabled' }), binding()], NOW),
+    artifactOnly);
+  // Same for an expired binding listed before the enabled one.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ expiresAt: '2026-12-09T00:00:00.000Z' }), binding()], NOW),
+    artifactOnly);
+  // With only the stale bindings, read is still truthfully unavailable.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ state: 'disabled' }),
+        binding({ expiresAt: '2026-12-09T00:00:00.000Z' })], NOW),
+    [
+      { stageId: 'step-01', effectClass: 'read', reason: 'MONID_NO_ENABLED_ROUTE' },
+      { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+    ]);
+});
+
 test('version negotiation accepts a known version and rejects an unknown one', () => {
   assert.equal(negotiateMonidVersion([MONID_PROFILE_VERSION], MONID_PROFILE_VERSION), MONID_PROFILE_VERSION);
   assert.throws(() => negotiateMonidVersion([MONID_PROFILE_VERSION], 'spawn.monid-capability-profile.v2'),

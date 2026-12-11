@@ -435,13 +435,14 @@ export function unavailableCapabilities(
   const unavailable: Array<{ stageId: string; effectClass: MonidEffectClass; reason: string }> = [];
   for (const requirement of profile.stageRequirements) {
     for (const effect of requirement.allowedEffects) {
-      const covered = routes.some((route) => {
-        if (!route.effectClasses.includes(effect)) return false;
-        const check = isRouteExecutableForRoom(profile, route,
-          bindings.find((binding) => binding.routeId === route.routeId && binding.roomId === profile.roomId),
-          requirement.stageId, nowMs);
-        return check.executable;
-      });
+      // Any executable (route, binding) pair covers the effect. Taking only
+      // the first same-room binding for a route would let a stale disabled
+      // or expired binding listed before an enabled one falsely report the
+      // effect as unavailable.
+      const covered = routes.some((route) => route.effectClasses.includes(effect) &&
+        bindings.some((binding) => binding.routeId === route.routeId &&
+          binding.roomId === profile.roomId &&
+          isRouteExecutableForRoom(profile, route, binding, requirement.stageId, nowMs).executable));
       if (!covered) {
         unavailable.push({ stageId: requirement.stageId, effectClass: effect, reason: 'MONID_NO_ENABLED_ROUTE' });
       }
