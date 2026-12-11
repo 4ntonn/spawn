@@ -43,4 +43,32 @@ describe('sha256 runtime input validation', () => {
         err instanceof LaunchError && err.code === 'INVALID_HASH_INPUT',
     );
   });
+
+  it('rejects revoked Proxy and out-of-bounds resized buffers, and ignores forged subclass iterators', async () => {
+    const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array([1, 2, 3]), {});
+    revoke();
+    const ResizableArrayBuffer = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { maxByteLength?: number },
+    ) => ArrayBuffer & { resize(n: number): void };
+    const rab = new ResizableArrayBuffer(8, { maxByteLength: 16 });
+    const oob = new Uint8Array(rab, 0, 8);
+    rab.resize(2);
+
+    for (const bad of [revoked, oob]) {
+      await expect(sha256(bad)).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof LaunchError && err.code === 'INVALID_HASH_INPUT',
+      );
+    }
+
+    class ForgedIteratorBytes extends Uint8Array {
+      override *[Symbol.iterator](): ArrayIterator<number> {
+        yield 0xde;
+        yield 0xad;
+      }
+    }
+    const forged = new ForgedIteratorBytes([115, 112, 97, 119, 110]);
+    expect(await sha256(forged)).toBe(await sha256('spawn'));
+  });
 });

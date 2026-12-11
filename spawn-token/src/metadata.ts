@@ -160,23 +160,27 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
 export function canonicalJson(value: unknown): string {
   return serializeCanonical(value, new Set<object>());
 }
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag,
-)?.get;
-
-function isUint8Array(value: unknown): value is Uint8Array {
-  return typedArrayToStringTag?.call(value) === 'Uint8Array';
-}
+)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'length',
+)!.get!;
+const typedArraySet = typedArrayProto.set;
 
 export async function sha256(value: string | Uint8Array): Promise<string> {
   let bytes: Uint8Array<ArrayBuffer>;
   if (typeof value === 'string') {
     bytes = new TextEncoder().encode(value);
   } else {
-    requireCondition(isUint8Array(value), 'INVALID_HASH_INPUT');
     try {
-      bytes = Uint8Array.from(value);
+      if (typedArrayToStringTag.call(value) !== 'Uint8Array') throw new TypeError();
+      const length = typedArrayLength.call(value) as number;
+      bytes = new Uint8Array(new ArrayBuffer(length));
+      typedArraySet.call(bytes, value);
     } catch {
       throw new LaunchError('INVALID_HASH_INPUT');
     }
