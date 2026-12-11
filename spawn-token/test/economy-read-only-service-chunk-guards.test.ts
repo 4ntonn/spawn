@@ -213,4 +213,36 @@ describe('createEconomyReadOnlyService request stream chunk validation', () => {
     }
     expect(f.getGenesisHash).not.toHaveBeenCalled();
   });
+
+  it('cancels the stream and returns 422 when a chunk result throws from its value getter', async () => {
+    const f = fixture();
+    let cancelCalled = false;
+    let reads = 0;
+    const throwingItem = {
+      done: false,
+      get value(): Uint8Array {
+        throw new Error('chunk getter exploded');
+      },
+    };
+    const reader = {
+      async read() {
+        return reads++ === 0 ? throwingItem : { done: true };
+      },
+      async cancel() {
+        cancelCalled = true;
+      },
+      releaseLock() {},
+    };
+    const request = {
+      url: 'https://fixture.internal/economy/genesis',
+      method: 'POST',
+      body: { getReader: () => reader },
+    } as unknown as Request;
+
+    const response = await f.service.fetch(request);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+    expect(cancelCalled).toBe(true);
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
 });
