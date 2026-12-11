@@ -35,6 +35,7 @@ from spawn_clipper.policy import (
     caption_word_text_units,
     refuse_publish_environment,
     suggestion_document,
+    truncate_caption_text,
     validate_caption_style,
     validate_caption_words,
     windows_from_transcript,
@@ -401,7 +402,7 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                 {
                     "start_ms": segment["start_ms"],
                     "end_ms": segment["end_ms"],
-                    "text": segment["text"],
+                    "text": truncate_caption_text(segment["text"]),
                 }
             )
         else:
@@ -418,7 +419,9 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                     {
                         "start_ms": min(word["start_ms"] for word in words),
                         "end_ms": max(word["end_ms"] for word in words),
-                        "text": " ".join(word["text"] for word in words),
+                        "text": truncate_caption_text(
+                            " ".join(word["text"] for word in words)
+                        ),
                     }
                 )
         if len(captions) >= 32:
