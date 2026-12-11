@@ -799,3 +799,52 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     );
   }
 });
+
+test('rejects https hosts that are not valid DNS hostnames', () => {
+  // isReservedHttpsHost refused reserved ranges/names, but a host that
+  // cannot exist in DNS at all passed: underscore labels, empty labels,
+  // hyphen-edged labels and labels over 63 octets can never carry a
+  // publicly trusted certificate, so they cannot be a public https
+  // redirect or docs host either. The clipper import policy already
+  // enforces the same label grammar (_HOST_LABEL in policy.py).
+  for (const uri of [
+    'https://exa_mple.com/callback',
+    'https://example..com/callback',
+    'https://.example.com/callback',
+    'https://-example.com/callback',
+    'https://example-.com/callback',
+    `https://${'a'.repeat(64)}.com/callback`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ docs_url: 'https://exa_mple.com/docs' }),
+      ALLOWED_SCOPES,
+    ),
+    /docs_url_invalid/,
+  );
+  // Punycode labels, a trailing root dot and IP literals stay valid.
+  for (const uri of [
+    'https://xn--nxasmq6b.example.com/callback',
+    'https://example.com./callback',
+    'https://8.8.8.8/callback',
+    `https://${'a'.repeat(63)}.com/callback`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+});
