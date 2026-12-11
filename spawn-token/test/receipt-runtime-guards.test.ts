@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import vm from 'node:vm';
 import { Keypair, PublicKey, Transaction, type AccountInfo } from '@solana/web3.js';
 import { BorshAccountsCoder, BN, type Idl } from '@coral-xyz/anchor';
 import { MintLayout, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
@@ -129,6 +130,48 @@ describe('verifyLaunchReceipt runtime boundary guards', () => {
     expect(await verifyLaunchReceipt(f2.launch, f2.signature, f2.provider, clock)).toEqual({
       status: 'rejected',
       reason: 'BONDING_CURVE_OWNER_MISMATCH',
+    });
+  });
+
+  it('snapshots genuine same-realm and cross-realm Uint8Array account data via TypedArray intrinsics', async () => {
+    const f = await makeFixture();
+    const sameRealmMint = new Uint8Array(f.mintData);
+    const crossRealmCurve = vm.runInNewContext('new Uint8Array(src)', { src: f.curveData });
+    f.provider.getAccount = async address =>
+      address === f.launch.mint_address
+        ? account(sameRealmMint as unknown as Buffer, TOKEN_2022_PROGRAM_ID)
+        : address === f.curve
+          ? account(crossRealmCurve as unknown as Buffer, PUMP_PROGRAM_ID)
+          : null;
+    const result = await verifyLaunchReceipt(f.launch, f.signature, f.provider, clock);
+    expect(result.status).toBe('finalized');
+  });
+
+  it('rejects non-Uint8Array, revoked Proxy, or OOB resized ArrayBuffer account data cleanly', async () => {
+    const f1 = await makeFixture();
+    f1.provider.getAccount = async address =>
+      address === f1.launch.mint_address
+        ? account(Array.from(f1.mintData) as unknown as Buffer, TOKEN_2022_PROGRAM_ID)
+        : address === f1.curve
+          ? account(f1.curveData, PUMP_PROGRAM_ID)
+          : null;
+    expect(await verifyLaunchReceipt(f1.launch, f1.signature, f1.provider, clock)).toEqual({
+      status: 'rejected',
+      reason: 'MALFORMED_TRANSACTION_OR_ACCOUNT',
+    });
+
+    const f2 = await makeFixture();
+    const { proxy, revoke } = Proxy.revocable(f2.curveData, {});
+    revoke();
+    f2.provider.getAccount = async address =>
+      address === f2.launch.mint_address
+        ? account(f2.mintData, TOKEN_2022_PROGRAM_ID)
+        : address === f2.curve
+          ? account(proxy as unknown as Buffer, PUMP_PROGRAM_ID)
+          : null;
+    expect(await verifyLaunchReceipt(f2.launch, f2.signature, f2.provider, clock)).toEqual({
+      status: 'rejected',
+      reason: 'MALFORMED_TRANSACTION_OR_ACCOUNT',
     });
   });
 });
