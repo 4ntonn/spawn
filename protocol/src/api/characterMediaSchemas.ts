@@ -348,11 +348,43 @@ export const characterRecipe = z
     reason: z.string().nullable(),
   })
   .strict()
-  .refine(
-    (value) =>
-      !value.available ||
-      (value.upper_bound_micro_usd !== null && value.reason === null),
-  );
+  .superRefine((value, ctx) => {
+    if (
+      value.available &&
+      (value.upper_bound_micro_usd === null || value.reason !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [value.reason !== null ? "reason" : "upper_bound_micro_usd"],
+        message:
+          "Available recipe must carry an upper bound and no reason",
+      });
+    }
+    if (!value.available && !value.reason?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Unavailable recipe must include a reason",
+      });
+    }
+    // frame_images exist only on the video request shape, and an image
+    // request carries at most 4 input references (video at most 6): a
+    // recipe must not advertise inputs its request kind cannot take.
+    if (value.request.kind === "image" && value.max_frame_images > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_frame_images"],
+        message: "Image recipe must not advertise frame images",
+      });
+    }
+    if (value.request.kind === "image" && value.max_references > 4) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Image recipe must not promise more than 4 references",
+      });
+    }
+  });
 export const characterCapabilities = z
   .object({
     version: z.literal("character-room-capabilities-v1"),
