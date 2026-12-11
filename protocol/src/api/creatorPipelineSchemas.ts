@@ -544,17 +544,35 @@ export const creatorSaveCommand = z
     definition: creatorDefinition,
   })
   .strict()
-  .refine(
-    (value) =>
+  .superRefine((value, ctx) => {
+    if (
       value.pipeline_id === null
-        ? value.expected_revision === 0
-        : value.expected_revision >= 1,
-    {
-      path: ["expected_revision"],
-      message:
-        "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
-    },
-  );
+        ? value.expected_revision !== 0
+        : value.expected_revision < 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["expected_revision"],
+        message:
+          "expected_revision must be 0 for a new pipeline and at least 1 for an existing pipeline",
+      });
+    }
+    value.definition.nodes.forEach((node, index) => {
+      if (
+        node.kind === "generate_video" &&
+        node.input_mode !== undefined &&
+        (node.input_mode === "first_frame") !==
+          (node.reference_artifact_id !== null)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["definition", "nodes", index, "input_mode"],
+          message:
+            "input_mode must be first_frame exactly when a reference artifact is set",
+        });
+      }
+    });
+  });
 export const creatorRevisionCommand = z
   .object({ expected_revision: revision })
   .strict();
