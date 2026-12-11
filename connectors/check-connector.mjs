@@ -78,6 +78,17 @@ function assertBoundedString(v, minLen, maxLen, reason) {
   if (typeof v !== 'string' || hasControlChars(v) || !v.isWellFormed()) throw new Error(reason);
   const trimmed = v.trim();
   if (trimmed.length < minLen || v.length > maxLen) throw new Error(reason);
+  // Default-ignorable format characters (U+200C/U+200D joiners, U+00AD,
+  // U+034F, variation selectors) and the blank fillers outside that property
+  // (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul fillers) render as
+  // nothing and trim() removes none of them, so a display_name of only those
+  // passes the non-empty check yet displays blank in the connector listing.
+  // Strip them from a validation copy only, so joiners inside visible text
+  // (emoji sequences, Persian/Arabic shaping) keep working. Same rule as
+  // mods/check.mjs applies to mod names.
+  if (!v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
+    throw new Error(reason);
+  }
   return v;
 }
 

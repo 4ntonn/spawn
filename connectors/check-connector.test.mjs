@@ -579,6 +579,27 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
   );
 });
 
+test('rejects blank-rendering-only display names but keeps joiners inside visible text', () => {
+  // Default-ignorable format characters and blank fillers render as nothing
+  // and trim() removes none of them, so a display_name made only of them
+  // passes the non-empty check yet displays blank in the connector listing.
+  // mods/check.mjs rejects the same set in mod names.
+  for (const display_name of ['\u200d', '\u200c', '\u00ad\u034f', '\u2800', '\u3164', ' \ufe0f ']) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+      JSON.stringify(display_name),
+    );
+  }
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(
+      makeManifest({ display_name: 'Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent' }),
+      ALLOWED_SCOPES,
+    ),
+  );
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
