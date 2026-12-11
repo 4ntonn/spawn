@@ -83,7 +83,18 @@ function isRealCalendarTimestamp(value: string): boolean {
     date.getUTCDate() === day
   );
 }
-const timestamp = v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'));
+// valibot's isoTimestamp also admits offsets such as `+05` or ` +05:00` that
+// Date.parse cannot read (NaN). The executability gate compares these bounds
+// with Date.parse, so a bound it cannot read must be refused here.
+function isReadableTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+const timestamp = v.pipe(
+  v.string(),
+  v.isoTimestamp(),
+  v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'),
+  v.check(isReadableTimestamp, 'INVALID_MONID_TIMESTAMP'),
+);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -338,7 +349,9 @@ export function isRouteExecutableForRoom(
   if (!Number.isFinite(nowMs)) {
     return { executable: false, reason: 'MONID_CLOCK_INVALID' };
   }
-  if (binding.expiresAt !== undefined && nowMs > Date.parse(binding.expiresAt)) {
+  // Written as !(now <= bound) so a bound Date.parse cannot read (NaN) fails
+  // closed instead of comparing false and never expiring.
+  if (binding.expiresAt !== undefined && !(nowMs <= Date.parse(binding.expiresAt))) {
     return { executable: false, reason: 'MONID_BINDING_EXPIRED' };
   }
   const requirement = profile.stageRequirements.find((stage) => stage.stageId === stageId);
@@ -351,7 +364,7 @@ export function isRouteExecutableForRoom(
   if (forbidden.length > 0) {
     return { executable: false, reason: 'MONID_EFFECT_NOT_PERMITTED' };
   }
-  if (nowMs < Date.parse(route.validFrom) || nowMs > Date.parse(route.validUntil)) {
+  if (!(nowMs >= Date.parse(route.validFrom) && nowMs <= Date.parse(route.validUntil))) {
     return { executable: false, reason: 'MONID_ROUTE_EXPIRED' };
   }
   return { executable: true };

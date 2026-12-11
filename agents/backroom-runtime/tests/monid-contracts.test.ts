@@ -213,6 +213,33 @@ test('an expired room binding cannot execute even when the route is in window', 
     { executable: false, reason: 'MONID_CLOCK_INVALID' });
 });
 
+test('a window bound Date.parse cannot read never leaves a binding or route executable', () => {
+  // isoTimestamp accepts an hour-only or space-separated offset, but Date.parse
+  // returns NaN for it. Both bounds below are long past.
+  const unreadable = ['2026-12-09T00:00:00+00', '2026-12-09T00:00:00 +00:00'];
+  for (const value of unreadable) {
+    assert.ok(Number.isNaN(Date.parse(value)));
+    assert.throws(() => parseRoomRouteBinding({ ...binding(), expiresAt: value }), /INVALID_MONID_TIMESTAMP/);
+    assert.throws(() => parseQualifiedRoute({ ...route(), validUntil: value }), /INVALID_MONID_TIMESTAMP/);
+    assert.throws(() => parseQualifiedRoute({ ...route(), validFrom: value }), /INVALID_MONID_TIMESTAMP/);
+    // A record built without the parser still fails closed at the gate.
+    assert.deepEqual(isRouteExecutableForRoom(profile(), route(), binding({ expiresAt: value }), 'step-01', NOW),
+      { executable: false, reason: 'MONID_BINDING_EXPIRED' });
+    assert.deepEqual(isRouteExecutableForRoom(profile(), route({ validUntil: value }), binding(), 'step-01', NOW),
+      { executable: false, reason: 'MONID_ROUTE_EXPIRED' });
+    assert.deepEqual(isRouteExecutableForRoom(profile(), route({ validFrom: value }), binding(), 'step-01', NOW),
+      { executable: false, reason: 'MONID_ROUTE_EXPIRED' });
+    assert.deepEqual(unavailableCapabilities(profile(), [route()], [binding({ expiresAt: value })], NOW).length, 2);
+  }
+  // Readable offsets keep working: +0000 and a space-separated Z are the same instants.
+  assert.equal(parseRoomRouteBinding({ ...binding(), expiresAt: '2027-01-01T00:00:00+0000' }).expiresAt,
+    '2027-01-01T00:00:00+0000');
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), binding({ expiresAt: '2027-01-01 00:00:00Z' }), 'step-01', NOW),
+    { executable: true });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), binding({ expiresAt: '2026-12-09T00:00:00+0000' }), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BINDING_EXPIRED' });
+});
+
 test('the profile allowedEffects ceiling binds even when the stage allows the effect', () => {
   const wideStage = requirement({ allowedEffects: ['read', 'financial'] });
   const narrowProfile = profile({ allowedEffects: ['read'], stageRequirements: [wideStage] });
