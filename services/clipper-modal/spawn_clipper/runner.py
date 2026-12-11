@@ -43,6 +43,22 @@ from spawn_clipper.transcript import normalize_transcript
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
 MAX_SHORTS_SCAN = 64
+MAX_RENDER_BYTES = 64 * 1024 * 1024
+
+
+def _read_render(path: Path) -> bytes:
+    """Read a finished render, refusing an oversized one from its file size.
+
+    The manual encode path sets no maxrate, so a noisy 60-second clip can
+    encode well past the cap; measuring it with read_bytes() first would
+    load the whole oversized file into memory just to reject it.
+    """
+    if path.stat().st_size > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    body = path.read_bytes()
+    if len(body) > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    return body
 
 
 def run_job(job: dict) -> dict:
@@ -530,9 +546,7 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
         )
         aspect = 9 / 16 if job["aspect"] == "9:16" else 16 / 9
         main.process_video_to_vertical(str(cut), str(rendered), aspect_ratio=aspect, watermark=False)
-        body = rendered.read_bytes()
-        if len(body) > 64 * 1024 * 1024:
-            raise PolicyError("RENDER_TOO_LARGE")
+        body = _read_render(rendered)
         _put(urls[index], body, "video/mp4")
         clip["rendered_object"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
 
@@ -559,9 +573,7 @@ def render_chosen(job: dict, on_clip=None) -> dict:
         for index, clip in enumerate(job["clips"]):
             output = Path(work) / f"clip-{index}.mp4"
             _encode_vertical(source, output, clip, width, height)
-            body = output.read_bytes()
-            if len(body) > 64 * 1024 * 1024:
-                raise PolicyError("RENDER_TOO_LARGE")
+            body = _read_render(output)
             _put(clip["put_url"], body, "video/mp4")
             record = {
                 "index": index,
