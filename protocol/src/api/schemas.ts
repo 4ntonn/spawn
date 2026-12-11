@@ -108,6 +108,41 @@ export const run = z
       message: "run.attempt_count must be at least run.attempts.length",
     },
   )
+  .superRefine((value, ctx) => {
+    // The top-level attempt_id/error mirror the latest attempt (the
+    // transform below derives them from it when absent). Beside a
+    // complete attempts list — attempt_count absent or equal to its
+    // length — an explicit mirror that disagrees is stale: it names an
+    // earlier attempt, or an error the latest attempt did not produce.
+    // A truncated list (attempt_count above the length) may omit the
+    // latest attempt overall, so its mirrors are left alone.
+    if (
+      value.attempts === undefined ||
+      (value.attempt_count !== undefined &&
+        value.attempt_count > value.attempts.length)
+    )
+      return;
+    const latest = value.attempts.length
+      ? value.attempts.reduce((a, item) => (item.number >= a.number ? item : a))
+      : undefined;
+    if (
+      value.attempt_id !== undefined &&
+      value.attempt_id !== latest?.attempt_id
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["attempt_id"],
+        message: "run.attempt_id must match the latest attempt",
+      });
+    }
+    if (value.error && value.error.code !== latest?.error_code) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["error", "code"],
+        message: "run.error.code must match the latest attempt error_code",
+      });
+    }
+  })
   .transform((value) => {
     const attempt = value.attempts?.length
       ? value.attempts.reduce((latest, item) =>
