@@ -72,3 +72,15 @@ test('importing a CLI module for its exports never runs its CLI body', (t) => {
     }
   }
 });
+
+// Self-preloading (`node --import <cli> <cli> ...`) evaluates and caches the module with
+// import.meta.main === false, so returning that value would suppress the intended invocation:
+// no verdict, no guest input and no usage error, while the process still exits 0.
+test('preloading a CLI module itself does not suppress its intended invocation', () => {
+  for (const [script, args, status] of cases) {
+    const direct = run(script, args);
+    assert.equal(direct.status, status, `${script} ${args.join(' ')}: ${direct.stderr}`);
+    const preloaded = spawnSync(process.execPath, ['--import', join(here, script), script, ...args], { cwd: here });
+    assert.deepEqual(outcome(preloaded), outcome(direct), `${script} ${args.join(' ')} when preloaded itself`);
+  }
+});

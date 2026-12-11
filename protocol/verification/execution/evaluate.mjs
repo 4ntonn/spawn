@@ -85,7 +85,7 @@ export async function evaluateFiles(rule, deliveryPath, stage, inputPath, artifa
 // alias or a checkout reached through a directory alias compared unequal here and the CLI
 // exited 0 without returning a verdict.
 function isCliEntry(entryArg) {
-  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (import.meta.main === true) return true;
   if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
