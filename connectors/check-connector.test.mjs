@@ -554,6 +554,38 @@ test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
   );
 });
 
+test('rejects AWS access key IDs and api-key assignments like the sibling checkers', () => {
+  // mods/check.mjs and backrooms/check.mjs both refuse AKIA/ASIA key IDs and
+  // api-key= assignments in public text; the connector manifest is likewise
+  // a public committed file, so its secret scan must not be the one gap.
+  for (const setup_command of [
+    'aws configure set aws_access_key_id AKIAABCDEFGH23456789',
+    'example-agent mcp add spawn --api-key=abcdefghijklmnop1234',
+    'example-agent mcp add spawn --api_key=abcdefghijklmnop1234',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+      setup_command,
+    );
+  }
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'Example ASIAABCDEFGH23456789' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  // Controls: prose that merely resembles the prefixes still passes.
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(
+      makeManifest({ setup_command: 'example-agent mcp add spawn --api-key=short' }),
+      ALLOWED_SCOPES,
+    ),
+  );
+});
+
 test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
   // A display name is rendered in the connector listing, so the same
   // spoof backrooms/check.mjs rejects in template text applies here:
