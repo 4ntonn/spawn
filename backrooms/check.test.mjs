@@ -266,6 +266,22 @@ function videoTemplate(shots) {
   };
 }
 
+test("template_version past the safe-integer range fails", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // JSON 9007199254740993 parses to this value, so accepting it would let
+  // two distinct template versions validate as the same revision.
+  template.template_version = 9007199254740992;
+  assert.ok(checkTemplate(template, "test", "proposed").some((error) => error.includes("template_version")));
+  template.template_version = 2;
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("catalogue_version past the safe-integer range fails", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_version = 9007199254740992; });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_version/);
+});
+
 test("template text must not contain lone surrogates", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\ud800Room";

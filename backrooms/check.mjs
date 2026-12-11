@@ -223,7 +223,10 @@ export function checkTemplate(template, where, status) {
   if (!exactKeys(errors, where, template, TEMPLATE_KEYS)) return errors;
   check(errors, where + ".seed_id", typeof template.seed_id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(template.seed_id) && template.seed_id.length <= 64,
     "must be lowercase letters, digits and single hyphens, at most 64 characters (for example \"spool-21\")");
-  check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
+  // A version past the safe-integer range cannot name one revision: JSON
+  // 9007199254740993 parses to 9007199254740992, so two distinct template
+  // versions would validate as the same one.
+  check(errors, where + ".template_version", Number.isSafeInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
@@ -356,7 +359,7 @@ async function main() {
       check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
     }
     check(errors, `${catalogueWhere}.catalogue_version`,
-      Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
+      Number.isSafeInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
       "must be a whole number, 1 or more");
     // The source pin is the provenance of the seeded rooms: a missing or
     // malformed path/commit/hash would let the catalogue claim a source it
