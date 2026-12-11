@@ -124,8 +124,10 @@ class PolicyTest(unittest.TestCase):
             "http:///v1",
             "http://localhost:99999/v1",
             "http://localhost:notaport/v1",
-            # urlparse silently strips raw tab/CR/LF, but the HTTP client
-            # rejects the original value, so these cannot be the picker.
+            # urlparse silently strips raw tab/CR/LF and accepts a raw
+            # space in the host, but the HTTP client rejects the original
+            # value, so these cannot be the picker.
+            "http://llm example.com/v1",
             "https://llm.example.com/v1\n",
             "https://llm.example.com/v1\r\n",
             "https://llm.exam\tple.com/v1",

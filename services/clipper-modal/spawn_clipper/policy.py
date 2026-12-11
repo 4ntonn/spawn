@@ -564,9 +564,11 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
-        # urlparse silently strips raw tab/CR/LF, but the HTTP client
-        # rejects the original value, so it cannot be the picker.
-        if any(char in base for char in "\t\r\n"):
+        # urlparse silently strips raw tab/CR/LF and accepts a raw space
+        # in the host, but a raw space is never valid unencoded in a URL
+        # and the HTTP client rejects the original value, so it cannot be
+        # the picker.
+        if any(char in base for char in " \t\r\n"):
             return "transcript_windows_no_llm", False
         try:
             parsed = urlparse(base)
