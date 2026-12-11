@@ -579,6 +579,32 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
   );
 });
 
+test('rejects a display_name that renders blank but keeps joiners inside visible text', () => {
+  // U+200C/U+200D pass the zero-width check above, and like the other
+  // default-ignorable characters and the blank fillers they render as
+  // nothing on their own: such a name shows blank in the connector listing.
+  for (const display_name of [
+    '\u200d',
+    '\u200c\u200d',
+    '\u00ad\u034f',
+    '\ufe0f',
+    '\u2800',
+    '\u3164',
+    '\u115f\uffa0',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+      JSON.stringify(display_name),
+    );
+  }
+  for (const display_name of ['Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent', 'می\u200cخواهم']) {
+    assert.doesNotThrow(() =>
+      validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+    );
+  }
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
