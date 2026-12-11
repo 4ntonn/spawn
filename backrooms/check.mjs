@@ -471,13 +471,9 @@ async function main() {
 // alias compared unequal here and the checker exited 0 without validating
 // anything. Compare real paths instead, like mods/check.mjs does.
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url);
-  const entry = resolve(entryArg);
-  try {
-    return realpathSync(self) === realpathSync(entry);
-  } catch {
-    return self === entry;
-  }
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 if (isCliEntry(process.argv[1])) await main();
