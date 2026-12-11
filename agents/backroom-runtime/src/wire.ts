@@ -126,24 +126,38 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     modelQualified = false;
   }
   requireCondition(modelQualified, 'NATIVE_MODEL_NOT_QUALIFIED');
-  requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
-    'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
-  const opts = options as (SimpleStreamOptions & {
-    onProviderStreamEvent?: unknown;
-    metadata?: unknown;
-    thinkingBudgets?: unknown;
-  }) | undefined;
-  requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
-    opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
-    opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
-    opts?.reasoning === undefined && opts?.deferred === undefined && opts?.metadata === undefined &&
-    opts?.thinkingBudgets === undefined, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(opts?.maxTokens === undefined ||
-    (Number.isSafeInteger(opts.maxTokens) && opts.maxTokens > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
-  requireCondition(opts?.temperature === undefined ||
-    (Number.isFinite(opts.temperature) && opts.temperature >= 0 && opts.temperature <= 2),
+  // Options are caller-supplied like the model: read each wire field once, so
+  // an unstable getter cannot pass the checks below and then put a different
+  // value on the wire, and a revoked Proxy or throwing getter fails as
+  // not-qualified instead of a raw TypeError.
+  let maxTokens: unknown;
+  let temperature: unknown;
+  let toolChoice: unknown;
+  try {
+    requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
+      'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+    const opts = options as (SimpleStreamOptions & {
+      onProviderStreamEvent?: unknown;
+      metadata?: unknown;
+      thinkingBudgets?: unknown;
+    }) | undefined;
+    requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
+      opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
+      opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
+      opts?.reasoning === undefined && opts?.deferred === undefined && opts?.metadata === undefined &&
+      opts?.thinkingBudgets === undefined, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+    maxTokens = opts?.maxTokens;
+    temperature = opts?.temperature;
+    toolChoice = opts?.toolChoice;
+  } catch {
+    throw new Error('NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+  }
+  requireCondition(maxTokens === undefined ||
+    (Number.isSafeInteger(maxTokens) && (maxTokens as number) > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
+  requireCondition(temperature === undefined ||
+    (Number.isFinite(temperature) && (temperature as number) >= 0 && (temperature as number) <= 2),
   'NATIVE_TEMPERATURE_INVALID');
-  requireCondition(opts?.toolChoice === undefined || opts.toolChoice === 'auto' || opts.toolChoice === 'none',
+  requireCondition(toolChoice === undefined || toolChoice === 'auto' || toolChoice === 'none',
     'NATIVE_TOOL_CHOICE_INVALID');
   requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
@@ -314,9 +328,9 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     } };
   });
   const wireText = canonicalJson({ model: modelId, messages,
-    max_tokens: Math.min(binding.max_output_tokens, options?.maxTokens ?? binding.max_output_tokens),
-    ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
-    ...(options?.toolChoice === undefined ? {} : { tool_choice: options.toolChoice }),
+    max_tokens: Math.min(binding.max_output_tokens, (maxTokens as number | undefined) ?? binding.max_output_tokens),
+    ...(temperature === undefined ? {} : { temperature }),
+    ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
     stream: false, ...(tools.length ? { tools } : {}),
     provider: { allow_fallbacks: false },
   });
