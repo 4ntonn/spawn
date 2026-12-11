@@ -4,7 +4,7 @@ import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validatePreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
-import { LaunchError,isRecord,requireCondition,canonicalJson,validateText } from './metadata.js';
+import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
@@ -28,8 +28,18 @@ function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt
   const r=value as VerifiedReceipt;
   requireCondition(r.status==='finalized','UNVERIFIED_RECEIPT');
   requireCondition(r.network==='mainnet-beta'||r.network==='devnet','UNVERIFIED_RECEIPT');
-  for(const field of ['intent_id','parameters_hash','message_hash','genesis_hash','metadata_hash','verified_at'] as const)validateText(r[field],256,'UNVERIFIED_RECEIPT');
-  validateText(r.metadata_uri,2048,'UNVERIFIED_RECEIPT');
+  // Hold a stored receipt to the shapes verifyLaunchReceipt can produce:
+  // launch validation caps intent_id at 128 bytes and metadata_uri as a
+  // public https URL of at most 200 bytes, every hash it records is a
+  // sha256: digest, and verified_at is a canonical ISO timestamp. A forged
+  // row carrying 'not-a-hash' hashes, an http://localhost metadata URI or a
+  // prose verified_at was previously accepted as a verified receipt.
+  validateText(r.intent_id,128,'UNVERIFIED_RECEIPT');
+  validateText(r.genesis_hash,256,'UNVERIFIED_RECEIPT');
+  for(const field of ['parameters_hash','message_hash','metadata_hash'] as const)
+    requireCondition(typeof r[field]==='string'&&/^sha256:[0-9a-f]{64}$/.test(r[field]),'UNVERIFIED_RECEIPT');
+  requireCondition(typeof r.verified_at==='string'&&Number.isFinite(Date.parse(r.verified_at))&&new Date(r.verified_at).toISOString()===r.verified_at,'UNVERIFIED_RECEIPT');
+  try{validatePublicHttps(r.metadata_uri,200);}catch{throw new LaunchError('UNVERIFIED_RECEIPT');}
   assertValidSignature(r.transaction_signature,'UNVERIFIED_RECEIPT');
   for(const field of ['mint_address','wallet_public_key','creator_public_key','pump_program','token_program','bonding_curve_address'] as const)assertValidPublicKey(r[field],'UNVERIFIED_RECEIPT');
   requireCondition(Number.isSafeInteger(r.slot)&&r.slot>=0&&Number.isSafeInteger(r.decimals)&&r.decimals>=0,'UNVERIFIED_RECEIPT');
