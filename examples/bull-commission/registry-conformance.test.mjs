@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { auditLiveRegistry, checkRegistry, chainPins, bridgePins, bridgeDescriptor, auxiliaryContracts, templates, recipes, projectBlocks } from './registry-conformance.mjs';
 
 // Synthetic registry shaped from the reviewed public pin; not a live receipt.
@@ -121,4 +123,16 @@ test('upstream outage rejects instead of returning partial qualification', async
 
 test('oversized responses are refused', async () => {
   await assert.rejects(auditLiveRegistry(async () => new Response('x'.repeat(256 * 1024 + 1))), /too large/);
+});
+
+test('importing the module from an inline caller does not run the live audit', () => {
+  const self = fileURLToPath(new URL('./registry-conformance.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [
+    '--input-type=module', '-e',
+    `await import(${JSON.stringify(new URL('./registry-conformance.mjs', import.meta.url).href)});`,
+    self,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
 });
