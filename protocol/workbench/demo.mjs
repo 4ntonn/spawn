@@ -50,8 +50,10 @@ export function runDemo({ keep = false, openWorkbench = openFixtureWorkbench, tm
 // is false when an inline or other caller imports the module, even through the path named
 // in argv[1]. Older Node 24 releases lack it: compare real paths, because Node resolves
 // symlinks for import.meta.url but keeps process.argv[1] as typed, and skip eval callers.
+// Only a true main short-circuits: a preloaded module keeps main === false when Node then
+// runs it as the entry point, so false must fall through to the realpath comparison.
 function isCliEntry(entryArg) {
-  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (import.meta.main === true) return true;
   if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }

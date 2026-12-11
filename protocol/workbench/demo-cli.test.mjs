@@ -99,3 +99,17 @@ test('importing the workbench demo for runDemo never runs its CLI body', (t) => 
   assert.equal(stray.status, 0, stray.stderr);
   assert.equal(stray.stdout, '');
 });
+
+// A preloaded module keeps import.meta.main === false when Node then runs it as the entry
+// point, so false must fall through to the realpath comparison instead of suppressing the
+// demo; an inline caller is still refused (see the import test above).
+test('a preloaded demo still runs when Node then starts it as the entry point', () => {
+  const direct = spawnSync(process.execPath, [script], { encoding: 'utf8' });
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).profile, 'local-synthetic-only');
+
+  const preloaded = spawnSync(process.execPath, ['--import', script, script], { encoding: 'utf8' });
+  assert.equal(preloaded.status, 0, preloaded.stderr);
+  assert.equal(JSON.parse(preloaded.stdout).profile, 'local-synthetic-only');
+  assert.equal(JSON.parse(preloaded.stdout).retainedDirectory, null);
+});
