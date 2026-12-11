@@ -240,6 +240,24 @@ test('schema equality is key-order insensitive for JSON values', () => {
   assert.equal(r.overallMatch, true);
 });
 
+test('bounds canonical expansion of shared-object schemas instead of expanding exponentially', () => {
+  // A shared-object DAG is not a cycle: the same sub-object referenced twice
+  // per level doubles the canonical form each level, so depth 30 (inside the
+  // depth cap) would expand to billions of nodes and hang the comparison.
+  let dag = { type: 'string' };
+  for (let i = 0; i < 30; i++) dag = { a: dag, b: dag };
+  const f = fixture();
+  f.capture.pages[0].tools[0].inputSchema = dag;
+  assert.throws(() => run(f), /schema_value_invalid/);
+
+  // Modest sharing is still a legitimate schema and compares by value.
+  const shared = { type: 'string' };
+  const g = fixture();
+  g.contract.tools[0].inputSchema = { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } } };
+  g.capture.pages[0].tools[0].inputSchema = { type: 'object', properties: { a: shared, b: shared } };
+  assert.equal(run(g).all_in_scope.matches, true);
+});
+
 test('rejects non-JSON schema values instead of treating them as equal', () => {
   const sparse = [, ,];
   const circular = { type: 'object' };

@@ -12,6 +12,12 @@ const groups = {
   children: ['spawn_find_backrooms', 'spawn_draft_child_commissions', 'spawn_get_child_commissions'],
 };
 const MAX_PAGES = 8, MAX_TOOLS = 256, MAX_BYTES = 8 * 1024 * 1024, MAX_DEPTH = 64;
+// Canonical-form work budget per value: a shared-object DAG referenced twice
+// per level is acyclic yet doubles its expansion each level, so the depth cap
+// alone lets a depth-30 schema expand to billions of nodes. Real contract
+// schemas are a few hundred nodes and a few KiB, so this budget leaves
+// orders of magnitude of headroom while stopping the expansion early.
+const MAX_CANONICAL_WORK = 262_144;
 const IDENTITY_FIELDS = new Set([
   'owner_id', 'project_id', 'bot_id', 'installation_id', 'grant_id',
   'grant_epoch', 'room_access', 'room_policy_revision',
@@ -92,8 +98,10 @@ function readStrings(v, reason) {
 // Preserve the existing schema_value_invalid refusal contract and outer descriptor checks.
 // Schema comparison intentionally distinguishes -0 from 0; do not serialize via JSON.stringify
 // after canonicalization, since that would erase the distinction.
-function canonical(v, depth = 0, seen = new Set()) {
+function canonical(v, depth = 0, seen = new Set(), budget = { remaining: MAX_CANONICAL_WORK }) {
   requireCondition(depth <= MAX_DEPTH, 'depth_exceeded');
+  budget.remaining -= 1 + (typeof v === 'string' ? v.length : 0);
+  requireCondition(budget.remaining >= 0, 'schema_value_invalid');
   if (v === null || typeof v === 'boolean' || typeof v === 'string') return JSON.stringify(v);
   if (typeof v === 'number') {
     requireCondition(Number.isFinite(v), 'schema_value_invalid');
@@ -104,14 +112,16 @@ function canonical(v, depth = 0, seen = new Set()) {
   try {
     if (Array.isArray(v)) {
       const items = readDenseArray(v, 'schema_value_invalid');
-      return '[' + items.map(item => canonical(item, depth + 1, seen)).join(',') + ']';
+      return '[' + items.map(item => canonical(item, depth + 1, seen, budget)).join(',') + ']';
     }
     const keys = Reflect.ownKeys(v);
     requireCondition(keys.every(k => typeof k === 'string'), 'schema_value_invalid');
     return '{' + keys.sort().map(k => {
       const desc = Object.getOwnPropertyDescriptor(v, k);
       requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, 'schema_value_invalid');
-      return JSON.stringify(k) + ':' + canonical(desc.value, depth + 1, seen);
+      budget.remaining -= k.length;
+      requireCondition(budget.remaining >= 0, 'schema_value_invalid');
+      return JSON.stringify(k) + ':' + canonical(desc.value, depth + 1, seen, budget);
     }).join(',') + '}';
   } finally { seen.delete(v); }
 }
