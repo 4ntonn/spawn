@@ -7,7 +7,13 @@ export function onlyFields(value:object,fields:readonly string[],code:string):vo
 export function lamports(value:unknown):bigint {requireCondition(typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(value)&&value.length<=80,'INVALID_LAMPORT_AMOUNT');return BigInt(value);}
 export function amount(value:bigint):Lamports{return String(value) as Lamports;}
 export function publicKey(value:string):string {requireCondition(typeof value==='string','INVALID_PUBLIC_KEY');let key:PublicKey;try{key=new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}requireCondition(key.toBase58()===value&&!key.equals(PublicKey.default),'INVALID_PUBLIC_KEY');return value;}
-export function frozen<T>(value:T):T {if(value!==null&&typeof value==='object'){for(const item of Object.values(value))frozen(item);Object.freeze(value);}return value;}
+// Visit each object once, like isDeeplyFrozen below: structuredClone
+// preserves cycles and shared references, so a cyclic value reaching a
+// frozen verdict (for example a cyclic proposal agent_id, which evaluates
+// to a blocked identity mismatch) must not recurse until the stack
+// overflows, and a doubling shared-object DAG must not be re-walked per
+// reference.
+export function frozen<T>(value:T,seen=new Set<object>()):T {if(value!==null&&typeof value==='object'&&!seen.has(value)){seen.add(value);for(const item of Object.values(value))frozen(item,seen);Object.freeze(value);}return value;}
 function isDeeplyFrozen(value:unknown,seen=new Set<object>()):boolean{
  try{
   if(value===null||typeof value!=='object')return true;
