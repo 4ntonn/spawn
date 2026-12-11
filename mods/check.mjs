@@ -245,10 +245,14 @@ async function main() {
   }
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
-function isCliEntry() {
-  if (!process.argv[1]) return false;
+function isCliEntry(entryArg = process.argv[1]) {
+  // Only a true main short-circuits: a preloaded module keeps main === false when Node then
+  // runs it as the entry point, so false must fall through to the realpath comparison.
+  // An inline (-e) caller naming this file must not trigger the CLI body.
+  if (typeof import.meta.main === "boolean" && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url);
-  const entry = resolve(process.argv[1]);
+  const entry = resolve(entryArg);
   try {
     return realpathSync(self) === realpathSync(entry);
   } catch {

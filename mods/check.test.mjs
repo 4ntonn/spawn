@@ -566,3 +566,30 @@ test("CLI rejects duplicate JSON keys instead of validating only the last value"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI does not run when imported by an inline caller, but still runs preloaded as the entry point", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-cli-entry-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const file = join(modDir, "mod.json");
+    writeFileSync(file, JSON.stringify(validStyle));
+    const script = join(here, "check.mjs");
+
+    // An inline (-e) caller naming this file as argv[1] must not trigger validation.
+    const inline = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);", script],
+      { encoding: "utf8" },
+    );
+    assert.equal(inline.status, 0, inline.stderr);
+    assert.equal(inline.stdout, "");
+
+    // A preloaded run as the entry point still validates like a direct run.
+    const preloaded = spawnSync(process.execPath, ["--import", script, script, file], { encoding: "utf8" });
+    assert.equal(preloaded.status, 0, preloaded.stderr);
+    assert.match(preloaded.stdout, /1 mod\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
