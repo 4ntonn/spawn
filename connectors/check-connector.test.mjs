@@ -759,6 +759,20 @@ test('uses the most specific IANA classification in the IETF protocol assignment
   }
 });
 
+test('rejects deprecated site-local fec0::/10 hosts in both https fields', () => {
+  // fec0::/10 starts right after link-local fe80::/10 (which ends at febf)
+  // and names a local site. feff::1 pins the upper edge of the /10, and
+  // the full form pins the expansion.
+  for (const host of ['fec0::1', 'fed0::1', 'feff::1', 'fec0:0:0:0:0:0:0:1']) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
 test('accepts globally-reachable IPv6 special-purpose assignments and public controls', () => {
   // The IANA registry marks these Global: True, so they stay public
   // hosts: the NAT64 well-known prefix 64:ff9b::/96 and the AS112
