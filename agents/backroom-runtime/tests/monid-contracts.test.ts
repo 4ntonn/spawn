@@ -373,3 +373,22 @@ test('machine-validated examples: the fixture file parses valid entries and reje
   assert.throws(() => parseRoomCapabilityProfile(fixtures.rejected.profileUnknownVersion));
   assert.throws(() => parseQualifiedRoute(fixtures.rejected.routeUnknownEffect));
 });
+
+test('effect class lists are sets: duplicate entries are refused', () => {
+  // allowedEffects/effectClasses name a set of the five effect classes
+  // (maxLength 5, membership-checked downstream, deduplicated by
+  // defaultProfileForRoom). A duplicate stage entry otherwise parses and
+  // unavailableCapabilities reports the same (stage, effect) row once per
+  // copy, so the parsed contract must refuse duplicates outright.
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    stageRequirements: [requirement({ allowedEffects: ['read', 'read', 'read'] })],
+  })));
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    allowedEffects: ['read', 'artifact', 'read'],
+  })));
+  assert.throws(() => parseQualifiedRoute(route({ effectClasses: ['read', 'read'] })));
+  // The full set of five distinct classes still parses.
+  const all = ['read', 'artifact', 'external', 'financial', 'persistent'] as const;
+  assert.deepEqual(parseQualifiedRoute(route({ effectClasses: [...all] })).effectClasses, [...all]);
+  assert.deepEqual(parseRoomCapabilityProfile(profile({ allowedEffects: [...all] })).allowedEffects, [...all]);
+});
