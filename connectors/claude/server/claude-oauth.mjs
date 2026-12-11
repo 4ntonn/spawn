@@ -103,7 +103,6 @@ function parseScope(scope) {
  * because Claude Code declares it. Everything else must match exactly.
  */
 export function redirectUriMatches(registered, requested) {
-  if (registered === requested) return true;
   let a;
   let b;
   try {
@@ -112,6 +111,13 @@ export function redirectUriMatches(registered, requested) {
   } catch {
     return false;
   }
+  // No fragment or credentials in a redirect_uri (RFC 6749 §3.1.2), even
+  // when the requested value repeats the registered one exactly — the
+  // exact-match shortcut must not bypass the checks below.
+  if (registered.includes("#") || requested.includes("#") || a.username !== "" || b.username !== "" || a.password !== "" || b.password !== "") {
+    return false;
+  }
+  if (registered === requested) return true;
   if (a.protocol !== "http:" || b.protocol !== "http:") return false;
   if (!LOOPBACK_HOSTS.has(a.hostname) || a.hostname !== b.hostname) return false;
   return (
@@ -129,7 +135,13 @@ export function redirectUriMatches(registered, requested) {
 function isLoopbackRedirect(uri) {
   try {
     const u = new URL(uri);
-    return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
+    return (
+      u.protocol === "http:" &&
+      LOOPBACK_HOSTS.has(u.hostname) &&
+      !uri.includes("#") &&
+      u.username === "" &&
+      u.password === ""
+    );
   } catch {
     return false;
   }
