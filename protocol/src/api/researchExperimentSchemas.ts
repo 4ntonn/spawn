@@ -269,5 +269,54 @@ export const researchExperimentRecord = z.object({
     .refine((items) => new Set(items).size === items.length, {
       message: "Duplicate limitation entry in researchExperimentRecord",
     }),
-}).strict();
+}).strict().superRefine((value, ctx) => {
+  // Same rule as the preregistration roster above: the domain validator
+  // rejects duplicate assignment/attempt/resource/analysis ids
+  // (RESEARCH_DUPLICATE_*), an attempt assigned twice, and a coverage list
+  // that repeats a category instead of covering each one once
+  // (RESEARCH_RESOURCE_COVERAGE), so a record parsed through this schema
+  // alone must not accept them either.
+  const checkUnique = <T>(
+    items: readonly T[],
+    keyOf: (item: T) => string,
+    path: readonly (string | number)[],
+    field: string,
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      const key = keyOf(items[i]!);
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...path, i, field],
+          message: `Duplicate ${field} in ${path.join(".")}`,
+        });
+      }
+      seen.add(key);
+    }
+  };
+  checkUnique(value.assignments, (item) => item.assignment_id, ["assignments"], "assignment_id");
+  checkUnique(value.assignments, (item) => item.unit_id, ["assignments"], "unit_id");
+  if (value.preregistration.assignment.unit === "lineage")
+    checkUnique(value.assignments, (item) => item.lineage_id, ["assignments"], "lineage_id");
+  checkUnique(value.attempts, (item) => item.attempt_id, ["attempts"], "attempt_id");
+  const assignedAttempts = new Set<string>();
+  for (let i = 0; i < value.assignments.length; i++) {
+    const attemptIds = value.assignments[i]!.attempt_ids;
+    for (let j = 0; j < attemptIds.length; j++) {
+      if (assignedAttempts.has(attemptIds[j]!)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["assignments", i, "attempt_ids", j],
+          message: "Attempt assigned more than once in assignments",
+        });
+      }
+      assignedAttempts.add(attemptIds[j]!);
+    }
+  }
+  checkUnique(value.resources.entries, (item) => item.entry_id, ["resources", "entries"], "entry_id");
+  checkUnique(value.resources.entries, (item) => item.economic_fact_id, ["resources", "entries"], "economic_fact_id");
+  checkUnique(value.resources.coverage, (item) => item.category, ["resources", "coverage"], "category");
+  checkUnique(value.analyses, (item) => item.endpoint_id, ["analyses"], "endpoint_id");
+});
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;
