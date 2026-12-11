@@ -383,7 +383,9 @@ export function createClaudeOAuth(config = {}) {
       response = await doFetch(url.href, {
         method: "GET",
         headers: { accept: "application/json" },
-        redirect: "error",
+        // Cloudflare Workers throws on redirect "error". With "manual", a 3xx
+        // (or an opaque redirect, status 0) is not ok and is refused below.
+        redirect: "manual",
         signal: AbortSignal.timeout(CIMD_TIMEOUT_MS),
       });
     } catch {
