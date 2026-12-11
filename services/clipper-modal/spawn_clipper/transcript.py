@@ -74,6 +74,19 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         for char in language
     ):
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # Joiners and variation selectors only modify a visible base
+    # character, so a label of nothing but those still renders blank.
+    # They stay allowed inside a visible label; what is refused is a
+    # label with no visible content once they are ignored.
+    if not any(
+        char not in "\u200c\u200d"
+        and not 0xFE00 <= ord(char) <= 0xFE0F
+        and not 0xE0100 <= ord(char) <= 0xE01EF
+        and not 0x180B <= ord(char) <= 0x180D
+        and ord(char) != 0x180F
+        for char in language
+    ):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     try:
         language_units = _text_units(language)
     except PolicyError as error:
