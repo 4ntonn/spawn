@@ -182,7 +182,8 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
  * comparison skipped the CLI body for a checkout reached through a symlinked directory (macOS
  * TMPDIR, a linked worktree) and exited 0, which reads as a passing validation. */
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
+  if (typeof import.meta.main === 'boolean' && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
