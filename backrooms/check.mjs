@@ -143,17 +143,18 @@ function text(errors, where, value, max, { required = true, allowWordBreak = fal
   // only U+200B passes the non-empty check yet displays blank, and
   // "SPOOL\u200B-21" renders as the taken name "SPOOL-21" while roomNameKey
   // keeps them distinct. (U+200C/U+200D stay allowed: real scripts and
-  // emoji sequences need them.) Exception, as in mods/check.mjs: in prose
-  // (description, purpose, input_brief) U+200B is a legitimate word-break
-  // hint for scripts written without spaces (Thai, Khmer; Unicode UAX
-  // #14), so it is permitted there if visible text remains. U+2060 and
-  // U+FEFF stay blocked everywhere, and U+200B stays blocked in names
-  // and ids.
+  // emoji sequences need them.) Sentence and instruction prose opts in
+  // explicitly: U+200B is a legitimate word-break hint for scripts written
+  // without spaces (Thai, Khmer; Unicode UAX #14), when other text remains.
+  // U+2060 and U+FEFF stay blocked everywhere. Names, IDs, labels, paths
+  // and section headings keep the strict default.
   const controls = allowWordBreak
     ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2060\ufeff]/u
     : /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u200b\u2060\ufeff]/u;
+  // Optional prose may be empty or whitespace. If it contains word-break
+  // marks, require other text just as for required prose.
   check(errors, where,
-    !controls.test(value) && !(allowWordBreak && !value.replaceAll("\u200b", "").trim()),
+    !controls.test(value) && !(allowWordBreak && (required || value.includes("\u200b")) && !value.replaceAll("\u200b", "").trim()),
     "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
@@ -178,18 +179,18 @@ function checkConfig(errors, where, kind, config) {
           typeof question === "string" ? question.trim().normalize("NFC") : question);
         check(errors, where + ".questions", new Set(questionKeys).size === questionKeys.length, "must be a list without duplicates");
         // Indexed, not forEach: forEach skips sparse holes, so a missing
-      // question would pass unchecked.
-      for (let i = 0; i < config.questions.length; i++) text(errors, `${where}.questions[${i}]`, config.questions[i], 2048);
+        // question would pass unchecked.
+        for (let i = 0; i < config.questions.length; i++) text(errors, `${where}.questions[${i}]`, config.questions[i], 2048, { allowWordBreak: true });
       }
       check(errors, where + ".citation_policy", config.citation_policy === "provided_sources_only", 'must be "provided_sources_only"');
       break;
     case "art":
       if (!exactKeys(errors, where, config, ["kind", "style_notes"])) return;
-      text(errors, where + ".style_notes", config.style_notes, 8192, { required: false });
+      text(errors, where + ".style_notes", config.style_notes, 8192, { required: false, allowWordBreak: true });
       break;
     case "video": {
       if (!exactKeys(errors, where, config, ["kind", "storyboard", "shots"], ["tool", "workspace_mode"])) return;
-      text(errors, where + ".storyboard", config.storyboard, 16384, { required: false });
+      text(errors, where + ".storyboard", config.storyboard, 16384, { required: false, allowWordBreak: true });
       if (config.tool !== undefined)
         check(errors, where + ".tool", ["clips", "memes", "affiliate"].includes(config.tool), 'must be "clips", "memes" or "affiliate"');
       if (config.workspace_mode !== undefined)
@@ -218,7 +219,7 @@ function checkConfig(errors, where, kind, config) {
         const shotKey = typeof shot.shot_id === "string" ? shot.shot_id.trim().normalize("NFC") : shot.shot_id;
         check(errors, at + ".shot_id", !ids.has(shotKey), "must be unique");
         ids.add(shotKey);
-        text(errors, at + ".description", shot.description, 4096);
+        text(errors, at + ".description", shot.description, 4096, { allowWordBreak: true });
         check(errors, at + ".duration_seconds",
           shot.duration_seconds === null || (typeof shot.duration_seconds === "number" && shot.duration_seconds >= 0.1 && shot.duration_seconds <= 600),
           "must be null or between 0.1 and 600");
@@ -227,8 +228,8 @@ function checkConfig(errors, where, kind, config) {
     }
     case "live_avatar":
       if (!exactKeys(errors, where, config, ["kind", "persona", "scene", "feed_mode"])) return;
-      text(errors, where + ".persona", config.persona, 8192);
-      text(errors, where + ".scene", config.scene, 8192);
+      text(errors, where + ".persona", config.persona, 8192, { allowWordBreak: true });
+      text(errors, where + ".scene", config.scene, 8192, { allowWordBreak: true });
       check(errors, where + ".feed_mode", config.feed_mode === "text", 'must be "text"');
       break;
   }
@@ -252,7 +253,7 @@ export function checkTemplate(template, where, status) {
   text(errors, where + ".input_brief", template.input_brief, 16384, { allowWordBreak: true });
   if (typeof template.input_brief === "string")
     check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
-  text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
+  text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384, { allowWordBreak: true });
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
     `must list 1-${roles.length} roles from: ${roles.join(", ")}`)) {
@@ -264,7 +265,7 @@ export function checkTemplate(template, where, status) {
       check(errors, at + ".role", roles.includes(role.role), `must be one of ${roles.join(", ")} for a ${template.kind} room`);
       check(errors, at + ".role", !seen.has(role.role), "must not repeat");
       seen.add(role.role);
-      text(errors, at + ".instructions", role.instructions, 16384);
+      text(errors, at + ".instructions", role.instructions, 16384, { allowWordBreak: true });
     }
     check(errors, where + ".contact_role", seen.has(template.contact_role), "must be one of the room's roles");
   }

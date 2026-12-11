@@ -979,3 +979,114 @@ test("a FIFO proposal is reported instead of being skipped", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+// Word-break permission follows prose semantics, including nested room
+// configuration and agent instructions. Names and other identity fields
+// remain strict. These cases also pin optional empty prose separately.
+function wordBreakAvatarTemplate() {
+  return {
+    ...researchTemplate(["Only one question?"]),
+    kind: "live_avatar",
+    config: { kind: "live_avatar", persona: "An attentive host.", scene: "A quiet room.", feed_mode: "text" },
+    roles: [{ role: "presenter", instructions: "Present the supplied topic." }],
+    contact_role: "presenter",
+    required_work_capabilities: ["avatar.live_session"],
+  };
+}
+
+function wordBreakCodingTemplate() {
+  return {
+    ...researchTemplate(["Only one question?"]),
+    kind: "coding",
+    config: { kind: "coding", language: null, repository_label: null },
+    roles: [{ role: "builder", instructions: "Build the requested change." }],
+    contact_role: "builder",
+    required_work_capabilities: ["text.generate", "coding.diff_review"],
+  };
+}
+
+const wordBreakProseCases = [
+  { path: "description", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.description = value; } },
+  { path: "purpose", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.purpose = value; } },
+  { path: "input_brief", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.input_brief = value; } },
+  { path: "deliverable_brief", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.deliverable_brief = value; } },
+  { path: "roles[0].instructions", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.roles[0].instructions = value; } },
+  { path: "config.questions[0]", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.config.questions[0] = value; } },
+  { path: "config.style_notes", required: false, make: () => artTemplate(["art.image_generate"]), set: (room, value) => { room.config.style_notes = value; } },
+  { path: "config.storyboard", required: false, make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.storyboard = value; } },
+  { path: "config.shots[0].description", required: true, make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.shots[0].description = value; } },
+  { path: "config.persona", required: true, make: wordBreakAvatarTemplate, set: (room, value) => { room.config.persona = value; } },
+  { path: "config.scene", required: true, make: wordBreakAvatarTemplate, set: (room, value) => { room.config.scene = value; } },
+];
+
+for (const { path, make, set } of wordBreakProseCases) {
+  test("prose " + path + " accepts word breaks only with other text", () => {
+    const room = make();
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path + " fixture");
+    set(room, "ข้อมูล\u200Bสำหรับ [คำถาม]");
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path);
+    set(room, " \u200B\t\u200B ");
+    assert.ok(checkTemplate(room, "test", "proposed").includes(
+      "test." + path + ": must not contain control characters"), path);
+  });
+}
+
+test("required prose retains its non-empty rule", () => {
+  for (const { path, make, set } of wordBreakProseCases.filter((entry) => entry.required)) {
+    const room = make();
+    set(room, " \t\n ");
+    assert.ok(checkTemplate(room, "test", "proposed").includes(
+      "test." + path + ": must not be empty"), path);
+  }
+});
+
+for (const { path, make, set } of wordBreakProseCases.filter((entry) => !entry.required)) {
+  test("optional prose " + path + " preserves empty and whitespace values", () => {
+    for (const value of ["", " \t\n "]) {
+      const room = make();
+      set(room, value);
+      assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path);
+    }
+  });
+}
+
+for (const [label, character] of [["U+2060", "\u2060"], ["U+FEFF", "\uFEFF"]]) {
+  test(label + " remains rejected in every prose family", () => {
+    for (const { path, make, set } of wordBreakProseCases) {
+      const room = make();
+      set(room, "ข้อมูล" + character + "สำหรับ [คำถาม]");
+      assert.deepEqual(checkTemplate(room, "test", "proposed"),
+        ["test." + path + ": must not contain control characters"], path);
+    }
+  });
+}
+
+test("word breaks remain rejected in names, identifiers, labels and section headings", () => {
+  const strictCases = [
+    { path: "name", make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.name = value; } },
+    { path: "output_sections[0]", make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.output_sections[0] = value; } },
+    { path: "config.shots[0].shot_id", make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.shots[0].shot_id = value; } },
+    { path: "config.language", make: wordBreakCodingTemplate, set: (room, value) => { room.config.language = value; } },
+    { path: "config.repository_label", make: wordBreakCodingTemplate, set: (room, value) => { room.config.repository_label = value; } },
+  ];
+  for (const { path, make, set } of strictCases) {
+    const room = make();
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path + " fixture");
+    set(room, "Name\u200BLabel");
+    assert.deepEqual(checkTemplate(room, "test", "proposed"),
+      ["test." + path + ": must not contain control characters"], path);
+  }
+});
+
+test("catalogue IDs and provenance paths retain their word-break ban", () => {
+  for (const field of ["catalogue_id", "source.path"]) {
+    const result = runChecker((catalogue) => {
+      if (field === "catalogue_id") catalogue.catalogue_id = "spawn\u200B-demo";
+      else catalogue.source.path = "source\u200B/platform-rooms.ts";
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes(
+      "catalogue/platform-rooms.v1.json." + field + ": must not contain control characters"), result.stderr);
+  }
+});
