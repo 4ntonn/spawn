@@ -773,6 +773,12 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
         validate_caption_words(words, duration_ms)
     except PolicyError:
         return False
+    # _ass skips non-dict caption rows on the sentence path; a malformed
+    # row's text is unknown, so word timing cannot be verified against
+    # the captions. Refuse the karaoke match instead of crashing on
+    # caption.get(...) and let the sentence path skip the row.
+    if not isinstance(captions, list) or any(not isinstance(caption, dict) for caption in captions):
+        return False
     # casefold, like read_edit_manifest: a v2 manifest admitted there with
     # "STRASSE" captions over "straße" words must still render its karaoke.
     normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
