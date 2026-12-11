@@ -116,6 +116,29 @@ test("rejects zero-width characters in name and description", () => {
   }
 });
 
+test("rejects blank-rendering-only name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u200d"],
+    ["name", " \u200c "],
+    ["name", "\u00ad\u034f"],
+    ["name", "\u2800"],
+    ["description", "\u200b\u200d"],
+    ["description", "\ufe0f"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("visible text")),
+      `expected a visible-text error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const m = structuredClone(validStyle);
+  m.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects lone surrogates in name and description", () => {
   for (const [field, value] of [["name", "Neon\ud800Karaoke"], ["description", "Bad \udc00 description"]]) {
     const m = structuredClone(validStyle);
