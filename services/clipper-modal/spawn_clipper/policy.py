@@ -523,7 +523,8 @@ def _is_local_host(host: str) -> bool:
     loopback, so those are parsed by hand below.
     """
     host = host.removesuffix(".")
-    if host == "localhost":
+    # RFC 6761: *.localhost names resolve to loopback.
+    if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         address = ipaddress.ip_address(host)
@@ -563,6 +564,10 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
+        # urlparse silently strips raw tab/CR/LF, but the HTTP client
+        # rejects the original value, so it cannot be the picker.
+        if any(char in base for char in "\t\r\n"):
+            return "transcript_windows_no_llm", False
         try:
             parsed = urlparse(base)
             host = (parsed.hostname or "").lower()

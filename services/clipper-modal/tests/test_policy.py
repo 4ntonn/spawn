@@ -124,6 +124,11 @@ class PolicyTest(unittest.TestCase):
             "http:///v1",
             "http://localhost:99999/v1",
             "http://localhost:notaport/v1",
+            # urlparse silently strips raw tab/CR/LF, but the HTTP client
+            # rejects the original value, so these cannot be the picker.
+            "https://llm.example.com/v1\n",
+            "https://llm.example.com/v1\r\n",
+            "https://llm.exam\tple.com/v1",
         ):
             self.assertEqual(
                 moment_picker({"LLM_BASE_URL": base}),
@@ -140,6 +145,8 @@ class PolicyTest(unittest.TestCase):
             "http://127.0.0.2:11434/v1",
             "http://[0:0:0:0:0:0:0:1]:8000/v1",
             "http://localhost.:8000/v1",
+            "http://llm.localhost:8000/v1",
+            "http://llm.localhost.:8000/v1",
             "http://127.1:11434/v1",
             "http://0x7f000001:11434/v1",
             "http://2130706433:11434/v1",
