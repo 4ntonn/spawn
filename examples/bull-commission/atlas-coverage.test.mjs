@@ -67,3 +67,14 @@ test('importing the module for its projection does not run the CLI', t => {
   assert.equal(imported.status, 0, imported.stderr);
   assert.equal(imported.stdout, 'function');
 });
+
+test('importing the module from an inline caller does not print the coverage register', () => {
+  const result = run(
+    '--input-type=module',
+    '-e',
+    "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.projectBullCatalogue);",
+    command,
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'function\n');
+});
