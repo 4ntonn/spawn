@@ -269,5 +269,40 @@ export const researchExperimentRecord = z.object({
     .refine((items) => new Set(items).size === items.length, {
       message: "Duplicate limitation entry in researchExperimentRecord",
     }),
-}).strict();
+})
+  .strict()
+  .superRefine((value, ctx) => {
+    // Same schema-alone rule as the preregistration roster above: the
+    // domain validator rejects duplicate record ids
+    // (RESEARCH_DUPLICATE_ASSIGNMENT / _ASSIGNMENT_UNIT / _ATTEMPT /
+    // _RESOURCE_ENTRY / _ECONOMIC_FACT / _ANALYSIS), so a record parsed
+    // through this schema alone must not accept them either. A repeated
+    // assignment, attempt, resource entry or analysis would otherwise
+    // double-count one ledger fact under a single identity.
+    const checkUnique = <T>(
+      items: readonly T[],
+      keyOf: (item: T) => string,
+      path: readonly (string | number)[],
+      field: string,
+    ) => {
+      const seen = new Set<string>();
+      for (let i = 0; i < items.length; i++) {
+        const key = keyOf(items[i]!);
+        if (seen.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: [...path, i, field],
+            message: `Duplicate ${field} in ${path.join(".")}`,
+          });
+        }
+        seen.add(key);
+      }
+    };
+    checkUnique(value.assignments, (item) => item.assignment_id, ["assignments"], "assignment_id");
+    checkUnique(value.assignments, (item) => item.unit_id, ["assignments"], "unit_id");
+    checkUnique(value.attempts, (item) => item.attempt_id, ["attempts"], "attempt_id");
+    checkUnique(value.resources.entries, (item) => item.entry_id, ["resources", "entries"], "entry_id");
+    checkUnique(value.resources.entries, (item) => item.economic_fact_id, ["resources", "entries"], "economic_fact_id");
+    checkUnique(value.analyses, (item) => item.endpoint_id, ["analyses"], "endpoint_id");
+  });
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;
