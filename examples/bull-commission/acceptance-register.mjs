@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRegistry, templates, projectBlocks, chainPins, recipes, bridgePins } from './registry-conformance.mjs';
 
@@ -326,7 +327,13 @@ export function loadAcceptanceRegister(){
  const raw=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
  return buildAcceptanceRegister(o,raw);
 }
-if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
+function isCliEntry(entryArg){
+ if(typeof import.meta.main==='boolean')return import.meta.main;
+ if(!entryArg||process.execArgv.some(arg=>/^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg)))return false;
+ const self=fileURLToPath(import.meta.url),entry=resolve(entryArg);
+ try{return realpathSync(self)===realpathSync(entry);}catch{return self===entry;}
+}
+if(isCliEntry(process.argv[1])){
  const register=loadAcceptanceRegister();
  const args=process.argv.slice(2);
  if(args.length===0)console.log(JSON.stringify({schema:register.schema,scope:register.scope,summary:register.summary,atlas:register.atlas,authorized_to_spend:false},null,2));

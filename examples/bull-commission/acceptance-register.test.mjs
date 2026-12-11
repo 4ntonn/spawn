@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 const observation=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
 const atlasBytes=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
 const atlas=JSON.parse(atlasBytes.toString('utf8'));
@@ -104,5 +106,15 @@ if(existsSync(location)){
   const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,bytes(a)));
   const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,bytes(b)));
   const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,bytes(c)));
+ });
+ test('importing the module from an inline caller does not print the acceptance register',()=>{
+  const result=spawnSync(process.execPath,['--input-type=module','-e',"import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.loadAcceptanceRegister);",fileURLToPath(location)],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.stdout,'function\n');
+ });
+ test('the acceptance register still prints as a direct CLI',()=>{
+  const result=spawnSync(process.execPath,[fileURLToPath(location)],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).schema,'spawn.bull-acceptance-register.v1');
  });
 }
