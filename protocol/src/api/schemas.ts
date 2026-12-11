@@ -3,7 +3,11 @@ const str = z.string(),
   id = str.min(1),
   visibility = z.enum(["private", "public"]),
   nonneg = z.number().int().nonnegative(),
-  decimal = str.regex(/^\d+(\.\d+)?$/);
+  decimal = str.regex(/^\d+(\.\d+)?$/),
+  // Lamports are the indivisible Solana unit: a quote field naming them
+  // cannot carry a fraction (or a non-canonical leading zero), unlike the
+  // micro-USD decimals above. Same integer-string form runDiagnostics uses.
+  lamports = str.regex(/^(0|[1-9][0-9]*)$/);
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -451,12 +455,12 @@ export const launch = z.object({
     .optional(),
   quote: z
     .object({
-      max_user_spend_lamports: decimal,
-      estimated_fees_lamports: decimal,
-      account_rent_lamports: decimal.optional(),
-      platform_fee_lamports: decimal.optional(),
-      estimated_total_lamports: decimal.optional(),
-      wallet_balance_lamports: decimal.optional(),
+      max_user_spend_lamports: lamports,
+      estimated_fees_lamports: lamports,
+      account_rent_lamports: lamports.optional(),
+      platform_fee_lamports: lamports.optional(),
+      estimated_total_lamports: lamports.optional(),
+      wallet_balance_lamports: lamports.optional(),
       quoted_at: str.optional(),
     })
     .nullable()
