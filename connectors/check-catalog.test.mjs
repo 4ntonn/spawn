@@ -732,3 +732,21 @@ test('rejects sparse arrays, non-plain/inherited objects, accessor properties, a
   infSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.POSITIVE_INFINITY };
   assert.throws(() => run(infSchema), /schema_value_invalid/);
 });
+
+test('contract tool and scope lists are bounded like the capture side', () => {
+  const { contract, capture } = fixture();
+  const manyTools = {
+    ...contract,
+    tools: Array.from({ length: 257 }, (_, i) => ({
+      name: 'tool_' + i, required_scopes: [], inputSchema: { type: 'object' },
+    })),
+  };
+  assert.throws(() => checkCatalog(capture, manyTools), /contract_invalid/);
+  const manyScopes = structuredClone(contract);
+  manyScopes.tools[0].required_scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  assert.throws(() => checkCatalog(capture, manyScopes), /contract_invalid/);
+  const wideIdentity = structuredClone(capture);
+  wideIdentity.before.scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  wideIdentity.after = structuredClone(wideIdentity.before);
+  assert.throws(() => checkCatalog(wideIdentity, contract), /identity_sets_invalid/);
+});
