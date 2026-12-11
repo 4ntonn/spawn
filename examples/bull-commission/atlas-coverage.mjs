@@ -121,14 +121,10 @@ async function main(args) {
 // so a lexical comparison skipped main() for a linked script or directory: the
 // command printed nothing and exited 0, which reads as an empty register.
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url);
-  const entry = resolve(entryArg);
-  try {
-    return realpathSync(self) === realpathSync(entry);
-  } catch {
-    return self === entry;
-  }
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 
 if (isCliEntry(process.argv[1])) await main(process.argv.slice(2));
