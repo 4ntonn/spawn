@@ -403,7 +403,7 @@ export const publicRoom = z
         // A public_tasks entry is published under its containing agent, so
         // its own agent_id must name that agent — otherwise the projection
         // attributes one agent's task to another agent's listing.
-        if (publicTasks[j]!.agent_id !== agentId) {
+        if (publicTasks[j]!.agent_id !== value.agents[i]!.agent_id) {
           ctx.addIssue({
             code: "custom",
             path: ["agents", i, "public_tasks", j, "agent_id"],
