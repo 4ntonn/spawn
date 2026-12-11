@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkCatalog } from './check-catalog.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('./check-catalog.mjs', import.meta.url));
@@ -482,6 +482,49 @@ test('CLI still compares when it is reached through a symlinked directory', () =
     assert.deepEqual(JSON.parse(missingRes.stderr), { status: 'comparison_refused', reason: 'file_unavailable' });
     assert.doesNotMatch(missingRes.stderr, /secret-path-missing/);
   });
+});
+
+test('CLI does not run when imported by an inline caller', () => {
+  // The inline caller's first argument lands in process.argv[1]; comparing it
+  // to this file alone mistook the import for a CLI run, printing
+  // comparison_refused and setting the caller's exit code to 2.
+  withTempDir(dir => {
+    const aliasDir = join(dir, 'linked-connectors');
+    symlinkSync(dirname(CLI_PATH), aliasDir, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const entry of [CLI_PATH, join(aliasDir, 'check-catalog.mjs')]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          'import { pathToFileURL } from \'node:url\'; await import(pathToFileURL(process.argv[1]).href);',
+          entry,
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr, '');
+    }
+  });
+});
+
+test('CLI still runs for a file: URL entry, including when preloaded', () => {
+  // --entry-url hands argv[1] over as a file: URL; resolving it as a path
+  // never matched this file, so the comparison silently exited 0, which
+  // qualification.md defines as "everything matched". A preloaded module
+  // also reports import.meta.main === false, so the fallback must convert
+  // the URL before comparing real paths.
+  const entryUrl = pathToFileURL(CLI_PATH).href;
+  for (const args of [
+    ['--entry-url', entryUrl],
+    ['--import', CLI_PATH, '--entry-url', entryUrl],
+    ['--import', CLI_PATH, CLI_PATH],
+  ]) {
+    const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /"reason":"usage_error"/);
+  }
 });
 
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
