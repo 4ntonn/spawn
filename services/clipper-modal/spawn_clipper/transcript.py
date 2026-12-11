@@ -28,6 +28,15 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         if not text:
             empty_segments += 1
             continue
+        # Segment text is reviewed and later burned in as captions: a bidi
+        # override can make it display differently from the evidence, and
+        # other controls corrupt it. Same set policy._caption_text_invalid
+        # refuses; tab/newline/CR are ordinary transcript whitespace.
+        if any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text):
+            raise PolicyError("TRANSCRIPT_TEXT_INVALID")
         start = _milliseconds(segment.get("start"))
         end = _milliseconds(segment.get("end"))
         if not 0 <= start < end <= duration_ms:
