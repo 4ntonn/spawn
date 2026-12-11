@@ -1,3 +1,4 @@
+import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -315,7 +316,7 @@ async function cli([operation, ...args]) {
     disclosure: report.disclosure, authority: report.authority };
 }
 
-if (import.meta.main) {
+if (isCliEntry(import.meta)) {
   try {
     process.stdout.write(JSON.stringify(await cli(process.argv.slice(2)), null, 2) + '\n');
   } catch (error) {

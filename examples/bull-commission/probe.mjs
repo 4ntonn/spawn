@@ -1,3 +1,4 @@
+import { isCliEntry } from './cli-entry.mjs';
 import { fixture } from './demo.mjs';
 import { planCommission } from './plan.mjs';
 
@@ -39,7 +40,7 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
   };
 }
 
-if (import.meta.main) {
+if (isCliEntry(import.meta)) {
   const sample = fixture();
   const deliveryWindow = sample.order.deadline_at - sample.now;
   sample.now = Date.now();
