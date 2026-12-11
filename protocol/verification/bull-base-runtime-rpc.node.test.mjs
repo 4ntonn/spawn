@@ -186,3 +186,15 @@ test('importing the module from an inline caller does not run the runtime observ
   assert.equal(imported.stdout, 'function\n');
   assert.equal(imported.stderr, '');
 });
+
+test('preloading the module itself does not suppress the intended CLI invocation', () => {
+  const script = fileURLToPath(new URL('./bull-base-runtime-rpc.mjs', import.meta.url));
+  const env = { ...process.env, BULL_BASE_RPC_A:'', BULL_BASE_RPC_B:'' };
+  const direct = spawnSync(process.execPath, [script], { encoding:'utf8', env });
+  const preloaded = spawnSync(process.execPath, ['--import', script, script], { encoding:'utf8', env });
+  assert.equal(direct.status, 1);
+  assert.equal(direct.stderr, 'BULL_BASE_RUNTIME_OBSERVATION_HELD\n');
+  assert.equal(preloaded.status, direct.status);
+  assert.equal(preloaded.stdout, direct.stdout);
+  assert.equal(preloaded.stderr, direct.stderr);
+});
