@@ -47,22 +47,35 @@ export const gatewayErrorSchema = z
   .strict();
 export type GatewayErrorDiagnostic = z.infer<typeof gatewayErrorSchema>;
 
+// Chars that render as nothing but are not whitespace, so trim() does not
+// strip them: Default_Ignorable_Code_Point covers the joiners
+// (U+200C/U+200D) and soft hyphen; U+2800 (Braille blank) and U+115F
+// (Hangul filler) are listed explicitly, as in providerDisplaySchema.
+// \p{White_Space} is also stripped in this validation-only check because
+// JavaScript trim() does not remove U+0085 (NEXT LINE): an identity of
+// only U+2800 + U+0085 otherwise survived the whitespace guard below.
+// The stored value is unchanged, so visible script shaping (a ZWNJ
+// inside a name) still passes.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
+const settlementIdentity = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) =>
+      value.trim() === value &&
+      value.replace(BLANK_RENDERING, "").trim().length > 0,
+  );
+
 /** Public accounting facts only; written after both settlement commits. */
 export const modelSettlementSchema = z
   .object({
-    provider_model: z
-      .string()
-      .min(1)
-      .max(256)
-      .refine((value) => value.trim() === value && value.length > 0),
+    provider_model: settlementIdentity,
     input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     settled_micro_usd: z.string().regex(/^(0|[1-9][0-9]*)$/),
-    pricing_version: z
-      .string()
-      .min(1)
-      .max(256)
-      .refine((value) => value.trim() === value && value.length > 0),
+    pricing_version: settlementIdentity,
   })
   .strict();
 

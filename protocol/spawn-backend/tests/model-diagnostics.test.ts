@@ -108,4 +108,33 @@ describe("model diagnostics projection", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("rejects blank-rendering-only provider_model and pricing_version in modelSettlementSchema", () => {
+    const valid = {
+      provider_model: "openai/gpt-5",
+      input_tokens: 120,
+      output_tokens: 40,
+      settled_micro_usd: "500",
+      pricing_version: "2026-12-01",
+    };
+    // None of these is whitespace trim() removes, so each survived the
+    // whitespace-only guard while rendering as an empty identity.
+    for (const blank of ["\u200d", "\u200c", "\u2800\u0085", "\u115f", "\u3164", "\u00ad"]) {
+      expect(
+        modelSettlementSchema.safeParse({ ...valid, provider_model: blank })
+          .success,
+      ).toBe(false);
+      expect(
+        modelSettlementSchema.safeParse({ ...valid, pricing_version: blank })
+          .success,
+      ).toBe(false);
+    }
+    // Visible script shaping inside a name is not blank.
+    expect(
+      modelSettlementSchema.safeParse({
+        ...valid,
+        provider_model: "model\u200cname",
+      }).success,
+    ).toBe(true);
+  });
 });
