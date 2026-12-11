@@ -176,7 +176,7 @@ test("a valid Claude hosted-app authorize request resolves through CIMD", async 
   assert.equal(result.resource, MCP_URL);
   assert.equal(result.state, "xyz");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].init.redirect, "error");
+  assert.equal(calls[0].init.redirect, "manual");
   // Second request is served from cache.
   await oauth.validateAuthorizeRequest(authorizeParams());
   assert.equal(calls.length, 1);
@@ -298,6 +298,10 @@ test("fetch failures, non-JSON, oversize and HTTP errors are refused", async () 
     new Response(big, { headers: { "content-type": "application/json" } }),
     new Response("{not json", { headers: { "content-type": "application/json" } }),
     new Response("", { status: 500 }),
+    new Response(JSON.stringify(hostedDoc()), {
+      status: 302,
+      headers: { "content-type": "application/json", location: "https://claude.ai/elsewhere" },
+    }),
   ];
   for (const res of responses) {
     const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
