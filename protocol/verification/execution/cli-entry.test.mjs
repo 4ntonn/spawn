@@ -60,8 +60,10 @@ test('importing a CLI module for its exports never runs its CLI body', (t) => {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   for (const script of new Set(cases.map(([script]) => script))) {
     const source = pathToFileURL(join(here, script)).href;
-    // `node -e` has no process.argv[1]; a stray argument that names no existing file is not an entry.
-    for (const extra of [[], [join(home, 'missing.mjs')]]) {
+    // `node -e` has no process.argv[1]; a stray argument that names no existing file is not an
+    // entry, and neither is one that names the imported file itself: the inline caller is the
+    // entry, so importing for exports must not run the CLI body against the caller's arguments.
+    for (const extra of [[], [join(home, 'missing.mjs')], [join(here, script)]]) {
       const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(source)})`, ...extra],
         { cwd: home, encoding: 'utf8' });
       assert.equal(imported.status, 0, `${script}${extra.length ? ' with a stray argument' : ''}: ${imported.stderr}`);
