@@ -118,10 +118,16 @@ export const monidStageRequirementSchema = v.strictObject({
   semanticAcceptance: shortText(1024),
   allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
   deadlineMs: time,
-  budgetPolicy: v.strictObject({
-    kind: v.picklist(['none', 'bounded']),
-    maxCostMinor: v.optional(moneyMinor),
-  }),
+  budgetPolicy: v.pipe(
+    v.strictObject({
+      kind: v.picklist(['none', 'bounded']),
+      maxCostMinor: v.optional(moneyMinor),
+    }),
+    v.check(
+      (policy) => (policy.kind === 'bounded') === (policy.maxCostMinor !== undefined),
+      'INVALID_MONID_BUDGET_POLICY',
+    ),
+  ),
   reviewer: identifier,
   continuationPoint: identifier,
   contribution: monidContributionSchema,
