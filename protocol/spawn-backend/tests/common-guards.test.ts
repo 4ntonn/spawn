@@ -37,6 +37,22 @@ describe("common.ts guards", () => {
     expect(noSecrets(`key ASIA${"E5".repeat(8)}`)).toBe(false);
   });
 
+  it("noSecrets rejects generic values under the other canonical secret labels", () => {
+    // A generic value has no recognizable credential shape, so the label is
+    // the only thing that can refuse it. client_secret / auth_token /
+    // refresh_token / private_key / a bare secret are the same pasted-config
+    // leak as api_key and must not pass just because the label differs.
+    expect(noSecrets("client_secret=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("secret: a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("auth_token=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("refresh_token: a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("private_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    // Short values and prose mentioning the label still pass.
+    expect(noSecrets("secret: short")).toBe(true);
+    expect(noSecrets("the secret ingredient is love and patience")).toBe(true);
+    expect(noSecrets("client_secret is required in the config")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
