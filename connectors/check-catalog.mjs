@@ -294,10 +294,24 @@ async function run() {
   if (!result.overallMatch) process.exitCode = 1;
 }
 
-/** Preserve CLI execution through linked checkouts and symlinked directory aliases. */
+/**
+ * Run only when Node started this file as the main module. import.meta.main
+ * (Node >= 24.2) is false when another module imports this one, so an inline
+ * caller naming this file as its first argument cannot trigger a comparison;
+ * a preloaded module keeps it false when Node then runs it as the entry
+ * point, so fall through to the path check instead of returning false. Older
+ * Node 24 releases lack import.meta.main: compare real paths (preserving CLI
+ * execution through linked checkouts and symlinked directory aliases) and
+ * skip eval callers. A --entry-url entry arrives as a file: URL, not a path.
+ */
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  if (typeof import.meta.main === 'boolean' && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  let entryPath = entryArg;
+  if (entryPath.startsWith('file:')) {
+    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  }
+  const self = fileURLToPath(import.meta.url), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 
