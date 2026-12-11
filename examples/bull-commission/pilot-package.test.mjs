@@ -414,3 +414,9 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
   await data.add('buyer-consent-0', 'consent', Buffer.from([0xff]));
   await assert.rejects(data.inspect(), /invalid_json/);
 });
+
+test('one evidence file cannot be indexed under two refs', async t => {
+  const data = await fixture(t);
+  data.manifest.evidence['input-copy'] = { ...data.manifest.evidence['input-0'], kind: 'terms' };
+  await assert.rejects(data.inspect(), /duplicate_evidence_path/);
+});
