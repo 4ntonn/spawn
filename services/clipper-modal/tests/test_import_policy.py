@@ -93,6 +93,11 @@ class ImportPolicyTest(unittest.TestCase):
             ["169.254.169.254"],
             ["::1"],
             ["fd00::1"],
+            # Deprecated site-local fec0::/10: ipaddress reports these as
+            # global and neither private nor link-local, so the explicit
+            # is_site_local check is the only thing refusing them.
+            ["fec0::1"],
+            ["93.184.216.34", "feff::1"],
             ["::ffff:127.0.0.1"],
             ["100.64.0.1"],
             ["0.0.0.0"],

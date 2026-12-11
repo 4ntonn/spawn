@@ -265,6 +265,10 @@ def assert_public_addresses(addresses: list[str]) -> None:
             or address.is_reserved
             or address.is_loopback
             or address.is_link_local
+            # Deprecated site-local fec0::/10 is neither private nor
+            # link-local to ipaddress (it even reports is_global), yet it
+            # names a local site, never a public import host.
+            or getattr(address, "is_site_local", False)
             or address.is_private
             or address.is_unspecified
         ):
