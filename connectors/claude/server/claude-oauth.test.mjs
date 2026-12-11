@@ -282,6 +282,13 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     hostedDoc({ grant_types: ["client_credentials"] }),
     hostedDoc({ grant_types: ["authorization_code", "password"] }),
     hostedDoc({ response_types: ["token"] }),
+    // An empty list declares no usable flow; it must not pass vacuously
+    // the way grant_types: [] and redirect_uris: [] already fail.
+    hostedDoc({ response_types: [] }),
+    // A declared scope with no overlap with the ceiling leaves the client
+    // with no scopes at all, and a non-string scope is not client metadata.
+    hostedDoc({ scope: FORBIDDEN_SCOPES.join(" ") }),
+    hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],
   ];

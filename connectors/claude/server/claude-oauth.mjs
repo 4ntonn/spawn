@@ -354,11 +354,17 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Client asks for an unsupported grant type");
     }
     const responseTypes = doc.response_types ?? ["code"];
-    if (!Array.isArray(responseTypes) || responseTypes.some((t) => t !== "code")) {
+    if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
       throw new OAuthError("invalid_client", "Client must use response_type code");
+    }
+    if (doc.scope != null && typeof doc.scope !== "string") {
+      throw new OAuthError("invalid_client", "Client scope must be a string");
     }
     const declaredScopes = parseScope(doc.scope);
     const clientScopes = declaredScopes.length > 0 ? declaredScopes.filter((s) => scopeSet.has(s)) : [...scopeCeiling];
+    if (clientScopes.length === 0) {
+      throw new OAuthError("invalid_client", "None of the client's scopes are available for SPAWN");
+    }
     return Object.freeze({
       clientId,
       // Show the host, not the self-asserted client_name, on the consent screen.
