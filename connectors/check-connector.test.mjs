@@ -799,3 +799,29 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     );
   }
 });
+
+test('importing check-connector.mjs from an inline caller does not run the validator', () => {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.validateConnectorManifest);",
+    CLI_PATH,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'function\n');
+});
+
+test('the connector validator still runs behind --import', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-connector-import-'));
+  try {
+    writeFileSync(join(dir, 'preload.mjs'), 'export {};\n');
+    const result = spawnSync(process.execPath, ['--import', './preload.mjs', CLI_PATH, '--all'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /"status": "ok"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
