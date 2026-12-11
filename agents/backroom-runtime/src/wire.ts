@@ -302,6 +302,12 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
     }
   }
+  // Every funded call prompts with a non-system turn (the dispatched command,
+  // a tool result, or the summary/compaction text). A system-only or empty
+  // context has nothing for the model to answer and must not be dispatched
+  // against the binding.
+  requireCondition(messages.some(message =>
+    (message as { role?: unknown }).role !== 'system'), 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
   const tools = rawTools.map(tool => {
     requireCondition(tool !== null && typeof tool === 'object' && !Array.isArray(tool), 'NATIVE_TOOL_PARAMETERS_INVALID');
     requireCondition(typeof tool.name === 'string' && TOOL_NAME_PATTERN.test(tool.name),
