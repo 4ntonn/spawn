@@ -564,8 +564,19 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
     base = current.get("LLM_BASE_URL", "")
     if base:
         try:
-            host = (urlparse(base).hostname or "").lower()
+            parsed = urlparse(base)
+            host = (parsed.hostname or "").lower()
+            # Reading .port validates it: urlparse accepts an out-of-range
+            # or non-numeric port until the attribute is touched.
+            parsed.port
         except ValueError:
+            return "transcript_windows_no_llm", False
+        # The moment picker talks to an OpenAI-compatible server, which
+        # needs an http(s) base URL with a host. A scheme-less, non-http
+        # or host-less value cannot be that picker, so fall back like an
+        # unparseable base instead of recording local_llm (and an
+        # audio_left_infra verdict) for it.
+        if parsed.scheme not in ("http", "https") or not host:
             return "transcript_windows_no_llm", False
         # Loopback has more spellings than 127.0.0.1 and ::1: the whole
         # 127.0.0.0/8 range, IPv4-mapped IPv6, unspecified addresses,
