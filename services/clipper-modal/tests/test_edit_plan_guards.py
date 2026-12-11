@@ -85,6 +85,42 @@ class EditPlanStrictTypeGuardsTest(unittest.TestCase):
         self.assertEqual(compiled["crop"], plan["crop"])
         self.assertEqual(compiled["caption_words"], plan["caption_words"])
 
+    def test_rejects_non_canonical_encodings_of_the_same_plan(self):
+        # canonical_json's sha256 is the manifest identity, so re-encodings of
+        # one plan must not each mint a valid manifest with a different hash.
+        fixture = _fixture()
+        plan = json.loads(fixture["canonical_json"])
+        variants = [
+            json.dumps(plan, indent=2, sort_keys=True, ensure_ascii=False),
+            json.dumps(dict(reversed(list(plan.items()))),
+                       separators=(",", ":"), ensure_ascii=False),
+            fixture["canonical_json"].replace("complete", "compl\\u0065te"),
+            fixture["canonical_json"].replace('"y_pct":56.25', '"y_pct":56.250'),
+            fixture["canonical_json"] + " ",
+        ]
+        for encoded in variants:
+            manifest = {
+                "version": "spawn.clip-edit.v2",
+                "canonical_json": encoded,
+                "sha256": hashlib.sha256(encoded.encode()).hexdigest(),
+            }
+            with self.subTest(encoded=encoded[:40]), self.assertRaisesRegex(
+                    PolicyError, "RENDER_EDIT_MANIFEST_INVALID"):
+                read_edit_manifest(manifest)
+
+    def test_accepts_typescript_number_formatting_in_canonical_json(self):
+        # The shared fixture is produced by TypeScript: JS writes 0.00001 in
+        # decimal (Python json would write 1e-05) and integral floats as 1.
+        encoded = _fixture()["canonical_json"].replace(
+            '"crop":{"height":1,"width":1,"x":0,"y":0}',
+            '"crop":{"height":1,"width":0.99999,"x":0.00001,"y":0}')
+        manifest = {
+            "version": "spawn.clip-edit.v2",
+            "canonical_json": encoded,
+            "sha256": hashlib.sha256(encoded.encode()).hexdigest(),
+        }
+        self.assertEqual(read_edit_manifest(manifest)["crop"]["x"], 0.00001)
+
 
 if __name__ == "__main__":
     unittest.main()
