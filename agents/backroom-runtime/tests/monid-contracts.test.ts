@@ -373,3 +373,11 @@ test('machine-validated examples: the fixture file parses valid entries and reje
   assert.throws(() => parseRoomCapabilityProfile(fixtures.rejected.profileUnknownVersion));
   assert.throws(() => parseQualifiedRoute(fixtures.rejected.routeUnknownEffect));
 });
+
+
+test('a stage budget is bounded only with a cap, and none carries none', () => {
+  assert.throws(() => parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded' } })] })), /INVALID_MONID_BUDGET_POLICY/);
+  assert.throws(() => parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'none', maxCostMinor: '500' } })] })), /INVALID_MONID_BUDGET_POLICY/);
+  const bounded = parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded', maxCostMinor: '500' } })] }));
+  assert.equal(bounded.stageRequirements[0].budgetPolicy.maxCostMinor, '500');
+});
