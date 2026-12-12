@@ -34,6 +34,14 @@ describe('independent finalized receipt verification, fake RPC only',()=>{
   expect(result.receipt).toMatchObject({intent_id:f.launch.intent_id,message_hash:f.launch.message_hash,transaction_signature:f.signature,wallet_public_key:f.launch.wallet_public_key,creator_public_key:f.launch.wallet_public_key,mint_address:f.launch.mint_address,metadata_uri:f.launch.metadata_uri,pump_program:PUMP_PROGRAM_ID.toBase58(),token_program:TOKEN_2022_PROGRAM_ID.toBase58(),decimals:6,slot:123});
  });
  it.each(['processed','confirmed',null] as const)('does not link %s status',async(confirmation_status)=>{const f=await fixture({getSignatureStatus:async()=>({confirmation_status,err:null,slot:123})});const r=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);expect(r.status).toBe(confirmation_status==='confirmed'?'confirmed':'inconclusive');});
+ it('reconciles a historical zero network-fee quote against a finalized receipt',async()=>{
+  const f=await fixture();const historical=structuredClone(f.launch);
+  historical.quote.network_fee_lamports='0' as typeof historical.quote.network_fee_lamports;
+  historical.quote.estimated_total_lamports=historical.quote.account_rent_lamports;
+  historical.review.quote=structuredClone(historical.quote);
+  const result=await api.verifyLaunchReceipt(historical,f.signature,f.provider,clock);
+  expect(result.status).toBe('finalized');
+ });
  it('retains unknown history without inferring failure from timeout',async()=>{const f=await fixture({getSignatureStatus:async()=>null});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,{now:()=>new Date('2026-10-04T00:00:00.000Z')})).status).toBe('inconclusive');});
  it('does not link missing finalized transaction',async()=>{const f=await fixture({getTransaction:async()=>null});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('inconclusive');});
  it('rejects network mismatch',async()=>{const f=await fixture({getGenesisHash:async()=> 'FOREIGN_CHAIN'});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('rejected');});
