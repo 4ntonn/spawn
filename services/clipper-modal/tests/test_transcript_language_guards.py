@@ -67,6 +67,10 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
             "\u115f",
             "\u2800",
             "e\u2800n",
+            "\uffa0",
+            "e\uffa0n",
+            "\u034f",
+            "e\u034fn",
         ):
             with self.subTest(language=bad_language):
                 with self.assertRaises(PolicyError) as caught:
