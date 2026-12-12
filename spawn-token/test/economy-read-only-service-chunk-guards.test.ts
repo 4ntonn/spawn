@@ -166,6 +166,38 @@ describe('createEconomyReadOnlyService request stream chunk validation', () => {
     expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects an empty chunk with 422 instead of reading empty chunks forever', async () => {
+    const f = fixture();
+    let cancelCalled = false;
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        // The 8192-byte cap bounds bytes, not chunk count: empty chunks
+        // never advance it, so this stream would otherwise be read (and
+        // retained) without limit before the valid body ever arrives.
+        if (pulls <= 5000) controller.enqueue(new Uint8Array(0));
+        else if (pulls === 5001) controller.enqueue(new TextEncoder().encode('{}'));
+        else controller.close();
+      },
+      cancel() {
+        cancelCalled = true;
+      },
+    });
+    const req = {
+      url: 'https://fixture.internal/economy/genesis',
+      method: 'POST',
+      body: stream,
+    } as unknown as Request;
+
+    const response = await f.service.fetch(req);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+    expect(cancelCalled).toBe(true);
+    expect(pulls).toBeLessThan(5000);
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+  });
+
   it('still rejects non-Uint8Array TypedArrays and spoofed byteLength objects with 422', async () => {
     const f = fixture();
     const bogusChunks: unknown[] = [
@@ -214,16 +246,13 @@ describe('createEconomyReadOnlyService request stream chunk validation', () => {
     expect(f.getGenesisHash).not.toHaveBeenCalled();
   });
 
-  it('cancels the stream and returns 422 when a chunk result throws from its value getter', async () => {
+  it.each(['done', 'value'] as const)('cancels the stream and returns 422 when a chunk result throws from its %s getter', async (field) => {
     const f = fixture();
     let cancelCalled = false;
     let reads = 0;
-    const throwingItem = {
-      done: false,
-      get value(): Uint8Array {
-        throw new Error('chunk getter exploded');
-      },
-    };
+    const throwingItem = Object.defineProperty({ done: false, value: undefined }, field, {
+      get() { throw new Error('chunk getter exploded'); },
+    });
     const reader = {
       async read() {
         return reads++ === 0 ? throwingItem : { done: true };

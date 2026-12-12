@@ -1,0 +1,581 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Sign-in discovery and client identification that let Claude's hosted apps
+// (claude.ai, Claude Desktop, Claude mobile) and Claude Code connect to the
+// SPAWN MCP server without anyone typing a client ID.
+//
+// What Claude needs from the server, per the MCP authorization spec and
+// Anthropic's connector docs:
+//   1. An HTTP 401 on the MCP URL with
+//      `WWW-Authenticate: Bearer resource_metadata="<PRM URL>"`.
+//   2. RFC 9728 protected resource metadata (PRM), served as JSON at
+//      /.well-known/oauth-protected-resource/<mcp path> and at
+//      /.well-known/oauth-protected-resource, whose `resource` is exactly the
+//      MCP URL and whose first `authorization_servers` entry is the issuer.
+//   3. RFC 8414 authorization server metadata that advertises
+//      `client_id_metadata_document_supported: true` and lists "none" in
+//      `token_endpoint_auth_methods_supported`. Claude then sends an https
+//      URL as its client_id (a Client ID Metadata Document, CIMD) instead of
+//      needing Dynamic Client Registration or a pre-shared client ID.
+//
+// This module is framework-free: it takes and returns standard Request and
+// Response objects (Cloudflare Workers, Node 18+, Deno), and it never touches
+// tokens, sessions or wallets. The host keeps its own consent screen, code
+// store, token issuance and the existing pre-registered `claude` client.
+
+export const DEFAULT_ISSUER = "https://spawnbackrooms.com";
+export const DEFAULT_MCP_PATH = "/api/v1/external-work/mcp";
+export const DEFAULT_LEGACY_RESOURCE_PATH = "/api/v1/external-work";
+
+/** The 15 scopes the Claude connector asks for. No markets, Bull or commission scopes. */
+export const CLAUDE_SCOPES = Object.freeze([
+  "rooms:read_selected",
+  "rooms:manage_own",
+  "offers:read",
+  "jobs:read_open",
+  "proposals:write",
+  "conversations:read",
+  "conversations:write",
+  "jobs:read_assigned",
+  "jobs:accept",
+  "jobs:progress",
+  "jobs:submit",
+  "jobs:abandon",
+  "artifacts:read_selected",
+  "artifacts:write_job",
+  "earnings:read_own",
+]);
+
+/** Claude's hosted-app OAuth callback. */
+export const CLAUDE_HOSTED_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+
+const HOSTED_CLIENT_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+const CODE_CLIENT_ID = "https://claude.ai/oauth/claude-code-client-metadata";
+const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+
+const WELL_KNOWN_PRM = "/.well-known/oauth-protected-resource";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const MAX_CIMD_BYTES = 5 * 1024;
+const CIMD_TIMEOUT_MS = 5000;
+const CIMD_TTL_MIN_MS = 60 * 1000;
+const CIMD_TTL_MAX_MS = 24 * 60 * 60 * 1000;
+const CIMD_TTL_DEFAULT_MS = 60 * 60 * 1000;
+
+export class OAuthError extends Error {
+  /**
+   * @param {string} code OAuth error code (invalid_request, invalid_client, invalid_scope, ...)
+   * @param {string} description
+   * @param {{ redirectable?: boolean }} [options] redirectable is false when the
+   *   client or redirect_uri can't be trusted, so the host must show the error
+   *   itself instead of redirecting.
+   */
+  constructor(code, description, options = {}) {
+    super(description);
+    this.name = "OAuthError";
+    this.code = code;
+    this.redirectable = options.redirectable ?? false;
+  }
+}
+
+// RFC 6749 §3.1: request parameters MUST NOT be included more than once.
+// URLSearchParams.get() is first-wins, so a duplicated parameter would let
+// this module validate one value while a host re-parsing the same request
+// last-wins acts on another (e.g. grant_type=refresh_token first skips the
+// code_verifier check here, then grant_type=authorization_code is what the
+// host redeems; or client_id=claude first returns null for the host's
+// pre-registered path while the host sees the CIMD client_id second).
+// Reject duplicates before looking at any value, so neither ordering slips
+// through and the error is never redirectable to an untrusted redirect_uri.
+function rejectDuplicateParams(params) {
+  const seen = new Set();
+  for (const key of params.keys()) {
+    if (seen.has(key)) {
+      throw new OAuthError("invalid_request", `duplicate parameter: ${key}`);
+    }
+    seen.add(key);
+  }
+}
+
+function trimTrailingSlash(value) {
+  return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
+}
+
+function jsonResponse(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "public, max-age=300",
+      "access-control-allow-origin": "*",
+      ...extraHeaders,
+    },
+  });
+}
+
+function parseScope(scope) {
+  if (scope == null || scope === "") return [];
+  return String(scope).split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Port-agnostic loopback match (RFC 8252 7.3), also applied to localhost
+ * because Claude Code declares it. Everything else must match exactly.
+ */
+export function redirectUriMatches(registered, requested) {
+  let a;
+  let b;
+  try {
+    a = new URL(registered);
+    b = new URL(requested);
+  } catch {
+    return false;
+  }
+  // No fragment or credentials in a redirect_uri (RFC 6749 §3.1.2), even
+  // when the requested value repeats the registered one exactly — the
+  // exact-match shortcut must not bypass the checks below.
+  if (registered.includes("#") || requested.includes("#") || a.username !== "" || b.username !== "" || a.password !== "" || b.password !== "") {
+    return false;
+  }
+  if (registered === requested) return true;
+  if (a.protocol !== "http:" || b.protocol !== "http:") return false;
+  if (!LOOPBACK_HOSTS.has(a.hostname) || a.hostname !== b.hostname) return false;
+  return (
+    a.pathname === b.pathname &&
+    a.search === b.search &&
+    a.hash === "" &&
+    b.hash === "" &&
+    a.username === "" &&
+    b.username === "" &&
+    a.password === "" &&
+    b.password === ""
+  );
+}
+
+function isLoopbackRedirect(uri) {
+  try {
+    const u = new URL(uri);
+    return (
+      u.protocol === "http:" &&
+      LOOPBACK_HOSTS.has(u.hostname) &&
+      !uri.includes("#") &&
+      u.username === "" &&
+      u.password === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+function parseMaxAge(cacheControl) {
+  if (!cacheControl) return null;
+  if (/\bno-store\b/i.test(cacheControl)) return 0;
+  const match = /\bmax-age=(\d+)/i.exec(cacheControl);
+  return match ? Number(match[1]) * 1000 : null;
+}
+
+/**
+ * @param {object} [config]
+ * @param {string} [config.issuer]
+ * @param {string} [config.mcpPath]
+ * @param {string} [config.legacyResourcePath] Resource identifier tokens may
+ *   already carry; accepted alongside the MCP URL so existing tokens keep working.
+ * @param {readonly string[]} [config.scopes] Ceiling for CIMD clients.
+ * @param {readonly string[]} [config.httpsRedirects] Exact https callbacks CIMD clients may use.
+ * @param {boolean} [config.allowLoopback] Allow http loopback callbacks (Claude Code).
+ * @param {typeof fetch} [config.fetch]
+ * @param {() => number} [config.now]
+ */
+export function createClaudeOAuth(config = {}) {
+  const issuer = trimTrailingSlash(config.issuer ?? DEFAULT_ISSUER);
+  const mcpPath = config.mcpPath ?? DEFAULT_MCP_PATH;
+  const mcpUrl = `${issuer}${mcpPath}`;
+  const legacyResource = `${issuer}${config.legacyResourcePath ?? DEFAULT_LEGACY_RESOURCE_PATH}`;
+  const scopeCeiling = Object.freeze([...(config.scopes ?? CLAUDE_SCOPES)]);
+  const scopeSet = new Set(scopeCeiling);
+  const httpsRedirects = new Set(config.httpsRedirects ?? [CLAUDE_HOSTED_CALLBACK]);
+  const allowLoopback = config.allowLoopback ?? true;
+  const doFetch = config.fetch ?? globalThis.fetch;
+  const now = config.now ?? Date.now;
+  const prmUrl = `${issuer}${WELL_KNOWN_PRM}${mcpPath}`;
+  /** @type {Map<string, {client: object, expires: number}>} */
+  const cache = new Map();
+
+  function protectedResourceMetadata() {
+    return {
+      resource: mcpUrl,
+      authorization_servers: [issuer],
+      scopes_supported: [...scopeCeiling],
+      bearer_methods_supported: ["header"],
+      resource_name: "SPAWN",
+    };
+  }
+
+  /**
+   * Serves PRM as JSON. Returns null for any other path so the host can fall
+   * through to its own router (and its SPA) for everything else.
+   * @param {Request} request
+   */
+  function handleWellKnown(request) {
+    const url = new URL(request.url);
+    const path = trimTrailingSlash(url.pathname);
+    if (path !== WELL_KNOWN_PRM && path !== `${WELL_KNOWN_PRM}${mcpPath}`) return null;
+    if (request.method === "OPTIONS") {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "GET, OPTIONS",
+          "access-control-allow-headers": "mcp-protocol-version",
+        },
+      });
+    }
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return jsonResponse({ error: "method_not_allowed" }, 405, { allow: "GET, HEAD, OPTIONS" });
+    }
+    const response = jsonResponse(protectedResourceMetadata());
+    return request.method === "HEAD" ? new Response(null, { status: 200, headers: response.headers }) : response;
+  }
+
+  /**
+   * Adds what Claude checks to the host's existing RFC 8414 document,
+   * keeping every field the host already serves.
+   * @param {Record<string, unknown>} existing
+   */
+  function authorizationServerMetadata(existing = {}) {
+    const authMethods = new Set(
+      Array.isArray(existing.token_endpoint_auth_methods_supported)
+        ? existing.token_endpoint_auth_methods_supported
+        : [],
+    );
+    authMethods.add("none");
+    const challengeMethods = new Set(
+      Array.isArray(existing.code_challenge_methods_supported) ? existing.code_challenge_methods_supported : [],
+    );
+    challengeMethods.add("S256");
+    const resources = new Set(Array.isArray(existing.protected_resources) ? existing.protected_resources : []);
+    resources.add(mcpUrl);
+    resources.add(legacyResource);
+    return {
+      ...existing,
+      issuer,
+      token_endpoint_auth_methods_supported: [...authMethods],
+      code_challenge_methods_supported: [...challengeMethods],
+      client_id_metadata_document_supported: true,
+      protected_resources: [...resources],
+    };
+  }
+
+  /**
+   * The 401 the MCP endpoint must send when a request has no usable bearer
+   * token. Send it before the MCP SDK runs; a 200 tool error never starts sign-in.
+   * @param {{ error?: string, description?: string, scope?: readonly string[] }} [options]
+   */
+  function unauthorizedResponse(options = {}) {
+    const error = options.error ?? "invalid_token";
+    const description = (options.description ?? "Sign in to SPAWN to use this connector").replace(/["\\]/g, "");
+    const scope = (options.scope ?? scopeCeiling).join(" ");
+    const challenge =
+      `Bearer error="${error}", error_description="${description}", ` +
+      `resource_metadata="${prmUrl}", scope="${scope}"`;
+    return new Response(JSON.stringify({ error, error_description: description }), {
+      status: 401,
+      headers: {
+        "content-type": "application/json; charset=utf-8",
+        "www-authenticate": challenge,
+        "cache-control": "no-store",
+        "access-control-expose-headers": "WWW-Authenticate",
+      },
+    });
+  }
+
+  /** True when a bearer header is present at all (validity is the host's job). */
+  function bearerToken(request) {
+    const header = request.headers.get("authorization") ?? "";
+    const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
+    return match ? match[1] : null;
+  }
+
+  /**
+   * Wraps the host's MCP handler: no token, or a token the host rejects,
+   * gets the 401 above. verifyToken returns the token's audience/resource
+   * claims (or null when the token is invalid or expired).
+   * @param {(request: Request) => Promise<Response>} handler
+   * @param {(token: string) => Promise<{ resource?: string | string[], aud?: string | string[] } | null>} verifyToken
+   */
+  function withBearerChallenge(handler, verifyToken) {
+    return async (request) => {
+      if (request.method === "OPTIONS") return handler(request);
+      const token = bearerToken(request);
+      if (!token) return unauthorizedResponse();
+      const claims = await verifyToken(token);
+      if (!claims) return unauthorizedResponse({ description: "The SPAWN sign-in has expired" });
+      const audiences = [claims.resource, claims.aud].flat().filter((v) => typeof v === "string");
+      // Fail closed when the token names no audience at all: a missing,
+      // empty or non-string aud/resource claim is not evidence the token
+      // was issued for this MCP server, so it gets the same 401 as a
+      // foreign audience instead of reaching the handler unchecked.
+      if (!audiences.some((v) => isAcceptedResource(v))) {
+        return unauthorizedResponse({ description: "The token was issued for another resource" });
+      }
+      return handler(request);
+    };
+  }
+
+  /** The MCP URL and the older external-work identifier both name this server. */
+  function isAcceptedResource(resource) {
+    if (typeof resource !== "string" || resource === "") return false;
+    const value = trimTrailingSlash(resource);
+    return value === mcpUrl || value === legacyResource;
+  }
+
+  /** True when client_id is a URL to resolve as a CIMD, not a registered ID like `claude`. */
+  function isMetadataClientId(clientId) {
+    return typeof clientId === "string" && clientId.startsWith("https://");
+  }
+
+  function checkClientIdUrl(clientId) {
+    let url;
+    try {
+      url = new URL(clientId);
+    } catch {
+      throw new OAuthError("invalid_client", "client_id is not a valid URL");
+    }
+    if (url.href !== clientId) throw new OAuthError("invalid_client", "client_id must be a normalized URL");
+    if (url.protocol !== "https:") throw new OAuthError("invalid_client", "client_id must use https");
+    if (url.username || url.password) throw new OAuthError("invalid_client", "client_id must not carry credentials");
+    if (url.hash) throw new OAuthError("invalid_client", "client_id must not have a fragment");
+    if (url.port) throw new OAuthError("invalid_client", "client_id must use the default port");
+    if (url.pathname === "/" || url.pathname === "") throw new OAuthError("invalid_client", "client_id needs a path");
+    if (/\/\.\.?(\/|$)/.test(url.pathname)) throw new OAuthError("invalid_client", "client_id must not have dot segments");
+    if (clientId !== HOSTED_CLIENT_ID && clientId !== CODE_CLIENT_ID) {
+      throw new OAuthError("invalid_client", "This app is not allowed to connect to SPAWN");
+    }
+    return url;
+  }
+
+  function checkMetadataDocument(clientId, doc) {
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) {
+      throw new OAuthError("invalid_client", "Client metadata is not a JSON object");
+    }
+    if (doc.client_id !== clientId) {
+      throw new OAuthError("invalid_client", "Client metadata client_id does not match its URL");
+    }
+    if ("client_secret" in doc || "client_secret_expires_at" in doc) {
+      throw new OAuthError("invalid_client", "Client metadata must not carry a secret");
+    }
+    const authMethod = doc.token_endpoint_auth_method ?? "none";
+    if (authMethod !== "none") {
+      throw new OAuthError("invalid_client", "Only public clients (token_endpoint_auth_method none) are accepted");
+    }
+    if (!Array.isArray(doc.redirect_uris) || doc.redirect_uris.length === 0) {
+      throw new OAuthError("invalid_client", "Client metadata has no redirect_uris");
+    }
+    const allowedRedirects = doc.redirect_uris.filter(
+      (uri) =>
+        typeof uri === "string" &&
+        (clientId === HOSTED_CLIENT_ID ? httpsRedirects.has(uri) : allowLoopback && isLoopbackRedirect(uri)),
+    );
+    if (allowedRedirects.length === 0) {
+      throw new OAuthError("invalid_client", "None of the client's redirect_uris are allowed for SPAWN");
+    }
+    const grantTypes = doc.grant_types ?? ["authorization_code"];
+    if (!Array.isArray(grantTypes) || !grantTypes.includes("authorization_code")) {
+      throw new OAuthError("invalid_client", "Client must use the authorization_code grant");
+    }
+    if (grantTypes.some((g) =>
+      g !== "authorization_code" && g !== "refresh_token" &&
+      !(clientId === HOSTED_CLIENT_ID && g === JWT_BEARER_GRANT)
+    )) {
+      throw new OAuthError("invalid_client", "Client asks for an unsupported grant type");
+    }
+    const responseTypes = doc.response_types ?? ["code"];
+    if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
+      throw new OAuthError("invalid_client", "Client must use response_type code");
+    }
+    if (doc.scope != null && typeof doc.scope !== "string") {
+      throw new OAuthError("invalid_client", "Client scope must be a string");
+    }
+    const declaredScopes = parseScope(doc.scope);
+    const clientScopes = declaredScopes.length > 0 ? declaredScopes.filter((s) => scopeSet.has(s)) : [...scopeCeiling];
+    if (clientScopes.length === 0) {
+      throw new OAuthError("invalid_client", "None of the client's scopes are available for SPAWN");
+    }
+    return Object.freeze({
+      clientId,
+      // Show the host, not the self-asserted client_name, on the consent screen.
+      displayName: new URL(clientId).hostname,
+      redirectUris: Object.freeze(allowedRedirects),
+      grantTypes: Object.freeze(grantTypes.filter((grant) => grant !== JWT_BEARER_GRANT)),
+      scopes: Object.freeze(clientScopes),
+      tokenEndpointAuthMethod: "none",
+      public: true,
+    });
+  }
+
+  async function fetchMetadataDocument(url) {
+    let response;
+    try {
+      response = await doFetch(url.href, {
+        method: "GET",
+        headers: { accept: "application/json" },
+        // Cloudflare Workers throws on redirect "error". With "manual", a 3xx
+        // (or an opaque redirect, status 0) is not ok and is refused below.
+        redirect: "manual",
+        signal: AbortSignal.timeout(CIMD_TIMEOUT_MS),
+      });
+    } catch {
+      throw new OAuthError("invalid_client", "Could not fetch client metadata");
+    }
+    if (!response.ok) throw new OAuthError("invalid_client", `Client metadata returned HTTP ${response.status}`);
+    const type = response.headers.get("content-type") ?? "";
+    if (!/^application\/([\w.+-]+\+)?json\b/i.test(type)) {
+      throw new OAuthError("invalid_client", "Client metadata is not JSON");
+    }
+    const declared = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > MAX_CIMD_BYTES) {
+      throw new OAuthError("invalid_client", "Client metadata is too large");
+    }
+    const reader = response.body?.getReader();
+    if (!reader) throw new OAuthError("invalid_client", "Client metadata has no body");
+    const bytes = new Uint8Array(MAX_CIMD_BYTES);
+    let length = 0;
+    let complete = false;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          complete = true;
+          break;
+        }
+        if (value.byteLength > MAX_CIMD_BYTES - length) {
+          throw new OAuthError("invalid_client", "Client metadata is too large");
+        }
+        bytes.set(value, length);
+        length += value.byteLength;
+      }
+    } catch (error) {
+      if (error instanceof OAuthError) throw error;
+      throw new OAuthError("invalid_client", "Could not read client metadata");
+    } finally {
+      if (!complete) void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+    const text = new TextDecoder().decode(bytes.subarray(0, length));
+    let doc;
+    try {
+      doc = JSON.parse(text);
+    } catch {
+      throw new OAuthError("invalid_client", "Client metadata is not valid JSON");
+    }
+    const maxAge = parseMaxAge(response.headers.get("cache-control"));
+    const ttl =
+      maxAge == null ? CIMD_TTL_DEFAULT_MS : maxAge === 0 ? 0 : Math.min(Math.max(maxAge, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    return { doc, ttl };
+  }
+
+  /**
+   * Resolves an https client_id to a validated public client. Cached per URL.
+   * @param {string} clientId
+   */
+  async function resolveMetadataClient(clientId) {
+    const url = checkClientIdUrl(clientId);
+    const cached = cache.get(clientId);
+    if (cached && cached.expires > now()) return cached.client;
+    const { doc, ttl } = await fetchMetadataDocument(url);
+    const client = checkMetadataDocument(clientId, doc);
+    if (ttl > 0) cache.set(clientId, { client, expires: now() + ttl });
+    else cache.delete(clientId);
+    return client;
+  }
+
+  /**
+   * Validates a /connect/authorize request from a CIMD client. Pre-registered
+   * clients such as `claude` return null so the host's current path handles them.
+   * @param {URLSearchParams | Record<string, string>} input
+   */
+  async function validateAuthorizeRequest(input) {
+    const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
+    const clientId = params.get("client_id") ?? "";
+    if (!isMetadataClientId(clientId)) return null;
+    const client = await resolveMetadataClient(clientId);
+
+    const redirectUri = params.get("redirect_uri");
+    if (!redirectUri) throw new OAuthError("invalid_request", "redirect_uri is required");
+    if (!client.redirectUris.some((registered) => redirectUriMatches(registered, redirectUri))) {
+      throw new OAuthError("invalid_request", "redirect_uri is not registered for this client");
+    }
+    // From here on the redirect_uri is trusted, so errors can go back to Claude.
+    const fail = (code, description) => new OAuthError(code, description, { redirectable: true });
+    if (params.get("response_type") !== "code") throw fail("unsupported_response_type", "response_type must be code");
+    if (!params.get("code_challenge")) throw fail("invalid_request", "code_challenge is required");
+    if (params.get("code_challenge_method") !== "S256") {
+      throw fail("invalid_request", "code_challenge_method must be S256");
+    }
+    const resource = params.get("resource");
+    if (resource != null && !isAcceptedResource(resource)) {
+      throw fail("invalid_target", "resource is not this MCP server");
+    }
+    const requested = parseScope(params.get("scope"));
+    const scopes = requested.length > 0 ? requested : [...client.scopes];
+    const outside = scopes.filter((s) => !client.scopes.includes(s));
+    if (outside.length > 0) throw fail("invalid_scope", `Scopes not available to this client: ${outside.join(" ")}`);
+    return Object.freeze({
+      client,
+      redirectUri,
+      scopes: Object.freeze([...new Set(scopes)]),
+      resource: mcpUrl,
+      state: params.get("state"),
+      codeChallenge: params.get("code_challenge"),
+      codeChallengeMethod: "S256",
+    });
+  }
+
+  /**
+   * Checks client authentication at /connect/token for a CIMD client: public,
+   * no secret, PKCE required. Returns null for pre-registered clients.
+   * The host still checks the code, its redirect_uri binding and the verifier.
+   * @param {URLSearchParams | Record<string, string>} input form body
+   * @param {Headers} [headers]
+   */
+  async function validateTokenClient(input, headers) {
+    const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
+    const clientId = params.get("client_id") ?? "";
+    if (!isMetadataClientId(clientId)) return null;
+    if (params.has("client_secret") || /^Basic\s/i.test(headers?.get("authorization") ?? "")) {
+      throw new OAuthError("invalid_client", "This client is public and must not send a secret");
+    }
+    const grantType = params.get("grant_type");
+    const client = await resolveMetadataClient(clientId);
+    if (!client.grantTypes.includes(grantType ?? "")) {
+      throw new OAuthError("unauthorized_client", "Grant type not allowed for this client");
+    }
+    if (grantType === "authorization_code" && !params.get("code_verifier")) {
+      throw new OAuthError("invalid_grant", "code_verifier is required");
+    }
+    const resource = params.get("resource");
+    if (resource != null && !isAcceptedResource(resource)) {
+      throw new OAuthError("invalid_target", "resource is not this MCP server");
+    }
+    return client;
+  }
+
+  return Object.freeze({
+    issuer,
+    mcpUrl,
+    legacyResource,
+    protectedResourceMetadataUrl: prmUrl,
+    scopes: scopeCeiling,
+    protectedResourceMetadata,
+    handleWellKnown,
+    authorizationServerMetadata,
+    unauthorizedResponse,
+    withBearerChallenge,
+    isAcceptedResource,
+    isMetadataClientId,
+    resolveMetadataClient,
+    validateAuthorizeRequest,
+    validateTokenClient,
+  });
+}

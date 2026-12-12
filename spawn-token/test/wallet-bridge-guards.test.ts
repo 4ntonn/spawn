@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import vm from 'node:vm';
 import { Keypair, type Transaction } from '@solana/web3.js';
 import { createWalletBridge } from '../src/wallet.js';
 import { prepareLaunch } from '../src/launch.js';
@@ -302,5 +303,133 @@ describe('wallet bridge input snapshotting and malformed boundary guards', () =>
     const result = await bridge.executeReviewedLaunch(options);
     expect(result.status).toBe('submitted');
     expect(recorded).toEqual([result.submission.signature]);
+  });
+
+  it('rejects non-Uint8Array serialize() wire outputs (number[], Uint16Array, valueOf coercions) with LaunchError', async () => {
+    const makeSignedBytes = async () => {
+      const launch = await makeLaunch();
+      return launch;
+    };
+    const wrapSerialize = (tx: Transaction, wire: unknown) =>
+      ({
+        serializeMessage: () => tx.serializeMessage(),
+        verifySignatures: (requireAll?: boolean) => tx.verifySignatures(requireAll),
+        signatures: tx.signatures,
+        serialize: () => wire,
+      }) as unknown as Transaction;
+
+    for (const makeWire of [
+      (raw: Buffer) => Array.from(raw),
+      (raw: Buffer) => Uint16Array.from(raw),
+      (raw: Buffer) => ({ valueOf: () => raw }),
+    ]) {
+      const launch = await makeSignedBytes();
+      const bridge = createWalletBridge(
+        {
+          public_key: launch.wallet_public_key,
+          supported_networks: ['devnet'],
+          signTransaction: async (tx) => {
+            tx.partialSign(walletKey);
+            const raw = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+            return wrapSerialize(tx, makeWire(raw));
+          },
+        },
+        rpc(),
+        clock,
+      );
+      await expect(
+        bridge.executeReviewedLaunch({
+          launch,
+          approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true },
+          mint_signer: {
+            public_key: launch.mint_address,
+            partialSign: async (tx) => {
+              tx.partialSign(mintKey);
+              return tx;
+            },
+          },
+          recordSigned: async () => {},
+          submitSigned: async (submission) => submission.signature,
+        }),
+      ).rejects.toMatchObject({
+        name: 'LaunchError',
+        code: 'INVALID_WALLET_SIGNATURE',
+      });
+    }
+  });
+
+  it('accepts genuine cross-realm Uint8Array wire bytes from signer serialize() and rejects OOB or revoked Proxy bytes', async () => {
+    const wrapSerialize = (tx: Transaction, wire: unknown) =>
+      ({
+        serializeMessage: () => tx.serializeMessage(),
+        verifySignatures: (requireAll?: boolean) => tx.verifySignatures(requireAll),
+        signatures: tx.signatures,
+        serialize: () => wire,
+      }) as unknown as Transaction;
+
+    const launch = await makeLaunch();
+    const bridge = createWalletBridge(
+      {
+        public_key: launch.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => {
+          tx.partialSign(walletKey);
+          const raw = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+          const crossRealm = vm.runInNewContext('new Uint8Array(src)', { src: raw });
+          return wrapSerialize(tx, crossRealm);
+        },
+      },
+      rpc(),
+      clock,
+    );
+    const result = await bridge.executeReviewedLaunch({
+      launch,
+      approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true },
+      mint_signer: {
+        public_key: launch.mint_address,
+        partialSign: async (tx) => {
+          tx.partialSign(mintKey);
+          return tx;
+        },
+      },
+      recordSigned: async () => {},
+      submitSigned: async (submission) => submission.signature,
+    });
+    expect(result.status).toBe('submitted');
+
+    const launchBad = await makeLaunch();
+    const badBridge = createWalletBridge(
+      {
+        public_key: launchBad.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => {
+          tx.partialSign(walletKey);
+          const raw = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+          const { proxy, revoke } = Proxy.revocable(raw, {});
+          revoke();
+          return wrapSerialize(tx, proxy);
+        },
+      },
+      rpc(),
+      clock,
+    );
+    await expect(
+      badBridge.executeReviewedLaunch({
+        launch: launchBad,
+        approval: { intent_id: launchBad.intent_id, message_hash: launchBad.message_hash, user_approved: true },
+        mint_signer: {
+          public_key: launchBad.mint_address,
+          partialSign: async (tx) => {
+            tx.partialSign(mintKey);
+            return tx;
+          },
+        },
+        recordSigned: async () => {},
+        submitSigned: async (submission) => submission.signature,
+      }),
+    ).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'INVALID_WALLET_SIGNATURE',
+    });
   });
 });

@@ -92,14 +92,15 @@ async function body(request:Request):Promise<Record<string,unknown>> {
  const chunks:Uint8Array[]=[];let length=0;
  try {
   while(true) {
-   const item=await reader.read();if(item.done)break;
+   const item=await reader.read();
    let chunk:Uint8Array;
    let chunkLength:number;
    try {
+    if(item.done)break;
     const value=item.value;
     if(typedArrayTag.call(value)!=='Uint8Array')throw new TypeError();
     chunkLength=typedArrayByteLength.call(value) as number;
-    if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192)throw new RangeError();
+    if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength===0||length+chunkLength>8192)throw new RangeError();
     chunk=new Uint8Array(new ArrayBuffer(chunkLength));
     typedArraySet.call(chunk,value as Uint8Array);
    } catch {

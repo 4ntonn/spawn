@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import vm from 'node:vm';
 import { PublicKey, type AccountInfo } from '@solana/web3.js';
 import { BN } from '@coral-xyz/anchor';
 import { MintLayout, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
@@ -178,5 +179,63 @@ describe('economy state resolver fail-closed RPC guards', () => {
     };
     f.setBatchValue([foreignMint, foreignCurve, null, null]);
     expect((await f.resolve(structuredClone(binding)))?.phase).toBe('bonding_curve');
+  });
+
+  it('fails closed when an oversized Buffer uses a stateful .length getter to bypass MAX_ACCOUNT_BYTES', async () => {
+    const f = await makeFixture();
+    const oversizedCurve = Buffer.alloc(16385);
+    f.curveAccount.data.copy(oversizedCurve);
+    let reads = 0;
+    Object.defineProperty(oversizedCurve, 'length', {
+      get() {
+        reads += 1;
+        return reads === 1 ? f.curveAccount.data.length : 16385;
+      },
+    });
+    f.setBatchValue([f.mintAccount, { ...f.curveAccount, data: oversizedCurve }, null, null]);
+    expect(await f.resolve(structuredClone(binding))).toBeNull();
+  });
+
+  it('snapshots genuine cross-realm Uint8Array account data via TypedArray intrinsics', async () => {
+    const f = await makeFixture();
+    const crossRealmMint = vm.runInNewContext('new Uint8Array(src)', {
+      src: f.mintAccount.data,
+    }) as Buffer;
+    const crossRealmCurve = vm.runInNewContext('new Uint8Array(src)', {
+      src: f.curveAccount.data,
+    }) as Buffer;
+    f.setBatchValue([
+      { ...f.mintAccount, data: crossRealmMint },
+      { ...f.curveAccount, data: crossRealmCurve },
+      null,
+      null,
+    ]);
+    expect((await f.resolve(structuredClone(binding)))?.phase).toBe('bonding_curve');
+  });
+
+  it('fails closed on revoked Proxy or OOB resized ArrayBuffer account data', async () => {
+    const f = await makeFixture();
+    const { proxy, revoke } = Proxy.revocable(f.mintAccount.data, {});
+    revoke();
+    f.setBatchValue([{ ...f.mintAccount, data: proxy }, f.curveAccount, null, null]);
+    expect(await f.resolve(structuredClone(binding))).toBeNull();
+
+    const ResizableArrayBuffer = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { maxByteLength?: number },
+    ) => ArrayBuffer & { resize(newByteLength: number): void };
+    const rab = new ResizableArrayBuffer(f.mintAccount.data.length + 16, {
+      maxByteLength: f.mintAccount.data.length + 32,
+    });
+    const view = new Uint8Array(rab, 16, f.mintAccount.data.length);
+    view.set(f.mintAccount.data);
+    rab.resize(8);
+    f.setBatchValue([
+      { ...f.mintAccount, data: view as unknown as Buffer },
+      f.curveAccount,
+      null,
+      null,
+    ]);
+    expect(await f.resolve(structuredClone(binding))).toBeNull();
   });
 });
