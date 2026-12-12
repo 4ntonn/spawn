@@ -135,4 +135,16 @@ describe("researchExperimentRecord resource accounting", () => {
     expect(researchExperimentRecord.safeParse(record).success).toBe(false);
     expect(refusalCode(record)).toBe(code);
   });
+  it("keeps base precedence for mixed defects: stale hash and manifest win", () => {
+    const staleHash = fixture();
+    staleHash.resources.entries[1]!.attempt_id = "ghost-attempt";
+    staleHash.preregistration_sha256 = `sha256:${"0".repeat(64)}`;
+    expect(refusalCode(staleHash)).toBe("RESEARCH_PREREGISTRATION_CHANGED");
+    const staleManifest = fixture();
+    staleManifest.resources.entries[1]!.attempt_id = "ghost-attempt";
+    staleManifest.assignments[0]!.unit_id = "unit-elsewhere";
+    expect(refusalCode(staleManifest)).toBe(
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
+    );
+  });
 });
