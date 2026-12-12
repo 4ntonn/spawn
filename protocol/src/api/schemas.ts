@@ -235,7 +235,13 @@ export const runDiagnostics = z.object({
 });
 export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 export const message = z.object({
-  message_id: id,
+  message_id: str.refine(
+    (value) =>
+      value
+        .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, "")
+        .trim().length > 0,
+    { message: "message.message_id must contain visible text" },
+  ),
   role: z.enum(["user", "assistant"]),
   text: str,
   created_at: str.optional(),
@@ -244,8 +250,20 @@ export const message = z.object({
 });
 export const chat = z
   .object({
-    chat_id: id,
-    agent_id: id,
+    chat_id: str.refine(
+      (value) =>
+        value
+          .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, "")
+          .trim().length > 0,
+      { message: "chat.chat_id must contain visible text" },
+    ),
+    agent_id: str.refine(
+      (value) =>
+        value
+          .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, "")
+          .trim().length > 0,
+      { message: "chat.agent_id must contain visible text" },
+    ),
     messages: z.array(message),
     active_run: run.nullable().optional(),
     active_run_id: str.nullable().optional(),
@@ -299,9 +317,21 @@ export const task = z.object({
 );
 export const event = z
   .object({
-    event_id: id,
+    event_id: str.refine(
+      (value) =>
+        value
+          .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, "")
+          .trim().length > 0,
+      { message: "event.event_id must contain visible text" },
+    ),
     sequence: nonneg,
-    type: str,
+    type: str.refine(
+      (value) =>
+        value
+          .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, "")
+          .trim().length > 0,
+      { message: "event.type must contain visible text" },
+    ),
     actor_agent_id: str.nullable().optional(),
     data: z.record(str, z.unknown()),
     created_at: str.optional(),
