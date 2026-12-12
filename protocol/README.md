@@ -34,12 +34,12 @@ The conversation router and SQLite store expose Bull capability discovery, multi
 
 ## Run the checks
 
-Vitest runs the TypeScript unit suites (`**/*.test.ts`); Node's built-in test runner executes the separate local composition and held-content fixtures (`*.test.mjs`):
+Vitest runs the TypeScript unit suites (`**/*.test.ts`); Node's built-in test runner executes the separate local composition and held-content fixtures (`*.test.mjs`). The `check` script chains the typecheck, the Vitest suites, and the Bull ops/RPC, OpenVM guard, markets-boundary and stage-evidence guard suites; the knowledge suite is separate (`npm run test:knowledge`, run as its own CI step):
 
 ```sh
-# 1. Locked install, TypeScript check, and Vitest suites
+# 1. Locked install, then the full check chain
 npm ci --ignore-scripts
-npm run check        # tsc --noEmit -p . && vitest run
+npm run check        # check:types && test && test:bull-ops && test:bull-runtime-rpc && test:openvm-guards && test:markets-boundary && test:stage-evidence-guards
 
 # 2. Local Creator -> held Publisher draft composition (requires ffmpeg/ffprobe and pinned social-publisher checkout)
 SPAWN_LOCAL_PUBLISHER_ROOT=/path/to/social-publisher \
