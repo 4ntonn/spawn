@@ -4,16 +4,26 @@ export interface PublicErrorEnvelope {
   retryable?: boolean;
   details?: Record<string, unknown>;
 }
+// Fields are assigned in the body, not as constructor parameter properties, so Node can
+// load this file by type stripping alone (Node 26 removed --experimental-transform-types).
 export class DomainError extends Error {
+  code: string;
+  status: number;
+  retryable: boolean;
+  /** Serialized to callers only; `retryable` above keeps server workflows terminal. */
+  envelope?: PublicErrorEnvelope;
   constructor(
-    public code: string,
-    public status = 400,
-    public retryable = false,
+    code: string,
+    status = 400,
+    retryable = false,
     message = code,
-    /** Serialized to callers only; `retryable` above keeps server workflows terminal. */
-    public envelope?: PublicErrorEnvelope,
+    envelope?: PublicErrorEnvelope,
   ) {
     super(message);
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+    this.envelope = envelope;
   }
 }
 /** Additive fields for an error body. Absent for ordinary errors, so existing shapes stay exact. */
