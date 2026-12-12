@@ -124,4 +124,65 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       }).success,
     ).toBe(false);
   });
+  it("rejects duplicate look names, case- and NFC-folded", () => {
+    const catalogue = (secondName: string) => ({
+      schema: "spawn.meme-looks.v1",
+      looks: [
+        { ...baseLook(), name: "Reaction meme" },
+        { ...baseLook(), look_id: "classic_two", name: secondName },
+      ],
+      default_look_ids: ["classic"],
+    });
+    for (const bad of ["Reaction meme", "REACTION MEME"])
+      expect(memeLookCatalogue.safeParse(catalogue(bad)).success).toBe(false);
+    const composed = {
+      ...catalogue("Deep-fried"),
+      looks: [
+        { ...baseLook(), name: "Caf\u00e9" },
+        { ...baseLook(), look_id: "classic_two", name: "Cafe\u0301" },
+      ],
+    };
+    expect(memeLookCatalogue.safeParse(composed).success).toBe(false);
+    // Control: distinct names parse.
+    expect(memeLookCatalogue.safeParse(catalogue("Deep-fried")).success).toBe(true);
+  });
+  it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
+    const duplicate = {
+      schema: "spawn.meme-looks.v1",
+      looks: [
+        { ...baseLook(), name: "Reaction meme" },
+        { ...baseLook(), look_id: "classic_two", name: "REACTION MEME" },
+      ],
+      default_look_ids: ["classic"],
+    };
+    expect(memeLookCatalogue.safeParse(duplicate).success).toBe(false);
+    expect(retainedMemeLookCatalogue.safeParse(duplicate).success).toBe(true);
+    const legacyBlank = {
+      schema: "spawn.meme-looks.v1",
+      looks: [
+        { ...baseLook(), name: "\u2800" },
+        { ...baseLook(), look_id: "classic_two", name: "\u115F" },
+      ],
+      default_look_ids: ["classic"],
+    };
+    const parsed = retainedMemeLookCatalogue.parse(legacyBlank);
+    expect(parsed.looks.map((look) => look.name)).toEqual([
+      "Untitled look",
+      "Untitled look",
+    ]);
+    expect(memeLookCatalogue.safeParse(legacyBlank).success).toBe(false);
+    expect(memeLookCatalogue.safeParse(parsed).success).toBe(false);
+    expect(
+      retainedMemeLookCatalogue.safeParse({
+        ...duplicate,
+        looks: [baseLook(), { ...baseLook(), name: "Other" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      retainedMemeLookCatalogue.safeParse({
+        ...duplicate,
+        default_look_ids: ["missing_look"],
+      }).success,
+    ).toBe(false);
+  });
 });
