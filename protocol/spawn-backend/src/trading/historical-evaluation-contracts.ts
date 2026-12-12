@@ -33,11 +33,11 @@ export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
   HISTORICAL_ARMS.slice(1).map(control => `${stress.id}:sentiment-flow-minus-${control}`));
 
 export const historicalRatioSchema = z.object({
-  numerator: z.string().regex(/^-?(0|[1-9][0-9]{0,617})$/),
+  numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,617})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
 }).strict().refine(v => BigInt(v.numerator).toString(2).replace("-", "").length <= 2048 &&
   BigInt(v.denominator).toString(2).length <= 2048);
-const raw = z.string().regex(/^-?(0|[1-9][0-9]{0,95})$/);
+const raw = z.string().regex(/^(0|-?[1-9][0-9]{0,95})$/);
 const unsignedRaw = z.string().regex(/^(0|[1-9][0-9]{0,29})$/);
 const reason = z.string().regex(/^[A-Z0-9_:-]{1,160}$/);
 const arm = z.enum(HISTORICAL_ARMS);
