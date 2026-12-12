@@ -83,12 +83,35 @@ test('preloading a CLI module itself does not suppress its intended invocation',
     const preloaded = spawnSync(process.execPath, ['--import', join(here, script), script, ...args], { cwd: here });
     assert.deepEqual(outcome(preloaded), outcome(direct), `${script} ${args.join(' ')} when preloaded itself`);
     // A --entry-url entry arrives as a file: URL in argv[1]; preloaded that way the
-    // CLI must still run instead of exiting 0 silently (stderr also carries Node's
-    // experimental warning, so compare status/stdout and require the direct error).
-    const entryUrl = spawnSync(process.execPath,
-      ['--import', join(here, script), '--entry-url', pathToFileURL(join(here, script)).href, ...args], { cwd: here });
-    assert.equal(entryUrl.status, direct.status, `${script} ${args.join(' ')} via --entry-url: ${entryUrl.stderr}`);
-    assert.deepEqual(entryUrl.stdout, direct.stdout, `${script} ${args.join(' ')} via --entry-url`);
-    if (direct.stderr.length) assert.ok(entryUrl.stderr.includes(direct.stderr), `${script} via --entry-url: ${entryUrl.stderr}`);
+    // CLI must still run exactly once instead of exiting 0 silently or running
+    // twice. A suffixed entry URL is a distinct module identity from a plain
+    // preload, so matching and differing query/fragment suffixes each compare
+    // by exact stdout equality and exactly one copy of the direct error
+    // (stderr also carries Node's experimental warning).
+    const url = pathToFileURL(join(here, script)).href;
+    for (const [preload, entry] of [
+      [join(here, script), url],
+      [join(here, script), url + '?v=2'], [join(here, script), url + '#v2'],
+      [url + '?v=1', url + '?v=2'], [url + '?v=2', url + '?v=2'],
+      [url + '#v2', url + '#v2'], [url + '#v1', url + '#v2'],
+      [url + '?v=2#old', url + '?v=2#new'],
+    ]) {
+      const result = spawnSync(process.execPath,
+        ['--import', preload, '--entry-url', entry, ...args], { cwd: here });
+      assert.equal(result.status, direct.status, `${script} via --entry-url ${entry}: ${result.stderr}`);
+      assert.deepEqual(result.stdout, direct.stdout, `${script} via --entry-url ${entry}`);
+      if (direct.stderr.length) {
+        assert.equal(result.stderr.toString().split(direct.stderr.toString()).length - 1, 1,
+          `${script} via --entry-url ${entry}: ${result.stderr}`);
+      }
+    }
+    const plain = spawnSync(process.execPath,
+      ['--import', url + '?v=2', script, ...args], { cwd: here });
+    assert.equal(plain.status, direct.status, `${script} plain entry after suffixed preload: ${plain.stderr}`);
+    assert.deepEqual(plain.stdout, direct.stdout, `${script} plain entry after suffixed preload`);
+    if (direct.stderr.length) {
+      assert.equal(plain.stderr.toString().split(direct.stderr.toString()).length - 1, 1,
+        `${script} plain entry after suffixed preload: ${plain.stderr}`);
+    }
   }
 });
