@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeContext, type Api, type Model, type TranscriptContext } from '@earendil-works/pi-ai';
+import { normalizeContext, type Api, type Model, type Tool, type TranscriptContext } from '@earendil-works/pi-ai';
 import {
   MODEL_ID, PROVIDER_ID, RUNTIME_VERSION, TOOL_VERSION, WIRE_PROTOCOL,
   sha256, type NativeWorkBinding,
@@ -102,4 +102,48 @@ test('empty system sections do not reduce the wire budget for a nearly full requ
     normalizeContext({ messages: [{ ...system, sections }, user] }));
   assert.ok(unchanged.wire_bytes > 130_800 && unchanged.wire_bytes <= 131_072);
   assert.equal(withEmptySections.wire_text, unchanged.wire_text);
+});
+
+test('wire tool validation, budgeting and serialization use the same declaration values', async () => {
+  const { binding, hash } = await makeBinding();
+  const reads = { name: 0, description: 0, parameters: 0 };
+  const parameters = { type: 'object', properties: {} };
+  const tool = {
+    get name() { reads.name++; return 'lookup'; },
+    get description() { return ++reads.description <= 2 ? 'Look up a record' : null; },
+    get parameters() { reads.parameters++; return parameters; },
+  } as unknown as Tool;
+  const context = normalizeContext({
+    tools: [tool], messages: [{ role: 'user', content: 'Look it up.', timestamp: 0 }],
+  });
+  const request = await prepareModelRequest(binding, hash, 'root', model, context);
+  assert.deepEqual(JSON.parse(request.wire_text).tools, [{
+    type: 'function', function: { name: 'lookup', description: 'Look up a record', parameters },
+  }]);
+  assert.deepEqual(reads, { name: 1, description: 1, parameters: 1 });
+});
+
+test('tool replay preserves replacement order and reads only retained definitions', async () => {
+  const { binding, hash } = await makeBinding();
+  const obsolete = (name: string): Tool => ({
+    name,
+    get description(): never { throw new Error('obsolete description'); },
+    get parameters(): never { throw new Error('obsolete parameters'); },
+  });
+  const retained = (name: string, description: string) => ({
+    name, description, parameters: { type: 'object' },
+  }) as Tool;
+  const context = normalizeContext({ messages: [
+    { role: 'system', content: '', timestamp: 0,
+      toolsAdded: [obsolete('first'), obsolete('second'), retained('third', 'Third')] },
+    { role: 'system', content: '', timestamp: 1, toolsRemoved: [{ name: 'second' }],
+      toolsAdded: [retained('first', 'Replaced'), retained('second', 'Readded')] },
+    { role: 'user', content: 'Choose a tool.', timestamp: 2 },
+  ] });
+  const request = await prepareModelRequest(binding, hash, 'root', model, context);
+  assert.deepEqual(JSON.parse(request.wire_text).tools, [
+    { type: 'function', function: retained('first', 'Replaced') },
+    { type: 'function', function: retained('third', 'Third') },
+    { type: 'function', function: retained('second', 'Readded') },
+  ]);
 });

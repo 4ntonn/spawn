@@ -1,6 +1,6 @@
 import {
-  getCurrentSystemPrompt, getCurrentTools,
-  type Api, type AssistantMessage, type Model, type SimpleStreamOptions, type TranscriptContext,
+  getCurrentSystemPrompt,
+  type Api, type AssistantMessage, type Model, type SimpleStreamOptions, type Tool, type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import {
   MAX_RESPONSE_BYTES, MAX_WIRE_BYTES, MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID,
@@ -224,9 +224,15 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       timestamp: typeof ts === 'number' ? ts : 0,
     });
   }
-  let rawTools: ReturnType<typeof getCurrentTools>;
+  // Preserve Pi's ordered tool additions and removals, keeping the selected
+  // name as the map key so serialization never reads it from the tool again.
+  const currentTools = new Map<string, Tool>();
   try {
-    rawTools = getCurrentTools(snapshotMessages);
+    for (const message of snapshotMessages) {
+      if (message.role !== 'system') continue;
+      for (const removed of message.toolsRemoved ?? []) currentTools.delete(removed.name);
+      for (const tool of message.toolsAdded ?? []) currentTools.set(tool.name, tool);
+    }
   } catch {
     throw new Error('NATIVE_TOOL_PARAMETERS_INVALID');
   }
@@ -372,17 +378,15 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
   // against the binding.
   requireCondition(messages.some(message =>
     (message as { role?: unknown }).role !== 'system'), 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
-  const tools = rawTools.map(tool => {
+  const tools = Array.from(currentTools, ([name, tool]) => {
     requireCondition(tool !== null && typeof tool === 'object' && !Array.isArray(tool), 'NATIVE_TOOL_PARAMETERS_INVALID');
-    requireCondition(typeof tool.name === 'string' && TOOL_NAME_PATTERN.test(tool.name),
-      'NATIVE_TOOL_NAME_INVALID');
-    requireCondition(typeof tool.description === 'string' &&
-      tool.parameters !== null && typeof tool.parameters === 'object' && !Array.isArray(tool.parameters),
+    requireCondition(typeof name === 'string' && TOOL_NAME_PATTERN.test(name), 'NATIVE_TOOL_NAME_INVALID');
+    const { description, parameters } = tool;
+    requireCondition(typeof description === 'string' &&
+      parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters),
     'NATIVE_TOOL_PARAMETERS_INVALID');
-    budget.charge(tool.name.length + tool.description.length + 64);
-    return { type: 'function', function: {
-      name: tool.name, description: tool.description, parameters: tool.parameters,
-    } };
+    budget.charge(name.length + description.length + 64);
+    return { type: 'function', function: { name, description, parameters } };
   });
   const wireText = canonicalJson({ model: modelId, messages,
     max_tokens: Math.min(binding.max_output_tokens, (maxTokens as number | undefined) ?? binding.max_output_tokens),
