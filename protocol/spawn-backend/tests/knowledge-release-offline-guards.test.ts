@@ -119,3 +119,58 @@ test('encodeOfflineReleaseReceipt rejects Uint8Array subclasses spoofing length 
     }),
   ).toThrow('INVALID_RELEASE_ATTESTATION');
 });
+
+test('encodeOfflineReleaseReceipt and verifyOfflineKnowledgeRelease refuse empty, blank-rendering, and control-only identifiers or canonicalRelease', async () => {
+  const validEd = Buffer.from(receipt.evidence.ed25519, 'base64');
+  const validMl = Buffer.from(receipt.evidence.mlDsa65, 'base64');
+  const blanks = ['', '   ', '\u2800', '\u200b', '\u3164', '\u0085', '\u0000', '\u0007'];
+  let codecCalls = 0;
+  const codec: OfflineReleaseCodec = {
+    async verifyAttestedKnowledgeRelease() {
+      codecCalls += 1;
+      return {};
+    },
+  };
+
+  for (const blank of blanks) {
+    expect(() =>
+      encodeOfflineReleaseReceipt({
+        canonicalRelease: blank,
+        evidence: {
+          profile: receipt.evidence.profile,
+          binding: structuredClone(receipt.evidence.binding),
+          ed25519: validEd,
+          mlDsa65: validMl,
+        },
+      }),
+    ).toThrow('INVALID_RELEASE_ATTESTATION');
+
+    const badReceipt = { ...structuredClone(receipt), canonicalRelease: blank };
+    expect(await verifyOfflineKnowledgeRelease(codec, badReceipt, policy, policy.observedAtMs)).toMatchObject({
+      ok: false,
+      reason: 'invalid_receipt',
+    });
+
+    for (const mutate of [
+      (p: typeof policy) => { p.expected.source.ownerId = blank; },
+      (p: typeof policy) => { p.expected.source.projectId = blank; },
+      (p: typeof policy) => { p.expected.source.roomId = blank; },
+      (p: typeof policy) => { p.expected.recipient.ownerId = blank; },
+      (p: typeof policy) => { p.expected.recipient.projectId = blank; },
+      (p: typeof policy) => { p.expected.recipient.audienceId = blank; },
+      (p: typeof policy) => { p.expected.releaseId = blank; },
+      (p: typeof policy) => { p.trustedKeys.source.ownerId = blank; },
+      (p: typeof policy) => { p.trustedKeys.source.projectId = blank; },
+      (p: typeof policy) => { p.trustedKeys.source.roomId = blank; },
+    ]) {
+      const badPolicy = structuredClone(policy);
+      mutate(badPolicy);
+      expect(await verifyOfflineKnowledgeRelease(codec, receipt, badPolicy, policy.observedAtMs)).toMatchObject({
+        ok: false,
+        reason: 'invalid_policy',
+      });
+    }
+  }
+
+  expect(codecCalls).toBe(0);
+});

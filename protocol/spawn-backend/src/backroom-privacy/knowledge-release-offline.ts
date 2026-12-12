@@ -22,7 +22,7 @@ export function encodeOfflineReleaseReceipt(attested: { canonicalRelease: string
   const bindingField = readOwnEnumerableData(evidence, 'binding');
   const ed25519Field = readOwnEnumerableData(evidence, 'ed25519');
   const mlDsa65Field = readOwnEnumerableData(evidence, 'mlDsa65');
-  if (typeof canonicalRelease !== 'string' || !profileField.ok || !bindingField.ok || !ed25519Field.ok || !mlDsa65Field.ok) {
+  if (!visibleText(canonicalRelease) || !profileField.ok || !bindingField.ok || !ed25519Field.ok || !mlDsa65Field.ok) {
     throw new TypeError('INVALID_RELEASE_ATTESTATION');
   }
   const profile = profileField.value;
@@ -78,10 +78,16 @@ function base64(value: unknown, bytes: number): Buffer | undefined {
   if (decoded.length === bytes && decoded.toString('base64') === value) return decoded;
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
+
+function visibleText(value: unknown): value is string {
+  return typeof value === 'string' && value.replace(BLANK_RENDERING, '').length > 0;
+}
+
 function source(value: unknown): Source | undefined {
   if (!hasOnlyDataFields(value, ['ownerId', 'projectId', 'roomId'])) return;
   const { ownerId, projectId, roomId } = value;
-  if (typeof ownerId === 'string' && typeof projectId === 'string' && typeof roomId === 'string') {
+  if (visibleText(ownerId) && visibleText(projectId) && visibleText(roomId)) {
     return { ownerId, projectId, roomId };
   }
 }
@@ -92,8 +98,8 @@ function scope(value: unknown): Scope | undefined {
   const { recipient, purpose, releaseId, manifestSha256 } = value;
   if (!expectedSource || !hasOnlyDataFields(recipient, ['ownerId', 'projectId', 'audienceId'])) return;
   const { ownerId, projectId, audienceId } = recipient;
-  if (typeof ownerId !== 'string' || typeof projectId !== 'string' || typeof audienceId !== 'string' ||
-      typeof releaseId !== 'string' || typeof manifestSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifestSha256) ||
+  if (!visibleText(ownerId) || !visibleText(projectId) || !visibleText(audienceId) ||
+      !visibleText(releaseId) || typeof manifestSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifestSha256) ||
       (purpose !== 'derive' && purpose !== 'evaluate' && purpose !== 'retrieve' && purpose !== 'review')) return;
   return { source: expectedSource, recipient: { ownerId, projectId, audienceId }, purpose, releaseId, manifestSha256 };
 }
@@ -136,7 +142,7 @@ export async function verifyOfflineKnowledgeRelease(
   if (!hasOnlyDataFields(receipt, ['schema', 'canonicalRelease', 'evidence'])) return refuse('invalid_receipt');
   if (receipt.schema !== OFFLINE_RELEASE_RECEIPT) return refuse('unsupported_receipt');
   const { canonicalRelease, evidence } = receipt;
-  if (typeof canonicalRelease !== 'string') return refuse('invalid_receipt');
+  if (!visibleText(canonicalRelease)) return refuse('invalid_receipt');
   if (!hasOnlyDataFields(evidence, ['profile', 'binding', 'ed25519', 'mlDsa65'])) return refuse('invalid_evidence');
   if (evidence.profile !== DUAL_RELEASE_PROFILE) return refuse('unsupported_profile');
   if (!isReleaseKeyBinding(evidence.binding)) return refuse('invalid_evidence');
