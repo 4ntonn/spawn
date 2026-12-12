@@ -87,19 +87,18 @@ export async function evaluateFiles(rule, deliveryPath, stage, inputPath, artifa
 function isCliEntry(entryArg) {
   if (import.meta.main === true) return true;
   if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  // Preloads and the entry module can share a file but have distinct URL
-  // suffixes. Compare those before fileURLToPath drops the query and fragment.
-  const suffix = href => href.match(/[?#].*$/)?.[0] ?? '';
+  // Node drops empty URL delimiters when resolving module identity.
+  const moduleUrl = new URL(import.meta.url);
   let entryPath = entryArg, entrySuffix = '';
   if (entryArg.startsWith('file:')) {
     try {
       const url = new URL(entryArg);
-      entrySuffix = suffix(url.href);
+      entrySuffix = url.search + url.hash;
       entryPath = fileURLToPath(url);
     } catch { return false; }
   }
-  if (suffix(import.meta.url) !== entrySuffix) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryPath);
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 
