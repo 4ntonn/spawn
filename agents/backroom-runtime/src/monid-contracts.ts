@@ -251,7 +251,7 @@ export const monidRoomRouteBindingSchema = v.strictObject({
 export type MonidRoomRouteBinding = v.InferOutput<typeof monidRoomRouteBindingSchema>;
 
 /** A room's versioned capability profile. */
-export const monidRoomCapabilityProfileSchema = v.strictObject({
+const monidRoomCapabilityProfileObject = v.strictObject({
   version: v.literal(MONID_PROFILE_VERSION),
   profileId: identifier,
   sourceDefinitionHash: digest,
@@ -288,6 +288,17 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
   continuationPoint: identifier,
   supersedes: v.optional(digest),
 });
+export const monidRoomCapabilityProfileSchema = v.pipe(
+  monidRoomCapabilityProfileObject,
+  v.check(
+    (profile) =>
+      profile.stageRequirements.every(
+        (requirement) =>
+          requirement.workflowRevision === profile.workflowRevision,
+      ),
+    'MONID_STAGE_WORKFLOW_REVISION_MISMATCH',
+  ),
+);
 export type MonidRoomCapabilityProfile = v.InferOutput<typeof monidRoomCapabilityProfileSchema>;
 
 /** A model-authored tool proposal: an untrusted plan, never authority. */
@@ -476,6 +487,9 @@ export function isRouteExecutableForRoom(
     return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_DUPLICATE' };
   }
   const requirement = matches[0]!;
+  if (requirement.workflowRevision !== profile.workflowRevision) {
+    return { executable: false, reason: 'MONID_STAGE_WORKFLOW_REVISION_MISMATCH' };
+  }
   const forbidden = route.effectClasses.filter(
     (effect) => !requirement.allowedEffects.includes(effect) || !profile.allowedEffects.includes(effect),
   );
