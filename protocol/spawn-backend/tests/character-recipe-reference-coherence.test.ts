@@ -57,6 +57,37 @@ describe("characterRecipe reference coherence", () => {
     ).toBe(true);
   });
 
+  it("rejects video references on an image recipe", () => {
+    const badTypes = characterRecipe.safeParse({
+      ...imageRecipe,
+      reference_types: ["video"],
+    });
+    expect(badTypes.success).toBe(false);
+    if (!badTypes.success) {
+      expect(badTypes.error.issues[0]?.path).toEqual(["reference_types"]);
+    }
+    const badMode = characterRecipe.safeParse({
+      ...imageRecipe,
+      reference_mode: "video",
+    });
+    expect(badMode.success).toBe(false);
+    if (!badMode.success) {
+      expect(badMode.error.issues[0]?.path).toEqual(["reference_mode"]);
+    }
+    expect(
+      characterRecipe.safeParse({
+        ...videoRecipe,
+        reference_types: ["image", "video"],
+      }).success,
+    ).toBe(true);
+    expect(
+      characterRecipe.safeParse({
+        ...imageRecipe,
+        reference_types: ["image"],
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects non-empty reference_types or non-prompt reference_mode when max_references is zero", () => {
     const badTypes = characterRecipe.safeParse({
       ...imageRecipe,
