@@ -25,7 +25,9 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
     zeroWidth === 'stored' ? true
       : zeroWidth === 'visible' ? value.replace(/[\u200b\u2060\ufeff]/gu, '').trim().length > 0
       : !/[\u200b\u2060\ufeff]/u.test(value));
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
+  const formatOk = typeof value === 'string' && (
+    zeroWidth !== 'refuse' || !/(?![\u200c\u200d])\p{Cf}/u.test(value));
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && formatOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 // U+200C/U+200D and the other default-ignorable format characters render as
 // nothing on their own, as do the blank fillers outside that property
