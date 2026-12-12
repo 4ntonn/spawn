@@ -435,6 +435,18 @@ function validateManifest(raw) {
   const capacity = field('capacity');
   if (!int(samples, 1, 1000) || !int(capacity, 1, MAX_CAPACITY) || samples > RETENTION / 4) fail();
   const histories = list(field('histories'), RETENTION - 100);
+  // Each checkpoint's admission probes stay retained, so a later checkpoint
+  // starts from max(target, already-retained), not from its target alone.
+  // Account for that cumulative growth here: a manifest whose probes would
+  // cross the retention limit is refused up front instead of failing with
+  // OFFLINE_CAPACITY part-way through the retained scan.
+  const per = Math.max(1, Math.min(samples, 100));
+  let retained = 0;
+  for (const target of histories) {
+    retained = Math.max(retained, target);
+    if (retained + per > RETENTION) fail();
+    retained += per;
+  }
   const researchRows = list(field('researchRows'), 1_000_000);
   const c = field('competing');
   let cIsArr;
