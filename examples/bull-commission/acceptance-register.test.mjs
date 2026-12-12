@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const observation=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
 const atlasBytes=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
 const atlas=JSON.parse(atlasBytes.toString('utf8'));
@@ -113,5 +113,46 @@ assert.match(result.stderr,/duplicate filter/);
   const a=structuredClone(atlas);a.rooms[0].stages.pop();assert.throws(()=>build(observation,bytes(a)));
   const b=structuredClone(atlas);b.rooms[0].exchanges[0].target='UNKNOWN';assert.throws(()=>build(observation,bytes(b)));
   const c=structuredClone(atlas);c.rooms[0].stages[0].contributor='payer';assert.throws(()=>build(observation,bytes(c)));
+ });
+ test('importing the module from an inline caller does not print the acceptance register',()=>{
+  const result=spawnSync(process.execPath,['--input-type=module','-e',"import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.loadAcceptanceRegister);",fileURLToPath(location)],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(result.stdout,'function\n');
+ });
+ test('the acceptance register still prints as a direct CLI',()=>{
+  const result=spawnSync(process.execPath,[fileURLToPath(location)],{encoding:'utf8'});
+  assert.equal(result.status,0,result.stderr);
+  assert.equal(JSON.parse(result.stdout).schema,'spawn.bull-acceptance-register.v1');
+ });
+ test('preloading the module itself does not suppress the direct CLI run',()=>{
+  const script=fileURLToPath(location);
+  const direct=spawnSync(process.execPath,[script],{encoding:'utf8'});
+  const preloaded=spawnSync(process.execPath,['--import',script,script],{encoding:'utf8'});
+  assert.equal(direct.status,0,direct.stderr);
+  assert.equal(preloaded.status,0,preloaded.stderr);
+  assert.deepEqual(JSON.parse(preloaded.stdout),JSON.parse(direct.stdout));
+  const entryUrl=spawnSync(process.execPath,['--import',script,'--entry-url',pathToFileURL(script).href],{encoding:'utf8'});
+  assert.equal(entryUrl.status,0,entryUrl.stderr);
+  assert.deepEqual(JSON.parse(entryUrl.stdout),JSON.parse(direct.stdout));
+ });
+
+ test('preloads with matching or differing URL suffixes print exactly one register',()=>{
+  const script=fileURLToPath(location);
+  const direct=spawnSync(process.execPath,[script],{encoding:'utf8'});
+  assert.equal(direct.status,0,direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).schema,'spawn.bull-acceptance-register.v1');
+  const url=location.href;
+  for(const [preload,entry] of [
+   [script,url+'?v=2'],[script,url+'#v2'],[url+'?v=1',url+'?v=2'],
+   [url+'?v=2',url+'?v=2'],[url+'#v2',url+'#v2'],[url+'#v1',url+'#v2'],
+   [url+'?v=2#old',url+'?v=2#new'],
+  ]){
+   const result=spawnSync(process.execPath,['--import',preload,'--entry-url',entry],{encoding:'utf8'});
+   assert.equal(result.status,0,result.stderr);
+   assert.equal(result.stdout,direct.stdout,entry);
+  }
+  const plain=spawnSync(process.execPath,['--import',url+'?v=2',script],{encoding:'utf8'});
+  assert.equal(plain.status,0,plain.stderr);
+  assert.equal(plain.stdout,direct.stdout);
  });
 }
