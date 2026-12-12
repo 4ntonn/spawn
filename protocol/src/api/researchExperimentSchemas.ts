@@ -308,7 +308,25 @@ export const researchExperimentRecord = z.object({
     };
     checkUnique(value.assignments, (item) => item.assignment_id, ["assignments"], "assignment_id", "RESEARCH_DUPLICATE_ASSIGNMENT");
     checkUnique(value.assignments, (item) => item.unit_id, ["assignments"], "unit_id", "RESEARCH_DUPLICATE_ASSIGNMENT_UNIT");
+    if (value.preregistration.assignment.unit === "lineage") {
+      checkUnique(value.assignments, (item) => item.lineage_id, ["assignments"], "lineage_id", "RESEARCH_DUPLICATE_LINEAGE_UNIT");
+    }
     checkUnique(value.attempts, (item) => item.attempt_id, ["attempts"], "attempt_id", "RESEARCH_DUPLICATE_ATTEMPT");
+    const assignedAttempts = new Set<string>();
+    for (const [assignmentIndex, assignment] of value.assignments.entries()) {
+      for (const [attemptIndex, attemptId] of assignment.attempt_ids.entries()) {
+        if (assignedAttempts.has(attemptId)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["assignments", assignmentIndex, "attempt_ids", attemptIndex],
+            message: "Attempt assigned more than once in assignments",
+            params: { researchDuplicateCode: "RESEARCH_ATTEMPT_ASSIGNED_TWICE" },
+          });
+        }
+        assignedAttempts.add(attemptId);
+      }
+    }
+    checkUnique(value.resources.coverage, (item) => item.category, ["resources", "coverage"], "category", "RESEARCH_RESOURCE_COVERAGE");
     checkUnique(value.resources.entries, (item) => item.entry_id, ["resources", "entries"], "entry_id", "RESEARCH_DUPLICATE_RESOURCE_ENTRY");
     checkUnique(value.resources.entries, (item) => item.economic_fact_id, ["resources", "entries"], "economic_fact_id", "RESEARCH_DUPLICATE_ECONOMIC_FACT");
     checkUnique(value.analyses, (item) => item.endpoint_id, ["analyses"], "endpoint_id", "RESEARCH_DUPLICATE_ANALYSIS");
