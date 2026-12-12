@@ -68,6 +68,15 @@ const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const time = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 const moneyMinor = v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,15})$/));
 const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+// Effect lists name a set of the five classes: downstream checks are
+// membership tests, defaultProfileForRoom deduplicates with a Set, and
+// unavailableCapabilities reports one row per stage entry, so a duplicate
+// entry would report the same (stage, effect) pair repeatedly. Refuse
+// duplicates at parse time, as disclosure-policy's setOf does for its sets.
+const effectClassSet = v.pipe(
+  v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5),
+  v.check(values => new Set(values).size === values.length, 'MONID_EFFECT_CLASS_DUPLICATE'),
+);
 
 function isRealCalendarTimestamp(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -116,7 +125,7 @@ export const monidStageRequirementSchema = v.strictObject({
   exportSelectors: v.pipe(v.array(shortText(512)), v.maxLength(16)),
   acceptedArtifactSchema: identifier,
   semanticAcceptance: shortText(1024),
-  allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  allowedEffects: effectClassSet,
   deadlineMs: time,
   budgetPolicy: v.strictObject({
     kind: v.picklist(['none', 'bounded']),
@@ -136,7 +145,7 @@ export const monidQualifiedRouteSchema = v.strictObject({
   providerId: identifier,
   adapterRevision: digest,
   inspectedMetadataDigest: digest,
-  effectClasses: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  effectClasses: effectClassSet,
   outputSemantics: shortText(1024),
   priceBound: v.strictObject({
     pricing: v.picklist(['fixed', 'metered']),
@@ -191,7 +200,7 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
       'MONID_STAGE_REQUIREMENT_DUPLICATE',
     ),
   ),
-  allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  allowedEffects: effectClassSet,
   outputContract: identifier,
   acceptanceContract: identifier,
   permittedAlternatives: v.pipe(v.array(identifier), v.maxLength(16)),
