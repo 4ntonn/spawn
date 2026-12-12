@@ -566,3 +566,14 @@ test("CLI rejects duplicate JSON keys instead of validating only the last value"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("version cap is stated in the error, matching the hosted schema maximum", () => {
+  const atCap = structuredClone(validStyle);
+  atCap.version = 10000;
+  assert.deepEqual(checkManifest(atCap), []);
+  const overCap = structuredClone(validStyle);
+  overCap.version = 10001;
+  assert.deepEqual(checkManifest(overCap), [
+    "mod.json.version: a whole number from 1 to 10000",
+  ]);
+});
