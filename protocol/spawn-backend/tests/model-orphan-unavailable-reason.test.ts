@@ -30,6 +30,25 @@ describe("model orphan unavailable_reason consistency", () => {
     );
   });
 
+  it("rejects an unavailable model with no unavailable_reason", () => {
+    for (const reason of [null, undefined, "  "] as const) {
+      const parsed = model.safeParse(makeModel(false, reason));
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["unavailable_reason"],
+              message: "Unavailable model must include an unavailable_reason",
+            }),
+          ]),
+        );
+      }
+    }
+    expect(model.safeParse(makeModel(false, "PROVIDER_OFFLINE")).success).toBe(true);
+    expect(model.safeParse(makeModel(true, null)).success).toBe(true);
+  });
+
   it("rejects an orphan unavailable_reason when available is omitted", () => {
     const parsed = model.safeParse(makeModel(undefined, "PROVIDER_OFFLINE"));
     expect(parsed.success).toBe(false);
