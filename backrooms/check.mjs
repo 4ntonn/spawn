@@ -236,7 +236,18 @@ export function checkTemplate(template, where, status) {
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
   if (typeof template.input_brief === "string")
-    check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
+    // \S is not enough: a bracket holding only blank-rendering characters
+    // ("[\u200b]", "[\u2800]") matches \S yet names no field a customer can
+    // see or fill in, the same reason a whitespace-only bracket is refused.
+    // Default-ignorable format characters and the blank fillers outside
+    // that property (U+2800, U+115F/U+3164/U+FFA0) are stripped from a
+    // validation copy of each bracket's contents; a placeholder counts
+    // only when visible text remains, so such characters inside a visible
+    // name stay allowed.
+    check(errors, where + ".input_brief",
+      [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0),
+      "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,

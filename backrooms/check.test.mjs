@@ -366,6 +366,23 @@ test("a whitespace-only bracket is not a [placeholder]", () => {
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("a blank-rendering-only bracket is not a [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // Each of these matches \S, so the old placeholder regex accepted a
+  // bracket that renders as "[]" and names no fillable field.
+  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164"]) {
+    template.input_brief = `Ask [${blank}].`;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));
+  }
+  // A blank bracket beside a real placeholder, and a word-break mark
+  // inside a visible placeholder name, still count.
+  template.input_brief = "Ask [\u200b] about [question].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  template.input_brief = "Ask [ques\u200btion].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("a non-string input_brief reports only the type error", () => {
   const template = researchTemplate(["Only one question?"]);
   template.input_brief = 42;
