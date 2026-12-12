@@ -169,16 +169,21 @@ export function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBi
   requireCondition(entry.proposal.agent_id===context.binding.agent_id&&entry.proposal.owner_id===context.binding.owner_id,'INVALID_PROPOSAL_AUDIT');
  }
 }
-// recordEconomyProposal is idempotent by proposal_id, so a stored ledger can
-// never hold two eligible entries for one proposal. A duplicated eligible
-// entry would count its reservation twice toward the reserved budget and
-// veto legitimate proposals, so it is forged/corrupt like the entries above.
-export function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
+// recordEconomyProposal is idempotent by proposal_id whatever the status, so
+// a stored ledger can never hold two entries for one proposal. A duplicated
+// eligible entry would count its reservation twice toward the reserved
+// budget, a duplicated blocked entry inflates the treasury report's proposal
+// counts, and one id in both statuses is a state the writer cannot produce:
+// all are forged/corrupt like the entries above. A legacy blocked entry stored
+// without proposal validation may carry no string proposal_id; it stays
+// readable and simply cannot take part in this check.
+export function requireUniqueProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
  const seen=new Set<string>();
  for(const item of audit){
-  if(item.status!=='eligible_human_review')continue;
-  requireCondition(!seen.has(item.proposal.proposal_id),'INVALID_PROPOSAL_AUDIT');
-  seen.add(item.proposal.proposal_id);
+  const id=item.proposal?.proposal_id;
+  if(typeof id!=='string'||id.length===0)continue;
+  requireCondition(!seen.has(id),'INVALID_PROPOSAL_AUDIT');
+  seen.add(id);
  }
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
@@ -190,7 +195,7 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  const normalizedPolicy=normalizeEconomyPolicy(policy,{zeroWidth:'stored'});
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  const auditSnapshot=cloneStructured(audit,'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i],{binding:bindingSnapshot,policy:normalizedPolicy});}requireUniqueEligibleProposalIds(auditSnapshot);
+ for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i],{binding:bindingSnapshot,policy:normalizedPolicy});}requireUniqueProposalIds(auditSnapshot);
  requireCondition(proposal!==null&&typeof proposal==='object'&&!Array.isArray(proposal),'UNKNOWN_PROPOSAL_FIELD');
  const proposalSnapshot=cloneStructured(proposal,'UNKNOWN_PROPOSAL_FIELD');
  onlyFields(proposalSnapshot,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
@@ -219,7 +224,7 @@ export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],
  const alreadyFrozenAudit=Array.isArray(audit)&&isDeeplyFrozen(audit);
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  const auditSnapshot=cloneStructured(audit,'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i]);}requireUniqueEligibleProposalIds(auditSnapshot);
+ for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i]);}requireUniqueProposalIds(auditSnapshot);
  requireCondition(item!==null&&typeof item==='object'&&!Array.isArray(item),'INVALID_EVALUATED_PROPOSAL');
  const itemSnapshot=cloneStructured(item,'INVALID_EVALUATED_PROPOSAL');
  onlyFields(itemSnapshot,['proposal','status','reason','can_sign','can_execute'],'INVALID_EVALUATED_PROPOSAL');
