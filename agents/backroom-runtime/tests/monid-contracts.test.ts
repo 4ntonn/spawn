@@ -213,6 +213,32 @@ test('an expired room binding cannot execute even when the route is in window', 
     { executable: false, reason: 'MONID_CLOCK_INVALID' });
 });
 
+test('a room binding enabled for a later time does not execute before it', () => {
+  // The owner enabled the route for this room from tomorrow; the route itself
+  // is in window. Like the route's validFrom, enabledAt is a lower bound.
+  const scheduled = binding({ enabledAt: '2026-12-11T00:00:00.000Z' });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', NOW),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+  assert.throws(() => assertRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', NOW),
+    /MONID_BINDING_NOT_YET_ENABLED/);
+  // unavailableCapabilities reports the read effect as unavailable until then.
+  assert.deepEqual(unavailableCapabilities(profile(), [route()], [scheduled], NOW), [
+    { stageId: 'step-01', effectClass: 'read', reason: 'MONID_NO_ENABLED_ROUTE' },
+    { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+  ]);
+  // From enabledAt on, the same binding executes; the bound is inclusive.
+  const at = Date.parse('2026-12-11T00:00:00.000Z');
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', at), { executable: true });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', at - 1),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+  // An offset is read as the same instant: 01:00+01:00 is midnight UTC.
+  const offset = binding({ enabledAt: '2026-12-11T01:00:00+01:00' });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), offset, 'step-01', at), { executable: true });
+  // A record built without the parser and an unreadable enabledAt fails closed.
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), binding({ enabledAt: '2026-12-09T00:00:00+00' }), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+});
+
 test('a window bound Date.parse cannot read never leaves a binding or route executable', () => {
   // isoTimestamp accepts an hour-only or space-separated offset, but Date.parse
   // returns NaN for it. Both bounds below are long past.
@@ -317,6 +343,35 @@ test('unavailableCapabilities does not let another room’s binding shadow this 
   ]);
 });
 
+test('unavailableCapabilities does not let a stale same-room binding shadow an enabled one', () => {
+  const readRoute = route({ routeId: 'route-read-01' });
+  // profile() requires read + artifact; the read route covers only read, so
+  // artifact stays unavailable in every case below.
+  const artifactOnly = [
+    { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+  ];
+  // A disabled binding for the same room and route listed before the
+  // enabled one must not hide the enabled route.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ state: 'disabled' }), binding()], NOW),
+    artifactOnly);
+  // Same for an expired binding listed before the enabled one.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ expiresAt: '2026-12-09T00:00:00.000Z' }), binding()], NOW),
+    artifactOnly);
+  // With only the stale bindings, read is still truthfully unavailable.
+  assert.deepEqual(
+    unavailableCapabilities(profile(), [readRoute],
+      [binding({ state: 'disabled' }),
+        binding({ expiresAt: '2026-12-09T00:00:00.000Z' })], NOW),
+    [
+      { stageId: 'step-01', effectClass: 'read', reason: 'MONID_NO_ENABLED_ROUTE' },
+      { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+    ]);
+});
+
 test('version negotiation accepts a known version and rejects an unknown one', () => {
   assert.equal(negotiateMonidVersion([MONID_PROFILE_VERSION], MONID_PROFILE_VERSION), MONID_PROFILE_VERSION);
   assert.throws(() => negotiateMonidVersion([MONID_PROFILE_VERSION], 'spawn.monid-capability-profile.v2'),
@@ -333,6 +388,22 @@ test('superseding a profile preserves historical originals', () => {
   assert.equal(retainedOriginals[0].originalId, 'original-01');
   assert.throws(() => supersedeProfile(previous, profile({ profileRevision: D('f'), supersedes: D('9') }), admitted),
     /MONID_SUPERSEDE_MISMATCH/);
+});
+
+test('a profile for another room or with the old revision never supersedes this room profile', () => {
+  const previous = profile();
+  const admitted = [original()];
+  // Another room's profile names this room's revision in supersedes. It must
+  // not take over room-01's profile or carry room-01's admitted originals.
+  const otherRoom = profile({ roomId: 'room-other-01', profileRevision: D('f'), supersedes: D('b') });
+  assert.throws(() => supersedeProfile(previous, otherRoom, admitted), /MONID_SUPERSEDE_MISMATCH/);
+  // A successor that keeps the old revision would rewrite what that revision
+  // means for the originals admitted under it.
+  const sameRevision = profile({ allowedEffects: ['read', 'artifact', 'financial'], supersedes: D('b') });
+  assert.throws(() => supersedeProfile(previous, sameRevision, admitted), /MONID_SUPERSEDE_MISMATCH/);
+  // A new revision for the same room still supersedes, with a new profile id too.
+  const next = profile({ profileId: 'monid-profile-02', profileRevision: D('f'), supersedes: D('b') });
+  assert.equal(supersedeProfile(previous, next, admitted).profile, next);
 });
 
 test('examples cover a native room, a private room, a connected agent and a peer-room contribution without importing another room authority', () => {
@@ -374,6 +445,38 @@ test('machine-validated examples: the fixture file parses valid entries and reje
   assert.throws(() => parseQualifiedRoute(fixtures.rejected.routeUnknownEffect));
 });
 
+test('an accepted tool result cannot carry a failed validation', () => {
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8'));
+  const result = fixtures.valid.result;
+  assert.equal(parseToolResult(result).reviewDecision, 'accepted');
+  for (const failed of [{ schemaValidation: 'failed' }, { domainValidation: 'failed' }]) {
+    assert.throws(() => parseToolResult({ ...result, ...failed }), /INVALID_MONID_RESULT_ACCEPTANCE/);
+  }
+  assert.equal(
+    parseToolResult({ ...result, reviewDecision: 'rejected', schemaValidation: 'failed' })
+      .reviewDecision,
+    'rejected',
+  );
+});
+
+test('effect class lists are sets: duplicate entries are refused', () => {
+  // allowedEffects/effectClasses name a set of the five effect classes
+  // (maxLength 5, membership-checked downstream, deduplicated by
+  // defaultProfileForRoom). A duplicate stage entry otherwise parses and
+  // unavailableCapabilities reports the same (stage, effect) row once per
+  // copy, so the parsed contract must refuse duplicates outright.
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    stageRequirements: [requirement({ allowedEffects: ['read', 'read', 'read'] })],
+  })));
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    allowedEffects: ['read', 'artifact', 'read'],
+  })));
+  assert.throws(() => parseQualifiedRoute(route({ effectClasses: ['read', 'read'] })));
+  // The full set of five distinct classes still parses.
+  const all = ['read', 'artifact', 'external', 'financial', 'persistent'] as const;
+  assert.deepEqual(parseQualifiedRoute(route({ effectClasses: [...all] })).effectClasses, [...all]);
+  assert.deepEqual(parseRoomCapabilityProfile(profile({ allowedEffects: [...all] })).allowedEffects, [...all]);
+});
 
 test('a stage budget is bounded only with a cap, and none carries none', () => {
   assert.throws(() => parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded' } })] })), /INVALID_MONID_BUDGET_POLICY/);

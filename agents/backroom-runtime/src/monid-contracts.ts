@@ -68,6 +68,15 @@ const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const time = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 const moneyMinor = v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,15})$/));
 const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+// Effect lists name a set of the five classes: downstream checks are
+// membership tests, defaultProfileForRoom deduplicates with a Set, and
+// unavailableCapabilities reports one row per stage entry, so a duplicate
+// entry would report the same (stage, effect) pair repeatedly. Refuse
+// duplicates at parse time, as disclosure-policy's setOf does for its sets.
+const effectClassSet = v.pipe(
+  v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5),
+  v.check(values => new Set(values).size === values.length, 'MONID_EFFECT_CLASS_DUPLICATE'),
+);
 
 function isRealCalendarTimestamp(value: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -116,7 +125,7 @@ export const monidStageRequirementSchema = v.strictObject({
   exportSelectors: v.pipe(v.array(shortText(512)), v.maxLength(16)),
   acceptedArtifactSchema: identifier,
   semanticAcceptance: shortText(1024),
-  allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  allowedEffects: effectClassSet,
   deadlineMs: time,
   budgetPolicy: v.pipe(
     v.strictObject({
@@ -142,7 +151,7 @@ export const monidQualifiedRouteSchema = v.strictObject({
   providerId: identifier,
   adapterRevision: digest,
   inspectedMetadataDigest: digest,
-  effectClasses: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  effectClasses: effectClassSet,
   outputSemantics: shortText(1024),
   priceBound: v.strictObject({
     pricing: v.picklist(['fixed', 'metered']),
@@ -182,8 +191,22 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
   roomId: identifier,
   roomRevision: digest,
   workflowRevision: digest,
-  stageRequirements: v.pipe(v.array(monidStageRequirementSchema), v.minLength(1), v.maxLength(64)),
-  allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
+  // A stageId identifies one requirement: the executability gate looks a
+  // stage up by id, so two requirements under one id would let the first
+  // one's allowedEffects govern while unavailableCapabilities iterates
+  // both. Refuse the ambiguous profile instead of picking a winner.
+  stageRequirements: v.pipe(
+    v.array(monidStageRequirementSchema),
+    v.minLength(1),
+    v.maxLength(64),
+    v.check(
+      (requirements) =>
+        new Set(requirements.map((requirement) => requirement.stageId)).size ===
+        requirements.length,
+      'MONID_STAGE_REQUIREMENT_DUPLICATE',
+    ),
+  ),
+  allowedEffects: effectClassSet,
   outputContract: identifier,
   acceptanceContract: identifier,
   permittedAlternatives: v.pipe(v.array(identifier), v.maxLength(16)),
@@ -239,19 +262,27 @@ export const monidToolOriginalSchema = v.strictObject({
 export type MonidToolOriginal = v.InferOutput<typeof monidToolOriginalSchema>;
 
 /** A tool result: provider evidence, validation, review and exact stage return. */
-export const monidToolResultSchema = v.strictObject({
-  version: v.literal(MONID_RESULT_VERSION),
-  resultId: identifier,
-  originalId: identifier,
-  providerEvidenceRef: identifier,
-  normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
-  artifactHash: v.optional(digest),
-  artifactProvenance: v.optional(shortText(1024)),
-  schemaValidation: v.picklist(['passed', 'failed']),
-  domainValidation: v.picklist(['passed', 'failed']),
-  reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
-  stageReturn: identifier,
-});
+export const monidToolResultSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_RESULT_VERSION),
+    resultId: identifier,
+    originalId: identifier,
+    providerEvidenceRef: identifier,
+    normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
+    artifactHash: v.optional(digest),
+    artifactProvenance: v.optional(shortText(1024)),
+    schemaValidation: v.picklist(['passed', 'failed']),
+    domainValidation: v.picklist(['passed', 'failed']),
+    reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
+    stageReturn: identifier,
+  }),
+  v.check(
+    (result) =>
+      result.reviewDecision !== 'accepted' ||
+      (result.schemaValidation === 'passed' && result.domainValidation === 'passed'),
+    'INVALID_MONID_RESULT_ACCEPTANCE',
+  ),
+);
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 
 /** A financial receipt: authenticated billing disposition for one original. */
@@ -314,7 +345,7 @@ export type MonidExecutableCheck =
 /**
  * Decide whether a route may execute for one room and stage right now.
  * Fails closed: any unknown version, any unqualified/disabled/expired/revoked
- * route, any binding mismatch, any expired room binding, any effect outside
+ * route, any binding mismatch, any room binding not yet enabled or expired, any effect outside
  * the stage's allowance or the profile's room-level ceiling, a malformed
  * clock, or a missing stage requirement means "not executable". A model
  * proposal, catalog entry, role name or room template is never consulted
@@ -355,15 +386,28 @@ export function isRouteExecutableForRoom(
   if (!Number.isFinite(nowMs)) {
     return { executable: false, reason: 'MONID_CLOCK_INVALID' };
   }
+  // A binding enables the route from enabledAt on, the same lower bound the
+  // route's own validFrom sets. Written as !(bound <= now) so a NaN bound
+  // fails closed.
+  if (!(Date.parse(binding.enabledAt) <= nowMs)) {
+    return { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' };
+  }
   // Written as !(now <= bound) so a bound Date.parse cannot read (NaN) fails
   // closed instead of comparing false and never expiring.
   if (binding.expiresAt !== undefined && !(nowMs <= Date.parse(binding.expiresAt))) {
     return { executable: false, reason: 'MONID_BINDING_EXPIRED' };
   }
-  const requirement = profile.stageRequirements.find((stage) => stage.stageId === stageId);
-  if (requirement === undefined) {
+  const matches = profile.stageRequirements.filter((stage) => stage.stageId === stageId);
+  if (matches.length === 0) {
     return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_MISSING' };
   }
+  // The schema refuses duplicate stageIds, but a profile built in code
+  // (defaultProfileForRoom) never passes through it. Fail closed rather
+  // than let the first duplicate's allowedEffects govern the stage.
+  if (matches.length > 1) {
+    return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_DUPLICATE' };
+  }
+  const requirement = matches[0]!;
   const forbidden = route.effectClasses.filter(
     (effect) => !requirement.allowedEffects.includes(effect) || !profile.allowedEffects.includes(effect),
   );
@@ -405,7 +449,14 @@ export function defaultProfileForRoom(input: {
   continuationPoint: string;
   actorAssignment: { actorId: string; role: string };
 }): MonidRoomCapabilityProfile {
-  return {
+  // Validate the constructed profile against its own schema instead of
+  // returning one the contract itself rejects: empty stageRequirements
+  // derived an empty allowedEffects (both require minLength 1), a roomId
+  // over 186 characters overflowed the identifier cap once prefixed, and
+  // malformed digests/identifiers in the input passed through unchecked.
+  // Such a profile was only refused later, at parse time, far from the
+  // construction that produced it.
+  return parseRoomCapabilityProfile({
     version: MONID_PROFILE_VERSION,
     profileId: `monid-default-${input.roomId}`,
     sourceDefinitionHash: input.sourceDefinitionHash,
@@ -424,7 +475,7 @@ export function defaultProfileForRoom(input: {
     reviewer: input.reviewer,
     continuationPoint: input.continuationPoint,
     supersedes: undefined,
-  };
+  });
 }
 
 /**
@@ -441,13 +492,14 @@ export function unavailableCapabilities(
   const unavailable: Array<{ stageId: string; effectClass: MonidEffectClass; reason: string }> = [];
   for (const requirement of profile.stageRequirements) {
     for (const effect of requirement.allowedEffects) {
-      const covered = routes.some((route) => {
-        if (!route.effectClasses.includes(effect)) return false;
-        const check = isRouteExecutableForRoom(profile, route,
-          bindings.find((binding) => binding.routeId === route.routeId && binding.roomId === profile.roomId),
-          requirement.stageId, nowMs);
-        return check.executable;
-      });
+      // Any executable (route, binding) pair covers the effect. Taking only
+      // the first same-room binding for a route would let a stale disabled
+      // or expired binding listed before an enabled one falsely report the
+      // effect as unavailable.
+      const covered = routes.some((route) => route.effectClasses.includes(effect) &&
+        bindings.some((binding) => binding.routeId === route.routeId &&
+          binding.roomId === profile.roomId &&
+          isRouteExecutableForRoom(profile, route, binding, requirement.stageId, nowMs).executable));
       if (!covered) {
         unavailable.push({ stageId: requirement.stageId, effectClass: effect, reason: 'MONID_NO_ENABLED_ROUTE' });
       }
@@ -472,13 +524,20 @@ export function negotiateMonidVersion(supportedVersions: readonly string[], requ
  * Supersede a profile with a newer revision. Historical originals are
  * preserved by reference and never rewritten: a profile or policy change
  * keeps the originals that were admitted under the old revision.
+ * The successor must be a new revision of the same room's profile: a profile
+ * bound to another room, or one that reuses the old revision, never
+ * supersedes it.
  */
 export function supersedeProfile(
   previous: MonidRoomCapabilityProfile,
   next: MonidRoomCapabilityProfile,
   originals: readonly MonidToolOriginal[],
 ): { profile: MonidRoomCapabilityProfile; retainedOriginals: readonly MonidToolOriginal[] } {
-  if (next.supersedes !== previous.profileRevision) {
+  if (
+    next.supersedes !== previous.profileRevision ||
+    next.profileRevision === previous.profileRevision ||
+    next.roomId !== previous.roomId
+  ) {
     throw new Error('MONID_SUPERSEDE_MISMATCH');
   }
   return { profile: next, retainedOriginals: originals };

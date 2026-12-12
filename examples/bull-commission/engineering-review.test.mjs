@@ -91,3 +91,12 @@ test('a malformed observation cannot obtain an engineering delivery', () => {
   const bytes = Buffer.from(JSON.stringify(changed));
   assert.throws(() => reportBytes(bytes, { ...draft, proposal: proposalFor(bytes) }), /authority_changed/);
 });
+
+test('a capture with duplicate JSON keys cannot obtain an engineering delivery', () => {
+  const duplicate = Buffer.from(capture.toString().replace(
+    '"schema_version": "spawn.host-catalog-observation.v1"',
+    '"schema_version": "bogus", "schema_version": "spawn.host-catalog-observation.v1"'));
+  assert.throws(
+    () => reportBytes(duplicate, { ...draft, proposal: proposalFor(duplicate) }),
+    /invalid_json/);
+});

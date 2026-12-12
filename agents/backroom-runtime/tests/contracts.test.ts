@@ -435,6 +435,10 @@ test('receiptSchema rejects impossible calendar dates in acceptedAt and accepts 
     '1900-02-29T00:00:00Z',
     '2026-04-31T12:34:56.789Z',
     '2026-11-31T00:00:00Z',
+    // isoTimestamp admits these offset forms, but Date.parse cannot read
+    // them (NaN), so the receipt instant would be unusable downstream.
+    '2026-12-09T00:00:00+00',
+    '2026-12-09T00:00:00 +00:00',
   ]) {
     assert.throws(() => v.parse(receiptSchema, { ...base, acceptedAt: invalid }));
   }
@@ -446,6 +450,7 @@ test('receiptSchema rejects impossible calendar dates in acceptedAt and accepts 
     '2000-02-29T00:00:00Z',
     '0050-06-15T00:00:00Z',
     '0000-02-29T00:00:00Z',
+    '2026-12-09T00:00:00+00:00',
   ]) {
     assert.equal(v.parse(receiptSchema, { ...base, acceptedAt: valid }).acceptedAt, valid);
   }

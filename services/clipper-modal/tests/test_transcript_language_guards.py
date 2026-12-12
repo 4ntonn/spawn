@@ -46,6 +46,93 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                 )
                 self.assertEqual(result["language"], expected)
 
+    def test_rejects_zero_width_and_format_characters_in_language(self):
+        # The language is an identifier-like evidence label: a zero-width or
+        # other format character renders blank (or not at all), so a label of
+        # only those passes as non-empty yet displays as nothing, and an
+        # embedded one makes distinct labels render identically. Line and
+        # paragraph separators split the label the same way a newline would.
+        for bad_language in (
+            "\u200b",
+            "\u2060",
+            "\ufeff",
+            "\u00ad",
+            "\u061c",
+            "e\u200bn",
+            "en\u2028x",
+            "en\u2029x",
+            # Blank-rendering but not format characters (Lo/So): Hangul
+            # fillers and braille pattern blank display as nothing too.
+            "\u3164",
+            "\u115f",
+            "\u2800",
+            "e\u2800n",
+            "\uffa0",
+            "e\uffa0n",
+            "\u1160",
+            "e\u1160n",
+            "\u034f",
+            "e\u034fn",
+        ):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": []},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_joiners_in_a_visible_language_label_stay_allowed(self):
+        # ZWNJ/ZWJ are format characters too, but real scripts need them.
+        result = normalize_transcript(
+            {"language": "fa\u200cIR", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(result["language"], "fa\u200cIR")
+        # A ZWJ inside a visible word (Devanagari conjunct) stays too.
+        result = normalize_transcript(
+            {"language": "\u0939\u093f\u0928\u094d\u200d\u0926\u0940", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(
+            result["language"], "\u0939\u093f\u0928\u094d\u200d\u0926\u0940"
+        )
+        # Interior whitespace between visible characters stays too.
+        result = normalize_transcript(
+            {"language": "zh Hans", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(result["language"], "zh Hans")
+
+    def test_rejects_blank_only_joiner_and_variation_selector_labels(self):
+        # Joiners and variation selectors only modify a visible base
+        # character; a label of nothing but those renders blank, the same
+        # as the zero-width labels above.
+        for bad_language in (
+            "\u200d",
+            "\u200c",
+            "\u200c\u200d",
+            "\ufe0f",
+            "\ufe00",
+            "\U000e0100",
+            "\u200d\ufe0f",
+            " \u200d ",
+            "\u200d \u200c",
+            "\ufe0f \u200d",
+        ):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": []},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
 
 if __name__ == "__main__":
     unittest.main()

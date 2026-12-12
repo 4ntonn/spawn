@@ -179,4 +179,51 @@ describe('createSolanaRpcAdapters boundary guards', () => {
       });
     }
   });
+
+  it('rejects non-canonical base64 padding bits in getFeeForMessage and simulateAndQuote', async () => {
+    const f = await makeFixture();
+    // Build a valid serialized message whose base64 representation ends with '=' or '=='
+    const makePaddedTx = (dataLen: number) =>
+      new Transaction({ feePayer: f.tx.feePayer!, recentBlockhash: BLOCKHASH }).add({
+        keys: [],
+        programId: PublicKey.default,
+        data: Buffer.alloc(dataLen, 1),
+      });
+    let msgBytes = makePaddedTx(1).serializeMessage();
+    if (msgBytes.length % 3 === 0) msgBytes = makePaddedTx(2).serializeMessage();
+    const canonical = msgBytes.toString('base64');
+    const padIndex = canonical.indexOf('=');
+    expect(padIndex).toBeGreaterThan(0);
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const prevIdx = alphabet.indexOf(canonical[padIndex - 1]!);
+    // Flip bit 0 (an unused trailing padding bit when '=' or '==' is present)
+    const nonCanonical =
+      canonical.slice(0, padIndex - 1) + alphabet[prevIdx ^ 1]! + canonical.slice(padIndex);
+    expect(nonCanonical).not.toBe(canonical);
+    expect(Buffer.from(nonCanonical, 'base64').equals(msgBytes)).toBe(true);
+
+    await expect(f.adapters.launch.getFeeForMessage(nonCanonical)).rejects.toMatchObject({
+      name: 'LaunchError',
+      code: 'INVALID_MESSAGE_BASE64',
+    });
+
+    // In simulateAndQuote, a newly allocated account with non-canonical base64 ('AB==' vs 'AA==') must fail closed
+    const message = f.tx.compileMessage();
+    const writable = message.accountKeys.filter((_, i) => message.isAccountWritable(i));
+    const payerIndex = writable.findIndex(k => k.equals(f.tx.feePayer!));
+    const allocIndex = writable.findIndex((_, i) => i !== payerIndex);
+    expect(allocIndex).toBeGreaterThanOrEqual(0);
+    const pre = writable.map((_, i) => (i === allocIndex ? null : info(10_000_000)));
+    const post = writable.map((k, i) =>
+      i === allocIndex
+        ? { ...info(1_000_000), owner: k.toBase58(), data: ['AB==', 'base64'] }
+        : i === payerIndex
+          ? { ...info(10_000_000 - 1_000_000 - 10_000), owner: k.toBase58(), data: ['', 'base64'] }
+          : { ...info(10_000_000), owner: k.toBase58(), data: ['', 'base64'] },
+    );
+    f.connection.getMultipleAccountsInfoAndContext = async () => ({ context: { slot: 50 }, value: pre });
+    f.connection.simulateTransaction = async () => ({ context: { slot: 50 }, value: { err: null, accounts: post } });
+    const quote = await f.adapters.launch.simulateAndQuote(f.tx);
+    expect(quote.account_rent_lamports).toBeNull();
+  });
 });
