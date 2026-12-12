@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
 import { prepare, PROFILE, RULE, policyDigest } from './handoff.mjs';
 import { OPENVM_PROFILE, verifyDeliveryBytes } from './verify.mjs';
 import { replayDeliveryBytes } from './evaluate.mjs';
@@ -110,7 +110,7 @@ async function inspect({ order, request, criteria, receiverProfile, delivery, in
   const selectedArtifact = snapshotBytes(artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
   check(digest(selectedInput) === binding.input_sha256 &&
     digest(selectedArtifact) === binding.artifact_sha256, 'BULL_PROOF_BYTES_CHANGED');
-  const { envelope, envelope_sha256 } = await verifyEnvelope(snapshot(delivery), hash);
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(snapshot(delivery), hash);
   const candidate = envelope.payload.candidate;
   // This public example uses exact synthetic endpoint aliases. A real host must
   // resolve its own authenticated, privacy-scoped research alias mapping first.
