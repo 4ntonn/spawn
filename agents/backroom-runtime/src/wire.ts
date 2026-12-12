@@ -354,7 +354,12 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   const modelContextWindow = safeModelField(model, 'contextWindow');
   requireCondition(typeof modelId === 'string' && modelId.length > 0, 'NATIVE_RESPONSE_INVALID');
   const raw = parseWireJson(rawText, 'NATIVE_RESPONSE_INVALID');
-  if (httpStatus === 400 && raw?.error?.code === 'context_length_exceeded') {
+  // OpenAI-compatible bodies name the overflow in a string `error.code`. OpenRouter,
+  // the gateway this wire targets, puts the HTTP status in a numeric `error.code` and
+  // the typed reason in `error.metadata.error_type`. Both are the same overflow.
+  const overflow = raw?.error?.code === 'context_length_exceeded' ||
+    (raw?.error?.code === 400 && raw.error.metadata?.error_type === 'context_length_exceeded');
+  if (httpStatus === 400 && overflow) {
     const responseId = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : undefined;
     requireCondition(Number.isSafeInteger(modelContextWindow), 'NATIVE_RESPONSE_INVALID');
     return { role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
