@@ -202,6 +202,17 @@ export const paperReplayCommand = z
     (v) =>
       new Set(v.quote_observations.map((q) => q.quote_id)).size ===
       v.quote_observations.length,
+  )
+  .refine(
+    (v) =>
+      v.quote_observations.every(
+        (q) => q.snapshot_id === v.snapshot.snapshot_id,
+      ),
+    {
+      path: ["quote_observations"],
+      message:
+        "quote_observations snapshot_id must match snapshot.snapshot_id",
+    },
   );
 export const historicalPaperReplayCommand = z
   .object({
