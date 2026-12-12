@@ -116,6 +116,25 @@ test("rejects zero-width characters in name and description", () => {
   }
 });
 
+test("rejects invisible mathematical operators in the name, not in prose", () => {
+  // U+2061-U+2064 render invisibly, so "Neon\u2061Karaoke" displays as a
+  // different catalogue name than the one validated; backrooms/check.mjs
+  // already refuses them in room names. A description is prose, where the
+  // operators carry mathematical meaning, so they stay allowed there.
+  for (const operator of ["\u2061", "\u2062", "\u2063", "\u2064"]) {
+    const m = structuredClone(validStyle);
+    m.name = `Neon${operator}Karaoke`;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(".name:") && e.includes("no invisible mathematical operators")),
+      `expected an invisible-operator error for ${JSON.stringify(operator)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const m = structuredClone(validStyle);
+  m.description = "Compare f\u2061(x), a\u2062b, x\u2063y and 2\u2064\u00bd.";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
