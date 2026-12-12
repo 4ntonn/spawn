@@ -39,6 +39,14 @@ describe("affiliate creative text must be visible", () => {
     expect(parsed.success).toBe(false);
   });
 
+  it("rejects an annotation-only disclosure", () => {
+    const parsed = affiliateCreativeCommand.safeParse({
+      ...validCommand,
+      disclosure: "\uFFF9",
+    });
+    expect(parsed.success).toBe(false);
+  });
+
   it("rejects a control-only hook", () => {
     const parsed = affiliateCreativeCommand.safeParse({
       ...validCommand,
