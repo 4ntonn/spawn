@@ -44,14 +44,17 @@ export async function circleUserJson(host: CircleUserHttpHost, credentials: {api
     if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) throw Error();
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8", { fatal: true });
-    let size = 0, data = "";
+    let size = 0, data = "", chunks = 0;
     try {
       for (;;) {
         const part = await reader.read();
         if (controller.signal.aborted) throw Error();
         if (part.done) break;
         size += part.value.byteLength;
-        if (size > MAX_RESPONSE_BYTES) throw Error();
+        // The byte cap alone never trips on empty chunks, so a stream of
+        // them spins until the deadline. More than MAX_RESPONSE_BYTES + 1
+        // chunks cannot carry a body within the cap without padding.
+        if (size > MAX_RESPONSE_BYTES || ++chunks > MAX_RESPONSE_BYTES + 1) throw Error();
         data += decoder.decode(part.value, { stream: true });
       }
       const parsed = object(JSON.parse(data + decoder.decode()));
