@@ -530,9 +530,30 @@ export const workflow = z.object({
     }
     snapshotIds.add(roleId);
   }
+  // Artifact id lists name a set of artifacts, like taskLink.artifact_ids
+  // and artifact provenance ids: a repeated id is the same artifact listed
+  // twice, at workflow level and inside a step alike.
+  const checkUniqueArtifactIds = (
+    items: readonly string[],
+    path: (string | number)[],
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      if (seen.has(items[i]!)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...path, i],
+          message: "Duplicate artifact_id in artifact_ids",
+        });
+      }
+      seen.add(items[i]!);
+    }
+  };
+  checkUniqueArtifactIds(value.artifact_ids, ["artifact_ids"]);
   const stepIds = new Set<string>();
   for (let i = 0; i < value.steps.length; i++) {
     const step = value.steps[i]!;
+    checkUniqueArtifactIds(step.artifact_ids, ["steps", i, "artifact_ids"]);
     if (stepIds.has(step.step_id)) {
       ctx.addIssue({
         code: "custom",
