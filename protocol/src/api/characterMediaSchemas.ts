@@ -429,6 +429,25 @@ export const characterRecipe = z
         message: "Image recipe must not promise more than 4 references",
       });
     }
+    if (value.max_references === 0 && (value.reference_types?.length ?? 0) > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message:
+          "Recipe with zero max_references must not advertise reference types",
+      });
+    }
+    if (
+      value.max_references === 0 &&
+      (value.reference_mode === "image" || value.reference_mode === "video")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_mode"],
+        message:
+          "Recipe with zero max_references must not use a non-prompt reference mode",
+      });
+    }
   });
 export const characterCapabilities = z
   .object({
