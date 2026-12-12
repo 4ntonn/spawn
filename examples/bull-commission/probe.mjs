@@ -23,6 +23,16 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
   if (!Number.isSafeInteger(quoteExpiry) || quoteExpiry <= Math.floor(now / 1_000)) {
     throw new Error('Bull quote is missing its expiry or has expired');
   }
+  // The agreement expiry is part of the requested terms (expiryHours), not
+  // display metadata: a quote expiring in a minute, or in a year, is not the
+  // escrow the plan asked for even when every other field matches. Bull
+  // stamps it when it answers, so allow a minute of skew either way, the
+  // same tolerance readBullHireQuote applies.
+  const agreementExpiry = quote.expiresAt;
+  if (!Number.isSafeInteger(agreementExpiry) ||
+      Math.abs(agreementExpiry - Math.floor(now / 1_000) - plan.request.body.expiryHours * 3600) > 60) {
+    throw new Error('Bull quote agreement expiry does not match the requested expiryHours');
+  }
   const step = quote.steps?.[0];
   if (quote.steps?.length !== 1 || step?.name !== 'createAgreement' ||
       step.transaction?.feePayer !== payer || step.transaction?.from !== payer) {
@@ -36,6 +46,7 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
     orderHash: plan.orderHash,
     termsHash: quote.termsHash,
     quoteExpiresAt: quoteExpiry,
+    agreementExpiresAt: agreementExpiry,
     agreementProgram: quote.agreement,
   };
 }
