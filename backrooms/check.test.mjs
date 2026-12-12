@@ -153,6 +153,15 @@ test("catalogue with a duplicate name padded with whitespace fails", () => {
   assert.match(result.stderr, /the name "  vesper-04  " is already used/);
 });
 
+test("catalogue source path must be repository-relative", () => {
+  for (const path of ["/etc/passwd", "../outside.ts", "src/../../outside.ts", "src\\api\\demo.ts", "https://example.com/demo.ts", "./src/api/demo.ts", "src//api/demo.ts",
+    "C:/src/file.ts", "c:outside.ts", "https:/example.com/demo.ts"]) {
+    const result = runChecker((catalogue) => { catalogue.source.path = path; });
+    assert.equal(result.status, 1, path);
+    assert.match(result.stderr, /source\.path: must be a repository-relative path/, path);
+  }
+});
+
 test("catalogue with a malformed source pin fails", () => {
   for (const mutate of [
     (catalogue) => { catalogue.source = null; },

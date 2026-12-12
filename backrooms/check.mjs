@@ -432,6 +432,16 @@ async function main() {
     if (exactKeys(errors, `${catalogueWhere}.source`, catalogue.source,
       ["path", "commit", "sha256"])) {
       text(errors, `${catalogueWhere}.source.path`, catalogue.source.path, 512);
+      // The pin names a file in the source repository. An absolute path, a
+      // ".." escape, a backslash spelling or a URL does not identify that
+      // file, so the catalogue would claim a provenance nobody can check.
+      if (typeof catalogue.source.path === "string")
+        check(errors, `${catalogueWhere}.source.path`,
+          !catalogue.source.path.startsWith("/") &&
+          !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(catalogue.source.path) &&
+          !catalogue.source.path.includes("\\") &&
+          catalogue.source.path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+          "must be a repository-relative path");
       check(errors, `${catalogueWhere}.source.commit`,
         typeof catalogue.source.commit === "string" &&
           /^[0-9a-f]{40}$/.test(catalogue.source.commit),
