@@ -572,10 +572,22 @@ async function discoverConnectorFiles(connectorsDir) {
     // link, or a non-file target (device, FIFO, ...) fails the scan.
     if (entry.isSymbolicLink()) {
       const target = await statPath(join(connectorsDir, entry.name)).catch(() => undefined);
-      if (target?.isFile()) continue;
+      if (target?.isFile()) {
+        // A manifest JSON belongs in a host folder; a stray one at the
+        // connectors/ root would otherwise be skipped unchecked by --all.
+        if (entry.name.toLowerCase().endsWith('.json')) {
+          throw new Error(`connector_manifest_misplaced:${entry.name}`);
+        }
+        continue;
+      }
       throw new Error(`connector_entry_symlink:${entry.name}`);
     }
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory()) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        throw new Error(`connector_manifest_misplaced:${entry.name}`);
+      }
+      continue;
+    }
     const candidate =
       entry.name === 'template'
         ? join(connectorsDir, entry.name, 'connector.example.json')

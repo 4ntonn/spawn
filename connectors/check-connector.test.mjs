@@ -384,6 +384,25 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
   assert.equal(fifoFolder.status, 1, fifoFolder.stdout);
   assert.match(fifoFolder.stderr, /connector_entry_symlink:new-host/);
 
+  // A manifest JSON placed directly in connectors/ instead of a host folder
+  // must not be skipped: --all is the CI gate, so silently ignoring it lets
+  // an unchecked (here bogus-scope) manifest pass.
+  const strayManifest = scanTree((connectors) => {
+    writeFileSync(
+      join(connectors, 'stray-host.json'),
+      JSON.stringify(makeManifest({ host_id: 'stray-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(strayManifest.status, 1, strayManifest.stdout);
+  assert.match(strayManifest.stderr, /connector_manifest_misplaced:stray-host\.json/);
+
+  const linkedManifestFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'stray-host' })));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'stray-host.json'));
+  });
+  assert.equal(linkedManifestFile.status, 1, linkedManifestFile.stdout);
+  assert.match(linkedManifestFile.stderr, /connector_manifest_misplaced:stray-host\.json/);
+
   const linkedFile = scanTree((connectors, root) => {
     writeFileSync(join(root, 'shared.md'), '# shared\n');
     symlinkSync(join(root, 'shared.md'), join(connectors, 'README.md'));
