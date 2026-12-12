@@ -47,28 +47,30 @@ describe("researchExperimentRecord attempt ledger", () => {
       (record: ResearchExperimentRecord) => {
         record.assignments[0]!.attempt_ids.push("attempt-9");
       },
-      "RESEARCH_ATTEMPT_LEDGER_INCOMPLETE",
+      // Mutating assignments stales the manifest, which the domain
+      // refuses first (base precedence); schema alone still refuses.
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
     ],
     [
       "an assignment naming a condition outside the roster",
       (record: ResearchExperimentRecord) => {
         record.assignments[0]!.condition_id = "ghost-condition";
       },
-      "RESEARCH_ASSIGNMENT_CONDITION",
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
     ],
     [
       "an attempt naming an assignment that does not list it",
       (record: ResearchExperimentRecord) => {
         record.attempts[0]!.assignment_id = "ghost-assignment";
       },
-      "RESEARCH_ATTEMPT_ASSIGNMENT",
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
     ],
     [
       "an attempt naming a task outside the roster",
       (record: ResearchExperimentRecord) => {
         record.attempts[0]!.task_id = "ghost-task";
       },
-      "RESEARCH_ATTEMPT_TASK",
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
     ],
     [
       "measurements that do not cover every endpoint",
@@ -159,5 +161,17 @@ describe("researchExperimentRecord attempt ledger", () => {
       { ...record.attempts[0]!.measurements[0]! },
     ];
     expect(researchExperimentRecord.safeParse(record).success).toBe(false);
+  });
+  it("keeps base precedence for mixed defects: stale hash and manifest win", () => {
+    const staleHash = fixture();
+    staleHash.recorded_at = "2026-11-22T00:00:00.000Z";
+    staleHash.preregistration_sha256 = `sha256:${"0".repeat(64)}`;
+    expect(refusalCode(staleHash)).toBe("RESEARCH_PREREGISTRATION_CHANGED");
+    const staleManifest = fixture();
+    staleManifest.recorded_at = "2026-11-22T00:00:00.000Z";
+    staleManifest.assignments[0]!.unit_id = "unit-elsewhere";
+    expect(refusalCode(staleManifest)).toBe(
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
+    );
   });
 });
