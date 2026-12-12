@@ -59,7 +59,7 @@ node mods/check.mjs
 (cd examples/knowledge-release-preview && npm test)
 ```
 
-CI also runs connector checks, the Signal Below fixture, and package-specific builds and audits. Pull requests from first-time contributors wait for a maintainer to approve the read-only workflow run. [CI commands](.github/workflows/checks.yml)
+CI also runs connector checks, the Signal Below fixture, the Bull commission example tests, the Rings Q01 programme validation, the workbench bundle-export verification, and package-specific builds and audits. Pull requests from first-time contributors wait for a maintainer to approve the read-only workflow run. [CI commands](.github/workflows/checks.yml)
 
 ## Resolved source findings
 
