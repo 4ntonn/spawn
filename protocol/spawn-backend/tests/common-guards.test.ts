@@ -66,6 +66,10 @@ describe("common.ts guards", () => {
     expect(noSecrets("webhook_secret=redacted")).toBe(true);
     expect(noSecrets('"secret": "placeholder"')).toBe(true);
     expect(noSecrets("webhook_secret is required in the config")).toBe(true);
+    // The closing quote must match the opening one: a value containing the
+    // other quote character is still one quoted value, not a short prefix.
+    expect(noSecrets('"password": "o'brien12345"')).toBe(false);
+    expect(noSecrets("'password': 'say\"hi123456'")).toBe(false);
   });
 
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
