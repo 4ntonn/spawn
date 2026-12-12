@@ -51,6 +51,28 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
   };
 }
 
+// Bound the planner response before parsing it, like the registry audit's
+// 256 KiB read bound: response.json() would buffer an arbitrarily large body
+// from the network before summarizeFixtureQuote ever sees it.
+export async function readQuoteJson(response, maxBytes = 256 * 1024) {
+  if (!response.body) throw new Error('Bull template planner returned no body');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new Error('Bull template planner response exceeds ' + maxBytes + ' bytes');
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
+}
+
 if (isCliEntry(import.meta)) {
   const sample = fixture();
   const deliveryWindow = sample.order.deadline_at - sample.now;
@@ -65,5 +87,5 @@ if (isCliEntry(import.meta)) {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error('Bull template planner returned HTTP ' + response.status);
-  console.log(JSON.stringify(summarizeFixtureQuote(plan, await response.json()), null, 2));
+  console.log(JSON.stringify(summarizeFixtureQuote(plan, await readQuoteJson(response)), null, 2));
 }
