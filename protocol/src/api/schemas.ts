@@ -572,6 +572,20 @@ export const launch = z.object({
     .optional(),
 }).superRefine((value, ctx) => {
   if (
+    value.quote?.estimated_total_lamports !== undefined &&
+    /^(0|[1-9][0-9]*)$/.test(value.quote.estimated_total_lamports) &&
+    /^(0|[1-9][0-9]*)$/.test(value.quote.max_user_spend_lamports) &&
+    BigInt(value.quote.estimated_total_lamports) >
+      BigInt(value.quote.max_user_spend_lamports)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["quote", "estimated_total_lamports"],
+      message:
+        "launch.quote.estimated_total_lamports must not exceed max_user_spend_lamports",
+    });
+  }
+  if (
     value.verified_receipt &&
     value.verified_mint_address !== null &&
     value.verified_receipt.mint_address !== value.verified_mint_address
