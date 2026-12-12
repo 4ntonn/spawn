@@ -332,6 +332,30 @@ test("an S256 code_challenge that is not a base64url SHA-256 digest is refused",
   assert.equal(ok.codeChallenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
 });
 
+test("authorize validation needs no Node Buffer global, as on Workers without nodejs_compat", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  // Warm the metadata cache first, so the calls below exercise only the
+  // code_challenge check, not the fetch path.
+  await oauth.validateAuthorizeRequest(authorizeParams());
+  const valid = authorizeParams();
+  const nonCanonical = authorizeParams({
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cN",
+  });
+  const savedBuffer = globalThis.Buffer;
+  delete globalThis.Buffer;
+  let ok;
+  let err;
+  try {
+    ok = await oauth.validateAuthorizeRequest(valid);
+    err = await oauth.validateAuthorizeRequest(nonCanonical).catch((e) => e);
+  } finally {
+    globalThis.Buffer = savedBuffer;
+  }
+  assert.equal(ok.codeChallenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+  assert.equal(err.code, "invalid_request");
+  assert.equal(err.redirectable, true);
+});
+
 test("client_id URLs off claude.ai, or malformed, are refused without fetching", async () => {
   const calls = [];
   const oauth = createClaudeOAuth({ fetch: fakeFetch({}, calls) });
