@@ -23,7 +23,7 @@ describe("model unavailable_reason must be visible", () => {
     expect(model.safeParse(makeModel("PROVIDER_OFFLINE")).success).toBe(true);
   });
 
-  it.each(["\u200b", "\u2800", "\u0007", " \u200b "])(
+  it.each(["\u200b", "\u2800", "\u0007", " \u200b ", "\uFFF9", "\u{13430}"])(
     "rejects a blank-rendering reason %j",
     (reason) => {
       const parsed = model.safeParse(makeModel(reason));

@@ -19,7 +19,7 @@ const sameDecimal = (a: string, b: string) => {
   return normalize(a) === normalize(b);
 };
 const BLANK_RENDERING_MODEL_REASON =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -84,7 +84,7 @@ export const agent = z.object({
 // attempt_id otherwise survives the transform below when no complete attempt
 // history is present to contradict it.
 const BLANK_RENDERING_RUN_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const requiredRunIdentifier = (
   field: string,
   message = `run.${field} must contain visible text`,
