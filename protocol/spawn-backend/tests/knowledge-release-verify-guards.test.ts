@@ -55,8 +55,8 @@ describe('knowledge-release-verify fail-closed snapshot and input guards', () =>
     }
   });
 
-  test('dualReleaseForkAuthorizer refuses missing, empty, whitespace, or non-string fences', async () => {
-    for (const badFence of [undefined, null, '', '   ', 123, {}]) {
+  test('dualReleaseForkAuthorizer refuses missing, empty, whitespace, blank-rendering, control-only, or non-string fences', async () => {
+    for (const badFence of [undefined, null, '', '   ', '\u2800', '\u200b', '\u3164', '\u0085', '\u0000', '\u0007', 123, {}]) {
       const gate = dualReleaseForkAuthorizer(
         codec,
         async () =>
@@ -80,6 +80,12 @@ describe('knowledge-release-verify fail-closed snapshot and input guards', () =>
       { ownerId: '', projectId: 'project-a', roomId: 'room-A' },
       { ownerId: 'owner-a', projectId: '', roomId: 'room-A' },
       { ownerId: 'owner-a', projectId: 'project-a', roomId: '' },
+      { ownerId: '   ', projectId: 'project-a', roomId: 'room-A' },
+      { ownerId: 'owner-a', projectId: '\u2800', roomId: 'room-A' },
+      { ownerId: 'owner-a', projectId: 'project-a', roomId: '\u200b' },
+      { ownerId: '\u0000', projectId: 'project-a', roomId: 'room-A' },
+      { ownerId: 'owner-a', projectId: '\u0007', roomId: 'room-A' },
+      { ownerId: 'owner-a', projectId: 'project-a', roomId: '\u0085' },
       { ownerId: 123, projectId: 'project-a', roomId: 'room-A' },
       { ...validSource, extra: 'unexpected' },
     ]) {
