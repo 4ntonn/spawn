@@ -303,14 +303,17 @@ def _sample_aspect_ratio(source: Path) -> float:
     The frame is measured after its display matrix, so a 90/270-degree source's
     pixels stand on end and the stored ratio inverts.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
-            "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
+                "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return 1.0
     try:
         stream = json.loads(probe.stdout)["streams"][0]
         num, den = (int(part) for part in stream["sample_aspect_ratio"].split(":"))
@@ -541,6 +544,7 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
             ],
             check=True,
             capture_output=True,
+            timeout=180,
         )
         aspect = 9 / 16 if job["aspect"] == "9:16" else 16 / 9
         main.process_video_to_vertical(str(cut), str(rendered), aspect_ratio=aspect, watermark=False)
@@ -611,14 +615,17 @@ def _probe_size(source: Path) -> tuple[int, int]:
     name in 5.x, and the render image installs 4.4, which rejects the whole
     ``-show_entries`` value and fails every render.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height:stream_side_data_list",
-            "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:stream_side_data_list",
+                "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise PolicyError("RENDER_FAILED") from error
     if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
@@ -698,7 +705,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
         ],
-        check=True, capture_output=True,
+        check=True, capture_output=True, timeout=180,
     )
 
 
