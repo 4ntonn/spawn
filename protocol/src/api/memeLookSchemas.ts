@@ -76,6 +76,16 @@ export const memeLookCatalogue = z
         message: "Look IDs must be unique.",
       });
     }
+    const names = new Set(
+      catalogue.looks.map((look) => look.name.normalize("NFC").toLowerCase()),
+    );
+    if (names.size !== catalogue.looks.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["looks"],
+        message: "Look names must be unique.",
+      });
+    }
     if (
       new Set(catalogue.default_look_ids).size !==
         catalogue.default_look_ids.length ||
