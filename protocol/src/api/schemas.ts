@@ -432,6 +432,17 @@ export const publicRoom = z
           });
         }
         publicTaskIds.add(taskId);
+        // A public_tasks entry is published under its containing agent, so
+        // its own agent_id must name that agent — otherwise the projection
+        // attributes one agent's task to another agent's listing.
+        if (publicTask.agent_id !== value.agents[i]!.agent_id) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "agent_id"],
+            message:
+              "publicRoom public_tasks.agent_id must match the containing agent.agent_id",
+          });
+        }
         // A public_tasks entry that mirrors a room-level task is the same
         // task (see above), so it must carry the same title, output and
         // agent — otherwise one task_id publishes two different tasks
