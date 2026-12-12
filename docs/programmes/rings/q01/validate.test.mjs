@@ -70,6 +70,15 @@ test('an independent historical row cannot acquire an unexplained programme mapp
   rejects(data, /independent relationship disagrees/);
 });
 
+test('projection text rejects lone surrogates and control characters', () => {
+  const surrogate = copy();
+  surrogate.units[0].accountable_owner = { state: 'assigned', identity: 'owner\ud800' };
+  rejects(surrogate, /lone surrogate/);
+  const bidi = copy();
+  bidi.units[0].accountable_owner = { state: 'assigned', identity: 'owner\u202Eten' };
+  rejects(bidi, /control characters/);
+});
+
 test('a declared owner must identify the actual accountable party', () => {
   const data = copy(); data.units[0].accountable_owner.state = 'assigned';
   rejects(data, /owner state and identity disagree/);
@@ -175,6 +184,25 @@ test('removing serving evidence cannot bypass the full reconciliation gate', () 
   const result = validateProjection(data, { requireReconciled: true });
   assert.equal(result.valid, false);
   assert.match(result.errors.join('\n'), /handoffs: missing records/);
+});
+
+test('CLI rejects a duplicate object key instead of keeping the last value', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'q01-dup-'));
+  try {
+    const text = readFileSync(join(directory, 'baseline.json'), 'utf8');
+    const dup = text.replace(
+      '"schema_version": "spawn.q01.public-projection.v1",',
+      '"schema_version": "bogus",' + String.fromCharCode(10) + '  "schema_version": "spawn.q01.public-projection.v1",',
+    );
+    assert.notEqual(dup, text);
+    const file = join(dir, 'dup.json');
+    writeFileSync(file, dup);
+    const result = spawnSync(process.execPath, [join(directory, 'validate.mjs'), file], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /duplicate key "schema_version"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('the CLI still validates when it is reached through a symlinked directory', (t) => {

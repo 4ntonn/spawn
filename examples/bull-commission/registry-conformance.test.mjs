@@ -7,8 +7,11 @@ const deals = Object.keys(chainPins).filter(c => chainPins[c].deals);
 function fixture() {
   return {
     registry: {
-      chains: [...Object.keys(chainPins).map(name => ({ name, status: 'live' })),
-        { name: 'Ethereum', status: 'planned' }, { name: 'Arbitrum', status: 'planned' }],
+      chains: [{ name: 'Robinhood Chain', id: 4663, status: 'live' },
+        { name: 'Base', id: 8453, status: 'live' }, { name: 'Arc', id: 5042, status: 'live' },
+        { name: 'Elysium', id: 99901, status: 'live' }, { name: 'Solana', id: null, status: 'live' },
+        { name: 'NEAR', id: null, status: 'live' },
+        { name: 'Arbitrum', id: 42161, status: 'planned' }, { name: 'Ethereum', id: 1, status: 'planned' }],
       supportedChains: Object.entries(chainPins).map(([key, c]) => ({
         key, id: c.id, status: 'live', stable: c.stable, asset: c.stable.toLowerCase(), gas: c.gas, deals: c.deals,
         contracts: { agreement: c.agreement, escrow: auxiliaryContracts[key][0], stream: auxiliaryContracts[key][1] }, unsupportedTemplates: [...c.excluded],
@@ -57,6 +60,12 @@ for (const [label, mutate] of [
   ['Arc pay/gas substitution', f => { f.registry.supportedChains.find(c => c.key === 'arc').stable = 'USDG'; }],
   ['NEAR incorrectly enabled', f => { f.registry.connectivity.chains.find(c => c.key === 'near').agreements = true; }],
   ['duplicate chain', f => { f.registry.supportedChains.push(f.registry.supportedChains[0]); }],
+  ['duplicate live network name', f => { f.registry.chains[1].name = f.registry.chains[0].name; }],
+  ['live network renamed to a planned network', f => { f.registry.chains.find(c => c.name === 'Base').name = 'Ethereum'; }],
+  ['live network id drift', f => { f.registry.chains.find(c => c.name === 'Base').id = 1; }],
+  ['planned network id drift', f => { f.registry.chains.find(c => c.name === 'Ethereum').id = 999; }],
+  // Missing id must not serialize as the explicitly-null Solana row.
+  ['missing Solana id field', f => { delete f.registry.chains.find(c => c.name === 'Solana').id; }],
   ['new deal chain', f => { f.registry.supportedChains.push({ key: 'ethereum', status: 'live' }); }],
   ['Solana case-sensitive program change', f => { f.registry.supportedChains.find(c => c.key === 'solana').contracts.agreement = chainPins.solana.agreement.toLowerCase(); }],
   ['missing template', f => { f.catalogs.base.templates.pop(); }],

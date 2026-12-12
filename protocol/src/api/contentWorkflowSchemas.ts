@@ -112,19 +112,80 @@ export const contentWorkflowSource = z
         {
           message: "Duplicate node_id in workflow source outputs",
         },
+      )
+      // A generated artifact has exactly one producing node (the same
+      // invariant creatorRun enforces for completed nodes): the per-output
+      // refine only rejects a repeat inside one output, so the same
+      // artifact could still be claimed by two different nodes and leave
+      // its producer ambiguous. A shared browser-reported digest stays
+      // allowed — identical bytes are not a shared identity.
+      .refine(
+        (outputs) => {
+          const claimed = new Set<string>();
+          for (const output of outputs) {
+            if (output.kind !== "generated_artifacts") continue;
+            for (const artifactId of output.artifact_ids) {
+              if (claimed.has(artifactId)) return false;
+              claimed.add(artifactId);
+            }
+          }
+          return true;
+        },
+        {
+          message:
+            "Generated artifact claimed by more than one workflow source output",
+        },
       ),
   })
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
-export const contentWorkflowEntry = z
+// trim().min(1) alone accepts text made only of blank-rendering fillers
+// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner):
+// they survive trimming yet render as nothing, so a name or tag would look
+// empty. visibleText validates a stripped copy only; the stored value is
+// unchanged, so text mixing fillers with visible characters keeps them.
+// U+11FF is deliberately not stripped, so it counts as visible.
+const visibleText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu, "").trim().length > 0, {
+      message: "Text must contain visible characters",
+    });
+const workflowTags = z
+  .array(visibleText(32))
+  .max(8)
+  .refine((tags) => new Set(tags).size === tags.length, {
+    message: "Duplicate tag",
+  });
+// The tag rule before #773, as a check only: a stored tag is returned as it
+// was stored, so the returned entry keeps its hash and replays.
+const storedWorkflowTags = z
+  .array(
+    z.string().refine((tag) => {
+      const length = tag.trim().length;
+      return length >= 1 && length <= 32;
+    }),
+  )
+  .max(8);
+
+const storedWorkflowName = z
+  .string()
+  .refine((value) => {
+    const trimmed = value.trim().length;
+    return trimmed >= 1 && trimmed <= 100;
+  }, { message: "Stored name must trim to 1-100 characters" });
+const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, name: z.ZodType<string>) => z
   .object({
     record_version: z.literal(1),
     workflow_id: id,
     room_id: id,
-    name: z.string().trim().min(1).max(100),
+    name,
     summary: z.string().trim().max(2_000),
-    tags: z.array(z.string().trim().min(1).max(32)).max(8),
+    tags,
     definition: creatorDefinition,
     definition_hash: digest,
     source: contentWorkflowSource,
@@ -157,15 +218,21 @@ export const contentWorkflowEntry = z
       }
     }
   });
+export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100));
+/** Reads an entry that is already stored. Entries saved before the
+ * repeated-tag and visible-text rules may repeat a tag or have a
+ * blank-rendering name; a new entry must not. Stored tags and names are
+ * returned byte for byte. */
+export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags, storedWorkflowName);
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z
   .object({
     source_run_id: id,
     expected_run_revision: revision,
     expected_room_revision: revision,
-    name: z.string().trim().min(1).max(100),
+    name: visibleText(100),
     summary: z.string().trim().max(2_000),
-    tags: z.array(z.string().trim().min(1).max(32)).max(8),
+    tags: workflowTags,
   })
   .strict();
 export const contentWorkflowEvaluateCommand = z
@@ -179,7 +246,16 @@ export const contentWorkflowEvaluateCommand = z
     notes: z.string().trim().min(1).max(2_000),
   })
   .strict();
-export const contentWorkflowEvaluation = z
+// The notes rule as a check only: a stored note is returned as it was
+// stored, so the returned evaluation keeps its hash and replays.
+const storedEvaluationNotes = z.string().refine((value) => {
+  const length = value.trim().length;
+  return length >= 1 && length <= 2_000;
+});
+const contentWorkflowEvaluationBase = (
+  notes: z.ZodType<string>,
+) =>
+  z
   .object({
     evaluation_id: id,
     workflow_id: id,
@@ -189,7 +265,7 @@ export const contentWorkflowEvaluation = z
     definition_hash: digest,
     rubric_version: z.literal("content-quality-v1"),
     scores: contentWorkflowScores,
-    notes: z.string().trim().min(1).max(2_000),
+    notes,
     result: z.enum(["manual_pass", "needs_revision"]),
     reviewer: z
       .object({
@@ -204,14 +280,6 @@ export const contentWorkflowEvaluation = z
   .strict()
   .superRefine((evaluation, issue) => {
     if (
-      evaluation.result === "manual_pass" &&
-      Object.values(evaluation.scores).some((score) => score < 3)
-    )
-      issue.addIssue({
-        code: "custom",
-        message: "manual_pass requires every dimension to score at least 3",
-      });
-    if (
       evaluation.run_id !== evaluation.source.run_id ||
       evaluation.run_revision !== evaluation.source.run_revision
     )
@@ -220,6 +288,25 @@ export const contentWorkflowEvaluation = z
         message: "Evaluation run_id and run_revision must match source",
       });
   });
+/** A new evaluation meets the current rubric rule: manual_pass needs every
+ * dimension to score at least 3. */
+export const contentWorkflowEvaluation =
+  contentWorkflowEvaluationBase(z.string().trim().min(1).max(2_000)).superRefine((evaluation, issue) => {
+    if (
+      evaluation.result === "manual_pass" &&
+      Object.values(evaluation.scores).some((score) => score < 3)
+    )
+      issue.addIssue({
+        code: "custom",
+        message: "manual_pass requires every dimension to score at least 3",
+      });
+  });
+/** Reads an evaluation that is already stored. Evaluations saved before the
+ * manual_pass rubric rule may carry a failing dimension; a new evaluation
+ * must not. Stored evaluations are returned byte for byte. */
+export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase(
+  storedEvaluationNotes,
+);
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
 >;
@@ -227,7 +314,21 @@ export type ContentWorkflowEvaluation = z.infer<
 export const contentWorkflowInspectCommand = z
   .object({
     format: z.literal("api"),
-    graph_json: z.string().min(1).max(CONTENT_WORKFLOW_LIMITS.graphBytes),
+    graph_json: z
+      .string()
+      .min(1)
+      .max(CONTENT_WORKFLOW_LIMITS.graphBytes)
+      .refine((value) => value.trim().length > 0, {
+        message: "graph_json must not be empty",
+      })
+      .refine(
+        (value) =>
+          new TextEncoder().encode(value).length <=
+          CONTENT_WORKFLOW_LIMITS.graphBytes,
+        {
+          message: "graph_json exceeds byte limit",
+        },
+      ),
   })
   .strict();
 export const comfyGraphInspection = z
@@ -256,15 +357,21 @@ export const comfyGraphInspection = z
         z
           .object({
             severity: z.enum(["error", "warning"]),
-            code: z.string().max(80),
+            code: z.string().trim().min(1).max(80),
             node_id: z.string().max(160).optional(),
             input: z.string().max(160).optional(),
-            message: z.string().max(500),
+            message: z.string().trim().min(1).max(500),
           })
           .strict(),
       )
       .max(CONTENT_WORKFLOW_LIMITS.graphIssues),
-    limitations: z.array(z.string().max(500)).min(1).max(10),
+    limitations: z
+      .array(z.string().trim().min(1).max(500))
+      .min(1)
+      .max(10)
+      .refine((items) => new Set(items).size === items.length, {
+        message: "Duplicate limitation entry in comfyGraphInspection",
+      }),
   })
   .strict()
   .superRefine((inspection, ctx) => {
@@ -306,25 +413,25 @@ export const contentWorkflowCatalog = z
   .object({
     catalog_version: z.literal("content-workflows-v1"),
     checked_at: z.string(),
-    native_presets: z.array(z.string().min(1).max(80)).max(6),
+    native_presets: z.array(z.string().trim().min(1).max(80)).max(6),
     providers: z
       .array(
         z
           .object({
-            id: z.string().max(80),
-            name: z.string().max(100),
+            id: z.string().trim().min(1).max(80),
+            name: z.string().trim().min(1).max(100),
             delivery: z.enum(["open_source", "hosted", "hybrid", "utility"]),
             status: z.enum([
               "learning_only",
               "inspect_only",
               "creator_capability_required",
             ]),
-            summary: z.string().max(1_000),
+            summary: z.string().trim().min(1).max(1_000),
             sources: z
               .array(
                 z
                   .object({
-                    label: z.string().max(100),
+                    label: z.string().trim().min(1).max(100),
                     url: z
                       .url({ protocol: /^https$/ })
                       .max(500)
@@ -350,7 +457,13 @@ export const contentWorkflowCatalog = z
                   .strict(),
               )
               .min(1)
-              .max(5),
+              .max(5)
+              .refine(
+                (sources) =>
+                  new Set(sources.map((source) => source.url)).size ===
+                  sources.length,
+                { message: "Duplicate source URL in provider sources" },
+              ),
           })
           .strict(),
       )
@@ -359,10 +472,10 @@ export const contentWorkflowCatalog = z
       .array(
         z
           .object({
-            id: z.string().max(40),
-            title: z.string().max(100),
-            deliverable: z.string().max(1_000),
-            acceptance: z.string().max(1_000),
+            id: z.string().trim().min(1).max(40),
+            title: z.string().trim().min(1).max(100),
+            deliverable: z.string().trim().min(1).max(1_000),
+            acceptance: z.string().trim().min(1).max(1_000),
             status: z.literal("not_evaluated"),
           })
           .strict(),

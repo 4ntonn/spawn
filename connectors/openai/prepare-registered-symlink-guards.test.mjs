@@ -61,3 +61,53 @@ test("rejects a chained dangling symlink that ultimately targets inside the temp
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("rejects a dangling symlink using symlink/.. traversal into the template before mkdir", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-dotdot-link-"));
+  try {
+    const linkToSub = join(dir, "link-to-skills");
+    const danglingViaDotDot = join(dir, "dangling-via-dotdot");
+    await symlink(join(TEMPLATE, "skills"), linkToSub);
+    await symlink("link-to-skills/../nonexistent-inside", danglingViaDotDot);
+
+    await assert.rejects(
+      prepareRegistered(BARE, danglingViaDotDot),
+      /Output must be outside the template/,
+    );
+    await assert.rejects(
+      prepareRegistered(BARE, join(danglingViaDotDot, "pkg")),
+      /Output must be outside the template/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects a raw output path using symlink/.. to enter the template", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-raw-dotdot-"));
+  try {
+    const linkToSub = join(dir, "link-to-skills");
+    await symlink(join(TEMPLATE, "skills"), linkToSub);
+
+    await assert.rejects(
+      prepareRegistered(BARE, `${linkToSub}/../nonexistent-inside`),
+      /Output must be outside the template/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects cyclic dangling symlinks with ELOOP", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-eloop-"));
+  try {
+    const a = join(dir, "a");
+    const b = join(dir, "b");
+    await symlink(join(b, "x"), a);
+    await symlink(join(a, "y"), b);
+
+    await assert.rejects(prepareRegistered(BARE, a), { code: "ELOOP" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

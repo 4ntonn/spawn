@@ -12,6 +12,87 @@ export const CREATOR_RETENTION = {
 type Scope = { owner_id: string; project_id: string };
 type RecordRow = { body: string; body_hash: string };
 
+function serializeRecord(
+  value: unknown,
+  rejectNonFiniteNextAttempt: boolean,
+): { body: string; snapshot: Record<string, unknown>; bodyHash: string } {
+  let body: string | undefined;
+  try {
+    body = JSON.stringify(
+      value,
+      rejectNonFiniteNextAttempt
+        ? (key, item) => {
+            if (
+              key === "next_attempt_at" &&
+              typeof item === "number" &&
+              !Number.isFinite(item)
+            ) {
+              throw new DomainError("CREATOR_RECORD_INVALID", 422);
+            }
+            return item;
+          }
+        : undefined,
+    );
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("CREATOR_RECORD_INVALID", 422);
+  }
+  assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
+  const snapshot = JSON.parse(body) as unknown;
+  assert(
+    snapshot !== null && typeof snapshot === "object" && !Array.isArray(snapshot),
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  return {
+    body,
+    snapshot: snapshot as Record<string, unknown>,
+    bodyHash: hash(snapshot),
+  };
+}
+
+function validateRunRecord(
+  snapshot: Record<string, unknown>,
+  id: string,
+): { pipeline_id: string; automation?: { next_attempt_at?: number | null } } {
+  const candidate = snapshot.run;
+  assert(
+    candidate !== null &&
+      typeof candidate === "object" &&
+      !Array.isArray(candidate),
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  const run = candidate as {
+    run_id?: unknown;
+    pipeline_id?: unknown;
+    automation?: { next_attempt_at?: unknown };
+  };
+  assert(
+    run.run_id === undefined || run.run_id === id,
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  assert(
+    typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  const next = run.automation?.next_attempt_at;
+  assert(
+    next === undefined ||
+      next === null ||
+      // The schema requires a positive integer (.positive()): 0 is not a valid next attempt.
+      (typeof next === "number" && Number.isSafeInteger(next) && next > 0),
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  return run as {
+    pipeline_id: string;
+    automation?: { next_attempt_at?: number | null };
+  };
+}
+
 export class CreatorPipelineRecords {
   constructor(
     private readonly sql: SqlLike,
@@ -59,9 +140,60 @@ export class CreatorPipelineRecords {
         "SELECT 1 FROM creator_storage_migrations WHERE name='run-index-v1'",
       ).length
     ) {
-      sql.exec(
-        "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) SELECT id,owner,project,room,json_extract(body,'$.run.pipeline_id'),0 FROM creator_records WHERE kind='run' ORDER BY rowid",
+      const legacyRuns = rows<{
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        body: string;
+        body_hash: string;
+      }>(
+        sql,
+        "SELECT id,owner,project,room,body,body_hash FROM creator_records WHERE kind='run' ORDER BY rowid",
       );
+      const parsed: {
+        id: string;
+        owner: string;
+        project: string;
+        room: string;
+        pipeline: string;
+      }[] = [];
+      for (const row of legacyRuns) {
+        let value: unknown;
+        try {
+          value = JSON.parse(row.body);
+        } catch {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        if (value === null || typeof value !== "object" || Array.isArray(value)) {
+          throw new DomainError("CREATOR_RECORD_CORRUPT", 500);
+        }
+        assert(hash(value) === row.body_hash, "CREATOR_RECORD_CORRUPT", 500);
+        const pipeline = (value as { run?: { pipeline_id?: unknown } }).run
+          ?.pipeline_id;
+        assert(
+          typeof pipeline === "string" && pipeline.length > 0,
+          "CREATOR_RECORD_CORRUPT",
+          500,
+        );
+        parsed.push({
+          id: row.id,
+          owner: row.owner,
+          project: row.project,
+          room: row.room,
+          pipeline,
+        });
+      }
+      for (const item of parsed) {
+        sql.exec(
+          "INSERT OR IGNORE INTO creator_run_index(run_id,owner,project,room,pipeline,archived) VALUES(?,?,?,?,?,0)",
+          item.id,
+          item.owner,
+          item.project,
+          item.room,
+          item.pipeline,
+        );
+      }
       sql.exec("INSERT INTO creator_storage_migrations VALUES('run-index-v1')");
     }
   }
@@ -108,48 +240,14 @@ export class CreatorPipelineRecords {
   put(kind: string, room: string, id: string, value: unknown) {
     // A conditional SQL upsert alone is insufficient: a colliding foreign
     // run ID must not reach the globally keyed index or continuation rows.
-    const body = JSON.stringify(value);
-    assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
-    let runRecord:
-      | {
-          pipeline_id: string;
-          automation?: { next_attempt_at?: unknown };
-        }
-      | undefined;
-    if (kind === "run") {
-      const candidate =
-        value !== null && typeof value === "object"
-          ? (value as { run?: unknown }).run
-          : undefined;
-      assert(
-        candidate !== null &&
-          typeof candidate === "object" &&
-          !Array.isArray(candidate),
-        "CREATOR_RECORD_INVALID",
-        422,
-      );
-      const run = candidate as {
-        pipeline_id?: unknown;
-        automation?: { next_attempt_at?: unknown };
-      };
-      assert(
-        typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
-        "CREATOR_RECORD_INVALID",
-        422,
-      );
-      const next = run.automation?.next_attempt_at;
-      assert(
-        next === undefined ||
-          next === null ||
-          (typeof next === "number" && Number.isSafeInteger(next) && next >= 0),
-        "CREATOR_RECORD_INVALID",
-        422,
-      );
-      runRecord = run as {
-        pipeline_id: string;
-        automation?: { next_attempt_at?: number | null };
-      };
-    }
+    // The body's own run_id must also be the storage id: continuations
+    // report the run_id from the body while the tables are keyed by the
+    // storage id, so a mismatch makes failure recording silently no-op
+    // (it looks the record up by the body's run_id and finds nothing).
+    // A missing run_id stays accepted: legacy rows predate the field, and
+    // the continuation reader already fails closed on those.
+    const { body, snapshot, bodyHash } = serializeRecord(value, kind === "run");
+    const runRecord = kind === "run" ? validateRunRecord(snapshot, id) : undefined;
     this.assertSlot(kind, room, id);
     if (runRecord) {
       const indexed = rows<{ owner: string; project: string; room: string; pipeline: string }>(
@@ -181,7 +279,7 @@ export class CreatorPipelineRecords {
       this.scope.project_id,
       room,
       body,
-      hash(value),
+      bodyHash,
     );
     if (runRecord) {
       this.sql.exec(
@@ -361,13 +459,15 @@ export class CreatorPipelineRecords {
       "CREATOR_RECORD_ARCHIVED",
       409,
     );
+    let indexedPipeline: string | undefined;
     if (kind === "run") {
-      const indexed = rows<{ owner: string; project: string; room: string }>(
-        this.sql, "SELECT owner,project,room FROM creator_run_index WHERE run_id=?", id,
+      const indexed = rows<{ owner: string; project: string; room: string; pipeline: string }>(
+        this.sql, "SELECT owner,project,room,pipeline FROM creator_run_index WHERE run_id=?", id,
       )[0];
       assert(indexed && indexed.owner === this.scope.owner_id &&
         indexed.project === this.scope.project_id && indexed.room === room,
         "CREATOR_RECORD_SCOPE_CONFLICT", 409);
+      indexedPipeline = indexed.pipeline;
     }
     // Archive moves a stored record: a never-stored id must not gain an
     // archive row that read() would later return as if it had been stored.
@@ -383,8 +483,17 @@ export class CreatorPipelineRecords {
       room,
     )[0];
     assert(live, "NOT_FOUND", 404);
-    const body = JSON.stringify(value);
-    assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
+    const { body, snapshot, bodyHash } = serializeRecord(value, kind === "run");
+    // Same guard as put(): an archived run body must remain a valid run record
+    // matching both its storage id and its indexed pipeline.
+    if (kind === "run") {
+      const runRecord = validateRunRecord(snapshot, id);
+      assert(
+        runRecord.pipeline_id === indexedPipeline,
+        "CREATOR_RECORD_SCOPE_CONFLICT",
+        409,
+      );
+    }
     assert(
       Number.isSafeInteger(retainedEvidenceBytes) && retainedEvidenceBytes >= 0,
       "CREATOR_ARCHIVE_CAPACITY",
@@ -419,7 +528,7 @@ export class CreatorPipelineRecords {
       this.scope.project_id,
       room,
       body,
-      hash(value),
+      bodyHash,
       at,
       size,
     );

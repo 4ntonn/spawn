@@ -28,12 +28,16 @@ const nodeVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-
 
 /** Data selected by the Engineering owner, independently of the executor's submission. */
 export function isEngineeringReviewVerification(value) {
-  if (!keys(value, ['entry_point', 'node_version'])) return false;
-  const {entry_point, node_version} = value;
-  if (typeof entry_point !== 'string' || entry_point.length > 256 || !scriptPath.test(entry_point) ||
-      typeof node_version !== 'string' || node_version.length > 128) return false;
-  const version = nodeVersion.exec(node_version);
-  return !!version && !version[1]?.split('.').some(part => /^0\d+$/.test(part));
+  try {
+    if (!keys(value, ['entry_point', 'node_version'])) return false;
+    const {entry_point, node_version} = value;
+    if (typeof entry_point !== 'string' || entry_point.length > 256 || !scriptPath.test(entry_point) ||
+        typeof node_version !== 'string' || node_version.length > 128) return false;
+    const version = nodeVersion.exec(node_version);
+    return !!version && !version[1]?.split('.').some(part => /^0\d+$/.test(part));
+  } catch {
+    return false;
+  }
 }
 
 export class PrivateEngineeringCoordination {
@@ -48,7 +52,12 @@ export class PrivateEngineeringCoordination {
   #load(id){
     need(digest(id));const row=this.#one(`SELECT body,state FROM ${table} WHERE id=?`,id);
     need(row,'PRIVATE_ENGINEERING_NOT_FOUND');let r;try{r=JSON.parse(row.body)}catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
-    need(r!==null&&typeof r==='object'&&!Array.isArray(r)&&r.terms!==null&&typeof r.terms==='object'&&!Array.isArray(r.terms)&&this.#H(r.terms)===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
+    let termsHash;
+    try{
+      need(r!==null&&typeof r==='object'&&!Array.isArray(r)&&r.terms!==null&&typeof r.terms==='object'&&!Array.isArray(r.terms),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
+      termsHash=this.#H(r.terms);
+    }catch{need(false,'PRIVATE_ENGINEERING_ORIGINAL_CHANGED')}
+    need(termsHash===id&&r.id===id&&r.state===row.state&&['offered','approved','requested','dispatched','revoked'].includes(r.state)&&
       (r.state==='dispatched'?!!r.original:r.state==='revoked'||r.original===null)&&
       (['requested','dispatched'].includes(r.state)?nat(r.requested_at_ms):true),'PRIVATE_ENGINEERING_ORIGINAL_CHANGED');
     // A terms object whose hash matches is not proof it has the shape offer()
@@ -61,7 +70,9 @@ export class PrivateEngineeringCoordination {
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
   #clock(){const t=this.now();need(nat(t),'PRIVATE_ENGINEERING_CLOCK');return t}
   #terms(raw){
-    const t=this.#copy(raw),e=t?.engineering;
+    let t;
+    try{t=this.#copy(raw)}catch{need(false,'PRIVATE_ENGINEERING_TERMS')}
+    const e=t?.engineering;
     const fields=['version','task_ref','engineering','coordinator','executor','repository','commit','brief_sha256','delivery_ms','expires_at_ms'];
     if(t && Object.hasOwn(t,'review_verification')){
       need(isEngineeringReviewVerification(t.review_verification),'PRIVATE_ENGINEERING_TERMS');

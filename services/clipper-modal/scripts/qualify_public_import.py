@@ -8,11 +8,28 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 from spawn_clipper.importer import (
     _assert_mp4_header, _duration_ms, _fetch_direct, _fit, _probe, _sha256,
 )
 from spawn_clipper.policy import classify_import_url
+
+
+def _evidence_source_url(url):
+    """Strip query, fragment, and userinfo from the recorded source URL.
+
+    A signed direct-import URL must not leak its credentials into
+    evidence.json or stdout; the fetch itself still uses the full URL.
+    """
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = host
+    if parts.port is not None:
+        netloc = f"{netloc}:{parts.port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
 
 
 def main():
@@ -29,7 +46,7 @@ def main():
         output = _fit(fetched, root, 134217728, 1800000)
         _assert_mp4_header(output)
         evidence = {
-            "source_url": args.url,
+            "source_url": _evidence_source_url(args.url),
             "classification": classification,
             "bytes": output.stat().st_size,
             "sha256": _sha256(output),

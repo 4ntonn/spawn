@@ -9,11 +9,58 @@ import {
 // Additive protocol only. These schemas confer no authorization and are not routed.
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+// U+200C (ZWNJ) and U+200D (ZWJ) are Cf, but ordinary script shaping
+// in Persian/Arabic writing and inside emoji sequences — not spoofing.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const MIME_TYPE_PATTERN =
+  /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
+
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const boundedText = (max: number) =>
   z
     .string()
     .min(1)
-    .refine((v) => v.trim().length > 0 && bytes(v) <= max);
+    .refine(
+      (v) =>
+        // Nonblank means visible content: strip the allowed joiners and
+        // blank-rendering fillers from the validation copy only, so a value
+        // of only U+200C/U+200D (or joiners wrapped in spaces) is still
+        // blank — as is a value of only U+2800 (Braille blank) or Hangul
+        // fillers (U+115F/U+1160/U+3164/U+FFA0), which trim() does not
+        // strip and which render as nothing. Default_Ignorable covers
+        // U+200C/U+200D/U+115F/U+1160/U+3164/U+FFA0; U+2800 is not in
+        // that property and is listed explicitly. U+11FF is NOT stripped:
+        // it is HANGUL JONGSEONG SSANGNIEUN, a real trailing consonant
+        // that renders visibly in isolation, so a value of only U+11FF
+        // has visible content. The original text is returned and stored
+        // unchanged.
+        v.replace(BLANK_RENDERING, "").trim().length > 0 &&
+        !LONE_SURROGATE.test(v) &&
+        !FORBIDDEN_TEXT_CHARS.test(v) &&
+        bytes(v) <= max,
+    );
+
+// The text rule the prior writer enforced: trim-only nonblank, plus the
+// lone-surrogate, forbidden-char and byte-size checks. A value of only
+// blank-rendering fillers (U+2800, U+115F/U+1160, ...) parsed under it, so
+// retained cards and terms may carry those values. Lifecycle re-reads
+// use this rule to preserve their exact text and digest; new writes use
+// the stricter `boundedText`.
+const retainedBoundedText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .refine(
+      (v) =>
+        v.replace(/[\u200C\u200D]/g, "").trim().length > 0 &&
+        !LONE_SURROGATE.test(v) &&
+        !FORBIDDEN_TEXT_CHARS.test(v) &&
+        bytes(v) <= max,
+    );
+const mimeType = boundedText(200).refine((v) => MIME_TYPE_PATTERN.test(v));
 const uniqueIds = (max: number) =>
   z
     .array(identifier)
@@ -23,14 +70,14 @@ const POSITIVE_MICRO_PATTERN = /^[1-9][0-9]{0,29}$/;
 const positiveMicro = microUsd.refine((v) => POSITIVE_MICRO_PATTERN.test(v));
 
 /** Owner-approved public data only; private roster, context and principals are absent. */
-export const serviceCardSchema = z
-  .object({
+const serviceCardObject = (text: (max: number) => z.ZodType<string>) =>
+  z.object({
     schema_version: z.literal("room_service.v1"),
     service_id: identifier,
     version: revision,
     room_id: identifier,
-    name: boundedText(400),
-    description: boundedText(2000),
+    name: text(400),
+    description: text(2000),
     contact_public_agent_id: identifier,
     offer_id: identifier,
     offer_version: revision,
@@ -49,6 +96,12 @@ export const serviceCardSchema = z
     (v) => (v.availability === "available") === (v.unavailable_reason === null),
   );
 
+export const serviceCardSchema = serviceCardObject(boundedText);
+
+/** Authoritative retained cards keep their original text and hash. New card
+ * publication still uses the strict serviceCardSchema above. */
+export const retainedServiceCardSchema = serviceCardObject(retainedBoundedText);
+
 export const inputReferenceSchema = z
   .object({
     artifact_id: identifier,
@@ -61,7 +114,15 @@ export const inputReferenceSchema = z
   })
   .strict();
 
-export const termsSchema = z
+// A term field's text rule depends on which side of the new-write boundary
+// the value crosses: new work orders go through `boundedText` (visible
+// content required), while terms the prior writer already accepted are
+// re-read through `retainedBoundedText` (the pre-guard rule). The two
+// schemas are otherwise identical, so a retained term keeps its exact text
+// — and its digest — through the whole lifecycle (rndrntwrk review on
+// #1153). `text` is the rule for the field.
+const termsObject = (text: (max: number) => z.ZodType<string>) =>
+  z
   .object({
     schema_version: z.literal("work_order.v1"),
     order_id: identifier,
@@ -72,7 +133,7 @@ export const termsSchema = z
     recipient_service_id: identifier,
     service_card_hash: evidenceHash,
     capability: identifier,
-    brief: boundedText(16384),
+    brief: text(16384),
     inputs: z.array(inputReferenceSchema).max(32),
     deliverables: z
       .array(
@@ -86,7 +147,7 @@ export const termsSchema = z
       )
       .min(1)
       .max(16),
-    acceptance_tests: z.array(boundedText(2000)).min(1).max(32),
+    acceptance_tests: z.array(text(2000)).min(1).max(32),
     allowed_tools: uniqueIds(32),
     model_route_ids: uniqueIds(16).refine((v) => v.length > 0),
     allowed_child_service_ids: uniqueIds(16),
@@ -170,6 +231,13 @@ export const termsSchema = z
       });
   });
 
+export const termsSchema = termsObject(boundedText);
+
+/** Read variant of the terms for lifecycle re-reads (quote, digest,
+acceptance, manifest, review): retained terms keep decoding with their
+exact original text. Writes use the strict `termsSchema` above. */
+export const retainedTermsSchema = termsObject(retainedBoundedText);
+
 export const quoteSchema = z
   .object({
     schema_version: z.literal("commission_quote.v1"),
@@ -225,7 +293,7 @@ export const artifactManifestSchema = z
               .int()
               .nonnegative()
               .max(Number.MAX_SAFE_INTEGER),
-            mime_type: boundedText(200),
+            mime_type: mimeType,
             license_hash: evidenceHash,
             provenance_hash: evidenceHash,
           })
@@ -237,7 +305,11 @@ export const artifactManifestSchema = z
       .array(
         z
           .object({
-            acceptance_test: boundedText(2000),
+            // Repeats a terms acceptance test verbatim, so a retained
+            // (pre-guard) test string keeps flowing through the manifest;
+            // a blank-only check can only ever match a retained term's
+            // test, never a new one (new terms cannot carry blank tests).
+            acceptance_test: retainedBoundedText(2000),
             passed: z.boolean(),
             evidence_hash: evidenceHash,
           })

@@ -1,0 +1,11 @@
+import type { PaperDecision, PaperQuoteObservation, PaperReplayCommand } from "./contracts";
+export function assertPaperData(value: unknown): void;
+export function assertPaperStrategyBoundary(value: unknown): void;
+export function assertPaperPortfolioBoundary(value: unknown): void;
+export function assertPaperReplayBoundary(value: unknown): void;
+export function assertPaperQuoteBoundary(value: unknown): void;
+export function assertPaperSnapshotBoundary(value: unknown): void;
+export function assertPaperAttemptBoundary(value: unknown): void;
+export function assertPaperAttemptId(value: unknown): void;
+export function selectPaperAdmissionQuote(input: PaperReplayCommand, decision: PaperDecision): PaperQuoteObservation | null;
+export function selectPaperFillObservation(input: PaperReplayCommand, accepted: PaperQuoteObservation, latency: number): PaperQuoteObservation | null;

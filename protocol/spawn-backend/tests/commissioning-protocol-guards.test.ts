@@ -77,6 +77,30 @@ describe("commissioning protocol guards", () => {
     expect(card.unavailable_reason).toBe("CAPABILITY_UNAVAILABLE");
   });
 
+  it("createServiceCard falls back to CAPABILITY_UNAVAILABLE when capability.reason is not a valid identifier", () => {
+    for (const reason of [
+      "provider quota exceeded",
+      "PROVIDER_DOWN: retry later",
+      "x".repeat(161),
+      "trailing space ",
+    ]) {
+      const card = createServiceCard(
+        basePublication,
+        baseOffer,
+        { ...(baseCapability as object), available: false, reason } as never,
+      );
+      expect(card.availability).toBe("unavailable");
+      expect(card.unavailable_reason).toBe("CAPABILITY_UNAVAILABLE");
+    }
+    // A reason that already is a valid identifier is kept verbatim.
+    const card = createServiceCard(
+      basePublication,
+      baseOffer,
+      { ...(baseCapability as object), available: false, reason: "PROVIDER_QUOTA_EXCEEDED" } as never,
+    );
+    expect(card.unavailable_reason).toBe("PROVIDER_QUOTA_EXCEEDED");
+  });
+
   it("cancellationStatus rejects malformed status or non-boolean dispatchCommitted and preserves post-dispatch phases", () => {
     for (const badStatus of [null, undefined, [], "quoted", { phase: "", budget: "held" }]) {
       const err = capture(() => cancellationStatus(badStatus as never, false));

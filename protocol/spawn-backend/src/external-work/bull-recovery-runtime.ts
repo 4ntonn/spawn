@@ -9,7 +9,8 @@ type Hint = { event: typeof events[number]; chain: typeof chains[number]; agreem
 function validHint(raw: unknown): raw is Hint {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return false;
   const v = raw as Record<string, unknown>;
-  if (Object.keys(v).length !== 3 || !events.includes(v.event as Hint["event"]) || !chains.includes(v.chain as Hint["chain"]) ||
+  if (Object.keys(v).length !== 3 || !Object.hasOwn(v, "event") || !Object.hasOwn(v, "chain") || !Object.hasOwn(v, "agreementId") ||
+      !events.includes(v.event as Hint["event"]) || !chains.includes(v.chain as Hint["chain"]) ||
       typeof v.agreementId !== "string") return false;
   return v.chain === "solana" ? /^[1-9A-HJ-NP-Za-km-z]{32,44}(:\d{1,20})?$/.test(v.agreementId) : /^[1-9]\d{0,77}$/.test(v.agreementId);
 }

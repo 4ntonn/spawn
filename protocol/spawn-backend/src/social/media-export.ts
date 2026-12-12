@@ -77,6 +77,37 @@ export interface SocialMediaBucket {
 // Two owned byte buffers plus hashing/storage overhead must fit a Worker isolate.
 // Larger exports require an external service that measures and streams media.
 const INLINE_MAX_BYTES = 32 * 1024 * 1024;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+
+function snapshotBytes(value: unknown, expectedSize: number, maxBytes: number): Uint8Array<ArrayBuffer> {
+  let length: number;
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    length = typedArrayLength.call(value) as number;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+  requireValue(
+    Number.isSafeInteger(expectedSize) && expectedSize > 0 && expectedSize === length,
+    "SOCIAL_MEDIA_INTEGRITY_FAILED",
+    409,
+  );
+  requireValue(
+    expectedSize <= maxBytes,
+    "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
+    413,
+  );
+  try {
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+}
 const SCHEMA = "spawn-social-export-v1";
 const FETCH_PREFIX = "/_social/media/";
 const STORAGE_PREFIX = "social-exports/v1/";
@@ -204,8 +235,11 @@ function jpeg(bytes: Uint8Array): Measurement {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2;
   let frames = 0;
+  let frameMarker = 0;
   let scans = 0;
   let components = 0;
+  let componentIds: number[] = [];
+  let componentBlocks: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -234,6 +268,7 @@ function jpeg(bytes: Uint8Array): Measurement {
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
       requireValue([0xc0, 0xc1, 0xc2].includes(marker));
+      frameMarker = marker;
       requireValue(++frames === 1 && length >= 11 && bytes[payload] === 8);
       height = view.getUint16(payload + 1);
       width = view.getUint16(payload + 3);
@@ -241,7 +276,107 @@ function jpeg(bytes: Uint8Array): Measurement {
       requireValue(
         [1, 3, 4].includes(components) && length === 8 + 3 * components,
       );
+      for (let i = 0; i < components; i++) {
+        const sampling = bytes[payload + 7 + 3 * i];
+        requireValue(
+          [1, 2, 3, 4].includes(sampling >> 4) &&
+            [1, 2, 3, 4].includes(sampling & 0x0f) &&
+            bytes[payload + 8 + 3 * i] <= 3,
+        );
+      }
+      componentIds = Array.from(
+        { length: components },
+        (_, i) => bytes[payload + 6 + 3 * i],
+      );
+      // A frame's component identifiers must be distinct (ITU-T T.81
+      // Annex B.2.2): a scan selector names its component by id, so a
+      // repeated id leaves the scan ambiguous.
+      requireValue(new Set(componentIds).size === components);
+      // Data units per MCU of each component: its sampling factors H x V.
+      componentBlocks = Array.from({ length: components }, (_, i) => {
+        const sampling = bytes[payload + 7 + 3 * i];
+        return (sampling >> 4) * (sampling & 0x0f);
+      });
       imageDimensions(width, height);
+    }
+    if (marker === 0xdb) {
+      // A DQT segment carries one or more quantization tables, each a
+      // precision/identifier byte (precision 0 or 1, identifier 0 to 3)
+      // followed by 64 entries of that precision. Every entry Qk runs
+      // 1 to 255 (8-bit) or 1 to 65535 (16-bit) (ITU-T T.81 Annex
+      // B.2.4.1); a zero entry leaves dequantization with no divisor
+      // step, so no decoder could use the table.
+      let at = payload;
+      requireValue(length > 2);
+      while (at < offset + length) {
+        const precision = bytes[at] >> 4;
+        requireValue(precision <= 1 && (bytes[at] & 0x0f) <= 3);
+        const entryBytes = precision + 1;
+        requireValue(at + 1 + 64 * entryBytes <= offset + length);
+        for (let i = 0; i < 64; i++) {
+          const entry = at + 1 + i * entryBytes;
+          requireValue(
+            entryBytes === 1
+              ? bytes[entry] > 0
+              : bytes[entry] > 0 || bytes[entry + 1] > 0,
+          );
+        }
+        at += 1 + 64 * entryBytes;
+      }
+      requireValue(at === offset + length);
+    }
+    if (marker === 0xc4) {
+      // A DHT segment carries one or more Huffman tables, each a
+      // class/identifier byte (class 0 DC or 1 AC, identifier 0 to 3)
+      // followed by 16 count bytes and exactly sum(counts) symbols.
+      let at = payload;
+      let tables = 0;
+      requireValue(length > 2);
+      while (at < offset + length) {
+        const table = bytes[at];
+        requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
+        requireValue(at + 17 <= offset + length);
+        let symbols = 0;
+        // The counts must describe a code a decoder could use: at
+        // least one symbol, at most the 256 byte values, and never
+        // more codes of a length than the code space left by the
+        // shorter lengths (the Kraft bound). A slot must also stay
+        // unused at every length: filling one exactly assigns the
+        // all-ones codeword JPEG reserves (ITU-T T.81 Annex C). Each
+        // symbol byte may appear once, or it would hold two codewords
+        // while another byte value holds none.
+        let slots = 1;
+        for (let i = 0; i < 16; i++) {
+          const count = bytes[at + 1 + i];
+          symbols += count;
+          slots = slots * 2 - count;
+          requireValue(slots > 0);
+        }
+        requireValue(symbols >= 1 && symbols <= 256);
+        requireValue(at + 17 + symbols <= offset + length);
+        requireValue(
+          new Set(bytes.subarray(at + 17, at + 17 + symbols)).size ===
+            symbols,
+        );
+        at += 17 + symbols;
+        tables++;
+      }
+      requireValue(tables > 0 && at === offset + length);
+    }
+    if (marker === 0xcc) {
+      // A DAC segment carries one or more arithmetic-conditioning tables
+      // of two bytes each, so its payload length is even and non-empty.
+      // Each table's first byte is the same Tc/Tb encoding as DHT/DQT
+      // (class 0 DC or 1 AC, identifier 0 to 3).
+      requireValue(length > 2 && (length - 2) % 2 === 0);
+      for (let at = payload; at < offset + length; at += 2) {
+        const table = bytes[at];
+        requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
+      }
+    }
+    if (marker === 0xdd) {
+      // A DRI segment carries exactly one 2-byte restart interval.
+      requireValue(length === 4);
     }
     offset += length;
     if (marker === 0xda) {
@@ -252,6 +387,57 @@ function jpeg(bytes: Uint8Array): Measurement {
           count <= components &&
           length === 6 + 2 * count,
       );
+      // Each scan selector must name a distinct frame component.
+      const selectors = Array.from(
+        { length: count },
+        (_, i) => bytes[payload + 1 + 2 * i],
+      );
+      requireValue(
+        new Set(selectors).size === count &&
+          selectors.every((id) => componentIds.includes(id)),
+      );
+      // An interleaved scan (more than one component) codes each MCU as
+      // the components' H x V data units together, at most 10 in all
+      // (ITU-T T.81 Annex B.2.3). libjpeg-turbo stops on a larger MCU
+      // ("Sampling factors too large for interleaved scan").
+      requireValue(
+        count === 1 ||
+          selectors.reduce(
+            (sum, id) => sum + componentBlocks[componentIds.indexOf(id)],
+            0,
+          ) <= 10,
+      );
+      // Each selector's second byte packs the DC and AC Huffman table
+      // identifiers (Td/Ta, ITU-T T.81 Annex B.2.3), each 0 to 3 like
+      // the DHT identifiers above; a larger nibble names a table no
+      // DHT segment could define. A baseline (SOF0) scan is narrower
+      // still: Table B.3 limits each of Td/Ta to 0 or 1 there.
+      const tableLimit = frameMarker === 0xc0 ? 1 : 3;
+      for (let i = 0; i < count; i++) {
+        const tables = bytes[payload + 2 + 2 * i];
+        requireValue(
+          (tables >> 4) <= tableLimit && (tables & 0x0f) <= tableLimit,
+        );
+      }
+      // The last three header bytes hold the spectral selection Ss/Se and
+      // the successive-approximation bits Ah/Al (ITU-T T.81 Annex B.2.3,
+      // G.1.1.1). A progressive (SOF2) scan codes either the DC band alone
+      // (Ss = Se = 0) or one AC band of a single component
+      // (1 <= Ss <= Se <= 63); a refinement scan adds exactly one bit
+      // (Al = Ah - 1), and Al runs 0 to 13. libjpeg-turbo stops on any
+      // other combination ("Invalid progressive parameters"). Sequential
+      // decoders only warn about these bytes, so they stay unchecked there.
+      if (frameMarker === 0xc2) {
+        const ss = bytes[payload + 1 + 2 * count];
+        const se = bytes[payload + 2 + 2 * count];
+        const ah = bytes[payload + 3 + 2 * count] >> 4;
+        const al = bytes[payload + 3 + 2 * count] & 0x0f;
+        requireValue(
+          (ss === 0 ? se === 0 : ss <= se && se <= 63 && count === 1) &&
+            (ah === 0 || al === ah - 1) &&
+            al <= 13,
+        );
+      }
       scans++;
       let entropy = 0;
       // Stuffed bytes and restart markers belong to the scan. Every other marker
@@ -655,7 +841,7 @@ class Mp4Inspection {
       const ctts = this.one(stbl, "ctts");
       const entries = this.table(ctts, 8);
       requireValue(this.u32(ctts.data) === 0 && entries > 0);
-      const presentation: { start: number; end: number }[] = [];
+      const presentation: number[] = [];
       let sample = 0,
         decode = 0;
       for (let i = 0; i < entries; i++) {
@@ -663,24 +849,29 @@ class Mp4Inspection {
         const offset = this.u32(ctts.data + 12 + i * 8);
         requireValue(count > 0 && sample + count <= samples);
         for (let j = 0; j < count; j++) {
-          const delta = durations[sample++];
-          const start = decode + offset,
-            end = start + delta;
-          requireValue(Number.isSafeInteger(end));
-          presentation.push({ start, end });
-          decode += delta;
+          const start = decode + offset;
+          requireValue(Number.isSafeInteger(start));
+          presentation.push(start);
+          decode += durations[sample++];
         }
       }
       requireValue(sample === samples);
-      presentation.sort((a, b) => a.start - b.start);
-      let next = editStart;
-      for (const interval of presentation) {
-        requireValue(interval.start === next);
-        next = interval.end;
-      }
-      requireValue(
-        Number.isSafeInteger(next) && next === editStart + mdhdTicks,
+      // A sample presents from its composition time until the next one in
+      // presentation order. Its own stts delta is a decode-order step: with
+      // B-frames that step belongs to another presentation slot whenever the
+      // steps are uneven (29.97 fps on a 600 clock, or a held frame in
+      // variable frame rate). So tile the sorted composition times from the
+      // edit start to its end, and require the slots to use exactly the
+      // stts durations, in any order.
+      presentation.sort((a, b) => a - b);
+      const end = editStart + mdhdTicks;
+      requireValue(Number.isSafeInteger(end) && presentation[0] === editStart);
+      const slots = presentation.map((start, i) =>
+        (i + 1 < presentation.length ? presentation[i + 1] : end) - start,
       );
+      const steps = [...durations].sort((a, b) => a - b);
+      slots.sort((a, b) => a - b);
+      requireValue(slots.every((slot, i) => slot === steps[i]));
     }
     if (trimmedAudio) {
       // A trimmed AAC track presents its samples as they decode: the edit
@@ -694,8 +885,18 @@ class Mp4Inspection {
         const ctts = cttsBoxes[0];
         const entries = this.table(ctts, 8);
         requireValue(this.u32(ctts.data) === 0 && entries > 0);
-        for (let i = 0; i < entries; i++)
-          requireValue(this.u32(ctts.data + 12 + i * 8) === 0);
+        // Like the video branch above, the counts must tile exactly every
+        // sample: a table claiming 1 of 88 samples, none of them, or 200 of
+        // them is not a composition table for this track. Offsets alone say
+        // nothing about coverage.
+        let covered = 0;
+        for (let i = 0; i < entries; i++) {
+          const count = this.u32(ctts.data + 8 + i * 8);
+          requireValue(count > 0 && this.u32(ctts.data + 12 + i * 8) === 0);
+          covered += count;
+          requireValue(covered <= samples);
+        }
+        requireValue(covered === samples);
       }
     }
     const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
@@ -964,12 +1165,13 @@ class Mp4Inspection {
       }
       // The audio trim is bounded as AAC-LC priming, and samples() refuses
       // any nonzero ctts offset on it; the presentation tiling check is for
-      // a video delay.
+      // a video delay. A track without an edit list presents from media time
+      // 0 (editStart stays 0), like a zero-delay edit, so it is tiled too.
       this.samples(
         tables,
         mediaTime.ticks,
         mdats,
-        edit && !trimmedAudio ? editStart : undefined,
+        trimmedAudio ? undefined : editStart,
         frameSamples,
         trimmedAudio,
       );
@@ -1005,15 +1207,14 @@ export const inspectGeneratedMediaBytes = measure;
  * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
   if (!/^bytes=[^,]*$/.test(header)) return undefined;
-  const match = header.length <= 128 && /^bytes=(\d*)-(\d*)$/.exec(header);
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
+  // Positions are any digit string (RFC 9110 section 14.1.1). A value past the
+  // safe-integer range is still past the snapshot size, which is a safe integer:
+  // a first-pos there is unsatisfiable, while a last-pos or suffix-length there
+  // selects the rest or the whole snapshot (section 14.1.2), as a smaller one does.
   const start = match[1] ? Number(match[1]) : null;
   const end = match[2] ? Number(match[2]) : null;
-  if (
-    (start !== null && !Number.isSafeInteger(start)) ||
-    (end !== null && !Number.isSafeInteger(end))
-  )
-    return null;
   if (start === null) {
     if (!end || end < 1) return null;
     return { start: Math.max(0, size - end), end: size - 1 };
@@ -1130,19 +1331,7 @@ export class ImmutableMediaExporter {
       "SOCIAL_MEDIA_INTEGRITY_FAILED",
       409,
     );
-    requireValue(
-      source.bytes instanceof Uint8Array &&
-        Number.isSafeInteger(source.size_bytes) &&
-        source.size_bytes > 0 &&
-        source.size_bytes === source.bytes.byteLength,
-      "SOCIAL_MEDIA_INTEGRITY_FAILED",
-      409,
-    );
-    requireValue(
-      source.size_bytes <= this.maxBytes,
-      "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
-      413,
-    );
+    const bytes = snapshotBytes(source.bytes, source.size_bytes, this.maxBytes);
     requireValue(
       MIMES.has(source.mime_type),
       "SOCIAL_MEDIA_FORMAT_UNSUPPORTED",
@@ -1155,8 +1344,6 @@ export class ImmutableMediaExporter {
     const isAigc = source.is_aigc;
     const declaredMime = source.mime_type;
     const provenance = provenanceSnapshot(source.provenance);
-    // Copy before hashing/awaiting storage so the source cannot mutate the export.
-    const bytes = new Uint8Array(source.bytes);
     const measured = measure(bytes);
     requireValue(
       measured.mime_type === declaredMime,

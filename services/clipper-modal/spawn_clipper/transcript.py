@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import math
 
-from spawn_clipper.policy import MAX_CAPTION_WORD_TEXT, MAX_DURATION_MS, PolicyError
+from spawn_clipper.policy import (
+    MAX_CAPTION_WORD_TEXT,
+    MAX_CAPTION_WORDS,
+    MAX_DURATION_MS,
+    PolicyError,
+)
 
 EVIDENCE_VERSION = "spawn.clip-transcript.v2"
 MAX_SEGMENTS = 16_384
@@ -28,6 +33,15 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         if not text:
             empty_segments += 1
             continue
+        # Segment text is reviewed and later burned in as captions: a bidi
+        # override can make it display differently from the evidence, and
+        # other controls corrupt it. Same set policy._caption_text_invalid
+        # refuses; tab/newline/CR are ordinary transcript whitespace.
+        if any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text):
+            raise PolicyError("TRANSCRIPT_TEXT_INVALID")
         start = _milliseconds(segment.get("start"))
         end = _milliseconds(segment.get("end"))
         if not 0 <= start < end <= duration_ms:
@@ -39,18 +53,41 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             raise PolicyError("TRANSCRIPT_TEXT_LIMIT")
         normalized = {"start_ms": start, "end_ms": end, "text": text}
         raw_words = segment.get("words")
-        word_times_valid = isinstance(raw_words, list) and all(
-            isinstance(word, dict) and all(
-                _valid_seconds(word.get(field)) for field in ("start", "end")
-            ) for word in raw_words
+        # The word normalizer retains at most MAX_CAPTION_WORDS words and
+        # returns [] for a longer list, so timing-validating every word of
+        # an oversized list is unbounded work for words that can never be
+        # retained. Bound the list before scanning it, like the segment
+        # and text caps above.
+        word_times_valid = (
+            isinstance(raw_words, list)
+            and len(raw_words) <= MAX_CAPTION_WORDS
+            and all(
+                isinstance(word, dict) and all(
+                    _valid_seconds(word.get(field)) for field in ("start", "end")
+                ) for word in raw_words
+            )
         )
         words = normalize_words(raw_words, start, end) if word_times_valid else []
         if words and all(_text_units(word["text"]) <= MAX_CAPTION_WORD_TEXT for word in words):
             normalized["words"] = words
         segments.append(normalized)
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
-    language = raw.get("language") or "unknown"
-    if not isinstance(language, str) or _text_units(language) > 32:
+    raw_language = raw.get("language")
+    if raw_language is None or (isinstance(raw_language, str) and not raw_language.strip()):
+        language = "unknown"
+    elif isinstance(raw_language, str):
+        language = raw_language.strip()
+    else:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # The language is an identifier-like label in the evidence document;
+    # refuse control/bidi characters, matching the label guards elsewhere.
+    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in language):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    try:
+        language_units = _text_units(language)
+    except PolicyError as error:
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID") from error
+    if language_units > 32:
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     return {
         "language": language,

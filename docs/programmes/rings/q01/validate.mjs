@@ -28,6 +28,41 @@ function parseUtcTimestamp(value) {
   return ms;
 }
 
+export function parseProjectionJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length) {
+        if (text.charCodeAt(j) === 92) { j += 2; continue; }
+        if (text[j] === '"') break;
+        j++;
+      }
+      const key = JSON.parse(text.slice(i, j + 1));
+      const top = stack.at(-1);
+      if (top?.kind === 'object' && top.expectingKey) {
+        if (top.keys.has(key)) throw new Error('duplicate key "' + key + '"');
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (ch === '{') stack.push({ kind: 'object', keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ kind: 'array' });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack.at(-1);
+      if (top?.kind === 'object') top.expectingKey = true;
+    }
+    i++;
+  }
+  return value;
+}
+
 function shape(value, rule, path, errors) {
   if (rule.$ref) return shape(value, schema.$defs[rule.$ref.split('/').at(-1)], path, errors);
   if ('const' in rule && !same(value, rule.const)) errors.push(`${path}: unexpected constant`);
@@ -36,6 +71,14 @@ function shape(value, rule, path, errors) {
   const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type;
   if (types.length && !types.some(isType)) { errors.push(`${path}: wrong type`); return; }
   if (typeof value === 'string') {
+    // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+    // encoding writes it as U+FFFD, so the projection would carry different
+    // text than it was validated with and distinct values would collide.
+    // Other C0/C1 controls and the bidi embedding/override/isolate controls
+    // corrupt or spoof the listing the text is rendered into. Same set
+    // backrooms/check.mjs refuses in template text; tabs/newlines stay legal.
+    if (!value.isWellFormed()) errors.push(`${path}: lone surrogate`);
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${path}: control characters`);
     if (rule.minLength && value.length < rule.minLength) errors.push(`${path}: empty value`);
     if (rule.pattern && !new RegExp(rule.pattern).test(value)) errors.push(`${path}: invalid format`);
   }
@@ -164,7 +207,7 @@ if (isCliEntry(process.argv[1])) {
       let text;
       try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(files[0] ?? join(directory, 'baseline.json'))); }
       catch (error) { throw error?.code === 'ERR_ENCODING_INVALID_ENCODED_DATA' ? new Error('not valid UTF-8') : error; }
-      const data = JSON.parse(text);
+      const data = parseProjectionJson(text);
       const result = validateProjection(data, { requireReconciled });
       process.stdout.write(JSON.stringify(result, null, 2) + '\n'); process.exitCode = result.valid ? 0 : 1;
     } catch (error) { process.stderr.write(`Invalid projection: ${error.message}\n`); process.exitCode = 1; }

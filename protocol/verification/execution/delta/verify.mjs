@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedFile, readDelivery, runPinnedVerifier } from '../handoff.mjs';
-import { canonicalJson, verifyEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
 
 const localJson = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const mission = localJson('./mission.json');
@@ -18,23 +18,49 @@ export const POLICY_SHA256 = tagged(canonicalJson({ mission_sha256: MISSION_SHA2
 export const STATEMENT_SHA256 = tagged(mission.statement);
 export const MAX_INPUT = 105;
 const MAX_RECEIPT = 8 * 1024 * 1024;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const viewBuffer = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'buffer').get;
+const viewOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteOffset').get;
+const viewLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+export function snapshotDeltaBytes(value, min, max, message) {
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
+    const length = viewLength.call(value);
+    if (length < min || length > max) throw Error();
+    // Intrinsic view metadata and a fresh view keep validation and copying together.
+    const view = new Uint8Array(viewBuffer.call(value), viewOffset.call(value), length);
+    return Buffer.from(view);
+  } catch {
+    throw Error(message);
+  }
+}
 
 export async function prepareDelta(delivery, stage, input, artifact) {
-  if (!(input instanceof Uint8Array) || input.length < 1 || input.length > MAX_INPUT) throw Error('wrong selected Delta candidate bytes');
-  if (!(artifact instanceof Uint8Array) || artifact.length !== 4) throw Error('invalid Delta result');
   // Keep one byte snapshot for the whole verification, including async envelope validation.
-  const candidateBytes = Buffer.from(input);
-  const result = Buffer.from(artifact);
+  const candidateBytes = snapshotDeltaBytes(input, 1, MAX_INPUT, 'wrong selected Delta candidate bytes');
+  const result = snapshotDeltaBytes(artifact, 4, 4, 'invalid Delta result');
+  let originalDelivery;
+  try {
+    originalDelivery = structuredClone(delivery);
+  } catch {
+    throw Error('expected Delta candidate delivery');
+  }
   const inputDigest = sha(candidateBytes);
-  const { envelope, envelope_sha256 } = await verifyEnvelope(delivery, tagged);
-  if (!['candidate', 'correction'].includes(envelope.payload.kind)) throw Error('expected Delta candidate delivery');
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(originalDelivery, tagged);
+  const payload = envelope?.payload;
+  if (!payload || typeof payload !== 'object' || !['candidate', 'correction'].includes(payload.kind)) {
+    throw Error('expected Delta candidate delivery');
+  }
   if (stage !== STAGE) throw Error('unsupported Delta stage');
-  const candidate = envelope.payload.candidate;
-  if (candidate.checker_policy_sha256 !== POLICY_SHA256 || candidate.statement_sha256 !== STATEMENT_SHA256) {
+  const candidate = payload.candidate;
+  if (!candidate || typeof candidate !== 'object' ||
+      candidate.checker_policy_sha256 !== POLICY_SHA256 || candidate.statement_sha256 !== STATEMENT_SHA256) {
     throw Error('unapproved Delta rule or statement');
   }
   const source = candidate.source;
-  if (source.kind !== 'file' || source.manifest_ref !== mission.mission_id || source.manifest_sha256 !== MISSION_SHA256) {
+  if (!source || typeof source !== 'object' ||
+      source.kind !== 'file' || source.manifest_ref !== mission.mission_id || source.manifest_sha256 !== MISSION_SHA256) {
     throw Error('wrong Delta mission manifest');
   }
   if (source.sha256 !== 'sha256:' + inputDigest.toString('hex') || source.size_bytes !== candidateBytes.length) {
@@ -57,9 +83,15 @@ export function readDeltaFiles(deliveryPath, stage, inputPath, resultPath) {
   return { delivery: readDelivery(deliveryPath), stage, input: boundedFile(inputPath, MAX_INPUT), artifact: boundedFile(resultPath, 4) };
 }
 
-export async function verifyDeltaRiscZeroBytes({ delivery, stage, input, artifact, receipt, localVerifier }) {
-  if (!(receipt instanceof Uint8Array) || receipt.length === 0 || receipt.length > MAX_RECEIPT) throw Error('wrong Delta receipt size');
-  const proof = Buffer.from(receipt);
+export async function verifyDeltaRiscZeroBytes(work) {
+  let delivery, stage, input, artifact, receipt, localVerifier;
+  try {
+    if (work === null || typeof work !== 'object') throw Error();
+    ({ delivery, stage, input, artifact, receipt, localVerifier } = work);
+  } catch {
+    throw Error('wrong selected Delta candidate bytes');
+  }
+  const proof = snapshotDeltaBytes(receipt, 1, MAX_RECEIPT, 'wrong Delta receipt size');
   const { original, expectedJournal } = await prepareDelta(delivery, stage, input, artifact);
   runPinnedVerifier(localVerifier, profile.verifier_sha256, [profile.image_id, expectedJournal.toString('hex')], proof, 'Delta native receipt');
   return { ...original, profile: DELTA_RISC_ZERO_PROFILE, image_id: profile.image_id,

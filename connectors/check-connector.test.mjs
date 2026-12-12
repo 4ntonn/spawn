@@ -1,0 +1,1001 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  CONNECTOR_SCHEMA_VERSION,
+  SPAWN_MCP_ENDPOINT,
+  readConnectorFileBounded,
+  validateConnectorManifest,
+} from './check-connector.mjs';
+
+const CLI_PATH = fileURLToPath(new URL('./check-connector.mjs', import.meta.url));
+const CONTRACT = JSON.parse(
+  readFileSync(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url), 'utf8'),
+);
+const ALLOWED_SCOPES = CONTRACT.auth.scopes;
+
+function makeManifest(overrides = {}) {
+  return {
+    schema_version: CONNECTOR_SCHEMA_VERSION,
+    host_id: 'example-agent',
+    display_name: 'Example Agent',
+    transport: 'streamable_http',
+    mcp_endpoint: SPAWN_MCP_ENDPOINT,
+    auth_flow: 'oauth2_pkce_s256',
+    client_id: 'example-agent',
+    loopback_port_mode: 'fixed',
+    redirect_uris: ['http://127.0.0.1:27950/callback'],
+    requested_scopes: ['rooms:read_selected', 'rooms:manage_own'],
+    status: 'documented',
+    setup_command: 'example-agent mcp add spawn --url https://spawnbackrooms.com/api/v1/external-work/mcp',
+    docs_url: 'https://modelcontextprotocol.io/specification',
+    ...overrides,
+  };
+}
+
+test('all published connector manifests and template validate against the live MCP contract', () => {
+  const stdout = execFileSync(process.execPath, [CLI_PATH, '--all'], { encoding: 'utf8' });
+  const report = JSON.parse(stdout);
+  assert.equal(report.status, 'ok');
+  assert.ok(report.count >= 6);
+  const ids = new Set(report.connectors.map((c) => c.host_id));
+  for (const expected of ['claude', 'codex', 'cursor', 'grok-bot', 'hermes', 'openai', 'example-agent']) {
+    assert.ok(ids.has(expected), `missing manifest for ${expected}`);
+  }
+});
+
+test('the Codex README pins the manifest scopes in its config example and login command', () => {
+  // Codex never reads connector.json, so the scopes a user actually requests
+  // come from `mcp_servers.<name>.scopes` in config.toml (or --scopes on one
+  // login). The README example must pin exactly the manifest's scopes, or
+  // the server challenge / PRM fallback decides them instead.
+  const readme = readFileSync(
+    new URL('./codex/README.md', import.meta.url),
+    'utf8',
+  );
+  const manifest = JSON.parse(
+    readFileSync(new URL('./codex/connector.json', import.meta.url), 'utf8'),
+  );
+  const toml = readme.match(/```toml\n([\s\S]*?)```/);
+  assert.ok(toml, 'codex README has no TOML config example');
+  const scopes = toml[1].match(/^\s*scopes\s*=\s*\[([^\]]*)\]/m);
+  assert.ok(scopes, 'codex README config example does not pin scopes');
+  const pinned = [...scopes[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(new Set(pinned), new Set(manifest.requested_scopes));
+  // The step 2 login command is the path most users follow, so it must pin
+  // the same scopes instead of relying on the challenge/PRM fallback.
+  const login = readme.match(/codex mcp login spawn --scopes ([^\n`]+)/);
+  assert.ok(login, 'codex README login command does not pin scopes');
+  const loginScopes = login[1]
+    .replace(/"/g, '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  assert.deepEqual(new Set(loginScopes), new Set(manifest.requested_scopes));
+});
+
+test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo, and endpoint drift', () => {
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ requested_scopes: ['admin:all'] }), ALLOWED_SCOPES),
+    /requested_scope_unknown:admin:all/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['http://127.0.0.1:27950/*'] }), ALLOWED_SCOPES),
+    /redirect_uri_wildcard_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['http://example.com:8080/callback'] }), ALLOWED_SCOPES),
+    /redirect_uri_non_loopback_http/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://user:pass@agent.example/cb'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://agent.example/cb?foo=1'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ redirect_uris: ['https://agent.example/cb#frag'] }), ALLOWED_SCOPES),
+    /redirect_uri_components_forbidden/,
+  );
+  // A bare trailing "?" or "#" leaves URL.search/hash empty, but the empty
+  // query/fragment delimiter is still a forbidden component.
+  for (const uri of [
+    'https://agent.example/cb?',
+    'https://agent.example/cb#',
+    'http://127.0.0.1:27950/callback?',
+    'http://127.0.0.1:27950/callback#',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [uri] }), ALLOWED_SCOPES),
+      /redirect_uri_components_forbidden/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
+    /mcp_endpoint_invalid/,
+  );
+  for (const uri of [
+    'https://foo.localhost/callback',
+    'https://printer.local/callback',
+    'https://invalid/callback',
+    'https://invalid./callback',
+    'https://foo.test/callback',
+    'https://db.internal/callback',
+    'https://router.home.arpa/callback',
+    // Remaining special-use TLDs (.example, .onion, .alt, non-home .arpa)
+    // and single-label hosts: none can name a public https host or carry a
+    // publicly trusted certificate, same as .local/.test/.internal above.
+    'https://agent.example/callback',
+    'https://agent.example./callback',
+    'https://example/callback',
+    'https://foo.onion/callback',
+    'https://foo.alt/callback',
+    'https://foo.arpa/callback',
+    'https://in-addr.arpa/callback',
+    'https://intranet/callback',
+    'https://intranet./callback',
+    'https://localhost./callback',
+    'https://127.0.0.2/callback',
+    'https://0.0.0.0/callback',
+    'https://0.1.2.3/callback',
+    'https://0.255.255.255/callback',
+    'https://[::]/callback',
+    // IPv4-mapped IPv6 forms: [::ffff:7f00:1] is how the URL parser
+    // serialises ::ffff:127.0.0.1, [::ffff:0:0] is ::ffff:0.0.0.0, and
+    // [::ffff:1:203] is ::ffff:0.1.2.3 (the whole 0.0.0.0/8 range).
+    'https://[::ffff:7f00:1]/callback',
+    'https://[::ffff:0:0]/callback',
+    'https://[::ffff:1:203]/callback',
+    'https://[::ffff:0:102]/callback',
+      'https://192.168.1.1/callback',
+      'https://10.0.0.5/callback',
+      'https://172.16.0.5/callback',
+      'https://169.254.169.254/callback',
+      'https://[fd00::1]/callback',
+      'https://[fe80::1]/callback',
+      'https://224.0.0.1/callback',
+      'https://239.255.255.255/callback',
+      'https://240.0.0.1/callback',
+      'https://255.255.255.255/callback',
+      'https://[ff02::1]/callback',
+      'https://[::ffff:e000:1]/callback',
+      'https://[::ffff:c0a8:101]/callback',
+      'https://[::7f00:1]/callback',
+      'https://[::a00:1]/callback',
+      'https://[::c0a8:101]/callback',
+      'https://[::e000:1]/callback',
+    'https://[::100]/callback',
+    'https://[::ffff]/callback',
+    // IPv6 special-purpose prefixes the IANA registry marks non-global:
+    // documentation 2001:db8::/32, benchmarking 2001:2::/48, discard-only
+    // 100::/64, and Teredo 2001::/32 — none can name a public https host.
+    'https://[2001:db8::1]/callback',
+    'https://[2001:2::1]/callback',
+    'https://[100::1]/callback',
+    'https://[2001::1]/callback',
+    // The rest of the registry's non-global entries: IETF protocol
+    // assignments 2001::/23 covers deprecated ORCHID 2001:10::/28 (full
+    // form pins the expansion), 6to4 2002::/16, documentation 3fff::/20
+    // (upper edge 3fff:fff::1 pins the /20 mask), SRv6 SIDs 5f00::/16,
+    // local-use NAT64 64:ff9b:1::/48 and dummy prefix 100:0:0:1::/64.
+    'https://[2001:10::1]/callback',
+    'https://[2001:0010:0:0:0:0:0:1]/callback',
+    'https://[2002:808:808::1]/callback',
+    'https://[3fff::1]/callback',
+    'https://[3fff:fff::1]/callback',
+    'https://[5f00::1]/callback',
+    'https://[64:ff9b:1::1]/callback',
+    'https://[100:0:0:1::1]/callback',
+    // IPv4 documentation, IETF-assignment and benchmarking ranges can
+    // never name a public https host: 192.0.0.0/24, 192.0.2.0/24,
+    // 198.51.100.0/24, 203.0.113.0/24 and 198.18.0.0/15 — plain, mapped
+    // and compatible forms alike.
+    'https://192.0.0.170/callback',
+    'https://192.0.2.1/callback',
+    'https://198.51.100.1/callback',
+    'https://203.0.113.1/callback',
+    'https://198.18.0.1/callback',
+    // The 192.0.0.0/24 rule excepts only its globally-reachable
+    // assignments (192.0.0.9 PCP anycast, 192.0.0.10 TURN anycast); the
+    // service-continuity prefix 192.0.0.0/29 is itself non-global, so
+    // 192.0.0.0, 192.0.0.3 and 192.0.0.7 refuse in plain, mapped and
+    // compatible forms. 198.19.0.1 pins the upper half of the
+    // benchmarking /15.
+    'https://192.0.0.0/callback',
+    'https://192.0.0.3/callback',
+    'https://192.0.0.7/callback',
+    'https://192.0.0.8/callback',
+    'https://192.0.0.11/callback',
+    'https://198.19.0.1/callback',
+    'https://[::ffff:c000:3]/callback',
+    'https://[::c000:3]/callback',
+    'https://[::ffff:c613:1]/callback',
+    'https://[::c613:1]/callback',
+    'https://[::ffff:c000:a1]/callback',
+    'https://[::ffff:c000:201]/callback',
+    'https://[::ffff:c633:6401]/callback',
+    'https://[::ffff:cb00:7101]/callback',
+    'https://[::ffff:c612:1]/callback',
+    'https://[::c000:a1]/callback',
+    'https://[::c000:201]/callback',
+    'https://[::c633:6401]/callback',
+    'https://[::cb00:7101]/callback',
+    'https://[::c612:1]/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+});
+
+test('rejects client_secret, unknown keys, none/loopback mismatch, and unverified claims', () => {
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ client_secret: 'secret' }), ALLOWED_SCOPES),
+    /manifest_unknown_field:client_secret/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'none', redirect_uris: ['http://127.0.0.1:27950/callback'] }), ALLOWED_SCOPES),
+    /loopback_redirect_forbidden_for_none_mode/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example.com/callback'] }), ALLOWED_SCOPES),
+    /loopback_redirect_required/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ status: 'verified', client_id: null }), ALLOWED_SCOPES),
+    /verified_requires_client_id/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ status: 'verified' }), ALLOWED_SCOPES),
+    /verified_requires_host_version/,
+  );
+  for (const status of ['proposed', 'documented']) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ status, verified_host_version: 'Example Agent 1.0' }),
+        ALLOWED_SCOPES,
+      ),
+      /verified_host_version_requires_verified_status/,
+    );
+  }
+});
+
+test('rejects duplicate keys in connector manifests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-connector-test-'));
+  try {
+    const dupPath = join(dir, 'dup.json');
+    // Duplicate "requested_scopes": the first asks for an unknown scope, the
+    // second is valid. JSON.parse keeps only the last, so without the guard
+    // this manifest validates while a first-wins reader sees a bogus scope.
+    const text = JSON.stringify(makeManifest(), null, 2).replace(
+      '"requested_scopes":',
+      '"requested_scopes": ["bogus:scope"],\n  "requested_scopes":',
+    );
+    writeFileSync(dupPath, text);
+    await assert.rejects(() => readConnectorFileBounded(dupPath), /invalid_json/);
+    // A manifest without duplicates still parses.
+    const validPath = join(dir, 'valid.json');
+    writeFileSync(validPath, JSON.stringify(makeManifest()));
+    const manifest = await readConnectorFileBounded(validPath);
+    assert.equal(manifest.host_id, 'example-agent');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('refuses symlinks, BOMs, and invalid UTF-8 files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-connector-test-'));
+  try {
+    const validPath = join(dir, 'valid.json');
+    const bomPath = join(dir, 'bom.json');
+    const badUtf8Path = join(dir, 'bad-utf8.json');
+    const linkPath = join(dir, 'link.json');
+
+    writeFileSync(validPath, JSON.stringify(makeManifest()));
+    writeFileSync(bomPath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(makeManifest()))]));
+    writeFileSync(badUtf8Path, Buffer.from([0x7b, 0xff, 0x7d]));
+    symlinkSync(validPath, linkPath);
+
+    await assert.rejects(() => readConnectorFileBounded(linkPath), /file_not_regular/);
+    await assert.rejects(() => readConnectorFileBounded(bomPath), /invalid_json/);
+    await assert.rejects(() => readConnectorFileBounded(badUtf8Path), /invalid_json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function scanTree(setup) {
+  const root = mkdtempSync(join(tmpdir(), 'spawn-connector-scan-'));
+  try {
+    const connectors = join(root, 'connectors');
+    const contractDir = join(root, 'agents', 'mcp-contract');
+    mkdirSync(connectors);
+    mkdirSync(contractDir, { recursive: true });
+    copyFileSync(CLI_PATH, join(connectors, 'check-connector.mjs'));
+    copyFileSync(
+      fileURLToPath(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url)),
+      join(contractDir, 'spawn-mcp-tools.v1.json'),
+    );
+    mkdirSync(join(connectors, 'example-agent'));
+    writeFileSync(join(connectors, 'example-agent', 'connector.json'), JSON.stringify(makeManifest()));
+    setup(connectors, root);
+    return spawnSync(process.execPath, [join(connectors, 'check-connector.mjs'), '--all'], {
+      encoding: 'utf8',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('--all fails on a host folder it would otherwise skip without checking', () => {
+  const ok = scanTree(() => {});
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).count, 1);
+
+  const notRenamed = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.example.json'),
+      JSON.stringify(makeManifest({ host_id: 'new-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(notRenamed.status, 1, notRenamed.stdout);
+  assert.match(notRenamed.stderr, /connector_manifest_missing:new-host/);
+
+  const linkedManifest = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    mkdirSync(join(connectors, 'new-host'));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'new-host', 'connector.json'));
+  });
+  assert.equal(linkedManifest.status, 1, linkedManifest.stdout);
+  assert.match(linkedManifest.stderr, /connector_manifest_not_regular:new-host/);
+
+  const linkedFolder = scanTree((connectors, root) => {
+    mkdirSync(join(root, 'outside'));
+    writeFileSync(join(root, 'outside', 'connector.json'), JSON.stringify(makeManifest({ host_id: 'new-host' })));
+    symlinkSync(join(root, 'outside'), join(connectors, 'new-host'));
+  });
+  assert.equal(linkedFolder.status, 1, linkedFolder.stdout);
+  assert.match(linkedFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const swappedManifest = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'new-host'));
+    writeFileSync(
+      join(connectors, 'new-host', 'connector.json'),
+      JSON.stringify(makeManifest({ host_id: 'other-host' })),
+    );
+  });
+  assert.equal(swappedManifest.status, 1, swappedManifest.stdout);
+  assert.match(swappedManifest.stderr, /connector_host_id_mismatch:new-host/);
+
+  const duplicateHost = scanTree((connectors) => {
+    mkdirSync(join(connectors, 'template'));
+    writeFileSync(
+      join(connectors, 'template', 'connector.example.json'),
+      JSON.stringify(makeManifest()),
+    );
+  });
+  assert.equal(duplicateHost.status, 1, duplicateHost.stdout);
+  assert.match(duplicateHost.stderr, /connector_host_id_duplicate:example-agent/);
+
+  const danglingFolder = scanTree((connectors) => {
+    symlinkSync(join(connectors, 'gone'), join(connectors, 'new-host'));
+  });
+  assert.equal(danglingFolder.status, 1, danglingFolder.stdout);
+  assert.match(danglingFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const deviceFolder = scanTree((connectors) => {
+    symlinkSync('/dev/null', join(connectors, 'new-host'));
+  });
+  assert.equal(deviceFolder.status, 1, deviceFolder.stdout);
+  assert.match(deviceFolder.stderr, /connector_entry_symlink:new-host/);
+
+  const fifoFolder = scanTree((connectors, root) => {
+    execFileSync('mkfifo', [join(root, 'pipe')]);
+    symlinkSync(join(root, 'pipe'), join(connectors, 'new-host'));
+  });
+  assert.equal(fifoFolder.status, 1, fifoFolder.stdout);
+  assert.match(fifoFolder.stderr, /connector_entry_symlink:new-host/);
+
+  // A manifest JSON placed directly in connectors/ instead of a host folder
+  // must not be skipped: --all is the CI gate, so silently ignoring it lets
+  // an unchecked (here bogus-scope) manifest pass.
+  const strayManifest = scanTree((connectors) => {
+    writeFileSync(
+      join(connectors, 'stray-host.json'),
+      JSON.stringify(makeManifest({ host_id: 'stray-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(strayManifest.status, 1, strayManifest.stdout);
+  assert.match(strayManifest.stderr, /connector_manifest_misplaced:stray-host\.json/);
+
+  const linkedManifestFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'stray-host' })));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'stray-host.json'));
+  });
+  assert.equal(linkedManifestFile.status, 1, linkedManifestFile.stdout);
+  assert.match(linkedManifestFile.stderr, /connector_manifest_misplaced:stray-host\.json/);
+
+  const linkedFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'shared.md'), '# shared\n');
+    symlinkSync(join(root, 'shared.md'), join(connectors, 'README.md'));
+  });
+  assert.equal(linkedFile.status, 0, linkedFile.stderr);
+  assert.equal(JSON.parse(linkedFile.stdout).count, 1);
+});
+
+test('rejects non-canonical loopback http redirect URIs and accepts canonical ones', () => {
+  for (const canonical of [
+    'http://127.0.0.1:27950/callback',
+    'http://localhost:27950/callback',
+    'http://[::1]:27950/callback',
+    'http://127.0.0.1:27950/',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ redirect_uris: [canonical] }), ALLOWED_SCOPES).redirect_count,
+      1,
+      canonical,
+    );
+  }
+  for (const nonCanonical of [
+    'http://127.0.0.1:27950/a/../callback',
+    'http://localhost:27950/callback ',
+    'http://127.0.0.1:27950/callback\\extra',
+    'http://127.0.0.1:27950',
+    'http://127.0.0.1:80/callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ redirect_uris: [nonCanonical] }), ALLOWED_SCOPES),
+      /redirect_uri_non_canonical/,
+      nonCanonical,
+    );
+  }
+});
+
+test('rejects fixed-mode manifests listing more than one loopback port', () => {
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          redirect_uris: [
+            'http://127.0.0.1:27902/callback',
+            'http://127.0.0.1:27903/callback',
+          ],
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /loopback_fixed_port_mismatch/,
+  );
+  // Controls: one port spelled two ways still passes, and ephemeral mode
+  // may list several ports.
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://localhost:27902/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({
+        loopback_port_mode: 'rfc8252_ephemeral',
+        redirect_uris: [
+          'http://127.0.0.1:27902/callback',
+          'http://127.0.0.1:27903/callback',
+        ],
+      }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    2,
+  );
+});
+
+test('rejects secrets in redirect URIs, client_id, and host_id', () => {
+  const fineGrainedPat =
+    'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
+  // A PAT hidden in a redirect URI path passes the canonical-URL checks
+  // (only query/hash/userinfo are forbidden), so it needs the secret scan.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          redirect_uris: [`https://example.com/${fineGrainedPat}`],
+          loopback_port_mode: 'none',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /redirect_uri_contains_secret/,
+  );
+  // An sk-... shaped value fits the client_id/host_id regexes unscanned.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ client_id: 'sk-abcdefghijklmnopqrstuvwx' }),
+        ALLOWED_SCOPES,
+      ),
+    /client_id_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ host_id: 'sk-abcdefghijklmnopqrst' }),
+        ALLOWED_SCOPES,
+      ),
+    /host_id_contains_secret/,
+  );
+});
+
+test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
+  const fineGrainedPat =
+    'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
+  // Fine-grained PATs use the github_pat_ prefix, not the classic ghp_ one.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          setup_command: `example-agent mcp add spawn --token ${fineGrainedPat}`,
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /setup_command_contains_secret/,
+  );
+  // Control: classic PATs are still caught.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          setup_command:
+            'example-agent mcp add spawn --token ghp_abcdefghij1234567890',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /setup_command_contains_secret/,
+  );
+  // The manifest is a public committed file, so the same scan applies to
+  // the other free-text fields, not only setup_command.
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({
+          docs_url: 'https://example.com/docs?token=sk-live_abcdefghijklmnop',
+        }),
+        ALLOWED_SCOPES,
+      ),
+    /docs_url_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'Example ghp_abcdefghij1234567890' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ verified_host_version: `v1 ${fineGrainedPat}` }),
+        ALLOWED_SCOPES,
+      ),
+    /verified_host_version_contains_secret/,
+  );
+});
+
+test('rejects AWS access key IDs and api-key assignments like the sibling checkers', () => {
+  // mods/check.mjs and backrooms/check.mjs both refuse AKIA/ASIA key IDs and
+  // api-key= assignments in public text; the connector manifest is likewise
+  // a public committed file, so its secret scan must not be the one gap.
+  for (const setup_command of [
+    'aws configure set aws_access_key_id AKIAABCDEFGH23456789',
+    'example-agent mcp add spawn --api-key=abcdefghijklmnop1234',
+    'example-agent mcp add spawn --api_key=abcdefghijklmnop1234',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+      setup_command,
+    );
+  }
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'Example ASIAABCDEFGH23456789' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  // Controls: prose that merely resembles the prefixes still passes.
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(
+      makeManifest({ setup_command: 'example-agent mcp add spawn --api-key=short' }),
+      ALLOWED_SCOPES,
+    ),
+  );
+});
+
+test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
+  // A display name is rendered in the connector listing, so the same
+  // spoof backrooms/check.mjs rejects in template text applies here:
+  // "Pay\u202Eyal" displays as a different name than the one validated.
+  for (const display_name of [
+    'Pay\u202Eyal',
+    'A\u2066gent',
+    'A\u0085gent',
+    'A\ud800gent',
+    'A\udc00gent',
+    '\u200b',
+    'A\u200bgent',
+    'A\u2060gent',
+    'A\ufeffgent',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+    );
+  }
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(makeManifest({ display_name: 'סוכן לדוגמה' }), ALLOWED_SCOPES),
+  );
+});
+
+test('rejects a display_name that renders blank but keeps joiners inside visible text', () => {
+  // U+200C/U+200D pass the zero-width check above, and like the other
+  // default-ignorable characters and the blank fillers they render as
+  // nothing on their own: such a name shows blank in the connector listing.
+  for (const display_name of [
+    '\u200d',
+    '\u200c\u200d',
+    '\u00ad\u034f',
+    '\ufe0f',
+    '\u2800',
+    '\u3164',
+    '\u115f\uffa0',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+      JSON.stringify(display_name),
+    );
+  }
+  for (const display_name of ['Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent', 'می\u200cخواهم']) {
+    assert.doesNotThrow(() =>
+      validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+    );
+  }
+});
+
+test('rejects loopback, reserved and non-canonical docs_url values', () => {
+  for (const docs_url of [
+    'https://localhost/docs',
+    'https://localhost./docs',
+    'https://127.0.0.1/docs',
+    'https://[::1]/docs',
+    'https://foo.localhost/docs',
+    'https://printer.local/docs',
+    'https://printer.local./docs',
+    'https://foo.test/docs',
+    'https://db.internal/docs',
+    'https://router.home.arpa/docs',
+    // Same remaining special-use TLDs and single-label hosts as
+    // redirect_uris refuse.
+    'https://agent.example/docs',
+    'https://agent.example./docs',
+    'https://example/docs',
+    'https://foo.onion/docs',
+    'https://foo.alt/docs',
+    'https://foo.arpa/docs',
+    'https://in-addr.arpa/docs',
+    'https://intranet/docs',
+    'https://intranet./docs',
+    'https://foo.invalid/docs',
+    'https://invalid/docs',
+    'https://invalid./docs',
+    'https://example.com/a b',
+    // The same reserved hosts redirect_uris refuse: all of 127.0.0.0/8, the
+    // whole 0.0.0.0/8 range, and reserved names with a trailing root dot.
+    'https://127.0.0.2/docs',
+    'https://127.1.2.3/docs',
+    'https://0.0.0.0/docs',
+    'https://0.1.2.3/docs',
+    'https://0.255.255.255/docs',
+    'https://[::]/docs',
+    'https://foo.localhost./docs',
+    'https://foo.invalid./docs',
+    // IPv4-mapped IPv6 forms of 127.0.0.0/8 and 0.0.0.0/8, in the canonical
+    // serialisation the URL parser produces (::ffff:127.0.0.1 -> 7f00:1).
+    'https://[::ffff:7f00:1]/docs',
+    'https://[::ffff:7f00:2]/docs',
+    'https://[::ffff:7fff:ffff]/docs',
+    'https://[::ffff:0:0]/docs',
+    'https://[::ffff:1:203]/docs',
+    'https://[::ffff:0:102]/docs',
+      'https://192.168.1.1/docs',
+      'https://10.0.0.5/docs',
+      'https://172.16.0.5/docs',
+      'https://169.254.169.254/docs',
+      'https://[fd00::1]/docs',
+      'https://[fe80::1]/docs',
+      'https://224.0.0.1/docs',
+      'https://239.255.255.255/docs',
+      'https://240.0.0.1/docs',
+      'https://255.255.255.255/docs',
+      'https://[ff02::1]/docs',
+      'https://[::ffff:e000:1]/docs',
+      'https://[::ffff:c0a8:101]/docs',
+      'https://[::7f00:1]/docs',
+      'https://[::a00:1]/docs',
+      'https://[::c0a8:101]/docs',
+      'https://[::e000:1]/docs',
+    'https://[::100]/docs',
+    'https://[::ffff]/docs',
+    // Same non-global IPv6 special-purpose prefixes as redirect_uris,
+    // including the IETF 2001::/23 block, 6to4, 3fff::/20, SRv6 SIDs,
+    // local-use NAT64 and the dummy prefix.
+    'https://[2001:db8::1]/docs',
+    'https://[2001:2::1]/docs',
+    'https://[100::1]/docs',
+    'https://[2001::1]/docs',
+    'https://[2001:10::1]/docs',
+    'https://[2001:0010:0:0:0:0:0:1]/docs',
+    'https://[2002:808:808::1]/docs',
+    'https://[3fff::1]/docs',
+    'https://[3fff:fff::1]/docs',
+    'https://[5f00::1]/docs',
+    'https://[64:ff9b:1::1]/docs',
+    'https://[100:0:0:1::1]/docs',
+    // Same five special-use IPv4 ranges as redirect_uris, including the
+    // non-global 192.0.0.0/29 service-continuity prefix in plain, mapped
+    // and compatible forms.
+    'https://192.0.0.170/docs',
+    'https://192.0.2.1/docs',
+    'https://198.51.100.1/docs',
+    'https://203.0.113.1/docs',
+    'https://198.18.0.1/docs',
+    'https://192.0.0.0/docs',
+    'https://192.0.0.3/docs',
+    'https://192.0.0.7/docs',
+    'https://192.0.0.8/docs',
+    'https://192.0.0.11/docs',
+    'https://198.19.0.1/docs',
+    'https://[::ffff:c000:3]/docs',
+    'https://[::c000:3]/docs',
+    'https://[::ffff:c613:1]/docs',
+    'https://[::c613:1]/docs',
+    'https://[::ffff:c000:a1]/docs',
+    'https://[::ffff:c000:201]/docs',
+    'https://[::ffff:c633:6401]/docs',
+    'https://[::ffff:cb00:7101]/docs',
+    'https://[::ffff:c612:1]/docs',
+    'https://[::c000:a1]/docs',
+    'https://[::c000:201]/docs',
+    'https://[::c633:6401]/docs',
+    'https://[::cb00:7101]/docs',
+    'https://[::c612:1]/docs',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
+      /docs_url_invalid/,
+      docs_url,
+    );
+  }
+  // Control: a mapped public address (::ffff:8.0.0.1) is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://[::ffff:800:1]/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
+  // Control: a public IPv6 address is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://[2606:4700:4700::1111]/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
+  // Control: a public IPv4 address is still a public host.
+  assert.equal(
+    validateConnectorManifest(makeManifest({ docs_url: 'https://8.8.8.8/docs' }), ALLOWED_SCOPES).host_id,
+    makeManifest().host_id,
+  );
+});
+
+test('accepts globally-reachable IANA assignments and neighbours of special-use ranges', () => {
+  // The IANA registry marks these globally reachable, so they stay public
+  // hosts: 192.0.0.9 PCP anycast and 192.0.0.10 TURN anycast — plain and
+  // mapped forms alike. The 192.0.0.0/29 service-continuity prefix is
+  // marked non-global, so it is NOT excepted (see the refusal lists).
+  for (const uri of [
+    'https://192.0.0.9/callback',
+    'https://192.0.0.10/callback',
+    'https://[::ffff:c000:9]/callback',
+    'https://[::ffff:c000:a]/callback',
+    // Accepted neighbours pin the ranges exact: a /16 widening of
+    // TEST-NET-2 or of the benchmarking /15 would refuse these.
+    'https://198.51.99.1/callback',
+    'https://198.51.101.1/callback',
+    'https://192.0.3.1/callback',
+    'https://198.17.0.1/callback',
+    'https://198.20.0.1/callback',
+    // The .example refusal is the TLD only: example.com is a second-level
+    // name under a public TLD and stays accepted.
+    'https://example.com/callback',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+  for (const docs_url of [
+    'https://192.0.0.9/docs',
+    'https://192.0.0.10/docs',
+    'https://[::ffff:c000:9]/docs',
+    'https://[::ffff:c000:a]/docs',
+    'https://198.51.99.1/docs',
+    'https://198.51.101.1/docs',
+    'https://192.0.3.1/docs',
+    'https://198.17.0.1/docs',
+    'https://198.20.0.1/docs',
+    'https://example.com/docs',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
+      makeManifest().host_id,
+      docs_url,
+    );
+  }
+});
+
+test('uses the most specific IANA classification in the IETF protocol assignments block', () => {
+  for (const host of [
+    '2001:1::1', '2001:1::2', '2001:1::3',
+    '2001:3:ffff::1', '2001:4:112:ffff::1',
+    '2001:20::1', '2001:2f:ffff::1', '2001:30::1', '2001:3f:ffff::1',
+  ]) {
+    const manifest = makeManifest({
+      docs_url: `https://[${host}]/docs`,
+      loopback_port_mode: 'none',
+      redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.doesNotThrow(() => validateConnectorManifest(manifest, ALLOWED_SCOPES), host);
+  }
+  for (const host of [
+    '2001:1::', '2001:1::4', '2001:1::1:1', '2001:2::1',
+    '2001:4:111::1', '2001:4:113::1', '2001:1f::1', '2001:40::1',
+  ]) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
+test('rejects deprecated site-local fec0::/10 hosts in both https fields', () => {
+  // fec0::/10 starts right after link-local fe80::/10 (which ends at febf)
+  // and names a local site. feff::1 pins the upper edge of the /10, and
+  // the full form pins the expansion.
+  for (const host of ['fec0::1', 'fed0::1', 'feff::1', 'fec0:0:0:0:0:0:0:1']) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
+test('accepts globally-reachable IPv6 special-purpose assignments and public controls', () => {
+  // The IANA registry marks these Global: True, so they stay public
+  // hosts: the NAT64 well-known prefix 64:ff9b::/96 and the AS112
+  // delegation 2620:4f:8000::/48 — in both manifest fields.
+  for (const uri of [
+    'https://[64:ff9b::808:808]/callback',
+    'https://[2620:4f:8000::1]/callback',
+    // Accepted neighbours pin the new rules exact: 2001:4860 is just
+    // outside the IETF 2001::/23 block, 3fff:f000 is just above the
+    // 3fff::/20 mask, and 64:ff9b:2::1 is the next NAT64 /48 over.
+    'https://[2001:4860:4860::8888]/callback',
+    'https://[2606:4700:4700::1111]/callback',
+    'https://[3fff:efff::1]/callback',
+    'https://[3fff:f000::1]/callback',
+    'https://[64:ff9b:2::1]/callback',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+  for (const docs_url of [
+    'https://[64:ff9b::808:808]/docs',
+    'https://[2620:4f:8000::1]/docs',
+    'https://[2001:4860:4860::8888]/docs',
+    'https://[3fff:efff::1]/docs',
+    'https://[3fff:f000::1]/docs',
+    'https://[64:ff9b:2::1]/docs',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
+      makeManifest().host_id,
+      docs_url,
+    );
+  }
+});
+
+test('rejects https hosts that are not valid DNS hostnames', () => {
+  // isReservedHttpsHost refused reserved ranges/names, but a host that
+  // cannot exist in DNS at all passed: underscore labels, empty labels,
+  // hyphen-edged labels and labels over 63 octets can never carry a
+  // publicly trusted certificate, so they cannot be a public https
+  // redirect or docs host either. The clipper import policy already
+  // enforces the same label grammar (_HOST_LABEL in policy.py).
+  for (const uri of [
+    'https://exa_mple.com/callback',
+    'https://example..com/callback',
+    'https://.example.com/callback',
+    'https://-example.com/callback',
+    'https://example-.com/callback',
+    `https://${'a'.repeat(64)}.com/callback`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ docs_url: 'https://exa_mple.com/docs' }),
+      ALLOWED_SCOPES,
+    ),
+    /docs_url_invalid/,
+  );
+  // Punycode labels, a trailing root dot and IP literals stay valid.
+  for (const uri of [
+    'https://xn--nxasmq6b.example.com/callback',
+    'https://example.com./callback',
+    'https://8.8.8.8/callback',
+    `https://${'a'.repeat(63)}.com/callback`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+});

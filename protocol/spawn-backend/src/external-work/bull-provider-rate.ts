@@ -25,14 +25,15 @@ function add(now: number, delay: number) {
 }
 export function bullRetryAt(header: string | null, now: number): number {
   clock(now);
-  if (header !== null && /^\d+$/.test(header.trim())) {
-    const seconds = Number(header.trim());
+  const trimmed = header === null ? null : header.trim();
+  if (trimmed !== null && /^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed);
     return add(now, seconds * 1000);
   }
   // Only accept the standard HTTP-date form, not arbitrary Date.parse input.
-  if (header !== null && /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(header)) {
-    const parsed = Date.parse(header);
-    if (Number.isFinite(parsed) && new Date(parsed).toUTCString() === header) return Math.max(now, parsed);
+  if (trimmed !== null && /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && new Date(parsed).toUTCString() === trimmed) return Math.max(now, parsed);
   }
   return add(now, hourMs);
 }

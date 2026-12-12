@@ -42,7 +42,17 @@ node examples/bull-commission/engineering-review.mjs deliver capture.json origin
 node examples/bull-commission/engineering-review.mjs verify capture.json original-draft.json report.json
 ```
 
-For a complete offline rehearsal, run `node --experimental-transform-types --test examples/bull-commission/engineering-review.test.mjs` after installing the protocol dependencies. The test creates a bilateral draft through the SQLite conversation store, runs the provider and reviewer in separate processes and rejects changed deliverables. [Capture format and authority boundaries](../../connectors/qualification.md) · [Funded commissioning](https://github.com/Spawn-Backrooms/spawn/issues/399)
+For a complete offline rehearsal, run `node --test examples/bull-commission/engineering-review.test.mjs` after installing the protocol dependencies. The test creates a bilateral draft through the SQLite conversation store, runs the provider and reviewer in separate processes and rejects changed deliverables. [Capture format and authority boundaries](../../connectors/qualification.md) · [Funded commissioning](https://github.com/Spawn-Backrooms/spawn/issues/399)
+
+### Prepare an external pilot evidence package
+
+Use the [pilot package guide](../../docs/bull-pilot-package.md) to collect the actual buyer, provider and arbiter records, exact service and order evidence, venue decision, selected outcomes and separate consent scopes. The template leaves every live identity, approval and result empty. The offline checker reports byte integrity and preparation gaps; it keeps financial acceptance and publication authority unverified.
+
+```sh
+node examples/bull-commission/pilot-package.mjs template > pilot-package.json
+node examples/bull-commission/pilot-package.mjs check pilot-package.json
+node examples/bull-commission/pilot-package.mjs public-preview pilot-package.json
+```
 
 ## Run the standalone Solana work-order example
 
@@ -50,8 +60,8 @@ From the repository root, install the existing protocol runtime dependencies wit
 
 ```sh
 npm ci --prefix protocol --omit=dev --ignore-scripts --no-audit
-node --experimental-transform-types examples/bull-commission/demo.mjs
-node --experimental-transform-types --test examples/bull-commission/*.test.mjs
+node examples/bull-commission/demo.mjs
+node --test examples/bull-commission/*.test.mjs
 ```
 
 The demo prints a `local_preview` containing the validated SPAWN order hash, the expected Solana terms hash and the exact JSON request body for Bull. It uses a fixed fixture clock so independent runs reproduce the same hashes. Edit the briefing, acceptance criteria or commercial price in `demo.mjs` and run it again to see how the commitment changes.
@@ -59,7 +69,7 @@ The demo prints a `local_preview` containing the validated SPAWN order hash, the
 To try Bull's **public planner**, run the following opt-in probe. It sends the illustrative 25 USDC planning request with synthetic public keys and prints matching quote metadata. The probe shifts the delivery deadline to 24 hours from the current time and discards the transaction instructions. There is no wallet connection, signature, broadcast or transfer.
 
 ```sh
-node --experimental-transform-types examples/bull-commission/probe.mjs
+node examples/bull-commission/probe.mjs
 ```
 
 The fixture omits partner attribution. For an agreed pilot, the partner can supply its designated EVM payout address as the optional `commercial.ref` before calling `planCommission`. This example supports Bull's wallet-address form and binds it into the commercial commitment. Attribution and payouts require separate verification on a completed deal. [Bull partner terms](https://www.bull.family/partners)
@@ -79,7 +89,7 @@ The native conversation example above exercises the proposal stage. Recipient co
 The [catalogue projection](../../backrooms/catalogue/bull-atlas.v1.json) contains the buyer-facing brief, deliverable, acceptance criteria, stage evidence requirements and declared peer exchanges for each of the 100 blueprints. Each definition hash is the same canonical SPAWN hash used when creating a workspace. After installing dependencies in `protocol/`, print the register from the repository root.
 
 ```sh
-node --experimental-transform-types examples/bull-commission/atlas-coverage.mjs
+node examples/bull-commission/atlas-coverage.mjs
 ```
 
 The offline register accounts for 325 stages and 101 directed exchanges, including 23 to Native targets. Seventy-one definitions require specialist evidence, another 26 assign a stage to a human, and three assign every stage to agents using text. The offline status is `directory_not_checked` for every room. A private, full, or withdrawn service can produce the same empty discovery response. The register reports only what the caller can establish.

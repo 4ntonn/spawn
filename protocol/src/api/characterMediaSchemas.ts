@@ -154,7 +154,16 @@ const characterPrompt = z
 const characterRequestBase = z.discriminatedUnion("kind", [
   imageSettings.extend({
     prompt: characterPrompt,
-    input_references: z.array(imageReference).max(4).optional(),
+    input_references: z
+      .array(imageReference)
+      .max(4)
+      .refine(
+        (refs) =>
+          new Set(refs.map((ref) => ref.artifact.artifact_id)).size ===
+          refs.length,
+        { message: "Duplicate input reference artifact" },
+      )
+      .optional(),
   }),
   videoSettings
     .extend({
@@ -203,11 +212,69 @@ const characterRequestBase = z.discriminatedUnion("kind", [
           message: "Choose references or keyframes",
         });
       if (
+        value.input_references &&
+        new Set(
+          value.input_references.map(
+            (ref) => `${ref.type}:${ref.role}:${ref.artifact.artifact_id}`,
+          ),
+        ).size !== value.input_references.length
+      )
+        issue.addIssue({
+          code: "custom",
+          path: ["input_references"],
+          message: "Duplicate input reference artifact",
+        });
+      if (
         value.frame_images &&
         new Set(value.frame_images.map((frame) => frame.frame_type)).size !==
           value.frame_images.length
       )
         issue.addIssue({ code: "custom", message: "Duplicate keyframe role" });
+      // The same artifact may legitimately repeat (identity + style, or
+      // first + last frame), but every pin naming that artifact_id must
+      // describe the same artifact: a different owner, project, hash or
+      // mime type is a contradictory pin, not a second reference.
+      // One shared map across both lists: the invariant is per request,
+      // so a pin in frame_images must also agree with any pin for the
+      // same artifact_id in input_references (and vice versa).
+      const pins = new Map<string, string>();
+      const checkPins = (
+        artifacts: readonly {
+          artifact_id: string;
+          owner_id: string;
+          project_id: string;
+          sha256: string;
+          mime_type: string;
+        }[],
+        path: string,
+      ) => {
+        for (const artifact of artifacts) {
+          const pin = [
+            artifact.owner_id,
+            artifact.project_id,
+            artifact.sha256,
+            artifact.mime_type,
+          ].join("\0");
+          const seen = pins.get(artifact.artifact_id);
+          if (seen !== undefined && seen !== pin)
+            issue.addIssue({
+              code: "custom",
+              path: [path],
+              message: "Conflicting pins for the same artifact_id",
+            });
+          pins.set(artifact.artifact_id, pin);
+        }
+      };
+      if (value.input_references)
+        checkPins(
+          value.input_references.map((ref) => ref.artifact),
+          "input_references",
+        );
+      if (value.frame_images)
+        checkPins(
+          value.frame_images.map((frame) => frame.artifact),
+          "frame_images",
+        );
     }),
 ]);
 const nativeRequestRefinement = (
@@ -326,11 +393,43 @@ export const characterRecipe = z
     reason: z.string().nullable(),
   })
   .strict()
-  .refine(
-    (value) =>
-      !value.available ||
-      (value.upper_bound_micro_usd !== null && value.reason === null),
-  );
+  .superRefine((value, ctx) => {
+    if (
+      value.available &&
+      (value.upper_bound_micro_usd === null || value.reason !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [value.reason !== null ? "reason" : "upper_bound_micro_usd"],
+        message:
+          "Available recipe must carry an upper bound and no reason",
+      });
+    }
+    if (!value.available && !value.reason?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Unavailable recipe must include a reason",
+      });
+    }
+    // frame_images exist only on the video request shape, and an image
+    // request carries at most 4 input references (video at most 6): a
+    // recipe must not advertise inputs its request kind cannot take.
+    if (value.request.kind === "image" && value.max_frame_images > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_frame_images"],
+        message: "Image recipe must not advertise frame images",
+      });
+    }
+    if (value.request.kind === "image" && value.max_references > 4) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Image recipe must not promise more than 4 references",
+      });
+    }
+  });
 export const characterCapabilities = z
   .object({
     version: z.literal("character-room-capabilities-v1"),
@@ -377,7 +476,15 @@ export const characterCapabilities = z
     (value) =>
       new Set(value.references.map((reference) => reference.artifact_id))
         .size === value.references.length,
-  );
+  )
+  .refine((value) => !value.available || value.reason === null, {
+    path: ["reason"],
+    message: "Available character capabilities must not include a reason",
+  })
+  .refine((value) => value.available || !!value.reason?.trim(), {
+    path: ["reason"],
+    message: "Unavailable character capabilities must include a reason",
+  });
 export const characterWorkflow = z
   .object({
     workflow_id: id,
@@ -414,7 +521,12 @@ export const characterJob = z
     reservation: z.enum(["held", "settled", "released"]),
     held_micro_usd: characterAmount,
     actual_micro_usd: characterAmount.nullable(),
-    artifact_ids: z.array(id),
+    artifact_ids: z
+      .array(id)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        "Duplicate artifact_id in artifact_ids",
+      ),
     error_code: z.string().nullable(),
     cancel_capability: z.literal("stop_future_steps_only"),
     bank_state: z.enum([
@@ -451,8 +563,23 @@ export const characterReview = z
   .refine((value) => value.workflow.kind === value.request.kind)
   .refine(
     (value) =>
+      new Set(value.context_snapshot.map((entry) => entry.context_id)).size ===
+      value.context_snapshot.length,
+    {
+      path: ["context_snapshot"],
+      message: "Duplicate context_id in context_snapshot",
+    },
+  )
+  .refine(
+    (value) =>
       new Set(value.input_artifact_ids).size ===
       value.input_artifact_ids.length,
+  )
+  .refine(
+  (value) =>
+    new Set(value.context_snapshot.map((entry) => entry.context_id))
+    .size === value.context_snapshot.length,
+    "Duplicate context_id in context_snapshot",
   );
 export const characterCreate = z
   .object({

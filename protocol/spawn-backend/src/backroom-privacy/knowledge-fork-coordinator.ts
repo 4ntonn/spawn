@@ -58,6 +58,23 @@ const record = (value: unknown): boolean => !!value && typeof value === "object"
 export const MAX_FORK_OBJECT_BYTES = 16 * 1024 * 1024;
 export const MAX_FORK_TOTAL_BYTES = 64 * 1024 * 1024;
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+function snapshotBytes(value: unknown, min: number, max: number): Uint8Array<ArrayBuffer> | null {
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") return null;
+    const length = typedArrayLength.call(value) as number;
+    if (length < min || length > max) return null;
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 function validObjects(objects: readonly ForkObject[]): boolean {
   if (!Array.isArray(objects) || objects.length < 1 || objects.length > 128) return false;
   let previous = "", total = 0;
@@ -126,7 +143,8 @@ export async function coordinateKnowledgeFork(
   }
   if (result.state !== "reserved" || !record(result.reservation) ||
       !record(result.reservation.recipient)) return { state: "pending" };
-  const r = structuredClone(result.reservation);
+  let r: ForkReservation;
+  try { r = structuredClone(result.reservation); } catch { throw Error("FORK_RESERVATION_INVALID"); }
   if (!sameScope(r.recipient, recipient) || r.releaseId !== original.releaseId ||
       r.manifestSha256 !== original.manifestSha256) return refused("changed_request");
   if (!opaque(r.operationId) || !opaque(r.fence)) throw Error("FORK_RESERVATION_INVALID");
@@ -141,11 +159,10 @@ export async function coordinateKnowledgeFork(
       if (!loaded || typeof loaded !== "object") return pending(r);
       if (loaded.state === "refused") return refused("not_authorized");
       if (loaded.state !== "available") return pending(r);
-      if (!(loaded.bytes instanceof Uint8Array) || loaded.bytes.byteLength !== selected.bytes)
-        return checkedReply(await port.refuseInvalid(r), r);
       // Snapshot before async hashing so a mutable object cannot change the
       // verified bytes between verification and stage.
-      const copy = new Uint8Array(loaded.bytes);
+      const copy = snapshotBytes(loaded.bytes, selected.bytes, selected.bytes);
+      if (!copy) return checkedReply(await port.refuseInvalid(r), r);
       if (await sha256(copy) !== selected.sha256) return checkedReply(await port.refuseInvalid(r), r);
       const stage = await port.stageSelected(r, selected, copy);
       if (stage === "refused") return refused("not_authorized");
@@ -243,7 +260,12 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
       if (!record(old)) return admissionPending;
       if (old.state !== 'absent') return old;
       const loaded = await host.readManifest(recipient, original);
-      if (loaded.state !== 'available') return loaded.state === 'pending' ? admissionPending : denied;
+      if (!record(loaded)) return admissionPending;
+      switch (loaded.state) {
+        case 'available': break;
+        case 'refused': return denied;
+        default: return admissionPending;
+      }
       const canonical = loaded.canonical;
       if (typeof canonical !== 'string' || canonical.length > 65536) return invalid;
       const wire = new TextEncoder().encode(canonical);
@@ -261,16 +283,27 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
         ids.push(item.selectionId);
       }
       const first = await host.authorize(recipient, original, canonical);
-      if (first.state !== 'current') return first.state === 'pending' ? admissionPending : denied;
+      if (!record(first)) return admissionPending;
+      switch (first.state) {
+        case 'current': break;
+        case 'refused': return denied;
+        default: return admissionPending;
+      }
       if (!opaque(first.fence)) return invalid;
       const fence = first.fence;
       const objects: ForkObject[] = [];
       let total = 0;
       for (const selectionId of ids) {
         const object = await host.readObject(recipient, original, selectionId, fence);
-        if (object.state !== 'available') return object.state === 'pending' ? admissionPending : denied;
-        if (!(object.bytes instanceof Uint8Array) || object.bytes.byteLength > MAX_FORK_OBJECT_BYTES || total + object.bytes.byteLength > MAX_FORK_TOTAL_BYTES) return invalid;
-        const bytes = new Uint8Array(object.bytes);
+        if (!record(object)) return admissionPending;
+        switch (object.state) {
+          case 'available': break;
+          case 'refused': return denied;
+          default: return admissionPending;
+        }
+        const maxAllowed = Math.min(MAX_FORK_OBJECT_BYTES, MAX_FORK_TOTAL_BYTES - total);
+        const bytes = snapshotBytes(object.bytes, 0, maxAllowed);
+        if (!bytes) return invalid;
         const size = bytes.length;
         const now = host.now();
         if (!inWindow(release, now)) return denied;
@@ -279,13 +312,19 @@ export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: Ve
           // retain a mutable decoder object across asynchronous host operations.
           const verified = await codec.verifyReleasedObjectBytes(codec.decodeCanonicalKnowledgeReleaseSelection(canonical), selectionId, object.openings, bytes, now);
           const verifiedHash = verified.sha256;
-          if (verified.selectionId !== selectionId || verified.sizeBytes !== size || !hex(verifiedHash) || !(verified.bytes instanceof Uint8Array) || verified.bytes.length !== size || await sha256(new Uint8Array(verified.bytes)) !== verifiedHash || await sha256(bytes) !== verifiedHash) return invalid;
+          const verifiedBytes = snapshotBytes(verified.bytes, size, size);
+          if (verified.selectionId !== selectionId || verified.sizeBytes !== size || !hex(verifiedHash) || !verifiedBytes || await sha256(verifiedBytes) !== verifiedHash || await sha256(bytes) !== verifiedHash) return invalid;
           objects.push(Object.freeze({ selectionId, sha256: verifiedHash, bytes: size }));
           total += size;
         } catch { return invalid; }
       }
       const last = await host.authorize(recipient, original, canonical);
-      if (last.state !== 'current') return last.state === 'pending' ? admissionPending : denied;
+      if (!record(last)) return admissionPending;
+      switch (last.state) {
+        case 'current': break;
+        case 'refused': return denied;
+        default: return admissionPending;
+      }
       if (last.fence !== fence || !inWindow(release, host.now())) return admissionPending;
       const result = await host.reserveVerified(recipient, original, canonical, fence, Object.freeze(objects));
       // A newly returned reservation cannot silently replace verified pins.

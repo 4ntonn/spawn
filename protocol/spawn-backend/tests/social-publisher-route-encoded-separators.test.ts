@@ -31,6 +31,13 @@ const ESCAPES = [
   "/v1/posts/%00",
   "/v1/posts/a%20b",
   "/v1/posts/a%2Fb",
+  // Double-encoded separators: %25 is the encoded %, so a downstream router
+  // that decodes twice reads these as ../, / and ? — the lifecycle guard
+  // refuses them, and this guard claims to refuse the same bytes.
+  "/v1/posts/%252e%252e/admin",
+  "/v1/posts/%252fadmin",
+  "/v1/posts/%253fadmin",
+  "/v1/posts/a%3fb",
 ];
 
 describe("PublisherClient route", () => {

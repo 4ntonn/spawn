@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   diagnosticSchema,
   initialDiagnostic,
+  modelSettlementSchema,
   projectActionIssues,
   projectContentFormat,
   projectJsonParseError,
@@ -75,5 +76,36 @@ describe("model diagnostics projection", () => {
       { code: "invalid_type", path: ["steps", -0, "brief"], message: "bad" } as never,
     ]);
     expect(Object.is(projected[0].path[1], 0)).toBe(true);
+  });
+
+  it("rejects whitespace-only provider_model and pricing_version in modelSettlementSchema", () => {
+    const valid = {
+      provider_model: "openai/gpt-5",
+      input_tokens: 120,
+      output_tokens: 40,
+      settled_micro_usd: "500",
+      pricing_version: "2026-12-01",
+    };
+    expect(modelSettlementSchema.safeParse(valid).success).toBe(true);
+    expect(
+      modelSettlementSchema.safeParse({ ...valid, provider_model: "   \t " })
+        .success,
+    ).toBe(false);
+    expect(
+      modelSettlementSchema.safeParse({ ...valid, pricing_version: " \n " })
+        .success,
+    ).toBe(false);
+    expect(
+      modelSettlementSchema.safeParse({
+        ...valid,
+        provider_model: " openai/gpt-5",
+      }).success,
+    ).toBe(false);
+    expect(
+      modelSettlementSchema.safeParse({
+        ...valid,
+        pricing_version: "2026-12-01 ",
+      }).success,
+    ).toBe(false);
   });
 });

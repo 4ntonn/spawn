@@ -3,6 +3,7 @@ import {
   characterCapabilities,
   characterConsent,
   characterCreate,
+  characterJob,
   characterRecipe,
   characterRequest,
   characterReview,
@@ -200,6 +201,29 @@ describe("characterMediaSchemas validation guards", () => {
     };
     expect(characterReview.safeParse(validReview).success).toBe(true);
     expect(characterReview.safeParse({ ...validReview, input_artifact_ids: ["art_1", "art_1"] }).success).toBe(false);
+    const contextEntry = {
+      context_id: "ctx_1",
+      kind: "note" as const,
+      title: "Note",
+      text: "Body",
+      path: null,
+      url: null,
+      content_hash: `sha256:${"b".repeat(64)}`,
+      provenance: "owner_provided_unverified" as const,
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    expect(
+      characterReview.safeParse({
+        ...validReview,
+        context_snapshot: [contextEntry],
+      }).success,
+    ).toBe(true);
+    expect(
+      characterReview.safeParse({
+        ...validReview,
+        context_snapshot: [contextEntry, { ...contextEntry, title: "Again" }],
+      }).success,
+    ).toBe(false);
 
     const validSharedBudget = {
       budget_id: "budget_1",
@@ -209,5 +233,23 @@ describe("characterMediaSchemas validation guards", () => {
     };
     expect(characterSharedBudget.safeParse(validSharedBudget).success).toBe(true);
     expect(characterSharedBudget.safeParse({ ...validSharedBudget, room_ids: ["room_1", "room_1"] }).success).toBe(false);
+
+    const validJob = {
+      job_id: "job_1",
+      revision: 1,
+      kind: "image" as const,
+      model: "recraft/recraft-v4",
+      state: "completed" as const,
+      stopped: false,
+      reservation: "settled" as const,
+      held_micro_usd: "1000",
+      actual_micro_usd: "1000",
+      artifact_ids: ["art_1", "art_2"],
+      error_code: null,
+      cancel_capability: "stop_future_steps_only" as const,
+      bank_state: "settled" as const,
+    };
+    expect(characterJob.safeParse(validJob).success).toBe(true);
+    expect(characterJob.safeParse({ ...validJob, artifact_ids: ["art_1", "art_1"] }).success).toBe(false);
   });
 });

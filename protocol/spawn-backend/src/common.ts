@@ -4,16 +4,26 @@ export interface PublicErrorEnvelope {
   retryable?: boolean;
   details?: Record<string, unknown>;
 }
+// Fields are assigned in the body, not as constructor parameter properties, so Node can
+// load this file by type stripping alone (Node 26 removed --experimental-transform-types).
 export class DomainError extends Error {
+  code: string;
+  status: number;
+  retryable: boolean;
+  /** Serialized to callers only; `retryable` above keeps server workflows terminal. */
+  envelope?: PublicErrorEnvelope;
   constructor(
-    public code: string,
-    public status = 400,
-    public retryable = false,
+    code: string,
+    status = 400,
+    retryable = false,
     message = code,
-    /** Serialized to callers only; `retryable` above keeps server workflows terminal. */
-    public envelope?: PublicErrorEnvelope,
+    envelope?: PublicErrorEnvelope,
   ) {
     super(message);
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+    this.envelope = envelope;
   }
 }
 /** Additive fields for an error body. Absent for ordinary errors, so existing shapes stay exact. */
@@ -43,17 +53,23 @@ export function remoteDomainError(
     typeof error?.code === "string" ? error.code.trim() : "";
   const code = trimmedCode.length > 0 ? trimmedCode : fallbackCode;
   const message =
-    typeof error?.message === "string" && error.message.length > 0
+    typeof error?.message === "string" && error.message.trim().length > 0
       ? error.message
       : undefined;
   const retryable =
     typeof error?.retryable === "boolean" ? error.retryable : undefined;
+  const internalRetryable = betaInternalRetryable(code, retryable);
   return new DomainError(
     code,
     status,
-    betaInternalRetryable(code, retryable),
+    internalRetryable,
     message,
-    details ? { retryable, details } : undefined,
+    // Keep the public envelope when the caller-facing retryable flag
+    // differs from the internal one, even without details to carry it. An
+    // error that sent no flag has nothing public to keep.
+    details || (retryable !== undefined && retryable !== internalRetryable)
+      ? { retryable, ...(details ? { details } : {}) }
+      : undefined,
   );
 }
 function betaInternalRetryable(code: string, retryable: boolean | undefined) {
@@ -164,7 +180,15 @@ export function bytes(s: string): number {
 }
 export function noSecrets(s: string): boolean {
   if (typeof s !== "string") return false;
-  return !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S{8,})/i.test(
-    s,
+// The credential shapes below mirror the SECRET list the mods and
+  // backrooms checkers already refuse, so an unlabeled Stripe, GitHub or
+  // AWS credential cannot pass here just because no "api_key=" label or
+  // Bearer prefix precedes it. AWS key ids are upper-case, so that shape is
+  // matched case-sensitively, as in those checkers: under the i flag any
+  // 20-letter word starting "asia" (asianamericanstudies.cornell.edu) matched.
+  return (
+    !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S{8,})/i.test(
+      s,
+    ) && !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s)
   );
 }

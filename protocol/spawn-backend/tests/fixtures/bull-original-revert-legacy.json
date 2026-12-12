@@ -1,0 +1,117 @@
+{
+  "schema": "spawn.audit.legacy-revert-golden.v1",
+  "provenance": {
+    "source_commit": "1213f19c623ede39725f668f4e234ca7790cb3ae",
+    "source_tree": "108f429b1d2b963d6e8026fe1db200a2ce3c6de1",
+    "observer_path": "protocol/spawn-backend/src/external-work/bull-base-original-revert.ts",
+    "observer_blob": "9899fa091aadeb308fd7843142bd6ad5eee2aff3",
+    "fixture_path": "protocol/spawn-backend/tests/bull-base-order-recovery-fixture.ts",
+    "fixture_blob": "9fc328c30ef27316dcd71baf98c43ba7ab58d7e1",
+    "derivation": "Detached unchanged base; walletFixture.buyerOriginal(approve), original(approve), revertedOriginal(raw(approve)), old observeBaseBullOriginalRevert. Synthetic offline fixture only; no provider or network activity.",
+    "node_version": "v24.22.3"
+  },
+  "original": {
+    "request": {
+      "order_id": "draft-wallet",
+      "order_digest": "sha256:fc1a809a19ec2b8b26911ed8cbf089ee149e11c531a7de9a6e6cffb09b8b6666",
+      "step": "approve",
+      "sender": "0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025",
+      "unsigned_transaction": "0x02f86e822105871ffffffffffc20800183061a8094833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844095ea7b30000000000000000000000006d2497add067d06490b6d9ed2a1f80710b4ec40400000000000000000000000000000000000000000000000000000000003d0900c0",
+      "quote_expiry_seconds": 1796247337,
+      "additional_fee_bound_wei": "2000",
+      "max_gas_cost_wei": "3000000000000000",
+      "request_id": "sha256:a90c259d514da32224003923fdecc3e3e02221b53057502a9d3c2c4b4408a2f2"
+    },
+    "transaction_hash": "0xfc2e5ef4fbe7378c65302d112f46fab5ef174daf2bb11255c4e63dfaaf087476"
+  },
+  "cases": [
+    {
+      "name": "complete_fee",
+      "source_ids": [
+        "node-a",
+        "node-b"
+      ],
+      "inputs": {
+        "receipt_l1_fee_hex": "0x64",
+        "historical_operator_fee_wei": "25"
+      },
+      "witness": {
+        "schema": "spawn.bull-base-original-revert-witness.v1",
+        "scope": "exact_transaction_call_reverted",
+        "chain_id": 8453,
+        "order_id": "draft-wallet",
+        "order_digest": "sha256:fc1a809a19ec2b8b26911ed8cbf089ee149e11c531a7de9a6e6cffb09b8b6666",
+        "request_id": "sha256:a90c259d514da32224003923fdecc3e3e02221b53057502a9d3c2c4b4408a2f2",
+        "transaction_hash": "0xfc2e5ef4fbe7378c65302d112f46fab5ef174daf2bb11255c4e63dfaaf087476",
+        "sender": "0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025",
+        "nonce": 9007199254740000,
+        "source_ids": [
+          "node-a",
+          "node-b"
+        ],
+        "block_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "block_number": "48",
+        "transaction_index": "0",
+        "gas_used": "30000",
+        "effective_gas_price_wei": "1",
+        "execution_fee_wei": "30000",
+        "l1_fee_wei": "100",
+        "operator_fee_observed_wei": "25",
+        "receipt_fee_lower_bound_wei": "30100",
+        "observed_fee_total_wei": "30125",
+        "fee_observation": "receipt_and_historical_oracle",
+        "reserved_fee_bound_wei": "402000",
+        "additional_fee_bound_wei": "2000",
+        "observed_fee_bound_exceeded": false,
+        "nonce_consumed": true,
+        "reservation_disposition": "retain",
+        "replacement_authorized": false,
+        "evidence_digest": "sha256:e9646e25c3261b8f68c76ec2ed7a2be4467f7c7fba1b7da7db139166e000fd75"
+      }
+    },
+    {
+      "name": "incomplete_l1_operator",
+      "source_ids": [
+        "node-a",
+        "node-b"
+      ],
+      "inputs": {
+        "receipt_l1_fee_omitted": true,
+        "historical_operator_fee_unavailable": true
+      },
+      "witness": {
+        "schema": "spawn.bull-base-original-revert-witness.v1",
+        "scope": "exact_transaction_call_reverted",
+        "chain_id": 8453,
+        "order_id": "draft-wallet",
+        "order_digest": "sha256:fc1a809a19ec2b8b26911ed8cbf089ee149e11c531a7de9a6e6cffb09b8b6666",
+        "request_id": "sha256:a90c259d514da32224003923fdecc3e3e02221b53057502a9d3c2c4b4408a2f2",
+        "transaction_hash": "0xfc2e5ef4fbe7378c65302d112f46fab5ef174daf2bb11255c4e63dfaaf087476",
+        "sender": "0x17c5185167401ed00cf5f5b2fc97d9bbfdb7d025",
+        "nonce": 9007199254740000,
+        "source_ids": [
+          "node-a",
+          "node-b"
+        ],
+        "block_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "block_number": "48",
+        "transaction_index": "0",
+        "gas_used": "30000",
+        "effective_gas_price_wei": "1",
+        "execution_fee_wei": "30000",
+        "l1_fee_wei": null,
+        "operator_fee_observed_wei": null,
+        "receipt_fee_lower_bound_wei": "30000",
+        "observed_fee_total_wei": null,
+        "fee_observation": "incomplete",
+        "reserved_fee_bound_wei": "402000",
+        "additional_fee_bound_wei": "2000",
+        "observed_fee_bound_exceeded": false,
+        "nonce_consumed": true,
+        "reservation_disposition": "retain",
+        "replacement_authorized": false,
+        "evidence_digest": "sha256:51b248dd8f1946c6dc85f5c659053c8c54c0cbe7574ca986f73d5366674592f2"
+      }
+    }
+  ]
+}

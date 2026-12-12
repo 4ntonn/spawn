@@ -63,6 +63,7 @@ test("Retry-After handles seconds, HTTP date, missing/invalid and enormous value
   const now = Date.parse("Fri, 04 Dec 2026 10:00:00 GMT");
   assert.equal(bullRetryAt("60", now), now + 60000);
   assert.equal(bullRetryAt("Fri, 04 Dec 2026 10:05:00 GMT", now), now + 300000);
+  assert.equal(bullRetryAt("  Fri, 04 Dec 2026 10:05:00 GMT  ", now), now + 300000);
   assert.equal(bullRetryAt("Fri, 04 Dec 2026 09:00:00 GMT", now), now);
   assert.equal(bullRetryAt(null, now), now + 3600000);
   assert.equal(bullRetryAt("-1", now), now + 3600000);

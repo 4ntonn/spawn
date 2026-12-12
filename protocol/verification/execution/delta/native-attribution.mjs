@@ -9,6 +9,10 @@ const digest = value => sha(canonicalJson(value));
 const eq = (a, b) => canonicalJson(a) === canonicalJson(b);
 const hash = value => typeof value === 'string' && /^sha256:[0-9a-f]{64}$/.test(value);
 const ref = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/.test(value);
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
 function requireValue(condition, reason) {
   if (!condition) throw Error('Delta W6 attribution: ' + reason);
 }
@@ -25,7 +29,9 @@ async function nativeOriginal(port, subject, request) {
   }
   const key = { version: request.version, owner_id: plan.owner_id, project_id: plan.project_id, mission_id: plan.mission_id,
     mission_revision: plan.mission_revision, work_id: plan.work_id, work_revision: plan.work_revision, stage: request.stage };
-  const original = await port.readOriginal(subject, request);
+  // Keep our own copy: a host may hand back one mutable object on every read,
+  // and #verify compares this first read with a later one.
+  const original = structuredClone(await port.readOriginal(subject, request));
   requireValue(original?.state === 'selected' && original.original_key === request.original_key &&
     request.original_key === 'delta-v2-' + port.hash(key).slice(7) && original.request_sha256 === port.hash(request) &&
     ref(original.native_id), 'native formalization original unavailable');
@@ -52,9 +58,17 @@ function approved(policy, request, original, nativeSelectionDigest) {
 
 // The native source verifier proved the selected change's full SHA-256. The host may
 // supply those bytes from its content cache, including after the Git input goes offline.
-function extractCertificate(bytes, change) {
-  requireValue(bytes instanceof Uint8Array && bytes.length === change.bytes && bytes.length <= 2 * 1024 * 1024, 'changed Lean source bytes mismatch');
-  const snapshot = Buffer.from(bytes);
+export function extractCertificate(bytes, change) {
+  let snapshot;
+  try {
+    if (typedArrayTag.call(bytes) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(bytes);
+    if (!Number.isSafeInteger(change?.bytes) || length !== change.bytes || length > 2 * 1024 * 1024) throw RangeError();
+    snapshot = Buffer.allocUnsafe(length);
+    typedArraySet.call(snapshot, bytes);
+  } catch {
+    throw Error('Delta W6 attribution: changed Lean source bytes mismatch');
+  }
   requireValue(sha(snapshot) === change.after_sha256, 'changed Lean source bytes mismatch');
   const prefix = '-- spawn.delta-w6-certificate.v1 ';
   const lines = new TextDecoder('utf-8', { fatal: true }).decode(snapshot).split('\n').filter(line => line.startsWith(prefix));

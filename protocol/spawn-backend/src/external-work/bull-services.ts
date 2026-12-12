@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assert, DomainError, hash, id, rows, type SqlLike } from "../common";
-import { serviceCardSchema } from "../commissioning/contracts";
+import { retainedServiceCardSchema } from "../commissioning/contracts";
 import { evidenceHash, identifier } from "../compute-credit-contracts";
 import { idSchema, moneySchema, type ExternalPrincipal } from "./contracts";
 import type {
@@ -15,7 +15,13 @@ const wallet = z
   .refine((v) => !/^0x0{40}$/.test(v));
 const provider = z
   .object({
-    card: serviceCardSchema,
+    // Retained re-read, not a new write: the host resolves the currently
+    // published card, which may predate the #1153 visible-text guard and
+    // carry a blank-only name/description the prior writer accepted.
+    // Parsing it with the strict schema strands the service (409) on
+    // every hire/list/ownerView re-read; see commissioning/protocol.ts
+    // validateRetainedCommissionTerms for the same rule on terms/cards.
+    card: retainedServiceCardSchema,
     publication_hash: evidenceHash,
     owner_id: idSchema,
     project_id: idSchema,
@@ -130,7 +136,9 @@ export class BullServiceRegistry {
   private current(room: string, service: string) {
     const source = this.source(room, service);
     if (!source) return null;
-    const p = provider.parse(source.provider);
+    const parsedProvider = provider.safeParse(source.provider);
+    assert(parsedProvider.success, "BULL_SERVICE_SOURCE_MISMATCH", 409);
+    const p = parsedProvider.data;
     assert(
       p.card.room_id === room &&
         p.card.service_id === service &&
@@ -284,7 +292,9 @@ export class BullServiceRegistry {
       selection.work_order_id,
     );
     assert(current, "BULL_HIRE_ORIGIN_DENIED", 403);
-    return requirements.parse(current);
+    const parsed = requirements.safeParse(current);
+    assert(parsed.success, "BULL_HIRE_ORIGIN_DENIED", 403);
+    return parsed.data;
   }
   private decode(body: string): Hire {
     let parsed: unknown;
@@ -584,15 +594,15 @@ export class BullServiceRegistry {
         "BULL_SELECTED_OWNER_CHANGED",
         403,
       );
-      const order = write(
-        serviceSelection.parse({
-          origin_room_id: hire.origin_room_id,
-          work_order_id: hire.work_order_id,
-          room_id: hire.room_id,
-          service_id: hire.service_id,
-          service_revision: hire.service_revision,
-        }),
-      );
+      const parsedSelection = serviceSelection.safeParse({
+        origin_room_id: hire.origin_room_id,
+        work_order_id: hire.work_order_id,
+        room_id: hire.room_id,
+        service_id: hire.service_id,
+        service_revision: hire.service_revision,
+      });
+      assert(parsedSelection.success, "BULL_HIRE_CORRUPT", 500);
+      const order = write(parsedSelection.data);
       assert(
         order.terms.order_id === terms.order_id &&
           hash(order.terms) === hash(terms),

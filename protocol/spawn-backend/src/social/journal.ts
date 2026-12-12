@@ -93,6 +93,9 @@ function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
   if (
     !value ||
     typeof value !== "object" ||
+    !review.body ||
+    typeof review.body !== "object" ||
+    Array.isArray(review.body) ||
     value.id !== review.post_id ||
     !label(value.id) ||
     !Number.isSafeInteger(value.version) ||
@@ -103,6 +106,10 @@ function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
     review.targets.length < 1 ||
     review.targets.length > 3 ||
     value.targets.length !== review.targets.length ||
+    !review.targets.every(
+      (target) =>
+        target !== null && typeof target === "object" && !Array.isArray(target),
+    ) ||
     hash(review.body.targets) !== hash(review.targets)
   )
     return false;
@@ -113,8 +120,6 @@ function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
     new Set(value.targets.map((target) => target?.id)).size ===
       accounts.length &&
     new Set(value.targets.map((target) => target?.account_id)).size ===
-      accounts.length &&
-    new Set(value.targets.map((target) => target?.platform)).size ===
       accounts.length &&
     value.targets.every(
       (target) =>
@@ -148,10 +153,12 @@ function terminalPost(
         published > 0 &&
         published < targets.length;
 }
+// Ordinal ID order: localeCompare would make the identity hash depend on the
+// host locale, and some locales ignore "-"/"_" so tied IDs keep input order.
 const identities = (targets: PublisherPost["targets"]) =>
   targets
     .map(({ id, account_id, platform }) => ({ id, account_id, platform }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 export class SocialJournalError extends Error {
   constructor(
     public code: string,
@@ -218,6 +225,11 @@ export class SocialJournal implements SocialJournalPort {
     return this.transaction(() => {
       const review = this.get(scope, id);
       if (!review) throw new SocialJournalError("SOCIAL_REVIEW_NOT_FOUND", 404);
+      if (
+        typeof review.approved !== "boolean" ||
+        !expiration(review.expires_at_ms)
+      )
+        throw new SocialJournalError("SOCIAL_REVIEW_INTEGRITY_FAILED", 503);
       if (review.request_hash !== hash)
         throw new SocialJournalError("SOCIAL_REVIEW_CHANGED", 409);
       if (!review.approved) {

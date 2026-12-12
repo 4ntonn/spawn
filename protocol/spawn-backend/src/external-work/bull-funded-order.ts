@@ -18,10 +18,30 @@ import {
 } from "./bull-base-funding";
 import { idSchema } from "./contracts";
 import type { BullFeeQuote } from "./bull-base-signed";
+import {requireBaseBullCrossRailExclusive,requireBaseBullOrderLockIndex} from "./bull-cross-rail-lock";
 
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const evmHash = z.string().regex(/^0x[a-f0-9]{64}$/);
-const uint = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
+
+/** Hex case carries no meaning in a caller-supplied transaction hash. Normalize
+ * it the same way confirmBaseCreditClaim does, and refuse malformed input with
+ * a typed error rather than a raw ZodError. */
+function checkedTxHash(value: string): string {
+  const parsed = z
+    .string()
+    .regex(/^0x[0-9a-fA-F]{64}$/)
+    .toLowerCase()
+    .safeParse(value);
+  assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
+  return parsed.data;
+}
+// 78 decimal digits reach past 2**256. The Base signer encodes every one of
+// these as a uint256, so a larger value can be approved but never signed.
+const UINT = /^(0|[1-9][0-9]{0,77})$/;
+const uint = z
+  .string()
+  .regex(UINT)
+  .refine((value) => !UINT.test(value) || BigInt(value) < 1n << 256n);
 const seconds = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 export const bullFundingInput = bullHireInput.extend({
@@ -220,11 +240,17 @@ export interface BullFundingVerifier {
 /** Host-side journal. Approval, artifact, decision and finalized chain evidence are trusted host inputs.
  * No caller-supplied HTTP payload or provider webhook may stand in for a verifier. */
 export class BullFundedOrderStore {
+  private sql: SqlLike;
+  private tx: <T>(fn: () => T) => T;
+  private now: () => number;
   constructor(
-    private sql: SqlLike,
-    private tx: <T>(fn: () => T) => T,
-    private now = Date.now,
+    sql: SqlLike,
+    tx: <T>(fn: () => T) => T,
+    now: () => number = Date.now,
   ) {
+    this.sql = sql;
+    this.tx = tx;
+    this.now = now;
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_funded_orders(
       order_id TEXT PRIMARY KEY, chain TEXT NOT NULL, funding_tx TEXT, agreement_id TEXT, terminal_tx TEXT, body TEXT NOT NULL,
       UNIQUE(chain,funding_tx), UNIQUE(chain,agreement_id), UNIQUE(chain,terminal_tx))`);
@@ -233,6 +259,11 @@ export class BullFundedOrderStore {
     sql.exec(`CREATE TABLE IF NOT EXISTS bull_order_work_receipts(
       order_id TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
       PRIMARY KEY(order_id,revision,kind))`);
+  }
+
+  /** A dependent evidence journal may only commit with this same SQL authority. */
+  assertSqlAuthority(sql: SqlLike): void {
+    assert(sql === this.sql, "BULL_ORDER_SQL_AUTHORITY_MISMATCH", 500);
   }
 
   private decode<T>(body: string): T {
@@ -249,9 +280,9 @@ export class BullFundedOrderStore {
   }
 
   read(orderId: string): BullOrder | null {
-    const row = rows<{ body: string }>(
+    const row = rows<{ order_id:string;chain:string;funding_tx:string|null;agreement_id:string|null;body:string }>(
       this.sql,
-      "SELECT body FROM bull_funded_orders WHERE order_id=?",
+      "SELECT order_id,chain,funding_tx,agreement_id,body FROM bull_funded_orders WHERE order_id=?",
       orderId,
     )[0];
     if (!row) return null;
@@ -268,6 +299,7 @@ export class BullFundedOrderStore {
       throw new DomainError("BULL_ORDER_CORRUPT", 500);
     }
     order.deferred_credit ??= null;
+    requireBaseBullOrderLockIndex(this.sql,row,order);
     return order;
   }
 
@@ -384,7 +416,7 @@ export class BullFundedOrderStore {
 
   /** Pin the signed transaction hash before any broadcast, including on a retry. */
   bindFundingTransaction(orderId: string, hashToBroadcast: string) {
-    const txHash = evmHash.parse(hashToBroadcast);
+    const txHash = checkedTxHash(hashToBroadcast);
     return this.change(orderId, (order) => {
       if (order.funding_tx === txHash) return;
       assert(
@@ -686,7 +718,7 @@ export class BullFundedOrderStore {
     kind: BullSettlementKind,
     hashToBroadcast: string,
   ) {
-    const txHash = evmHash.parse(hashToBroadcast);
+    const txHash = checkedTxHash(hashToBroadcast);
     return this.change(orderId, (order) => {
       if (order.settlement_intent) {
         assert(
@@ -771,12 +803,17 @@ export class BullFundedOrderStore {
     rpc: BullBaseRpc,
   ) {
     const original = this.must(orderId);
-    const claimHash = evmHash.parse(tx);
-    const to = z
-      .string()
-      .regex(/^0x[0-9a-fA-F]{40}$/)
-      .toLowerCase()
-      .parse(destination);
+    // Hex case carries no meaning in either value. Normalize both the same
+    // way as the claim verifier does, and refuse malformed caller input with
+    // a typed error rather than a raw ZodError.
+    const claim = z
+      .object({
+        tx: z.string().regex(/^0x[0-9a-fA-F]{64}$/).toLowerCase(),
+        to: z.string().regex(/^0x[0-9a-fA-F]{40}$/).toLowerCase(),
+      })
+      .safeParse({ tx, to: destination });
+    assert(claim.success, "INVALID_EXTERNAL_REQUEST", 422);
+    const { tx: claimHash, to } = claim.data;
     const credit = original.deferred_credit;
     assert(credit, "BULL_DEFERRED_CREDIT_REQUIRED", 409);
     if (original.terminal) {
@@ -888,6 +925,9 @@ export class BullFundedOrderStore {
     return this.tx(() => {
       const order = this.must(orderId);
       update(order);
+      if(order.terms.chain==="base")requireBaseBullCrossRailExclusive(this.sql,"funded-order",{
+        fundingTx:order.funding_tx,agreementId:order.lock?.agreement_id??null,
+      });
       this.sql.exec(
         "UPDATE bull_funded_orders SET funding_tx=?, agreement_id=?, terminal_tx=?, body=? WHERE order_id=?",
         order.funding_tx,

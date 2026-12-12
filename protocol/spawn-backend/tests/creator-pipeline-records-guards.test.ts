@@ -137,7 +137,7 @@ describe("creator-pipeline-records guards", () => {
       expect(() =>
         records.put("run", "room-1", "r2", { run: { pipeline_id: "" } }),
       ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
-      for (const badNext of [Number.NaN, Number.POSITIVE_INFINITY, -10, 1.5, "100"]) {
+      for (const badNext of [Number.NaN, Number.POSITIVE_INFINITY, -10, 0, 1.5, "100"]) {
         expect(() =>
           records.put("run", "room-1", "r3", {
             run: {
@@ -253,6 +253,66 @@ describe("creator-pipeline-records guards", () => {
     }
   });
 
+  it("rejects a run whose body run_id is not its storage id in put() and archive()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      // A body run_id that differs from the storage id must fail fast: the
+      // continuation rows are keyed by the storage id while
+      // creatorContinuations() reports the run_id from the body, so a
+      // mismatch makes recordCreatorContinuationFailure() silently no-op
+      // (it looks the record up by the body's run_id and finds nothing).
+      for (const badRunId of ["other-run", 42, null]) {
+        expect(() =>
+          records.put("run", "room-1", "r1", {
+            run: { run_id: badRunId, pipeline_id: "pipe-1" },
+          }),
+        ).toThrow(
+          expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+        );
+      }
+      expect(records.count("run", "room-1")).toBe(0);
+      expect(
+        db.prepare("SELECT COUNT(*) AS n FROM creator_run_continuations").get() as { n: number },
+      ).toEqual({ n: 0 });
+      expect(
+        db.prepare("SELECT COUNT(*) AS n FROM creator_run_index").get() as { n: number },
+      ).toEqual({ n: 0 });
+
+      // A body without run_id stays accepted (legacy rows predate the field;
+      // the continuation reader already fails closed on those).
+      records.put("run", "room-1", "r1", { run: { pipeline_id: "pipe-1" } });
+      expect(records.count("run", "room-1")).toBe(1);
+
+      // A matching run_id is accepted and reads back unchanged.
+      records.put("run", "room-1", "r2", {
+        run: { run_id: "r2", pipeline_id: "pipe-1" },
+      });
+      expect(
+        records.read<{ run: { run_id: string } }>("run", "room-1", "r2"),
+      ).toEqual({ run: { run_id: "r2", pipeline_id: "pipe-1" } });
+
+      // Archiving under a foreign body run_id is rejected the same way and
+      // leaves the live record intact.
+      expect(() =>
+        records.archive(
+          "run",
+          "room-1",
+          "r2",
+          { run: { run_id: "other-run", pipeline_id: "pipe-1" } },
+          "2026-12-02T00:00:00.000Z",
+        ),
+      ).toThrow(
+        expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+      );
+      expect(
+        records.read<{ run: { run_id: string } }>("run", "room-1", "r2"),
+      ).toEqual({ run: { run_id: "r2", pipeline_id: "pipe-1" } });
+    } finally {
+      db.close();
+    }
+  });
+
   it("reports a valid-JSON wrong-shape stored record as CREATOR_RECORD_CORRUPT", () => {
     const { db, sql } = makeDb();
     try {
@@ -268,6 +328,145 @@ describe("creator-pipeline-records guards", () => {
           expect.objectContaining({ code: "CREATOR_RECORD_CORRUPT", status: 500 }),
         );
       }
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects non-object and unserializable values in put() and archive() with DomainError 422 instead of bricking read()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      for (const bad of [null, "x", 42, true, [], { toJSON: () => [1, 2] }, { n: 1n }, circular]) {
+        expect(() => records.put("proposal", "room-1", "bad-put", bad)).toThrow(
+          expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+        );
+      }
+      expect(records.count("proposal", "room-1")).toBe(0);
+
+      records.put("proposal", "room-1", "p1", { title: "valid" });
+      for (const bad of [null, "x", 42, true, [], { toJSON: () => null }, { n: 1n }, circular]) {
+        expect(() =>
+          records.archive("proposal", "room-1", "p1", bad, "2026-12-02T00:00:00.000Z"),
+        ).toThrow(
+          expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }),
+        );
+      }
+      expect(records.read<{ title: string }>("proposal", "room-1", "p1")).toEqual({ title: "valid" });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("snapshots put() and archive() once so getters and toJSON() cannot bypass run validation or corrupt body_hash", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+
+      // A getter whose value changes across reads must not cause body vs body_hash mismatch.
+      let titleReads = 0;
+      const fluctuating = {
+        get title() {
+          titleReads++;
+          return titleReads === 1 ? "first" : "second";
+        },
+      };
+      records.put("proposal", "room-1", "p-getter", fluctuating);
+      expect(titleReads).toBe(1);
+      expect(records.read<{ title: string }>("proposal", "room-1", "p-getter")).toEqual({
+        title: "first",
+      });
+
+      // Archiving a fluctuating getter object must also serialize once and remain readable.
+      let archReads = 0;
+      const archFluctuating = {
+        get title() {
+          archReads++;
+          return archReads === 1 ? "archived-first" : "archived-second";
+        },
+      };
+      records.archive("proposal", "room-1", "p-getter", archFluctuating, "2026-12-02T00:00:00.000Z");
+      expect(archReads).toBe(1);
+      expect(records.read<{ title: string }>("proposal", "room-1", "p-getter")).toEqual({
+        title: "archived-first",
+      });
+
+      // A toJSON() payload that swaps run_id or empties pipeline_id must not bypass run validation.
+      expect(() =>
+        records.put("run", "room-1", "r-tojson", {
+          run: { run_id: "r-tojson", pipeline_id: "pipe-1" },
+          toJSON() {
+            return { run: { run_id: "foreign-run", pipeline_id: "" } };
+          },
+        }),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
+      expect(records.count("run", "room-1")).toBe(0);
+
+      // Same toJSON() bypass in archive() must be rejected and keep the live run intact.
+      records.put("run", "room-1", "r-arch", { run: { run_id: "r-arch", pipeline_id: "pipe-1" } });
+      expect(() =>
+        records.archive(
+          "run",
+          "room-1",
+          "r-arch",
+          {
+            run: { run_id: "r-arch", pipeline_id: "pipe-1" },
+            toJSON() {
+              return { run: { run_id: "foreign-run", pipeline_id: "pipe-1" } };
+            },
+          },
+          "2026-12-02T00:00:00.000Z",
+        ),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
+      expect(records.read<{ run: { run_id: string } }>("run", "room-1", "r-arch")).toEqual({
+        run: { run_id: "r-arch", pipeline_id: "pipe-1" },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("enforces run shape, indexed pipeline_id, and finite next_attempt_at when archiving a run", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope);
+      const original = { run: { run_id: "r1", pipeline_id: "p1" } };
+      records.put("run", "room", "r1", original);
+
+      // Blank pipeline_id, non-object run, and non-finite next_attempt_at are rejected (422).
+      for (const bad of [
+        { run: { run_id: "r1", pipeline_id: "" } },
+        { run: { run_id: "r1", pipeline_id: "   " } },
+        { run: null },
+        { run: { run_id: "r1", pipeline_id: "p1", automation: { next_attempt_at: Number.NaN } } },
+        { run: { run_id: "r1", pipeline_id: "p1", automation: { next_attempt_at: 0 } } },
+      ]) {
+        expect(() =>
+          records.archive("run", "room", "r1", bad, "2026-12-02T00:00:00Z"),
+        ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
+      }
+
+      // Foreign pipeline_id conflicts with the stored run index (409).
+      expect(() =>
+        records.archive(
+          "run",
+          "room",
+          "r1",
+          { run: { run_id: "r1", pipeline_id: "p2" } },
+          "2026-12-02T00:00:00Z",
+        ),
+      ).toThrow(expect.objectContaining({ code: "CREATOR_RECORD_SCOPE_CONFLICT", status: 409 }));
+
+      // Original live run and pipeline history remain intact after all rejections.
+      const historyBefore = records.history<typeof original>("room", "p1", {});
+      expect(historyBefore.runs.map(({ run }) => run.pipeline_id)).toEqual(["p1"]);
+
+      // Archiving with matching run_id and pipeline_id succeeds and stays readable in history.
+      records.archive("run", "room", "r1", original, "2026-12-02T00:00:00Z");
+      const historyAfter = records.history<typeof original>("room", "p1", {});
+      expect(historyAfter.runs.map(({ run }) => run.pipeline_id)).toEqual(["p1"]);
     } finally {
       db.close();
     }

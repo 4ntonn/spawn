@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -292,6 +292,94 @@ describe("conversation negotiation conformance", () => {
       const id = activePair(conv);
       store.sql.exec("UPDATE conversation_threads_v1 SET body=? WHERE id=?", "{bad", id);
       expect(errorOf(() => conv.read(id, {}, sa))).toBe("CONVERSATION_CORRUPT");
+    } finally { store.close(); }
+  });
+
+  it.each(["ทำงาน\u200Bร่วมกัน", "សង្ខេប\u200Bលទ្ធផល"])("preserves word breaks in ordinary prose: %s", purpose => {
+    const { store, conv } = openHost();
+    try {
+      conv.registerTarget({ target_ref: "room-b", visibility: "public", label: "Room B" }, sb);
+      const opened = conv.open({ idempotency_key: "open-prose", target_ref: "room-b", terms: { purpose } }, sa);
+      conv.join(opened.conversation_id, opened.terms_sha256, sb);
+      conv.send({ conversation_id: opened.conversation_id, idempotency_key: "m-a", body: "Ready" }, sa);
+      const message = conv.send({ conversation_id: opened.conversation_id, idempotency_key: "m-b", body: "Agreed" }, sb);
+      conv.agree(opened.conversation_id, message.transcript_hash, sa);
+      conv.agree(opened.conversation_id, message.transcript_hash, sb);
+      const scope = { title: "Shared note", deliverable: purpose, acceptance_criteria: [purpose] };
+      const requested = conv.request({ conversation_id: opened.conversation_id, idempotency_key: "request-prose", transcript_hash: message.transcript_hash, scope }, sa);
+      const proposal = { ...scope, summary: purpose };
+      const drafted = conv.draftProposal({ conversation_id: opened.conversation_id, idempotency_key: "draft-prose", transcript_hash: message.transcript_hash, proposal }, sa);
+      expect(conv.read(opened.conversation_id, {}, sa).terms.purpose).toBe(purpose);
+      expect(conv.requestStatus(requested.request_id, sa).scope).toEqual(scope);
+      const [stored] = store.sql.exec("SELECT body FROM conversation_drafts_v1 WHERE id=?", drafted.draft_id);
+      expect(JSON.parse(stored.body as string).proposal).toEqual({ ...proposal, proposed_micro_usdc: null, proposed_micro_usdg: null });
+    } finally { store.close(); }
+  });
+
+  it("recovers multilingual originals written before the display-text policy after restart", () => {
+    const fixture = JSON.parse(readFileSync(new URL("./fixtures/conversation-multilingual-originals.json", import.meta.url), "utf8")) as {
+      target: Parameters<ConversationNegotiation<Subject>["registerTarget"]>[0];
+      invite: Parameters<ConversationNegotiation<Subject>["open"]>[0];
+      request: Parameters<ConversationNegotiation<Subject>["request"]>[0];
+      draft: Parameters<ConversationNegotiation<Subject>["draftProposal"]>[0];
+      opened: ReturnType<ConversationNegotiation<Subject>["open"]>;
+      requested: ReturnType<ConversationNegotiation<Subject>["request"]>;
+      drafted: ReturnType<ConversationNegotiation<Subject>["draftProposal"]>;
+      tables: Record<string, Record<string, string | number | null>[]>;
+    };
+    const path = scratch();
+    let { store, conv, access } = openHost(path);
+    try {
+      store.atomic(() => {
+        for (const [table, rows] of Object.entries(fixture.tables)) {
+          for (const row of rows) store.sql.exec(`INSERT INTO ${table} VALUES (${Object.keys(row).map(() => "?").join(",")})`, ...Object.values(row));
+        }
+      });
+      store.close();
+      ({ store, conv, access } = openHost(path));
+      conv.send({ conversation_id: fixture.opened.conversation_id, idempotency_key: "later", body: "Later discussion" }, sb);
+      const snapshot = () => Object.fromEntries(Object.keys(fixture.tables).map(table => [table, Array.from(store.sql.exec(`SELECT * FROM ${table} ORDER BY 1`))]));
+      const before = snapshot();
+      expect(conv.registerTarget(fixture.target, sb)).toMatchObject(fixture.target);
+      expect(conv.open(fixture.invite, sa)).toEqual(fixture.opened);
+      expect(conv.request(fixture.request, sa)).toEqual(fixture.requested);
+      expect(conv.draftProposal(fixture.draft, sa)).toEqual(fixture.drafted);
+      expect(snapshot()).toEqual(before);
+      expect(errorOf(() => conv.request({ ...fixture.request, idempotency_key: "fresh-request" }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.draftProposal({ ...fixture.draft, idempotency_key: "fresh-draft" }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.registerTarget({ ...fixture.target, target_ref: "new-room" }, sc))).toBe("CONVERSATION_INVALID");
+      access.deny = cap => cap === "conversations:write";
+      expect(errorOf(() => conv.open(fixture.invite, sa))).toBe("CONVERSATION_NOT_AUTHORIZED");
+      expect(errorOf(() => conv.request(fixture.request, sa))).toBe("CONVERSATION_NOT_AUTHORIZED");
+      expect(errorOf(() => conv.draftProposal(fixture.draft, sa))).toBe("CONVERSATION_NOT_AUTHORIZED");
+    } finally { store.close(); }
+  });
+
+  it("refuses blank, bidi or control text in negotiation labels, purpose and scopes", () => {
+    const { store, conv } = openHost();
+    try {
+      // Labels are single-line display strings shown to the counterparty.
+      for (const label of [" ", "‌", "Room A‮", "AB", "A​B"]) {
+        expect(errorOf(() => conv.registerTarget({ target_ref: "room-x", visibility: "public", label }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      // A joiner inside visible text is ordinary script shaping, not spoofing.
+      // (Registered under a third principal: one principal holds one target.)
+      expect(conv.registerTarget({ target_ref: "room-z", visibility: "public", label: "A‌B" }, sc).label).toBe("A‌B");
+      // Purpose takes the same visible-text rule as the front door's purpose guard.
+      for (const purpose of ["‌", "A‮"]) {
+        expect(errorOf(() => conv.open({ idempotency_key: "o-bad", target_ref: "room-b", terms: { purpose } }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      const id = activePair(conv);
+      const m = conv.send({ conversation_id: id, idempotency_key: "m1", body: "hi" }, sa);
+      conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
+      expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: "r-bad", transcript_hash: m.transcript_hash, scope: { ...scope, title: " " } }, sa))).toBe("CONVERSATION_INVALID");
+      // Scope and proposal titles are single-line display strings too: a
+      // newline in either still passes without the singleLine rule.
+      expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: "r-nl", transcript_hash: m.transcript_hash, scope: { ...scope, title: "A\nB" } }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: "d-bad", transcript_hash: m.transcript_hash, proposal: { title: "A‮", summary: "s", deliverable: "d", acceptance_criteria: ["ok"] } }, sa))).toBe("CONVERSATION_INVALID");
+      expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: "d-nl", transcript_hash: m.transcript_hash, proposal: { title: "A\nB", summary: "s", deliverable: "d", acceptance_criteria: ["ok"] } }, sa))).toBe("CONVERSATION_INVALID");
+      // ... but a purpose with a joiner inside visible text still opens.
+      expect(conv.open({ idempotency_key: "o-ok", target_ref: "room-b", terms: { purpose: "A‌B" } }, sa).conversation_id).toBeTruthy();
     } finally { store.close(); }
   });
 });

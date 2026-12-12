@@ -92,6 +92,38 @@ describe("social publisher-client hardening", () => {
     });
   });
 
+  it("falls back when a structured error code or message is whitespace-only", async () => {
+    // A remote that answers { error: { code, message } } with a
+    // whitespace-only field is the same shape #936 fixed in
+    // remoteDomainError: whitespace is not a value, so the code falls
+    // back to PUBLISHER_UNAVAILABLE and the message to the default.
+    // A padded-but-real value is kept as-is, like #936 keeps " boom ".
+    const cases = [
+      { error: { code: "UPSTREAM_ERROR", message: "   " }, code: "UPSTREAM_ERROR", message: "Publisher unavailable." },
+      { error: { code: "   ", message: "boom" }, code: "PUBLISHER_UNAVAILABLE", message: "boom" },
+      { error: { code: "   ", message: "\t\n" }, code: "PUBLISHER_UNAVAILABLE", message: "Publisher unavailable." },
+      { error: { code: " UPSTREAM_ERROR ", message: " boom " }, code: " UPSTREAM_ERROR ", message: " boom " },
+    ];
+    for (const { error, code, message } of cases) {
+      const client = new PublisherClient({
+        binding: {
+          fetch: async () =>
+            new Response(JSON.stringify({ error }), { status: 500 }),
+        },
+        hmacKey: HMAC_KEY,
+        issuer: "spawn",
+        audience: "publisher",
+        origin: "https://publisher.example.com",
+        now: () => 1_700_000_000_000,
+      });
+      await expect(client.request(SCOPE, "/v1/posts")).rejects.toMatchObject({
+        code,
+        status: 500,
+        message,
+      });
+    }
+  });
+
   it("maps mid-stream body read errors without abort to PUBLISHER_SUBMISSION_UNCERTAIN (504)", async () => {
     const makeBrokenResponse = () =>
       new Response(

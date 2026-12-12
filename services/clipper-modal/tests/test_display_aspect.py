@@ -15,6 +15,7 @@ from spawn_clipper import runner
 STRIP = (9 / 16) / (16 / 9)
 SQUARE = {"width": 1920, "height": 1080}
 ANAMORPHIC = {"width": 1440, "height": 1080}
+TALL = {"width": 1080, "height": 2400}
 
 
 def anamorphic_source(path: Path) -> None:
@@ -70,6 +71,23 @@ class DisplayAspectCropTest(unittest.TestCase):
         self.assertAlmostEqual(clip["crop"]["width"], STRIP)
         self.assertEqual(clip["crop"]["x"], (1 - STRIP) / 2)
 
+    def test_a_picture_taller_than_9_16_keeps_its_width(self):
+        # A 1080x2400 (9:20) phone recording: the 9:16 window is the full width
+        # and the centre 80% of the height, not the whole squeezed frame.
+        crop = runner._center_crop(TALL, "9:16")
+        self.assertEqual((crop["x"], crop["width"]), (0, 1))
+        self.assertAlmostEqual(crop["height"], 0.8)
+        self.assertAlmostEqual(crop["y"], 0.1)
+        capture = types.SimpleNamespace(get=lambda *_: 30, set=lambda *_: None, read=lambda: (True, object()), release=lambda: None)
+        cv2 = types.SimpleNamespace(VideoCapture=lambda _: capture, CAP_PROP_FPS=1, CAP_PROP_POS_FRAMES=0)
+        # A face near the top of the frame: the window follows it, inside the picture.
+        main = types.SimpleNamespace(detect_face_candidates=lambda _: [{"score": 1, "box": (440, 120, 200, 240)}])
+        clip = {"in_ms": 0, "out_ms": 2000, "aspect": "9:16"}
+        with patch.dict("sys.modules", {"cv2": cv2, "main": main}):
+            runner._attach_face_tracks(Path("source.mp4"), [clip], TALL)
+        self.assertEqual((clip["crop"]["x"], clip["crop"]["y"], clip["crop"]["width"]), (0, 0, 1))
+        self.assertAlmostEqual(clip["crop"]["height"], 0.8)
+
     def test_sample_aspect_ratio_reads_the_stream_tag(self):
         fake = lambda stdout: types.SimpleNamespace(stdout=stdout, returncode=0)
         tagged = lambda value: json.dumps({"streams": [{"sample_aspect_ratio": value}]})
@@ -107,6 +125,27 @@ class AnamorphicRenderTest(unittest.TestCase):
             self.assertEqual(stream["sample_aspect_ratio"], "1:1")
             self.assertEqual(stream["display_aspect_ratio"], "9:16")
             # The source's display-space square stays square: no hidden squeeze.
+            width, height = red_marker(out)
+            self.assertAlmostEqual(width, height, delta=height * .02)
+
+    def test_manual_render_of_a_tall_source_keeps_its_proportions(self):
+        # 432x960 is a 9:20 picture, taller than the 9:16 output. The marker
+        # is a 120x120 square; the suggested crop must not squeeze it.
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            source = p / "source.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=432x960:r=15:d=4",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+                "-vf", "drawbox=x=156:y=420:w=120:h=120:color=red:t=fill",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(source),
+            ], check=True, capture_output=True)
+            crop = runner._center_crop({"width": 432, "height": 960}, "9:16", runner._sample_aspect_ratio(source))
+            out = p / "manual.mp4"
+            runner._encode_vertical(source, out, {"in_ms": 500, "out_ms": 2500, "framing": "manual",
+                "crop": crop, "captions": []}, 432, 960)
+            stream = video_stream(out)
+            self.assertEqual((stream["width"], stream["height"]), (720, 1280))
             width, height = red_marker(out)
             self.assertAlmostEqual(width, height, delta=height * .02)
 

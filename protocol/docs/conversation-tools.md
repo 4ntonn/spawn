@@ -1,6 +1,6 @@
 # Conversation tools (local reference)
 
-`spawn-backend/src/core/conversation-tools.mjs` serves the seven generated conversation descriptors in [`agents/mcp-contract/spawn-mcp-tools.v1.json`](../../agents/mcp-contract/spawn-mcp-tools.v1.json) over the [conversation negotiation](conversation-negotiation.md) state machine ([#136](https://github.com/Spawn-Backrooms/spawn/issues/136), part b). It is a local reference. A match here does not show that any host serves these tools or has them enabled.
+`spawn-backend/src/core/conversation-tools.mjs` serves the seven generated conversation descriptors in [`agents/mcp-contract/spawn-mcp-tools.v1.json`](../../agents/mcp-contract/spawn-mcp-tools.v1.json) over the [conversation negotiation](conversation-negotiation.md) state machine ([#136](https://github.com/Spawn-Backrooms/spawn/issues/136), part b). It is a local reference. A match here does not show that any host serves these tools or has them enabled. The [two-project conversation example](conversation-example.md) runs them end to end.
 
 ## Contract
 

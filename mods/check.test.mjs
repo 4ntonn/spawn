@@ -59,6 +59,101 @@ for (const author of ["abc-", "a--b"]) {
   });
 }
 
+test("rejects control characters in name and description", () => {
+  for (const [field, value] of [["name", "Neon\u0007Karaoke"], ["description", "Line one\nLine two"], ["name", "Bad\u0000Name"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
+      `expected a control-character error for ${field}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
+test("rejects bidi embedding, override and isolate controls in name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u202eekoaraK noeN"],
+    ["name", "Neon \u202aKaraoke\u202c"],
+    ["description", "Lyrics \u2066first\u2069 then the chorus"],
+    ["description", "Plays the \u2067left\u2069 track"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
+      `expected a control-character error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Right-to-left text itself is fine; only the invisible direction controls are refused.
+  const m = structuredClone(validStyle);
+  m.name = "Neon \u05e7\u05e8\u05d9\u05d5\u05e7\u05d9 Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
+test("permits U+200B word breaks in a visible Thai description", () => {
+  const m = structuredClone(validStyle);
+  m.description = "\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35\u200b\u0e0a\u0e32\u0e27\u0e42\u0e25\u0e01";
+  assert.deepEqual(checkManifest(m), []);
+});
+
+test("rejects zero-width characters in name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u200b"],
+    ["description", "\u200b"],
+    ["description", "Lyrics\u2060first"],
+    ["name", "Neon\u2060Karaoke"],
+    ["description", "Lyrics \ufefffirst"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no zero-width characters")),
+      `expected a zero-width error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
+test("rejects blank-rendering-only name and description", () => {
+  for (const [field, value] of [
+    ["name", "\u200d"],
+    ["name", " \u200c "],
+    ["name", "\u00ad\u034f"],
+    ["name", "\u2800"],
+    ["description", "\u200b\u200d"],
+    ["description", "\ufe0f"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("visible text")),
+      `expected a visible-text error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const m = structuredClone(validStyle);
+  m.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
+test("rejects lone surrogates in name and description", () => {
+  for (const [field, value] of [["name", "Neon\ud800Karaoke"], ["description", "Bad \udc00 description"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no lone surrogates")),
+      `expected a lone-surrogate error for ${field}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const m = structuredClone(validStyle);
+  m.name = "Neon \u{1F600} Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 for (const field of ["text_color", "highlight_color", "outline_color"]) {
   test(`rejects a one-element color array in ${field}`, () => {
     const m = structuredClone(validStyle);
@@ -170,6 +265,27 @@ test("CLI rejects a subdirectory named preview.png inside a mod folder", () => {
   }
 });
 
+// mods/README.md allows "an optional preview image" (singular). A folder with
+// both preview.png and preview.webp passes the per-entry allowlist today, so
+// the catalogue would have to guess which preview the author meant.
+test("CLI rejects a mod folder with both preview.png and preview.webp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-previews-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(modDir, "preview.png"), "png");
+    writeFileSync(join(modDir, "preview.webp"), "webp");
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /only one preview image/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI does not report bogus undefined folder or duplicate-id errors when id is missing", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-"));
   try {
@@ -236,6 +352,46 @@ test("CLI default scan rejects broken symlinks and symlinked directories instead
   }
 });
 
+test("CLI default scan rejects a manifest placed directly in mods/ instead of skipping it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(dir, "my-mod.json"), JSON.stringify(validStyle));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /my-mod\.json: mod manifests belong in mods\/<id>\/mod\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI default scan rejects a preview image placed directly in mods/ instead of skipping it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-preview-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    // A preview at the mods/ root belongs to no mod folder, so it would
+    // silently never publish; the stray-manifest rule already refuses the
+    // analogous misplaced mod.json.
+    writeFileSync(join(dir, "preview.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /preview\.png: preview images belong in mods\/<id>\//);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("enforces raw max length on name (60) and description (200) including exact boundary", () => {
   const exact = structuredClone(validStyle);
   exact.name = "a".repeat(60);
@@ -246,6 +402,21 @@ test("enforces raw max length on name (60) and description (200) including exact
   padded.name = " ".repeat(60) + "ok";
   padded.description = " ".repeat(200) + "ok";
   const errors = checkManifest(padded);
+  assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
+  assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
+});
+
+test("counts name and description limits in characters, not UTF-16 units", () => {
+  // Each of these emoji is one character but two UTF-16 code units.
+  const exact = structuredClone(validStyle);
+  exact.name = "\u{1F3A4}".repeat(60);
+  exact.description = "\u{1F3B5}".repeat(200);
+  assert.deepEqual(checkManifest(exact), []);
+
+  const over = structuredClone(validStyle);
+  over.name = "\u{1F3A4}".repeat(61);
+  over.description = "\u{1F3B5}".repeat(201);
+  const errors = checkManifest(over);
   assert.ok(errors.some((e) => e.includes(".name: at most 60 characters")), JSON.stringify(errors));
   assert.ok(errors.some((e) => e.includes(".description: at most 200 characters")), JSON.stringify(errors));
 });
@@ -293,6 +464,7 @@ test("rejects Stripe-style and AWS access keys like backrooms/check.mjs", () => 
     `sk_live_${"a".repeat(24)}`,
     `rk_test_${"b".repeat(24)}`,
     `${"AKIA"}${"ABCDEFGH23456789"}`,
+    `${"ASIA"}${"ABCDEFGH23456789"}`,
   ]) {
     const manifest = structuredClone(validStyle);
     manifest.description = `Use ${secret}`;
@@ -355,4 +527,75 @@ test("CLI rejects a mod.json with invalid UTF-8 bytes instead of reading them as
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("CLI rejects a preview image whose bytes are not the named format", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-bytes-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    writeFileSync(join(modDir, "preview.png"), "");
+    const empty = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(empty.status, 1, empty.stdout);
+    assert.match(empty.stderr, /preview\.png: preview image must be a PNG file/);
+
+    rmSync(join(modDir, "preview.png"));
+    writeFileSync(join(modDir, "preview.webp"), "not a webp");
+    const text = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(text.status, 1, text.stdout);
+    assert.match(text.stderr, /preview\.webp: preview image must be a WebP file/);
+
+    rmSync(join(modDir, "preview.webp"));
+    writeFileSync(join(modDir, "preview.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const signed = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(signed.status, 0, signed.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects duplicate JSON keys instead of validating only the last value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-duplicate-keys-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const file = join(modDir, "mod.json");
+    const duplicated = JSON.stringify(validStyle).replace(
+      '"kind":"caption-style"',
+      '"kind":"clip-recipe","kind":"caption-style"',
+    );
+    assert.notEqual(duplicated, JSON.stringify(validStyle));
+    writeFileSync(file, duplicated);
+    const bad = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stdout);
+    assert.match(bad.stderr, /duplicate key "kind"/);
+
+    // Braces and quoted keys inside a string value are prose, not structure.
+    const prose = structuredClone(validStyle);
+    prose.description = 'Braces {"kind":1,"kind":2} in prose.';
+    writeFileSync(file, JSON.stringify(prose));
+    const good = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("version cap is stated in the error, matching the hosted schema maximum", () => {
+  const atCap = structuredClone(validStyle);
+  atCap.version = 10000;
+  assert.deepEqual(checkManifest(atCap), []);
+  const overCap = structuredClone(validStyle);
+  overCap.version = 10001;
+  assert.deepEqual(checkManifest(overCap), [
+    "mod.json.version: a whole number from 1 to 10000",
+  ]);
 });

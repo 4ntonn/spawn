@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { roomMods } from "./modRefSchemas";
 import { task } from "./schemas";
-import { memeLookCatalogue } from "./memeLookSchemas";
+import { retainedMemeLookCatalogue } from "./memeLookSchemas";
 const s = z.string(),
   id = s.min(1),
   n = z.number().int().nonnegative(),
@@ -49,19 +49,88 @@ export const config = z.discriminatedUnion("kind", [
     workspace_mode: z.literal("clips").optional(),
     mods: roomMods.optional(),
     tool: z.enum(["clips", "memes", "affiliate"]).optional(),
-    meme_looks: memeLookCatalogue.optional(),
+    meme_looks: retainedMemeLookCatalogue.optional(),
     storyboard: s,
-    shots: z.array(
-      z.object({
-        shot_id: id,
-        description: s,
-        duration_seconds: z.number().finite().nonnegative().nullable(),
+    shots: z
+      .array(
+        z.object({
+          shot_id: id,
+          description: s,
+          duration_seconds: z
+            .number()
+            .finite()
+            .nonnegative()
+            .nullable()
+            .refine(
+              (v) => v === null || (v >= 0.1 && v <= 600),
+              {
+                message: "duration_seconds must be null or between 0.1 and 600",
+              },
+            ),
+        }),
+      )
+      // No .min()/.max() here: this is the shared room-read parser, and
+      // CONTRIBUTING.md keeps empty video drafts valid and leaves retained
+      // over-limit rooms to the server's compatibility rules (#19). The
+      // 32-shot cap applies to new writes (spawn_create_room /
+      // spawn_configure_room) and to backrooms/check.mjs templates.
+      .superRefine((shots, ctx) => {
+        const seen = new Set<string>();
+        for (let i = 0; i < shots.length; i++) {
+          // Ids compare after trimming and NFC normalization, like
+          // backrooms/check.mjs: "intro" and " intro " (or composed /
+          // decomposed spellings) are one id.
+          const shotId = shots[i]!.shot_id.trim().normalize("NFC");
+          if (seen.has(shotId)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [i, "shot_id"],
+              message: "Duplicate shot_id in shots",
+            });
+          }
+          seen.add(shotId);
+        }
       }),
-    ),
   }),
   z.object({
     kind: z.literal("research"),
-    questions: z.array(s),
+    questions: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          // Same 2048 cap backrooms/check.mjs enforces for templates —
+          // but that cap is UTF-8 *bytes* (TextEncoder), while Zod's
+          // .max() counts UTF-16 code units, so the byte refine below
+          // is what actually aligns the two for non-ASCII text.
+          .max(2048)
+          .refine((value) => new TextEncoder().encode(value).length <= 2048, {
+            message: "Question must be at most 2048 bytes",
+          }),
+      )
+      // No .min()/.max() here either: empty research drafts stay valid
+      // and retained rooms with more than 16 questions must still decode
+      // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
+      // templates keep the 1-16 bound.
+      .superRefine((questions, ctx) => {
+        // Questions compare after NFC normalization, like shot ids:
+        // composed/decomposed spellings of the same question are one
+        // question, and backrooms/check.mjs rejects duplicates in
+        // templates too.
+        const seen = new Set<string>();
+        for (let i = 0; i < questions.length; i++) {
+          const key = questions[i]!.normalize("NFC");
+          if (seen.has(key)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [i],
+              message: "Duplicate question in questions",
+            });
+          }
+          seen.add(key);
+        }
+      }),
     citation_policy: z.literal("provided_sources_only"),
   }),
   z.object({
@@ -109,12 +178,17 @@ export const content = z.discriminatedUnion("type", [
       }),
     ),
   }),
-  z.object({
-    type: z.literal("code_diff_review"),
-    diff_artifact_id: id,
-    review_artifact_id: id,
-    verdict,
-  }),
+  z
+    .object({
+      type: z.literal("code_diff_review"),
+      diff_artifact_id: id,
+      review_artifact_id: id,
+      verdict,
+    })
+    .refine((value) => value.diff_artifact_id !== value.review_artifact_id, {
+      path: ["review_artifact_id"],
+      message: "review_artifact_id must differ from diff_artifact_id",
+    }),
   z.object({
     type: z.literal("research_findings"),
     summary: s,
@@ -178,6 +252,53 @@ export const artifact = z.object({
       message: `Artifact content does not match kind ${value.kind}`,
     });
   }
+  const checkUniqueProvenanceIds = (
+    items: readonly string[],
+    field: string,
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      const key = items[i]!;
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["provenance", field, i],
+          message: `Duplicate ${field} in artifact provenance`,
+        });
+      }
+      seen.add(key);
+    }
+  };
+  checkUniqueProvenanceIds(value.provenance.context_ids, "context_ids");
+  checkUniqueProvenanceIds(
+    value.provenance.input_artifact_ids,
+    "input_artifact_ids",
+  );
+  // An artifact cannot be its own input, nor the diff/review it bundles:
+  // provenance and code_diff_review references name the earlier artifacts
+  // this one was derived from, so a self-reference is a derivation cycle
+  // of length one.
+  const selfInput = value.provenance.input_artifact_ids.indexOf(
+    value.artifact_id,
+  );
+  if (selfInput !== -1) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "input_artifact_ids", selfInput],
+      message: "Artifact must not list itself in input_artifact_ids",
+    });
+  }
+  if (
+    value.content.type === "code_diff_review" &&
+    (value.content.diff_artifact_id === value.artifact_id ||
+      value.content.review_artifact_id === value.artifact_id)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["content"],
+      message: "code_diff_review must not reference its own artifact",
+    });
+  }
 });
 const attempt = z.enum([
   "queued",
@@ -195,7 +316,11 @@ export const taskLink = z.object({
   agent_version: pos,
   workflow_id: s.nullable(),
   state: attempt,
-  artifact_ids: z.array(id),
+  artifact_ids: z
+    .array(id)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: "Duplicate artifact_id in taskLink.artifact_ids",
+    }),
   created_at: s,
 });
 export const capability = z.object({
@@ -218,6 +343,12 @@ export const capability = z.object({
   reason: s.nullable(),
   execution_mode: z.enum(["none", "disabled", "injected_test", "live"]),
   requires_confirmation: z.boolean(),
+}).refine((value) => !value.available || value.reason === null, {
+  path: ["reason"],
+  message: "Available capability must not include a reason",
+}).refine((value) => value.available || !!value.reason?.trim(), {
+  path: ["reason"],
+  message: "Unavailable capability must include a reason",
 });
 export const room = z
   .object({
@@ -308,6 +439,29 @@ export const room = z
       "capabilities",
       "name",
     );
+    // A task link names one run of one task: the same task+run linked
+    // twice is the same link twice, so reject it like every other
+    // duplicate id in this room. The same task with a different run is
+    // a different link and stays allowed. Compare structurally: `id`
+    // is only `z.string().min(1)`, so `:` is legal inside an id and a
+    // `task_id:run_id` joined key could collide across distinct pairs.
+    const linkedTaskRuns = new Map<string, Set<string>>();
+    for (let i = 0; i < value.linked_tasks.length; i++) {
+      const link = value.linked_tasks[i]!;
+      let runs = linkedTaskRuns.get(link.task_id);
+      if (runs === undefined) {
+        runs = new Set<string>();
+        linkedTaskRuns.set(link.task_id, runs);
+      }
+      if (runs.has(link.run_id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["linked_tasks", i, "task_id"],
+          message: "Duplicate task link in linked_tasks",
+        });
+      }
+      runs.add(link.run_id);
+    }
     for (let i = 0; i < value.artifacts.length; i++) {
       if (value.artifacts[i]!.room_id !== value.room_id) {
         ctx.addIssue({
@@ -374,6 +528,18 @@ export const workflow = z.object({
   created_at: s,
   updated_at: s,
 }).superRefine((value, ctx) => {
+  const contextIds = new Set<string>();
+  for (let i = 0; i < value.context_snapshot.length; i++) {
+    const contextId = value.context_snapshot[i]!.context_id;
+    if (contextIds.has(contextId)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["context_snapshot", i, "context_id"],
+        message: "Duplicate context_id in context_snapshot",
+      });
+    }
+    contextIds.add(contextId);
+  }
   // A step runs by its role: role_snapshot is the roster the workflow
   // dispatches to, so a step naming a role outside the snapshot (never
   // assigned, or gone after the role left) has no agent to run it.
@@ -389,9 +555,30 @@ export const workflow = z.object({
     }
     snapshotIds.add(roleId);
   }
+  // Artifact id lists name a set of artifacts, like taskLink.artifact_ids
+  // and artifact provenance ids: a repeated id is the same artifact listed
+  // twice, at workflow level and inside a step alike.
+  const checkUniqueArtifactIds = (
+    items: readonly string[],
+    path: (string | number)[],
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      if (seen.has(items[i]!)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...path, i],
+          message: "Duplicate artifact_id in artifact_ids",
+        });
+      }
+      seen.add(items[i]!);
+    }
+  };
+  checkUniqueArtifactIds(value.artifact_ids, ["artifact_ids"]);
   const stepIds = new Set<string>();
   for (let i = 0; i < value.steps.length; i++) {
     const step = value.steps[i]!;
+    checkUniqueArtifactIds(step.artifact_ids, ["steps", i, "artifact_ids"]);
     if (stepIds.has(step.step_id)) {
       ctx.addIssue({
         code: "custom",
@@ -415,7 +602,9 @@ export const association = z
     (v) =>
       v.association.task_id === v.task.task_id &&
       v.association.run_id === v.task.run.run_id &&
-      v.association.agent_id === v.task.agent_id,
+      v.association.agent_id === v.task.agent_id &&
+      (v.task.run.agent_version === undefined ||
+        v.association.agent_version === v.task.run.agent_version),
   );
 export const workflowResponse = z
   .object({ room, workflow })
@@ -428,16 +617,26 @@ export const event = z.object({
   data: z.record(s, z.unknown()),
   created_at: s,
 });
-export const projection = z.object({
-  room_id: id,
-  kind,
-  name: s,
-  description: s,
-  artifact_summaries: z.array(
-    z.object({ artifact_id: id, kind: artifactKind, title: s }),
-  ),
-  published_at: s,
-});
+export const projection = z
+  .object({
+    room_id: id,
+    kind,
+    name: s,
+    description: s,
+    artifact_summaries: z.array(
+      z.object({ artifact_id: id, kind: artifactKind, title: s }),
+    ),
+    published_at: s,
+  })
+  .refine(
+    (value) =>
+      new Set(value.artifact_summaries.map((entry) => entry.artifact_id))
+        .size === value.artifact_summaries.length,
+    {
+      path: ["artifact_summaries"],
+      message: "Duplicate artifact_id in artifact_summaries",
+    },
+  );
 
 /** Immutable, public META-00 export; no room or owner data. */
 const metaVersion = z.union([z.literal(1), z.literal(2)]);
@@ -450,7 +649,19 @@ export const publishedMetaTemplate = z.object({
   launch_profile: metaProfile, required_capabilities: z.array(z.string()),
   source_identity: z.object({ name: z.string(), symbol: z.string() }).strict(),
   configuration: z.object({ kind: z.literal("coding"), description: z.string(), brief: z.string(), config: z.object({ kind: z.literal("coding"), language: z.null(), repository_label: z.null() }).strict() }).strict(),
-  roles: z.array(z.object({ role: z.enum(["researcher", "artist", "builder", "reviewer"]), instruction: z.string() }).strict()),
+  roles: z
+    .array(
+      z
+        .object({
+          role: z.enum(["researcher", "artist", "builder", "reviewer"]),
+          instruction: z.string(),
+        })
+        .strict(),
+    )
+    .refine(
+      (roles) => new Set(roles.map((entry) => entry.role)).size === roles.length,
+      { message: "Duplicate role in publishedMetaTemplate.roles" },
+    ),
   examples: z.array(z.string()), export_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
 }).strict().refine(matchingMetaProfile);
 export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>

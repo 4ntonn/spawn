@@ -2,10 +2,13 @@ import { z } from "zod";
 import type { PublicServiceOffer } from "../collaboration-contracts";
 import type { RoomCapability } from "../room-contracts";
 import { assert, bytes, hash } from "../common";
+import { identifier } from "../compute-credit-contracts";
 import {
   acceptanceSchema,
   artifactManifestSchema,
   quoteSchema,
+  retainedServiceCardSchema,
+  retainedTermsSchema,
   reviewSchema,
   serviceCardSchema,
   termsSchema,
@@ -71,10 +74,20 @@ export function createServiceCard(
     422,
   );
   const available = offer.enabled && capability.available;
-  const capabilityReason =
+  // unavailable_reason is an identifier, but RoomCapability.reason is a
+  // free-form string: a descriptive reason ("provider quota exceeded") is
+  // not a valid identifier, so keep it only when it parses as one and fall
+  // back to the generic code otherwise — same as a blank reason. Passing
+  // the raw string through made the card unpublishable (the schema parse
+  // below threw COMMISSION_CONTRACT_INVALID) for any room whose capability
+  // carried a human-readable reason.
+  const rawReason =
     typeof capability.reason === "string" && capability.reason.trim().length > 0
       ? capability.reason
       : "CAPABILITY_UNAVAILABLE";
+  const capabilityReason = identifier.safeParse(rawReason).success
+    ? rawReason
+    : "CAPABILITY_UNAVAILABLE";
   // Pick fields explicitly: even a trusted object with extra fields cannot leak them.
   return parse(serviceCardSchema, {
     schema_version: "room_service.v1",
@@ -108,9 +121,36 @@ export function validateCommissionTerms(
   currentCard: RoomServiceCard,
   now: number,
 ): CommissionTerms {
+  return validateTerms(value, currentCard, now, termsSchema);
+}
+
+// Lifecycle re-read of terms the prior writer accepted: the same authority
+// checks as a new submission, but the retained text rule, so a retained
+// blank-only brief or acceptance test does not strand the order at quote,
+// acceptance, manifest or review time. New writes still go through
+// `validateCommissionTerms` and are rejected (see
+// commissioning-protocol.test.ts, "retained terms (prior-writer)
+// lifecycle"). The terms are returned unchanged either way, so digests
+// computed from them are identical.
+export function validateRetainedCommissionTerms(
+  value: unknown,
+  currentCard: RoomServiceCard,
+  now: number,
+): CommissionTerms {
+  return validateTerms(value, currentCard, now, retainedTermsSchema);
+}
+
+function validateTerms(
+  value: unknown,
+  currentCard: RoomServiceCard,
+  now: number,
+  schema: z.ZodType<CommissionTerms>,
+): CommissionTerms {
   assertValidTime(now);
-  const terms = parse(termsSchema, value);
-  const card = parse(serviceCardSchema, currentCard);
+  const terms = parse(schema, value);
+  // The resolver returns an existing authoritative card, including cards
+  // published before the visible-text write rule. Preserve its exact hash.
+  const card = parse(retainedServiceCardSchema, currentCard);
   assert(
     terms.service_card_hash === hash(card) &&
       terms.recipient_service_id === card.service_id &&
@@ -146,7 +186,7 @@ export function validateCommissionQuote(
   now: number,
 ): CommissionQuote {
   assertValidTime(now);
-  const checkedTerms = parse(termsSchema, terms);
+  const checkedTerms = parse(retainedTermsSchema, terms);
   const quote = parse(quoteSchema, value);
   assert(
     quote.order_id === checkedTerms.order_id &&
@@ -182,7 +222,7 @@ export function commissionOperationDigest(
 ): string {
   return hash({
     schema_version: "commission_acceptance.v1",
-    terms: parse(termsSchema, terms),
+    terms: parse(retainedTermsSchema, terms),
     quote: parse(quoteSchema, quote),
   });
 }
@@ -212,7 +252,7 @@ export function validateCommissionAcceptance(
 ): string {
   assertValidTime(now);
   assert(isPlainRecord(current), "COMMISSION_CONTRACT_INVALID", 422);
-  const checkedTerms = validateCommissionTerms(terms, current.card, now);
+  const checkedTerms = validateRetainedCommissionTerms(terms, current.card, now);
   const checkedQuote = validateCommissionQuote(quote, checkedTerms, now);
   assert(current.revoked === false, "GRANT_REVOKED", 409);
   assert(current.terms_hash === hash(checkedTerms), "TERMS_CHANGED", 409);
@@ -259,7 +299,7 @@ export function validateCandidateManifest(
   value: unknown,
   terms: CommissionTerms,
 ): CommissionManifest {
-  const checkedTerms = parse(termsSchema, terms);
+  const checkedTerms = parse(retainedTermsSchema, terms);
   const manifest = parse(artifactManifestSchema, value);
   assert(
     manifest.order_id === checkedTerms.order_id &&
@@ -329,7 +369,7 @@ export function validateCommissionReview(
   },
   completedRevisions: number,
 ) {
-  const checkedTerms = parse(termsSchema, terms);
+  const checkedTerms = parse(retainedTermsSchema, terms);
   const checkedManifest = validateCandidateManifest(manifest, checkedTerms);
   assert(isPlainRecord(currentReviewer), "REVIEW_AUTHORITY_REQUIRED", 403);
   assert(
