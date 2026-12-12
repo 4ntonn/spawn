@@ -9,6 +9,14 @@ export const CREATOR_RETENTION = {
   historyPageMax: 50,
 } as const;
 
+// Same blank-rendering set as providerDisplaySchema's hasVisibleContent:
+// trim() removes none of U+2800/U+200B/U+115F/U+0085, so a pipeline_id of
+// only those characters names no pipeline a reader can see.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
+const hasVisibleContent = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+
 type Scope = { owner_id: string; project_id: string };
 type RecordRow = { body: string; body_hash: string };
 
@@ -74,7 +82,7 @@ function validateRunRecord(
     422,
   );
   assert(
-    typeof run.pipeline_id === "string" && run.pipeline_id.trim().length > 0,
+    typeof run.pipeline_id === "string" && hasVisibleContent(run.pipeline_id),
     "CREATOR_RECORD_INVALID",
     422,
   );
