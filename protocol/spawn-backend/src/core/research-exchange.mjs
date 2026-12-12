@@ -50,7 +50,12 @@ const path = v => {
   check(!/["<>|?*]/.test(v) && v.split("/").every(s =>
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split(".")[0])));
 };
-const portablePaths = {validate:path,key:v=>v.toLowerCase()};
+// Fresh admission is portable: case-colliding spellings are one file on
+// case-insensitive filesystems, and canonically equivalent spellings
+// (composed vs decomposed "caf\u00e9") are one file on normalization-
+// insensitive filesystems (default APFS), so both share one duplicate key.
+// Retained reads keep the exact-spelling key below.
+const portablePaths = {validate:path,key:v=>v.normalize("NFC").toLowerCase().normalize("NFC")};
 const retainedPaths = {validate:retainedPath,key:v=>v};
 function source(v, paths) {
   if (v?.kind === "file") {
