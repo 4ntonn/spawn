@@ -69,6 +69,8 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
             "e\u2800n",
             "\uffa0",
             "e\uffa0n",
+            "\u1160",
+            "e\u1160n",
             "\u034f",
             "e\u034fn",
         ):
@@ -98,6 +100,13 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
         self.assertEqual(
             result["language"], "\u0939\u093f\u0928\u094d\u200d\u0926\u0940"
         )
+        # Interior whitespace between visible characters stays too.
+        result = normalize_transcript(
+            {"language": "zh Hans", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(result["language"], "zh Hans")
 
     def test_rejects_blank_only_joiner_and_variation_selector_labels(self):
         # Joiners and variation selectors only modify a visible base
@@ -112,6 +121,8 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
             "\U000e0100",
             "\u200d\ufe0f",
             " \u200d ",
+            "\u200d \u200c",
+            "\ufe0f \u200d",
         ):
             with self.subTest(language=bad_language):
                 with self.assertRaises(PolicyError) as caught:
