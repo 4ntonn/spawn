@@ -37,8 +37,10 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
     getBlockHeight:()=>connection.getBlockHeight('confirmed'),
     getFeeForMessage:async bytes=>{
       requireCondition(typeof bytes==='string'&&bytes.length>0&&BASE64_PATTERN.test(bytes),'INVALID_MESSAGE_BASE64');
+      const rawBytes=Buffer.from(bytes,'base64');
+      requireCondition(rawBytes.toString('base64')===bytes,'INVALID_MESSAGE_BASE64');
       let message:Message;
-      try{message=Message.from(Buffer.from(bytes,'base64'));}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
+      try{message=Message.from(rawBytes);}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
       const result=await connection.getFeeForMessage(message,'confirmed');
       requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result)&&Object.hasOwn(result,'value'),'INVALID_FEE_RESPONSE');
       const value=result.value;
@@ -86,6 +88,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
         const rawB64=currentData[0];const encoding=currentData[1];
         if(typeof rawB64!=='string'||encoding!=='base64'||!BASE64_PATTERN.test(rawB64))return base;
         const data=Buffer.from(rawB64,'base64');
+        if(data.toString('base64')!==rawB64)return base;
         const expectedRent=await connection.getMinimumBalanceForRentExemption(data.length,'confirmed');
         // Anything besides runtime account allocation rent is an unexplained debit and blocks preparation.
         if(numberLamports(current.lamports)!==numberLamports(expectedRent))return base;
