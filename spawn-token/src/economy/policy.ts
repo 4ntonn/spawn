@@ -7,7 +7,13 @@ export function onlyFields(value:object,fields:readonly string[],code:string):vo
 export function lamports(value:unknown):bigint {requireCondition(typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(value)&&value.length<=80,'INVALID_LAMPORT_AMOUNT');return BigInt(value);}
 export function amount(value:bigint):Lamports{return String(value) as Lamports;}
 export function publicKey(value:string):string {requireCondition(typeof value==='string','INVALID_PUBLIC_KEY');let key:PublicKey;try{key=new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}requireCondition(key.toBase58()===value&&!key.equals(PublicKey.default),'INVALID_PUBLIC_KEY');return value;}
-export function frozen<T>(value:T):T {if(value!==null&&typeof value==='object'){for(const item of Object.values(value))frozen(item);Object.freeze(value);}return value;}
+// Visit each object once, like isDeeplyFrozen below: structuredClone
+// preserves cycles and shared references, so a cyclic value reaching a
+// frozen verdict (for example a cyclic proposal agent_id, which evaluates
+// to a blocked identity mismatch) must not recurse until the stack
+// overflows, and a doubling shared-object DAG must not be re-walked per
+// reference.
+export function frozen<T>(value:T,seen=new Set<object>()):T {if(value!==null&&typeof value==='object'&&!seen.has(value)){seen.add(value);for(const item of Object.values(value))frozen(item,seen);Object.freeze(value);}return value;}
 function isDeeplyFrozen(value:unknown,seen=new Set<object>()):boolean{
  try{
   if(value===null||typeof value!=='object')return true;
@@ -115,15 +121,16 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
 /** Stored audit entries come from recordEconomyProposal. Evaluating re-reads that stored list, so a
  * corrupted or forged entry must fail closed with a typed error instead of crashing with a raw
  * TypeError or silently undercounting the reserved budget. Recording appends to the same list, so it
- * runs the same check before it searches the list or copies it forward. Only eligible_human_review entries reach
- * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
- * counted and stays readable even when a writer before #165 stored it without validation. When
+ * runs the same check before it searches the list or copies it forward, and economyTreasuryReport
+ * runs it before counting the list, so a duplicated or forged entry cannot inflate its counts. Only eligible_human_review entries reach
+ * the reserved sum, so only their proposal is checked field by field; a blocked entry never
+ * reaches that sum and stays readable even when a writer before #165 stored it without validation. When
  * evaluating, the caller also passes the normalized binding and policy: an eligible entry that
  * reaches this policy's reserved sum (same economy and policy version) must be one this policy
  * could have produced — an action outside allowed_actions, or a request above
  * max_proposal_lamports, is forged. Entries from another economy or policy version belong to a
  * different policy and are not judged against this one. */
-function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
+export function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
@@ -161,7 +168,7 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
 // never hold two eligible entries for one proposal. A duplicated eligible
 // entry would count its reservation twice toward the reserved budget and
 // veto legitimate proposals, so it is forged/corrupt like the entries above.
-function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
+export function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
  const seen=new Set<string>();
  for(const item of audit){
   if(item.status!=='eligible_human_review')continue;

@@ -78,7 +78,21 @@ export class NativeResearchBridge {
   }
   async abort(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'abort');
-    await this.native.stop({ ...binding.selector });
-    await this.openConversation(binding.conversation_id).abort();
+    // Both effects are attempted: a failing native stop must not leave the
+    // live conversation running, and the first failure surfaces.
+    let failure: unknown;
+    let failed = false;
+    try {
+      await this.native.stop({ ...binding.selector });
+    } catch (error) {
+      failure = error;
+      failed = true;
+    }
+    try {
+      await this.openConversation(binding.conversation_id).abort();
+    } catch (error) {
+      if (!failed) { failure = error; failed = true; }
+    }
+    if (failed) throw failure;
   }
 }

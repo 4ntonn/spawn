@@ -77,6 +77,25 @@ export class OAuthError extends Error {
   }
 }
 
+// RFC 6749 §3.1: request parameters MUST NOT be included more than once.
+// URLSearchParams.get() is first-wins, so a duplicated parameter would let
+// this module validate one value while a host re-parsing the same request
+// last-wins acts on another (e.g. grant_type=refresh_token first skips the
+// code_verifier check here, then grant_type=authorization_code is what the
+// host redeems; or client_id=claude first returns null for the host's
+// pre-registered path while the host sees the CIMD client_id second).
+// Reject duplicates before looking at any value, so neither ordering slips
+// through and the error is never redirectable to an untrusted redirect_uri.
+function rejectDuplicateParams(params) {
+  const seen = new Set();
+  for (const key of params.keys()) {
+    if (seen.has(key)) {
+      throw new OAuthError("invalid_request", `duplicate parameter: ${key}`);
+    }
+    seen.add(key);
+  }
+}
+
 function trimTrailingSlash(value) {
   return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
 }
@@ -103,7 +122,6 @@ function parseScope(scope) {
  * because Claude Code declares it. Everything else must match exactly.
  */
 export function redirectUriMatches(registered, requested) {
-  if (registered === requested) return true;
   let a;
   let b;
   try {
@@ -112,6 +130,13 @@ export function redirectUriMatches(registered, requested) {
   } catch {
     return false;
   }
+  // No fragment or credentials in a redirect_uri (RFC 6749 §3.1.2), even
+  // when the requested value repeats the registered one exactly — the
+  // exact-match shortcut must not bypass the checks below.
+  if (registered.includes("#") || requested.includes("#") || a.username !== "" || b.username !== "" || a.password !== "" || b.password !== "") {
+    return false;
+  }
+  if (registered === requested) return true;
   if (a.protocol !== "http:" || b.protocol !== "http:") return false;
   if (!LOOPBACK_HOSTS.has(a.hostname) || a.hostname !== b.hostname) return false;
   return (
@@ -129,7 +154,13 @@ export function redirectUriMatches(registered, requested) {
 function isLoopbackRedirect(uri) {
   try {
     const u = new URL(uri);
-    return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
+    return (
+      u.protocol === "http:" &&
+      LOOPBACK_HOSTS.has(u.hostname) &&
+      !uri.includes("#") &&
+      u.username === "" &&
+      u.password === ""
+    );
   } catch {
     return false;
   }
@@ -460,6 +491,7 @@ export function createClaudeOAuth(config = {}) {
    */
   async function validateAuthorizeRequest(input) {
     const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
     const clientId = params.get("client_id") ?? "";
     if (!isMetadataClientId(clientId)) return null;
     const client = await resolveMetadataClient(clientId);
@@ -504,6 +536,7 @@ export function createClaudeOAuth(config = {}) {
    */
   async function validateTokenClient(input, headers) {
     const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
     const clientId = params.get("client_id") ?? "";
     if (!isMetadataClientId(clientId)) return null;
     if (params.has("client_secret") || /^Basic\s/i.test(headers?.get("authorization") ?? "")) {

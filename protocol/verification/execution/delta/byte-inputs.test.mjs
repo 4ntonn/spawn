@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { STAGE, prepareDelta, verifyDeltaRiscZeroBytes } from './verify.mjs';
 import { verifyDeltaOpenVmBytes } from './openvm/verify.mjs';
+import { extractCertificate } from './native-attribution.mjs';
 
 const file = name => fileURLToPath(new URL(name, import.meta.url));
 const passDelivery = JSON.parse(readFileSync(file('fixtures/pass.json'), 'utf8'));
@@ -65,5 +67,30 @@ test('verifyDeltaRiscZeroBytes and verifyDeltaOpenVmBytes reject detached receip
     const revocable = Proxy.revocable({}, {});
     revocable.revoke();
     await assert.rejects(verifyFn(revocable.proxy), /wrong selected Delta candidate bytes/);
+  }
+});
+
+test('extractCertificate hardens Uint8Array snapshots across detached, OOB resized, revoked Proxy, forged subclass, and cross-realm inputs', () => {
+  const source = Buffer.from('-- spawn.delta-w6-certificate.v1 deadbeef\ntheorem t : True := trivial\n', 'utf8');
+  const change = {
+    bytes: source.length,
+    after_sha256: 'sha256:' + createHash('sha256').update(source).digest('hex'),
+  };
+
+  const crossSource = vm.runInNewContext(`new Uint8Array(${JSON.stringify([...source])})`);
+  assert.equal(crossSource instanceof Uint8Array, false);
+  assert.deepEqual(extractCertificate(crossSource, change), Buffer.from('deadbeef', 'hex'));
+
+  const detached = detachedUint8Array(source);
+  const rab = new ArrayBuffer(source.length, { maxByteLength: source.length + 16 });
+  const oob = new Uint8Array(rab, 0, source.length);
+  rab.resize(2);
+  const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array(source), {});
+  revoke();
+  class ForgedLength extends Uint8Array { get length() { return source.length; } }
+  const forged = new ForgedLength(source.length + 16);
+
+  for (const bad of [detached, oob, revoked, forged, new Uint16Array([1, 2])]) {
+    assert.throws(() => extractCertificate(bad, change), /changed Lean source bytes mismatch/);
   }
 });

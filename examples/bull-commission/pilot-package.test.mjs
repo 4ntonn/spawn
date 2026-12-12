@@ -414,3 +414,11 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
   await data.add('buyer-consent-0', 'consent', Buffer.from([0xff]));
   await assert.rejects(data.inspect(), /invalid_json/);
 });
+
+test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
+  const data = await fixture(t);
+  for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
+  }
+});

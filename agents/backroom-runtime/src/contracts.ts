@@ -228,8 +228,23 @@ export function interruptible<T>(
 }
 
 export function canonicalJson(input: unknown): string {
+  // Depth alone does not bound expansion: a shared-object DAG (the same child
+  // referenced from both keys, ~20 levels deep) or an array repeating one long
+  // string expands to tens/hundreds of millions of output characters from a
+  // tiny in-memory graph, and callers only size-check the finished string
+  // (wire bytes, selector, tool arguments). Charge every visited node plus
+  // every string/key character against one budget well above the largest
+  // legitimate input (a research binding basis is ~164k characters) and fail
+  // closed before materializing the expansion.
+  let budget = 1_000_000;
+  const charge = (units: number) => {
+    budget -= units;
+    requireCondition(budget >= 0, 'NATIVE_JSON_TOO_LARGE');
+  };
   const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
+    charge(1);
+    if (typeof value === 'string') charge(value.length);
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
@@ -255,7 +270,7 @@ export function canonicalJson(input: unknown): string {
     return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, descriptor]) => `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`)
+      .map(([key, descriptor]) => { charge(key.length); return `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`; })
       .join(',')}}`;
   };
   return encode(input, 0);

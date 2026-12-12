@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
+import { constants, openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
@@ -48,8 +48,13 @@ function readBoundedFd(fd, limit) {
   return bytes;
 }
 
+// O_NONBLOCK so opening a FIFO (or other non-regular file) cannot block
+// forever before readBoundedFd's isFile check gets to refuse it. It has no
+// effect on the regular files these readers accept.
+const openReadOnly = path => openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+
 export function boundedFile(path, limit) {
-  const fd = openSync(path, 'r');
+  const fd = openReadOnly(path);
   try {
     return readBoundedFd(fd, limit);
   } finally {
@@ -97,7 +102,7 @@ export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, r
   }
   // Execute the very same open inode we hashed. A renamed pathname cannot
   // substitute another program between the digest check and execution.
-  const fd = openSync(resolve(localVerifier), 'r');
+  const fd = openReadOnly(resolve(localVerifier));
   let verified;
   try {
     let verifierBytes;
