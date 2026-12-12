@@ -49,6 +49,7 @@ function indexRows(sql,kind,ns,condition,...args) {
  * session-fenced transaction. A rejected admission cannot strand the cursor. */
 export function prepareLocalResearchCapacity(sql,scopes) {
   const validated=[];
+  const seenScopes=new Set();
   try {
     if(!Array.isArray(scopes))throw Error('RESEARCH_CAPACITY_SCOPE');
     for(let i=0;i<scopes.length;i++){
@@ -57,7 +58,12 @@ export function prepareLocalResearchCapacity(sql,scopes) {
       if(!Array.isArray(entry)||entry.length!==2||!Object.hasOwn(entry,0)||!Object.hasOwn(entry,1))throw Error('RESEARCH_CAPACITY_SCOPE');
       const kind=entry[0], ns=entry[1];
       validateScope(kind,ns);
-      validated.push([kind,ns]);
+      // The same scope named twice is one namespace: advancing once per
+      // entry would page past the one-page-per-namespace bound below, so
+      // a caller repeating a scope (or padding the list with it) could
+      // backfill the whole table in a single call.
+      const scopeKey=kind+'\0'+ns;
+      if(!seenScopes.has(scopeKey)){seenScopes.add(scopeKey);validated.push([kind,ns]);}
     }
   } catch {
     throw Error('RESEARCH_CAPACITY_SCOPE');
