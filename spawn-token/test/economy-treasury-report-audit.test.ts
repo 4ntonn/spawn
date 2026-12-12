@@ -9,7 +9,7 @@ import {MINT,WALLET} from './fixtures.js';
 // recordEconomyProposal run on the same list. A duplicated eligible
 // proposal_id was counted twice, and a malformed blocked row (for example
 // one claiming can_sign) was counted as a real blocked proposal. The report
-// now runs requireStoredAuditEntry + requireUniqueEligibleProposalIds
+// now runs requireStoredAuditEntry + requireUniqueProposalIds
 // before counting, with the same legacy-blocked readability as evaluate.
 const binding:EconomyBinding={
  economy_id:'economy_01',agent_id:'agent_01',owner_id:'owner_01',launch_intent_id:'launch_01',
@@ -54,6 +54,17 @@ describe('economyTreasuryReport stored audit validation',()=>{
   expect(report([item,item])).toThrow('INVALID_PROPOSAL_AUDIT');
   // The same proposal recorded once still counts once.
   expect(economyTreasuryReport(ledger,[item]).proposal_count).toBe(1);
+ });
+
+ it('rejects a duplicated blocked proposal_id instead of counting it twice',()=>{
+  const item=blocked('p1');
+  expect(report([item,item])).toThrow('INVALID_PROPOSAL_AUDIT');
+  // One id cannot be both blocked and eligible either: recordEconomyProposal
+  // is idempotent by proposal_id whatever the status.
+  expect(report([item,eligible('p1')])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(economyTreasuryReport(ledger,[item])).toMatchObject({
+   proposal_count:1,blocked_proposal_count:1,
+  });
  });
 
  it('rejects a malformed blocked entry instead of counting it as blocked',()=>{
