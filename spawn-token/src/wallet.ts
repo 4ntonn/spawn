@@ -3,6 +3,10 @@ import bs58 from 'bs58';
 import { validatePreparedLaunch,lamports } from './launch.js';
 import { LaunchError, cloneStructured, isRecord, requireCondition, sha256 } from './metadata.js';
 import type { WalletAdapter, WalletBridge, LaunchRpc, Clock, PreparedLaunch, WalletSubmission } from './types.js';
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+const typedArraySet=typedArrayProto.set;
 function normalizeTransaction(value:unknown,code:string):Transaction {
   try {
     requireCondition(isRecord(value),code);
@@ -19,7 +23,11 @@ function normalizeTransaction(value:unknown,code:string):Transaction {
       code
     );
     // Both signers retain their own transaction. Verify a private copy of its wire data.
-    const bytes=Buffer.from(serializeFn.call(candidate,{requireAllSignatures:false,verifySignatures:false}));
+    const serialized:unknown=serializeFn.call(candidate,{requireAllSignatures:false,verifySignatures:false});
+    requireCondition(typedArrayTag.call(serialized)==='Uint8Array',code);
+    const byteLength=typedArrayLength.call(serialized) as number;
+    const bytes=Buffer.allocUnsafe(byteLength);
+    typedArraySet.call(bytes,serialized as Uint8Array);
     return Transaction.from(bytes);
   } catch (error) {
     if (error instanceof LaunchError) throw error;
