@@ -752,9 +752,11 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // The IHDR fields after the dimensions are defined values, not free
     // bytes: color type 1 does not exist, bit depth 4 is not allowed for
     // truecolor with alpha (type 6), compression/filter methods other
-    // than 0 are undefined, and interlace is 0 or 1. Each mutation keeps
+    // than 0 are undefined, and interlace is 0 or 1; width and height are
+    // likewise bounded below 2^31, so setting either dimension's top byte
+    // to 0x80 is invalid too. Each mutation keeps
     // the signature, IDAT and IEND, yet no decoder can render the file.
-    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2]]) {
+    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
       const badIhdr = Buffer.from(validPng);
       badIhdr[offset] = value;
       writeFileSync(join(modDir, "preview.png"), badIhdr);
