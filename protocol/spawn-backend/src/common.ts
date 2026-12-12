@@ -183,11 +183,18 @@ export function noSecrets(s: string): boolean {
 // The credential shapes below mirror the SECRET list the mods and
   // backrooms checkers already refuse, so an unlabeled Stripe, GitHub or
   // AWS credential cannot pass here just because no "api_key=" label or
-  // Bearer prefix precedes it. AWS key ids are upper-case, so that shape is
+  // Bearer prefix precedes it. The labeled alternative also covers the other
+  // canonical config labels (client_secret, auth/refresh token, private_key,
+  // a bare secret): a generic value under those labels has no recognizable
+  // shape either. The label may be quoted (pasted JSON/YAML) and `secret` may
+  // carry a word prefix (webhook_secret, app_secret) or a _key suffix, since
+  // \b cannot match after an underscore. A value that is exactly a redacted /
+  // placeholder marker still passes, as the quoted and *_secret forms did
+  // before they were covered. AWS key ids are upper-case, so that shape is
   // matched case-sensitively, as in those checkers: under the i flag any
   // 20-letter word starting "asia" (asianamericanstudies.cornell.edu) matched.
   return (
-    !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S{8,})/i.test(
+    !/(?:\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)["](?:\s|$|[,}\]]))[^"\s]{8,}|['](?!(?:redacted|placeholder|changeme|example)['](?:\s|$|[,}\]]))[^'\s]{8,}|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
       s,
     ) && !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s)
   );
