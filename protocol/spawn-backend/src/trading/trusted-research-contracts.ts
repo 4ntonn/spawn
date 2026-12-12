@@ -23,7 +23,7 @@ const scope = z.object({ owner_id: researchId, project_id: researchId, room_id: 
 export const researchIntervalSchema = z.object({ start_ms: researchClock, end_ms: researchClock }).strict()
   .refine(v => v.start_ms < v.end_ms);
 export const researchRatioSchema = z.object({
-  numerator: z.string().regex(/^-?(0|[1-9][0-9]{0,29})$/),
+  numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,29})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,29}$/),
 }).strict();
 export const researchClocksSchema = z.object({
