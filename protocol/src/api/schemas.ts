@@ -142,12 +142,33 @@ export const run = z
       }
     }
   })
-  .transform((value) => {
-    const attempt = value.attempts?.length
-      ? value.attempts.reduce((latest, item) =>
+  .transform((value, ctx) => {
+    const attempts = value.attempts;
+    const completeAttempts = attempts !== undefined &&
+      (value.attempt_count === undefined || value.attempt_count === attempts.length);
+    const attempt = completeAttempts && attempts.length
+      ? attempts.reduce((latest, item) =>
           item.number >= latest.number ? item : latest,
         )
       : undefined;
+
+    // A truncated history may omit the actual latest attempt.
+    if (completeAttempts) {
+      if (value.attempt_id !== undefined && value.attempt_id !== attempt?.attempt_id) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempt_id"],
+          message: "run.attempt_id must match the latest attempt",
+        });
+      }
+      if (value.error && value.error.code !== attempt?.error_code) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["error", "code"],
+          message: "run.error.code must match the latest attempt error_code",
+        });
+      }
+    }
     return {
       ...value,
       attempt_id: value.attempt_id ?? attempt?.attempt_id,
