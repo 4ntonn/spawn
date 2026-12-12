@@ -38,6 +38,22 @@ describe("creator-media-policy guards", () => {
     ).toThrow(DomainError);
   });
 
+  it("rejects an ftyp box whose size cuts a compatible brand in half", () => {
+    // 18 bytes: box header, major brand, minor version, then half a brand.
+    const mp4 = makeMp4Header().slice(0, 18);
+    new DataView(mp4.buffer).setUint32(0, 18);
+    expect(() => assertCreatorVideoHeader(mp4, "video/mp4")).toThrow(DomainError);
+    const qt = new Uint8Array(18);
+    new DataView(qt.buffer).setUint32(0, 18);
+    qt.set([0x66, 0x74, 0x79, 0x70], 4); // ftyp
+    qt.set([0x71, 0x74, 0x20, 0x20], 8); // "qt  "
+    expect(() =>
+      assertCreatorSourceHeader(qt, { sha256: creatorBytesDigest(qt), bytes: qt.length, mime_type: "video/quicktime" }),
+    ).toThrow(DomainError);
+    // Whole-brand sizes still verify.
+    expect(() => assertCreatorVideoHeader(makeMp4Header(), "video/mp4")).not.toThrow();
+  });
+
   it("rejects non-zero offset and invalid expected.bytes for mp4/webm in assertCreatorSourceHeader", () => {
     const mp4 = makeMp4Header();
     const sha256 = creatorBytesDigest(mp4);
