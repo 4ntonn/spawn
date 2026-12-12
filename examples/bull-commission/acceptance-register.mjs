@@ -304,6 +304,19 @@ export function* enumerateAcceptanceRows(register,filters={}){
   check(known.has(k)&&typeof v==='string'&&v.length>0,'filter '+k);
   if(k==='network'||k==='destination')check(networks.includes(v),'filter '+k);
  }
+ // A mistyped kind/capability/role/room/asset_path otherwise enumerates zero
+ // rows and the CLI exits 0 printing nothing, which reads as "no such rows in
+ // the register" instead of "no such filter value". Network and destination
+ // already fail closed above; hold the other filters to the register itself.
+ const knownValues={
+  kind:new Set(register.capabilities.map(c=>c.kind)),
+  capability:new Set(register.capabilities.map(c=>c.capability)),
+  role:new Set(register.capabilities.flatMap(c=>c.roles)),
+  room:new Set(register.contexts.map(c=>c.room)),
+  asset_path:new Set(register.capabilities.map(c=>c.asset_path).filter(Boolean)),
+ };
+ for(const [k,values] of Object.entries(knownValues))
+  if(filters[k]!==undefined)check(values.has(filters[k]),'filter '+k);
  for(const c of register.capabilities){
   if(['network','capability','kind','destination','asset_path'].some(k=>filters[k]!==undefined&&filters[k]!==c[k]))continue;
   for(const context of register.contexts){

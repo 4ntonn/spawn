@@ -82,6 +82,8 @@ if(existsSync(location)){
   assert.ok(rows.some(x=>x.context_kind==='stage'&&x.contributor==='agent'&&x.role==='arbiter'));
   assert.ok(rows.some(x=>x.context_kind==='peer_direction'&&x.target==='CLIPS-00'));
   assert.throws(()=>[...enumerateAcceptanceRows(r,{network:'imaginary'})]);
+  for(const filter of [{kind:'imaginary'},{capability:'imaginary'},{role:'imaginary'},{room:'imaginary'},{asset_path:'imaginary'}])
+   assert.throws(()=>[...enumerateAcceptanceRows(r,filter)],/filter/,JSON.stringify(filter));
 });
 test('rows CLI rejects a repeated filter instead of silently keeping the last value',()=>{
 const result=spawnSync(process.execPath,[fileURLToPath(location),'--rows','network=base','network=solana'],{encoding:'utf8'});
