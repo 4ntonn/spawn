@@ -289,7 +289,17 @@ export const runDiagnostics = z.object({
             })
             .optional(),
         }),
-      }),
+      }).refine(
+        (call) =>
+          call.spent_micro_usd === null ||
+          call.diagnostic.settlement === undefined ||
+          call.diagnostic.settlement.settled_micro_usd === call.spent_micro_usd,
+        {
+          path: ["diagnostic", "settlement", "settled_micro_usd"],
+          message:
+            "runDiagnostics call diagnostic.settlement.settled_micro_usd must match spent_micro_usd",
+        },
+      ),
     )
     .max(8)
     .refine(
