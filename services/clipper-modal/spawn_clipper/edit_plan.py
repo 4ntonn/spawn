@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import unicodedata
+from decimal import Decimal
 
 from spawn_clipper.policy import (
     MAX_CAPTION_WORDS,
@@ -41,6 +43,79 @@ def _strict_equal(left: object, right: object) -> bool:
     if isinstance(left, list) and isinstance(right, list):
         return len(left) == len(right) and all(_strict_equal(a, b) for a, b in zip(left, right))
     return left == right
+
+
+def _canonical_number(value: float) -> str:
+    # ECMAScript Number::toString, as used by the TypeScript producer of the
+    # shared fixture: 1.0 -> "1", 0.00001 stays decimal, 1e-7 -> "1e-7".
+    # Python's json would emit "1.0" / "1e-05" for the same plan, giving one
+    # plan several manifest hashes.
+    if value == 0:
+        return "0"
+    sign = "-" if value < 0 else ""
+    digits_tuple = Decimal(repr(abs(value))).normalize().as_tuple()
+    digits = "".join(str(digit) for digit in digits_tuple.digits)
+    point = len(digits) + digits_tuple.exponent
+    if len(digits) <= point <= 21:
+        return sign + digits + "0" * (point - len(digits))
+    if 0 < point <= 21:
+        return sign + digits[:point] + "." + digits[point:]
+    if -6 < point <= 0:
+        return sign + "0." + "0" * (-point) + digits
+    mantissa = digits if len(digits) == 1 else digits[0] + "." + digits[1:]
+    exponent = point - 1
+    return f"{sign}{mantissa}e{'+' if exponent >= 0 else '-'}{abs(exponent)}"
+
+
+def _canonical_string(value: str) -> str:
+    out = ['"']
+    for char in value:
+        code = ord(char)
+        if char in '"\\':
+            out.append("\\" + char)
+        elif char == "\b":
+            out.append("\\b")
+        elif char == "\f":
+            out.append("\\f")
+        elif char == "\n":
+            out.append("\\n")
+        elif char == "\r":
+            out.append("\\r")
+        elif char == "\t":
+            out.append("\\t")
+        elif code < 0x20 or 0xD800 <= code <= 0xDFFF:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(char)
+    out.append('"')
+    return "".join(out)
+
+
+def _canonical_json(value: object) -> str:
+    """The one encoding a manifest may use: sorted keys, compact, JS scalars."""
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, str):
+        return _canonical_string(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            _invalid()
+        return _canonical_number(value)
+    if isinstance(value, list):
+        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda key: key.encode("utf-16-be", "surrogatepass"))
+        return "{" + ",".join(
+            _canonical_string(key) + ":" + _canonical_json(value[key]) for key in keys
+        ) + "}"
+    _invalid()
+    raise AssertionError("unreachable")
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -93,6 +168,11 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
         if not 1 <= len(body) <= MAX_MANIFEST_BYTES or hashlib.sha256(body).hexdigest() != digest:
             _invalid()
         plan = json.loads(body, object_pairs_hook=_unique_object, parse_constant=lambda _value: _invalid())
+        # The field is canonical_json and its sha256 is the manifest identity:
+        # a pretty-printed, key-reordered or escape-variant encoding of the
+        # same plan must not mint a second identity for it.
+        if _canonical_json(plan) != envelope["canonical_json"]:
+            _invalid()
     except (UnicodeError, ValueError, TypeError, RecursionError) as error:
         raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
     _keys(plan, {"version", "source_sha256", "source_duration_ms", "evidence_sha256",

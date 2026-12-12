@@ -46,8 +46,9 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
-    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names.
-    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
+    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names
+    // and the special-use .onion (RFC 7686) / .alt (RFC 9476) names, which never resolve on the public DNS.
+    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid','onion','alt'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
@@ -92,7 +93,14 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   };
   return Object.freeze(normalized) as unknown as PublicMetadata;
 }
-function serializeCanonical(value: unknown, seen: Set<object>): string {
+// A shared-object DAG re-expands at every reference (seen only fences
+// cycles), so a few dozen doubling levels would build a hundreds-of-
+// megabytes string before any hash comparison can refuse the input.
+// Bound the total values visited, as the disclosure snapshot does; every
+// launch/economy value hashed here is orders of magnitude smaller.
+const CANONICAL_NODE_BUDGET = 200_000;
+function serializeCanonical(value: unknown, seen: Set<object>, budget: { remaining: number }): string {
+  requireCondition(--budget.remaining >= 0, 'NON_CANONICAL_VALUE');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
     requireCondition(Number.isSafeInteger(value) && !Object.is(value, -0), 'NON_CANONICAL_NUMBER');
@@ -126,7 +134,7 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
           throw new LaunchError('NON_CANONICAL_VALUE');
         }
         requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-        items.push(serializeCanonical(descriptor.value, seen));
+        items.push(serializeCanonical(descriptor.value, seen, budget));
       }
       return `[${items.join(',')}]`;
     }
@@ -152,13 +160,13 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
       entries.push([key, descriptor.value]);
     }
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen)}`).join(',')}}`;
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen, budget)}`).join(',')}}`;
   } finally {
     seen.delete(value);
   }
 }
 export function canonicalJson(value: unknown): string {
-  return serializeCanonical(value, new Set<object>());
+  return serializeCanonical(value, new Set<object>(), { remaining: CANONICAL_NODE_BUDGET });
 }
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),

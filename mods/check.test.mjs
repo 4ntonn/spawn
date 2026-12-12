@@ -370,6 +370,28 @@ test("CLI default scan rejects a manifest placed directly in mods/ instead of sk
   }
 });
 
+test("CLI default scan rejects a preview image placed directly in mods/ instead of skipping it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-preview-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    // A preview at the mods/ root belongs to no mod folder, so it would
+    // silently never publish; the stray-manifest rule already refuses the
+    // analogous misplaced mod.json.
+    writeFileSync(join(dir, "preview.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /preview\.png: preview images belong in mods\/<id>\//);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("enforces raw max length on name (60) and description (200) including exact boundary", () => {
   const exact = structuredClone(validStyle);
   exact.name = "a".repeat(60);
@@ -565,6 +587,17 @@ test("CLI rejects duplicate JSON keys instead of validating only the last value"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("version cap is stated in the error, matching the hosted schema maximum", () => {
+  const atCap = structuredClone(validStyle);
+  atCap.version = 10000;
+  assert.deepEqual(checkManifest(atCap), []);
+  const overCap = structuredClone(validStyle);
+  overCap.version = 10001;
+  assert.deepEqual(checkManifest(overCap), [
+    "mod.json.version: a whole number from 1 to 10000",
+  ]);
 });
 
 test("CLI does not run when imported by an inline caller, but still runs preloaded as the entry point", () => {

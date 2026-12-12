@@ -46,8 +46,28 @@ function readOwnData(obj: object, key: string, code: string): unknown {
   return desc.value;
 }
 
-function readResearchSystemContent(content: unknown): string {
-  if (typeof content === 'string') return content;
+// The only accepted system prompt is the exact prefix plus a date label
+// (at most 17 characters), so retained system text can be charged against
+// that bound as it is read. Repeated references to one long string would
+// otherwise expand far beyond the in-memory graph when the parts/sections
+// are joined, before the exact prefix check below could refuse them.
+// Charges stay at or below each piece's contribution to the rendered
+// prompt, so no prompt the prefix check would accept is refused.
+class SystemBudget {
+  used = 0;
+  limit: number;
+  constructor(limit: number) { this.limit = limit; }
+  charge(length: number): void {
+    this.used += length;
+    requireCondition(this.used <= this.limit, 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
+}
+
+function readResearchSystemContent(content: unknown, budget: SystemBudget): string {
+  if (typeof content === 'string') {
+    budget.charge(content.length);
+    return content;
+  }
   requireCondition(Array.isArray(content), 'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const texts: string[] = [];
   for (let i = 0; i < content.length; i++) {
@@ -66,22 +86,28 @@ function readResearchSystemContent(content: unknown): string {
       textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
       'NATIVE_RESEARCH_SYSTEM_CHANGED',
     );
+    budget.charge(textDesc.value.length + (texts.length > 0 ? 1 : 0));
     texts.push(textDesc.value);
   }
   return texts.join('\n');
 }
 
-function readResearchSystemSections(rawSections: unknown): Record<string, string | null> | undefined {
+function readResearchSystemSections(rawSections: unknown, budget: SystemBudget): Record<string, string | null> | undefined {
   if (rawSections === undefined) return undefined;
   requireCondition(rawSections !== null && typeof rawSections === 'object' && !Array.isArray(rawSections),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const sections: Record<string, string | null> = Object.create(null);
-  for (const key of Object.keys(rawSections)) {
+  // Reflect.ownKeys, not Object.keys: the latter reads every descriptor up
+  // front, before any section can be charged against the budget.
+  for (const key of Reflect.ownKeys(rawSections)) {
+    if (typeof key !== 'string') continue;
     const desc = Object.getOwnPropertyDescriptor(rawSections, key);
+    if (desc !== undefined && !desc.enumerable) continue;
     requireCondition(
-      desc !== undefined && 'value' in desc && desc.enumerable && (desc.value === null || typeof desc.value === 'string'),
+      desc !== undefined && 'value' in desc && (desc.value === null || typeof desc.value === 'string'),
       'NATIVE_RESEARCH_SYSTEM_CHANGED',
     );
+    if (desc.value !== null) budget.charge(desc.value.length);
     sections[key] = desc.value;
   }
   return sections;
@@ -174,12 +200,14 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
   requireCondition(systemIndices.length === 1 && roles[0] === 'system',
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
   const sysMsg = snapshotMessages[systemIndices[0]] as { content?: unknown; sections?: unknown; timestamp?: unknown };
+  const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
+  const budget = new SystemBudget(prefix.length + 17);
   let sysText: string;
   let sysSections: Record<string, string | null> | undefined;
   let sysTimestamp: unknown;
   try {
-    sysText = readResearchSystemContent(sysMsg.content);
-    sysSections = readResearchSystemSections(sysMsg.sections);
+    sysText = readResearchSystemContent(sysMsg.content, budget);
+    sysSections = readResearchSystemSections(sysMsg.sections, budget);
     sysTimestamp = sysMsg.timestamp;
   } catch (error) {
     if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
@@ -197,7 +225,6 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
   } catch {
     throw new Error('NATIVE_RESEARCH_SYSTEM_CHANGED');
   }
-  const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
   requireCondition(typeof system === 'string' && system.startsWith(prefix) &&
     isValidCalendarDateLabel(system.slice(prefix.length)),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
