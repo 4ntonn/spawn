@@ -16,6 +16,11 @@ export function openFixtureWorkbench(dir,options={}){
   if(!obj(options))throw Error('FIXTURE_OPTIONS');
   let limit;
   try{limit=options.capacity??8;}catch{throw Error('FIXTURE_OPTIONS');}
+  // Validate before reopen() creates any store: an out-of-range capacity
+  // otherwise fails inside the first workspace constructor, after the
+  // control store has recorded a 'preparing' topology, and every later open
+  // of the same directory is refused as unavailable state.
+  if(!Number.isSafeInteger(limit)||limit<1||limit>512)throw Error('FIXTURE_OPTIONS');
   const subjects=new Map(),identities=new Map();
   const scopes=[A,B,C],open=new Map();let control,worker;
   for(const [i,scope] of scopes.entries()){

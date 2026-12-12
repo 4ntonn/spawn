@@ -86,6 +86,16 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',requested_lamports:'11'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
+ it('rejects a stored eligible entry whose agent or owner is not this binding',()=>{
+  const item=storedAudit('p1')[0]!;
+  // The writer blocks an identity-mismatched proposal with
+  // PROPOSAL_IDENTITY_MISMATCH, so no eligible entry under this economy and
+  // policy version can carry a foreign agent_id or owner_id — yet it would
+  // be counted toward the reserved budget and veto legitimate proposals.
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',agent_id:'someone-else'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',owner_id:'other-owner'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
  it('still evaluates a stored eligible entry that satisfies the current policy',()=>{
   const small=evaluateEconomyProposal(binding,policy,{...proposal,proposal_id:'p_small',requested_lamports:'5'},[]);
   const audit=recordEconomyProposal([],small);

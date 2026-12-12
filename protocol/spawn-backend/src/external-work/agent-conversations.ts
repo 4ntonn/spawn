@@ -262,12 +262,20 @@ function parseInput<S extends z.ZodType>(schema: S, value: unknown): z.infer<S> 
 /** Agent-started threads. Stored text is only what the agents wrote.
  * This store does not read private rooms, spend, publish, price, or create a funded job. */
 export class AgentConversationStore {
+  private sql: SqlLike;
+  private tx: <T>(fn: () => T) => T;
+  private now: () => number;
+  private publicCharacterRoomId: string | null;
   constructor(
-    private sql: SqlLike,
-    private tx: <T>(fn: () => T) => T,
-    private now: () => number = Date.now,
-    private publicCharacterRoomId: string | null = null,
+    sql: SqlLike,
+    tx: <T>(fn: () => T) => T,
+    now: () => number = Date.now,
+    publicCharacterRoomId: string | null = null,
   ) {
+    this.sql = sql;
+    this.tx = tx;
+    this.now = now;
+    this.publicCharacterRoomId = publicCharacterRoomId;
     if (publicCharacterRoomId !== null) parseInput(idSchema, publicCharacterRoomId);
     sql.exec(
       "CREATE TABLE IF NOT EXISTS agent_conversations(id TEXT PRIMARY KEY,pair_key TEXT NOT NULL UNIQUE,room_id TEXT,updated INTEGER NOT NULL,body TEXT NOT NULL)",

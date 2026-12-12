@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
 import { prepare, PROFILE, RULE, policyDigest } from './handoff.mjs';
 import { OPENVM_PROFILE, verifyDeliveryBytes } from './verify.mjs';
 import { replayDeliveryBytes } from './evaluate.mjs';
@@ -46,11 +46,20 @@ export function proofPolicy(profile) {
 export function proofCriterion(request, profile) {
   const policy = proofPolicy(profile);
   const peer = snapshot(request);
+  // A selected_input_policy commits the exact input size (byte_length is
+  // the selected input's length, valid up to 16 MiB in the peer schema),
+  // while the proof path caps input at 4096 bytes. Minting a pin for a
+  // larger input would commit criteria no prepare/replay/verify call can
+  // ever accept, and the buyer would only learn that after funding.
+  const inputPolicy = peer.selected_input_policy;
   check(validId(peer.stage_id) && Number.isSafeInteger(peer.stage_revision) &&
     peer.stage_revision > 0 && peer.selected_input?.classification === 'public' &&
     validDigest(peer.selected_input.content_hash) &&
     Number.isSafeInteger(peer.selected_input.revision) && peer.selected_input.revision > 0 &&
-    !peer.selected_output_policy, 'BULL_PROOF_INPUT_UNSUPPORTED');
+    !peer.selected_output_policy &&
+    (!inputPolicy || (Number.isSafeInteger(inputPolicy.byte_length) &&
+      inputPolicy.byte_length >= 1 && inputPolicy.byte_length <= 4096)),
+    'BULL_PROOF_INPUT_UNSUPPORTED');
   return prefix + canonicalJson({
     schema: 'spawn.bull-proof-criterion.v1', profile, rule: RULE,
     checker_policy_sha256: policyDigest, profile_policy_sha256: hash(policy), output_schema: 'uint32le',
@@ -110,7 +119,7 @@ async function inspect({ order, request, criteria, receiverProfile, delivery, in
   const selectedArtifact = snapshotBytes(artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
   check(digest(selectedInput) === binding.input_sha256 &&
     digest(selectedArtifact) === binding.artifact_sha256, 'BULL_PROOF_BYTES_CHANGED');
-  const { envelope, envelope_sha256 } = await verifyEnvelope(snapshot(delivery), hash);
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(snapshot(delivery), hash);
   const candidate = envelope.payload.candidate;
   // This public example uses exact synthetic endpoint aliases. A real host must
   // resolve its own authenticated, privacy-scoped research alias mapping first.

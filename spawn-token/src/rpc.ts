@@ -37,8 +37,10 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
     getBlockHeight:()=>connection.getBlockHeight('confirmed'),
     getFeeForMessage:async bytes=>{
       requireCondition(typeof bytes==='string'&&bytes.length>0&&BASE64_PATTERN.test(bytes),'INVALID_MESSAGE_BASE64');
+      const rawBytes=Buffer.from(bytes,'base64');
+      requireCondition(rawBytes.toString('base64')===bytes,'INVALID_MESSAGE_BASE64');
       let message:Message;
-      try{message=Message.from(Buffer.from(bytes,'base64'));}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
+      try{message=Message.from(rawBytes);}catch{throw new LaunchError('INVALID_MESSAGE_BASE64');}
       const result=await connection.getFeeForMessage(message,'confirmed');
       requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result)&&Object.hasOwn(result,'value'),'INVALID_FEE_RESPONSE');
       const value=result.value;
@@ -86,6 +88,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
         const rawB64=currentData[0];const encoding=currentData[1];
         if(typeof rawB64!=='string'||encoding!=='base64'||!BASE64_PATTERN.test(rawB64))return base;
         const data=Buffer.from(rawB64,'base64');
+        if(data.toString('base64')!==rawB64)return base;
         const expectedRent=await connection.getMinimumBalanceForRentExemption(data.length,'confirmed');
         // Anything besides runtime account allocation rent is an unexplained debit and blocks preparation.
         if(numberLamports(current.lamports)!==numberLamports(expectedRent))return base;
@@ -137,11 +140,20 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       requireCondition(message!=null&&typeof message==='object'&&typeof message.serialize==='function','MALFORMED_TRANSACTION_MESSAGE');
       let serialized:unknown;
       try{serialized=message.serialize();}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
-      const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
-      requireCondition(typedArrayTag?.call(serialized)==='Uint8Array','MALFORMED_TRANSACTION_MESSAGE');
-      let message_base64:string;
-      try{message_base64=Buffer.from(Uint8Array.from(serialized as Uint8Array)).toString('base64');}
-      catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+      const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+      const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+      const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+      const typedArraySet=typedArrayProto.set;
+      let serializedBytes:Uint8Array;
+      try{
+        if(typedArrayTag.call(serialized)!=='Uint8Array')throw new TypeError();
+        const length=typedArrayLength.call(serialized) as number;
+        serializedBytes=new Uint8Array(new ArrayBuffer(length));
+        typedArraySet.call(serializedBytes,serialized as Uint8Array);
+      }catch{
+        throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');
+      }
+      const message_base64=Buffer.from(serializedBytes).toString('base64');
       return {message_base64,signatures,meta_err:metaErr,slot};
     },
     async getAccount(address,minimum_slot){

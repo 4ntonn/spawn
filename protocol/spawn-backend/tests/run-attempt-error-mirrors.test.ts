@@ -64,6 +64,22 @@ describe("run top-level attempt_id/error mirrors", () => {
     expect(afterSuccess.success).toBe(false);
   });
 
+  it("does not derive either missing mirror from a truncated attempt history", () => {
+    const partial = { ...baseRun, attempts, attempt_count: 3 };
+    const explicitId = run.parse({ ...partial, attempt_id: "att_3" });
+    expect(explicitId.attempt_id).toBe("att_3");
+    expect(explicitId.error).toBeNull();
+
+    const error = { code: "OTHER", message: "Unlisted attempt failed" };
+    const explicitError = run.parse({ ...partial, error });
+    expect(explicitError.attempt_id).toBeUndefined();
+    expect(explicitError.error).toEqual(error);
+
+    const neither = run.parse(partial);
+    expect(neither.attempt_id).toBeUndefined();
+    expect(neither.error).toBeNull();
+  });
+
   it("does not second-guess mirrors when the attempts list is partial or absent", () => {
     // attempt_count above attempts.length means the list is truncated:
     // the latest attempt overall may not be listed.
