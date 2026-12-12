@@ -4,7 +4,7 @@ import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validateHistoricalPreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
-import { LaunchError,isRecord,requireCondition,canonicalJson,validateText } from './metadata.js';
+import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateStoredReceiptUri,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
@@ -34,13 +34,26 @@ function assertValidPublicKey(value:unknown,code:string):void {
   try{key=new PublicKey(value);}catch{throw new LaunchError(code);}
   requireCondition(key.toBase58()===value && !key.equals(PublicKey.default),code);
 }
-function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt {
+function validateVerifiedReceipt(value:unknown,mode:'new'|'replay'):asserts value is VerifiedReceipt {
   requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value),'UNVERIFIED_RECEIPT');
   const r=value as VerifiedReceipt;
   requireCondition(r.status==='finalized','UNVERIFIED_RECEIPT');
   requireCondition(r.network==='mainnet-beta'||r.network==='devnet','UNVERIFIED_RECEIPT');
-  for(const field of ['intent_id','parameters_hash','message_hash','genesis_hash','metadata_hash','verified_at'] as const)validateText(r[field],256,'UNVERIFIED_RECEIPT');
-  validateText(r.metadata_uri,2048,'UNVERIFIED_RECEIPT');
+  // Hold a stored receipt to the shapes verifyLaunchReceipt can produce:
+  // launch validation caps intent_id at 128 bytes and metadata_uri as a
+  // public https URL of at most 200 bytes, every hash it records is a
+  // sha256: digest, and verified_at is a canonical ISO timestamp. A forged
+  // row carrying 'not-a-hash' hashes, an http://localhost metadata URI or a
+  // prose verified_at was previously accepted as a verified receipt.
+  validateText(r.intent_id,128,'UNVERIFIED_RECEIPT');
+  validateText(r.genesis_hash,256,'UNVERIFIED_RECEIPT');
+  for(const field of ['parameters_hash','message_hash','metadata_hash'] as const)
+    requireCondition(typeof r[field]==='string'&&/^sha256:[0-9a-f]{64}$/.test(r[field]),'UNVERIFIED_RECEIPT');
+  requireCondition(typeof r.verified_at==='string'&&Number.isFinite(Date.parse(r.verified_at))&&new Date(r.verified_at).toISOString()===r.verified_at,'UNVERIFIED_RECEIPT');
+  try{
+    if(mode==='replay')validateStoredReceiptUri(r.metadata_uri);
+    else validatePublicHttps(r.metadata_uri,200);
+  }catch{throw new LaunchError('UNVERIFIED_RECEIPT');}
   assertValidSignature(r.transaction_signature,'UNVERIFIED_RECEIPT');
   for(const field of ['mint_address','wallet_public_key','creator_public_key','pump_program','token_program','bonding_curve_address'] as const)assertValidPublicKey(r[field],'UNVERIFIED_RECEIPT');
   requireCondition(Number.isSafeInteger(r.slot)&&r.slot>=0&&Number.isSafeInteger(r.decimals)&&r.decimals>=0,'UNVERIFIED_RECEIPT');
@@ -137,9 +150,11 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
 }
 /** Call only after verifyLaunchReceipt. Backend must apply unique intent and (network,mint) constraints atomically. */
 export function receiptLinkDecision(receipt:VerifiedReceipt,existing?:VerifiedReceipt):'new'|'duplicate'{
-  validateVerifiedReceipt(receipt);
+  // Only a match against an existing receipt can return duplicate. The
+  // identity comparison below includes the complete original metadata URI.
+  validateVerifiedReceipt(receipt,existing===undefined?'new':'replay');
   if(existing===undefined)return 'new';
-  validateVerifiedReceipt(existing);
+  validateVerifiedReceipt(existing,'replay');
   const identity=(r:VerifiedReceipt)=>({intent_id:r.intent_id,parameters_hash:r.parameters_hash,message_hash:r.message_hash,transaction_signature:r.transaction_signature,network:r.network,genesis_hash:r.genesis_hash,mint_address:r.mint_address,wallet_public_key:r.wallet_public_key,metadata_uri:r.metadata_uri,metadata_hash:r.metadata_hash,creator_public_key:r.creator_public_key,slot:r.slot,pump_program:r.pump_program,token_program:r.token_program,decimals:r.decimals,bonding_curve_address:r.bonding_curve_address});
   requireCondition(canonicalJson(identity(receipt))===canonicalJson(identity(existing)),'TOKEN_LINK_CONFLICT');return 'duplicate';
 }
