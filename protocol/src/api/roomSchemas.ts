@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { roomMods } from "./modRefSchemas";
 import { task } from "./schemas";
-import { memeLookCatalogue } from "./memeLookSchemas";
+import { retainedMemeLookCatalogue } from "./memeLookSchemas";
 const s = z.string(),
   id = s.min(1),
   n = z.number().int().nonnegative(),
@@ -49,7 +49,7 @@ export const config = z.discriminatedUnion("kind", [
     workspace_mode: z.literal("clips").optional(),
     mods: roomMods.optional(),
     tool: z.enum(["clips", "memes", "affiliate"]).optional(),
-    meme_looks: memeLookCatalogue.optional(),
+    meme_looks: retainedMemeLookCatalogue.optional(),
     storyboard: s,
     shots: z
       .array(
@@ -274,6 +274,31 @@ export const artifact = z.object({
     value.provenance.input_artifact_ids,
     "input_artifact_ids",
   );
+  // An artifact cannot be its own input, nor the diff/review it bundles:
+  // provenance and code_diff_review references name the earlier artifacts
+  // this one was derived from, so a self-reference is a derivation cycle
+  // of length one.
+  const selfInput = value.provenance.input_artifact_ids.indexOf(
+    value.artifact_id,
+  );
+  if (selfInput !== -1) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "input_artifact_ids", selfInput],
+      message: "Artifact must not list itself in input_artifact_ids",
+    });
+  }
+  if (
+    value.content.type === "code_diff_review" &&
+    (value.content.diff_artifact_id === value.artifact_id ||
+      value.content.review_artifact_id === value.artifact_id)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["content"],
+      message: "code_diff_review must not reference its own artifact",
+    });
+  }
 });
 const attempt = z.enum([
   "queued",
@@ -321,6 +346,9 @@ export const capability = z.object({
 }).refine((value) => !value.available || value.reason === null, {
   path: ["reason"],
   message: "Available capability must not include a reason",
+}).refine((value) => value.available || !!value.reason?.trim(), {
+  path: ["reason"],
+  message: "Unavailable capability must include a reason",
 });
 export const room = z
   .object({
@@ -527,9 +555,30 @@ export const workflow = z.object({
     }
     snapshotIds.add(roleId);
   }
+  // Artifact id lists name a set of artifacts, like taskLink.artifact_ids
+  // and artifact provenance ids: a repeated id is the same artifact listed
+  // twice, at workflow level and inside a step alike.
+  const checkUniqueArtifactIds = (
+    items: readonly string[],
+    path: (string | number)[],
+  ) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      if (seen.has(items[i]!)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...path, i],
+          message: "Duplicate artifact_id in artifact_ids",
+        });
+      }
+      seen.add(items[i]!);
+    }
+  };
+  checkUniqueArtifactIds(value.artifact_ids, ["artifact_ids"]);
   const stepIds = new Set<string>();
   for (let i = 0; i < value.steps.length; i++) {
     const step = value.steps[i]!;
+    checkUniqueArtifactIds(step.artifact_ids, ["steps", i, "artifact_ids"]);
     if (stepIds.has(step.step_id)) {
       ctx.addIssue({
         code: "custom",

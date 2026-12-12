@@ -81,6 +81,15 @@ class ImportPolicyTest(unittest.TestCase):
             "https://intranet/a.mp4",
             "https://foo.localhost/a.mp4",
             "https://-bad.example.com/a.mp4",
+            # Special-use TLDs can never name a public import host:
+            # .example/.invalid/.test are reserved (RFC 2606/6761),
+            # .onion is Tor-only (RFC 7686) and .alt is for alternative
+            # name systems (RFC 9476). example.com stays a public name.
+            "https://foo.example/a.mp4",
+            "https://foo.invalid/a.mp4",
+            "https://foo.test/a.mp4",
+            "https://foo.onion/a.mp4",
+            "https://foo.alt/a.mp4",
         ]
         for url in private:
             self.assertEqual(self.code(classify_import_url, url), "IMPORT_URL_PRIVATE", url)
@@ -93,14 +102,26 @@ class ImportPolicyTest(unittest.TestCase):
             ["169.254.169.254"],
             ["::1"],
             ["fd00::1"],
+            # Deprecated site-local fec0::/10: ipaddress reports these as
+            # global and neither private nor link-local, so the explicit
+            # is_site_local check is the only thing refusing them.
+            ["fec0::1"],
+            ["93.184.216.34", "feff::1"],
             ["::ffff:127.0.0.1"],
             ["100.64.0.1"],
             ["0.0.0.0"],
             ["224.0.0.1"],
+            # Documentation 3fff::/20 (RFC 9637): ipaddress reports these
+            # as global and neither private nor reserved, like fec0::/10
+            # above, so only an explicit check refuses them.
+            ["3fff::1"],
+            ["93.184.216.34", "3fff:0fff::1"],
             ["not-an-ip"],
         ):
             self.assertEqual(self.code(assert_public_addresses, addresses), "IMPORT_URL_PRIVATE", addresses)
         self.assertEqual(self.code(assert_public_addresses, []), "IMPORT_FETCH_FAILED")
+        # Just outside the /20 the prefix is not documentation space.
+        assert_public_addresses(["3fff:1000::1"])
 
     def test_import_request_is_exact_and_bounded(self):
         self.assertEqual(parse_import_request(_import())["job_id"], "srcimport_abc")

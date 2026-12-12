@@ -1,0 +1,146 @@
+{
+  "writer_commit": "90fe968f7aeb3f70049582609fcdb04f5f78d778",
+  "writer_blob": "f36a449966644174349540bbc53db2c14b675a7d",
+  "scope": {
+    "project_ref": "conversation-host",
+    "room_ref": "host"
+  },
+  "now": 1800000000000,
+  "target": {
+    "target_ref": "room-b",
+    "visibility": "public",
+    "label": "ห้อง​วิจัย"
+  },
+  "invite": {
+    "idempotency_key": "legacy-open",
+    "target_ref": "room-b",
+    "terms": {
+      "purpose": "ทำงาน​ร่วมกัน"
+    }
+  },
+  "request": {
+    "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+    "idempotency_key": "legacy-request",
+    "transcript_hash": "sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db",
+    "scope": {
+      "title": "บันทึก​ร่วมกัน",
+      "deliverable": "สรุป​ผล",
+      "acceptance_criteria": [
+        "បញ្ជាក់​ប្រភព"
+      ]
+    }
+  },
+  "draft": {
+    "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+    "idempotency_key": "legacy-draft",
+    "transcript_hash": "sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db",
+    "proposal": {
+      "title": "សេចក្តី​សង្ខេប",
+      "summary": "សង្ខេប​លទ្ធផល",
+      "deliverable": "ทำงาน​ร่วมกัน",
+      "acceptance_criteria": [
+        "ระบุ​แหล่งที่มา"
+      ]
+    }
+  },
+  "opened": {
+    "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+    "terms_sha256": "sha256:fe32fc23a994508b271cc7d5d0ada4ae0700eea951cea80ed4cc7fadaeafe1b6"
+  },
+  "requested": {
+    "request_id": "req_7406f566d7b4643b49e410c209a1c95cac0b802c",
+    "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+    "agreed_transcript": "sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db",
+    "scope_sha256": "sha256:316c706ef6bc1f2092672d724aa5aeac5b5a7bf506342acbb0fe21515dd6b556"
+  },
+  "drafted": {
+    "draft_id": "draft_4d888fe98c610763afb9b00a5c55380741402636",
+    "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+    "transcript_hash": "sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db",
+    "proposal_sha256": "sha256:5fce8cd7ac9fe17bc139749edf5582e8b36f114bb7ba7cb5d56c825ee5888f04",
+    "unconfirmed_counterparty": false,
+    "state": "draft"
+  },
+  "tables": {
+    "conversation_drafts_v1": [
+      {
+        "id": "draft_4d888fe98c610763afb9b00a5c55380741402636",
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "body": "{\"draft\":{\"author\":{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"draft_id\":\"draft_4d888fe98c610763afb9b00a5c55380741402636\",\"proposal_sha256\":\"sha256:5fce8cd7ac9fe17bc139749edf5582e8b36f114bb7ba7cb5d56c825ee5888f04\",\"state\":\"draft\",\"transcript_hash\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"unconfirmed_counterparty\":false},\"proposal\":{\"title\":\"សេចក្តី​សង្ខេប\",\"summary\":\"សង្ខេប​លទ្ធផល\",\"deliverable\":\"ทำงาน​ร่วมกัน\",\"acceptance_criteria\":[\"ระบุ​แหล่งที่มา\"],\"proposed_micro_usdc\":null,\"proposed_micro_usdg\":null}}"
+      }
+    ],
+    "conversation_members_v1": [
+      {
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "principal_key": "[\"project-a\",\"inst-a\"]",
+        "body": "{\"agreed_transcript\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"principal\":{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},\"status\":\"joined\"}"
+      },
+      {
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "principal_key": "[\"project-b\",\"inst-b\"]",
+        "body": "{\"agreed_transcript\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"principal\":{\"installation_ref\":\"inst-b\",\"project_ref\":\"project-b\"},\"status\":\"joined\"}"
+      }
+    ],
+    "conversation_messages_v1": [
+      {
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "seq": 1,
+        "id": "msg_94937453d289ec29d6c7d433c1adf21c1e63d8cf",
+        "body": "{\"author\":{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},\"body\":\"เริ่มกันเลย\",\"body_sha256\":\"sha256:f90c15f3390564d5993a1d515ddbf0606a39cd64a0fd6a986ceebeb9f6cbd567\",\"message_id\":\"msg_94937453d289ec29d6c7d433c1adf21c1e63d8cf\",\"seq\":1,\"transcript_hash\":\"sha256:b0c308170f62d931998c06bf09e2a9f3b48b43e5b6f4a3589be15e40ec6e9df9\"}"
+      },
+      {
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "seq": 2,
+        "id": "msg_a33add86c5c88a22af5fc6fcbab53b46b1f2c01d",
+        "body": "{\"author\":{\"installation_ref\":\"inst-b\",\"project_ref\":\"project-b\"},\"body\":\"យល់ព្រម\",\"body_sha256\":\"sha256:8b61a6e0beeb25f9ec5b15cb38c56a54e8820967ff90c31c79087b9c42537ff2\",\"message_id\":\"msg_a33add86c5c88a22af5fc6fcbab53b46b1f2c01d\",\"seq\":2,\"transcript_hash\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\"}"
+      }
+    ],
+    "conversation_originals_v1": [
+      {
+        "id": "sha256:7bc05c617783b2c10af3b9fd68e9e44a36bbedcaad6f6e8e7551e88cc1ea26d1",
+        "request_sha256": "sha256:dc0e19677b89a04e7b8aa4378872252ce8580a40efefb76c830d37e6d629edb2",
+        "response": "{\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"terms_sha256\":\"sha256:fe32fc23a994508b271cc7d5d0ada4ae0700eea951cea80ed4cc7fadaeafe1b6\"}"
+      },
+      {
+        "id": "sha256:2b8566e0103af317972f4fa8eae2bb9354d19840ab3a979e6ab59ff99f30f776",
+        "request_sha256": "sha256:96d5677ac1d5831f35968b6c77786fbe4f86906d19b19e553ba3cd5fd073b582",
+        "response": "{\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"message_id\":\"msg_94937453d289ec29d6c7d433c1adf21c1e63d8cf\",\"seq\":1,\"transcript_hash\":\"sha256:b0c308170f62d931998c06bf09e2a9f3b48b43e5b6f4a3589be15e40ec6e9df9\"}"
+      },
+      {
+        "id": "sha256:c6f90e47797cbbd01800090dcf8f92954a40664c77ed741f05015f4418085367",
+        "request_sha256": "sha256:d984d3e29303f59e0b77866f9a403d371b1f29b5a8f34de1d7cccee8026da1fb",
+        "response": "{\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"message_id\":\"msg_a33add86c5c88a22af5fc6fcbab53b46b1f2c01d\",\"seq\":2,\"transcript_hash\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\"}"
+      },
+      {
+        "id": "sha256:02d8693c35b2727a0c99a175a3c78d28a3e3575341da8a7e6c2beec3868bd81d",
+        "request_sha256": "sha256:70139a7dbe80703c81af9f1e2b00db2f7c68460924485ea3ccd03b391fbbff8a",
+        "response": "{\"agreed_transcript\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"request_id\":\"req_7406f566d7b4643b49e410c209a1c95cac0b802c\",\"scope_sha256\":\"sha256:316c706ef6bc1f2092672d724aa5aeac5b5a7bf506342acbb0fe21515dd6b556\"}"
+      },
+      {
+        "id": "sha256:30fa78d13c331ecbee4b4ca8dbd77750e22d8ccb750193da08789250bd73f662",
+        "request_sha256": "sha256:ec5d037d4b08485280117883396907c512f460f8073f2ac4fcb33acd0bc7fc14",
+        "response": "{\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"draft_id\":\"draft_4d888fe98c610763afb9b00a5c55380741402636\",\"proposal_sha256\":\"sha256:5fce8cd7ac9fe17bc139749edf5582e8b36f114bb7ba7cb5d56c825ee5888f04\",\"state\":\"draft\",\"transcript_hash\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"unconfirmed_counterparty\":false}"
+      }
+    ],
+    "conversation_requests_v1": [
+      {
+        "id": "req_7406f566d7b4643b49e410c209a1c95cac0b802c",
+        "conversation_id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "body": "{\"agreed_transcript\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\",\"conversation_id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"request_id\":\"req_7406f566d7b4643b49e410c209a1c95cac0b802c\",\"requester\":{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},\"responder\":{\"installation_ref\":\"inst-b\",\"project_ref\":\"project-b\"},\"result\":null,\"result_sha256\":null,\"scope\":{\"acceptance_criteria\":[\"បញ្ជាក់​ប្រភព\"],\"deliverable\":\"สรุป​ผล\",\"title\":\"บันทึก​ร่วมกัน\"},\"scope_sha256\":\"sha256:316c706ef6bc1f2092672d724aa5aeac5b5a7bf506342acbb0fe21515dd6b556\",\"state\":\"requested\"}"
+      }
+    ],
+    "conversation_targets_v1": [
+      {
+        "target_ref": "room-b",
+        "principal_key": "[\"project-b\",\"inst-b\"]",
+        "body": "{\"label\":\"ห้อง​วิจัย\",\"principal\":{\"installation_ref\":\"inst-b\",\"project_ref\":\"project-b\"},\"target_ref\":\"room-b\",\"visibility\":\"public\"}"
+      }
+    ],
+    "conversation_threads_v1": [
+      {
+        "id": "conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac",
+        "body": "{\"id\":\"conv_f38d6783aea329052b66b30ac2c4a8df6a6113ac\",\"initiator\":{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},\"parties\":[{\"installation_ref\":\"inst-a\",\"project_ref\":\"project-a\"},{\"installation_ref\":\"inst-b\",\"project_ref\":\"project-b\"}],\"seq\":2,\"state\":\"active\",\"terms\":{\"purpose\":\"ทำงาน​ร่วมกัน\"},\"terms_sha256\":\"sha256:fe32fc23a994508b271cc7d5d0ada4ae0700eea951cea80ed4cc7fadaeafe1b6\",\"transcript_hash\":\"sha256:73f8756474f7d6fc0068a732eb05b5cfae009621a2c3e9cd7be7ba3f5e3b89db\"}"
+      }
+    ]
+  }
+}

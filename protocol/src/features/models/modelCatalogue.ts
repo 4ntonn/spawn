@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ModelRoute } from "../../api/types";
-import { providerDisplaySchema } from "./providerDisplaySchema";
+import { hasVisibleContent, providerDisplaySchema } from "./providerDisplaySchema";
 
 const modelSchema = z
   .object({
@@ -53,14 +53,26 @@ export const catalogueSchema = z
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
 const nonBlankString = z.string().trim().min(1);
-// A reason is display text, so keep it verbatim; only blankness is refused.
-// A whitespace-only reason is the same missing explanation as null, which
-// the availability consistency checks below already reject.
+// Route identifiers need visible content while retaining script shaping.
+// \p{White_Space} covers U+0085 (NEXT LINE), which trim() does not remove.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
+const nonBlankVisible = z
+  .string()
+  .trim()
+  .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
+    message: "Must not be empty or whitespace-only",
+  });
+// Retained reasons keep the reader's previous shape; blank-rendering text
+// gets a display fallback without rejecting healthy rows in the snapshot.
 const nonBlankReason = z
   .string()
   .refine((value) => value.trim().length > 0, {
     message: "Must not be empty or whitespace-only",
-  });
+  })
+  .transform(value => value.replace(BLANK_RENDERING, "").trim().length > 0
+    ? value
+    : "Reason unavailable");
 export const modelRecommendationSchema = z
   .object({
     recommended_model_id: nonBlankString.nullable(),
@@ -103,8 +115,8 @@ export const modelOptionsSchema = z
         generation_routes: z
           .array(
             z.object({
-              route_id: nonBlankString,
-              pricing_version: nonBlankString,
+              route_id: nonBlankVisible,
+              pricing_version: nonBlankVisible,
             }),
           )
           .refine(
@@ -154,6 +166,17 @@ export const modelOptionsSchema = z
         });
       }
       if (
+        model.coordinator_available === undefined &&
+        model.coordinator_unavailable_reason != null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "coordinator_unavailable_reason requires coordinator_available",
+        });
+      }
+      if (
         model.coordinator_available === false &&
         model.coordinator_unavailable_reason == null
       ) {
@@ -191,10 +214,12 @@ export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
 export function friendlyModelName(value: unknown): string {
   if (typeof value !== "string") return "Model name unavailable";
-  return (
-    value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim() ||
-    "Model name unavailable"
-  );
+  const shown = value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim();
+  // A name of only joiners, zero-widths or blank/filler chars renders as
+  // nothing wherever the model is listed, so it reads as the fallback.
+  // The check runs on the shown copy only, so visible Persian shaping
+  // (ZWNJ inside words) is returned verbatim.
+  return hasVisibleContent(shown) ? shown : "Model name unavailable";
 }
 export function friendlyRouteName(
   model: Pick<ModelRoute, "model">,
@@ -205,9 +230,10 @@ export function friendlyRouteName(
   );
   if (matched) return friendlyModelName(matched.display.name);
   // A variant suffix is meaningful; never reduce :free/:batch to the suffix alone.
-  return (model.model.split("/").at(-1) || model.model)
+  const shown = (model.model.split("/").at(-1) || model.model)
     .replace(/[-_]/g, " ")
     .replace(/^gpt\b/i, "GPT");
+  return hasVisibleContent(shown) ? shown : "Model name unavailable";
 }
 /** Exact decimal display; no floating-point conversion or billing mutation. */
 export function basePrice(value: unknown): string {
@@ -279,7 +305,9 @@ export function executionRoute(
 export function priceDetails(model: CatalogueModel) {
   return model.display.additional_prices.map((price) => ({
     key: price.dimension,
-    label: price.dimension.replaceAll("_", " "),
+    label: hasVisibleContent(price.dimension.replaceAll("_", " "))
+      ? price.dimension.replaceAll("_", " ")
+      : "Price dimension unavailable",
     price:
       price.status === "known"
         ? basePrice(price.usd_per_unit)
@@ -320,7 +348,10 @@ function projectedOfficialName(raw: string): string {
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
     .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.length > 0);
+    // A modality of only zero-width/blank-rendering characters survives the
+    // length filter and would be labelled " output"; it names no media
+    // output, so drop it like the empty entries.
+    .filter((value) => hasVisibleContent(value));
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
     ...media.map((value) => {

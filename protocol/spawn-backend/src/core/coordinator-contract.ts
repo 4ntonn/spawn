@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, hash, noSecrets } from "../common";
+import { assert, bytes, DomainError, hash, noSecrets } from "../common";
 import { LIMITS } from "../contracts";
 import type { RoomKind, RoomRoleName } from "../room-contracts";
 import { parseCommissioningJson } from "../commissioning/raw-json";
@@ -158,9 +158,14 @@ export const coordinatorReviewSchema = z
 /** A malformed output contract is caller input, refused with a typed error
  * like every other coordinator argument rather than a raw ZodError. */
 function checkedOutputContract<T>(schema: z.ZodType<T>, value: unknown): T {
-  const parsed = schema.safeParse(value);
-  assert(parsed.success, "COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
-  return parsed.data;
+  try {
+    const parsed = schema.safeParse(value);
+    assert(parsed.success, "COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("COORDINATOR_OUTPUT_CONTRACT_INVALID", 422);
+  }
 }
 
 export function coordinatorPlanningContract(
@@ -206,7 +211,10 @@ export function coordinatorWorkDecisionContract(
 export function coordinatorWorkDecisionJsonSchema(
   contract: CoordinatorWorkDecisionOutputContract,
 ) {
-  checkedOutputContract(coordinatorWorkDecisionOutputContractSchema, contract);
+  const checked = checkedOutputContract(
+    coordinatorWorkDecisionOutputContractSchema,
+    contract,
+  );
   return {
     type: "object",
     additionalProperties: false,
@@ -242,7 +250,7 @@ export function coordinatorWorkDecisionJsonSchema(
       plan: {
         anyOf: [
           coordinatorPlanJsonSchema({
-            ...contract,
+            ...checked,
             kind: "coordinator_plan_json_v2",
           }),
           { type: "null" },
@@ -256,7 +264,10 @@ export function coordinatorWorkDecisionOutput(
   contract: CoordinatorWorkDecisionOutputContract,
   diagnostic?: (update: DiagnosticUpdate) => void,
 ) {
-  checkedOutputContract(coordinatorWorkDecisionOutputContractSchema, contract);
+  const checked = checkedOutputContract(
+    coordinatorWorkDecisionOutputContractSchema,
+    contract,
+  );
   const parsed = coordinatorWorkDecisionOutputSchema.safeParse(
     parseStructuredOutput(source, diagnostic),
   );
@@ -266,11 +277,27 @@ export function coordinatorWorkDecisionOutput(
       action_schema_issues: projectActionIssues(parsed.error.issues),
     });
   assert(parsed.success, "COORDINATOR_WORK_DECISION_INVALID", 502);
+  // The prompt's decision contract: an indispensable unmet need (or added
+  // authority, or no named capability) means plan:null and a stop for a
+  // new owner-reviewed quote; a plan is only the "otherwise" branch, with
+  // unmet_requirements:[] and requires_additional_authority:false. A plan
+  // paired with either flag declares the work both locally executable and
+  // not, and must not reach execution on the plan half alone.
+  const { assessment } = parsed.data;
+  if (
+    parsed.data.plan &&
+    (assessment.unmet_requirements.length > 0 ||
+      assessment.requires_additional_authority ||
+      assessment.required_capabilities.length === 0)
+  ) {
+    diagnostic?.({ structured_output_rejection: "contract" });
+    assert(false, "COORDINATOR_WORK_DECISION_INVALID", 502);
+  }
   if (parsed.data.plan)
     coordinatorPlanOutput(
       JSON.stringify(parsed.data.plan),
       {
-        ...contract,
+        ...checked,
         kind: "coordinator_plan_json_v2",
       },
       diagnostic,
@@ -609,11 +636,23 @@ export function coordinatorPlanningPrompt(
     422,
   );
   const contract = coordinatorPlanningContract(roomKind, parentCap, perCallCap);
-  assert(
-    !outputContract || hash(outputContract) === hash(contract),
-    "COORDINATOR_PLAN_INVALID",
-    422,
-  );
+  if (outputContract !== undefined) {
+    let parsedContract:
+      | ReturnType<typeof coordinatorPlanOutputContractSchema.safeParse>
+      | undefined;
+    try {
+      parsedContract =
+        coordinatorPlanOutputContractSchema.safeParse(outputContract);
+    } catch {
+      parsedContract = undefined;
+    }
+    assert(
+      parsedContract?.success === true &&
+        hash(parsedContract.data) === hash(contract),
+      "COORDINATOR_PLAN_INVALID",
+      422,
+    );
+  }
   const schema = coordinatorPlanJsonSchema(contract);
   return [
     outputContract

@@ -74,7 +74,10 @@ export const modelSettlementSchema = z
     provider_model: settlementIdentity,
     input_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     output_tokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
-    settled_micro_usd: z.string().regex(/^(0|[1-9][0-9]*)$/),
+    // Same 30-digit cap compute-credit-contracts applies to microUsd: a
+    // diagnostic is a bounded closed projection, so its amount must not be
+    // an arbitrarily long digit string.
+    settled_micro_usd: z.string().regex(/^(0|[1-9][0-9]*)$/).max(30),
     pricing_version: settlementIdentity,
   })
   .strict();

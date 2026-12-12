@@ -70,6 +70,15 @@ function shape(x, required, optional = []) {
 /** Canonical plain-JSON copy; canonical-form failures become a typed refusal. */
 function clean(raw, code = 'CONVERSATION_INVALID') { try { return JSON.parse(canonicalJson(raw)); } catch { fail(code); } }
 function text(x, max) { check(typeof x === 'string' && x.isWellFormed() && x.length > 0 && [...x].length <= max); return x; }
+// Prose permits U+200B word breaks; labels stay single-line. Script-shaping
+// joiners are allowed in either, provided visible text remains.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
+function visibleText(x, singleLine = false) {
+  check(x.replace(/[\u200B\u200C\u200D]/g, '').trim().length > 0);
+  check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
+  return x;
+}
 function parseRow(raw) { if (typeof raw !== 'string') fail('CONVERSATION_CORRUPT'); try { return JSON.parse(raw); } catch { fail('CONVERSATION_CORRUPT'); } }
 const shortId = (prefix, value) => prefix + '_' + hash(value).slice(7, 47);
 
@@ -225,6 +234,7 @@ export class ConversationNegotiation {
       const body = {target_ref: r.target_ref, principal: who, visibility: r.visibility, label: r.label};
       const prior = one(this.sql, 'SELECT body FROM conversation_targets_v1 WHERE target_ref=? OR principal_key=?', r.target_ref, principalKey(who));
       if (prior) { check(prior.body === canonicalJson(body), 'CONVERSATION_ORIGINAL_CONFLICT'); return body; }
+      visibleText(r.label, true);
       check(one(this.sql, 'SELECT count(*) n FROM conversation_targets_v1').n < this.limits.targets, 'CONVERSATION_CAPACITY');
       this.sql.exec('INSERT INTO conversation_targets_v1 VALUES(?,?,?)', r.target_ref, principalKey(who), canonicalJson(body));
       this.recheck('register_target', subject, who, null);
@@ -273,6 +283,7 @@ export class ConversationNegotiation {
       const who = this.gate('open', subject);
       const o = this.original('open', who, r.idempotency_key, {target_ref: r.target_ref, terms});
       if (o.prior) { this.participant(o.prior.conversation_id, who, ['invited', 'joined']); return o.prior; }
+      visibleText(terms.purpose);
       const target = this.visibleTarget(r.target_ref, who);
       check(target && principalKey(target.principal) !== principalKey(who), 'CONVERSATION_TARGET_UNAVAILABLE');
       const parties = [who, target.principal].sort((a, b) => principalKey(a) < principalKey(b) ? -1 : 1);
@@ -424,6 +435,8 @@ export class ConversationNegotiation {
       const {t} = this.participant(raw.conversation_id, who);
       const o = this.original('draft_proposal', who, raw.idempotency_key, {conversation_id: t.id, transcript_hash: raw.transcript_hash, acknowledge_unconfirmed_counterparty: acknowledged, proposal_sha256});
       if (o.prior) return o.prior;
+      visibleText(proposal.title, true); visibleText(proposal.summary); visibleText(proposal.deliverable);
+      proposal.acceptance_criteria.forEach(c => visibleText(c));
       check(t.state !== 'closed', 'CONVERSATION_STATE');
       check(t.transcript_hash === raw.transcript_hash, 'CONVERSATION_STALE_REVISION');
       const writers = this.writers(t.id);
@@ -450,6 +463,8 @@ export class ConversationNegotiation {
       const {t} = this.participant(r.conversation_id, who);
       const o = this.original('request', who, r.idempotency_key, {conversation_id: t.id, transcript_hash: r.transcript_hash, scope});
       if (o.prior) return o.prior;
+      visibleText(scope.title, true); visibleText(scope.deliverable);
+      scope.acceptance_criteria.forEach(c => visibleText(c));
       check(t.state === 'active', 'CONVERSATION_STATE');
       check(t.transcript_hash === r.transcript_hash, 'CONVERSATION_STALE_REVISION');
       check(this.agreed(t), 'CONVERSATION_AGREEMENT_REQUIRED');

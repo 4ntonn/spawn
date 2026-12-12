@@ -1,0 +1,219 @@
+import { z } from "zod";
+import { hash } from "../common";
+import { FIXED_REGISTER } from "./causal/controls-domain";
+import {
+  researchAssetSchema, researchClock, researchHash, researchId, researchPartition,
+  researchQualificationSchema, type ResearchDataset,
+} from "./trusted-research-contracts";
+
+export const HISTORICAL_IMPLEMENTATION = "historical-evaluation-kernel.v4";
+export const HISTORICAL_ARMS = ["sentiment-flow", "price-flow-only", "quote-residual",
+  "delayed-residual", "earlier-semantic-donor", "training-average-exposure"] as const;
+export type HistoricalArm = typeof HISTORICAL_ARMS[number];
+export const HISTORICAL_STRESSES = [
+  { id: "fee1-min-delay500", fee_multiplier: 1, minimum_delay_ms: 500 },
+  { id: "fee2-min-delay2000", fee_multiplier: 2, minimum_delay_ms: 2000 },
+] as const;
+export const HISTORICAL_LIMITS = Object.freeze({
+  cells: 48, decisions: 64, samples: 32, assets: 8, record_bytes: 8192,
+  attempt_bytes: 3072, inference_bytes: 384 * 1024, refusal_bytes: 16 * 1024,
+  slot_bytes: 2 * 1024 * 1024, total_work: 20_000_000, chunk_work: 4096,
+  replicates: 1999, tail_size: 52, minimum_units: 20,
+});
+export const HISTORICAL_FIXED_RISK = {
+  target_weight_bps: 5000, max_position_bps: 6000, max_order_bps: 2500,
+  daily_turnover_bps: 10000, daily_loss_bps: 500, minimum_order_value: { numerator: "25", denominator: "1" },
+  max_spread_bps: 100, max_impact_bps: 100, max_slippage_bps: 50, max_all_in_cost_bps: 100,
+} as const;
+export const HISTORICAL_FIXED_SUCCESS = {
+  minimum_coverage_bps: 10000, minimum_mean_effect: { numerator: "1", denominator: "10000" },
+  drawdown_rule: "sentiment-not-worse-than-every-control", family_rule: "all-ten-final-contrasts",
+} as const;
+export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
+  HISTORICAL_ARMS.slice(1).map(control => `${stress.id}:sentiment-flow-minus-${control}`));
+
+export const historicalRatioSchema = z.object({
+  numerator: z.string().regex(/^-?(0|[1-9][0-9]{0,617})$/),
+  denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
+}).strict().refine(v => BigInt(v.numerator).toString(2).replace("-", "").length <= 2048 &&
+  BigInt(v.denominator).toString(2).length <= 2048);
+const raw = z.string().regex(/^-?(0|[1-9][0-9]{0,95})$/);
+const unsignedRaw = z.string().regex(/^(0|[1-9][0-9]{0,29})$/);
+const reason = z.string().regex(/^[A-Z0-9_:-]{1,160}$/);
+const arm = z.enum(HISTORICAL_ARMS);
+const stressId = z.enum(["fee1-min-delay500", "fee2-min-delay2000"]);
+const split = z.object({ partition: researchPartition, start_ms: researchClock, end_ms: researchClock,
+  decisions: z.array(researchClock).min(1).max(HISTORICAL_LIMITS.decisions) }).strict();
+export const historicalRegistrationSchema = z.object({
+  version: z.literal("spawn.historical-registration.v1"), implementation_version: z.literal(HISTORICAL_IMPLEMENTATION),
+  dataset_id: researchId, dataset_hash: researchHash, allocation_id: researchHash,
+  dataset_version: z.literal("trusted_fixture_dataset_v1"), normalizer_version: z.literal("trusted_fixture_normalizer_v1"),
+  assets: z.tuple([researchAssetSchema, researchAssetSchema]), source_manifest_hash: researchHash,
+  partition_record_counts: z.tuple([z.number().int().min(1).max(128), z.number().int().min(1).max(128), z.number().int().min(1).max(128)]),
+  fixed_register_hash: researchHash,
+  arms: z.tuple([z.literal("sentiment-flow"), z.literal("price-flow-only"), z.literal("quote-residual"),
+    z.literal("delayed-residual"), z.literal("earlier-semantic-donor"), z.literal("training-average-exposure")]),
+  stresses: z.tuple([
+    z.object({ id: z.literal("fee1-min-delay500"), fee_multiplier: z.literal(1), minimum_delay_ms: z.literal(500) }).strict(),
+    z.object({ id: z.literal("fee2-min-delay2000"), fee_multiplier: z.literal(2), minimum_delay_ms: z.literal(2000) }).strict(),
+  ]),
+  splits: z.tuple([split, split, split]),
+  estimator: z.literal("fixed-trailing-arithmetic-mean.v1"),
+  trailing_offsets_ms: z.array(z.number().int().positive().max(86_400_000)).min(1).max(HISTORICAL_LIMITS.samples),
+  mark_max_age_ms: z.number().int().positive().max(60_000),
+  max_leg_skew_ms: z.number().int().nonnegative().max(60_000),
+  label_horizon_ms: z.number().int().min(2000).max(60_000),
+  purge_ms: z.number().int().nonnegative().max(86_400_000),
+  embargo_ms: z.number().int().nonnegative().max(86_400_000),
+  semantic_delay_ms: z.number().int().positive().max(60_000),
+  initial_quote_raw: unsignedRaw.refine(v => /^(0|[1-9][0-9]{0,29})$/.test(v) && BigInt(v) > 0n), valuation_currency: z.literal("fixture-usd"),
+  execution_rule: z.literal("explicit-depth-price-fees-and-fill-time.v1"),
+  cost_rule: z.literal("all-attempt-data-model-operating;failed-on-refusal-no-fill;native-on-fill.v1"),
+  fit_rule: z.literal("training-post-attempt-mean-base-weight.v1"),
+  donor_rule: z.literal("strictly-earlier-in-split-semantic-cluster-hash.v1"),
+  risk_day_rule: z.literal("UTC-day-first-scheduled-decision-pre-cost-equity.v1"),
+  shuffle_seed: z.literal(1729),
+  risk: z.object({ target_weight_bps: z.literal(5000), max_position_bps: z.literal(6000), max_order_bps: z.literal(2500),
+    daily_turnover_bps: z.literal(10000), daily_loss_bps: z.literal(500),
+    minimum_order_value: z.object({ numerator: z.literal("25"), denominator: z.literal("1") }).strict(),
+    max_spread_bps: z.literal(100), max_impact_bps: z.literal(100), max_slippage_bps: z.literal(50),
+    max_all_in_cost_bps: z.literal(100) }).strict(),
+  success: z.object({ minimum_coverage_bps: z.literal(10000),
+    minimum_mean_effect: z.object({ numerator: z.literal("1"), denominator: z.literal("10000") }).strict(),
+    drawdown_rule: z.literal("sentiment-not-worse-than-every-control"), family_rule: z.literal("all-ten-final-contrasts") }).strict(),
+  inference: z.object({ method: z.literal("paired-block-and-whole-cluster.v1"),
+    seed: z.number().int().min(1).max(0xffffffff), replicates: z.literal(1999), minimum_blocks: z.literal(20),
+    minimum_clusters: z.literal(20), chronological_block_decisions: z.number().int().min(1).max(32),
+    dependence: z.enum(["declared-fixture-stationary-blocks-exchangeable-clusters", "unavailable"]),
+    qualification: z.literal("unqualified_fixture"), alpha: z.literal("0.05"),
+    quantile: z.literal("floor-p-times-n-minus-one"), centering: z.literal("resampled-mean-minus-observed-mean"),
+    intervals: z.literal("union-of-percentile-and-basic-over-both-methods"),
+    p_value: z.literal("one-plus-null-centered-exceedances-over-2000"), correction: z.literal("Holm-complete-family"),
+    family: z.array(researchId).length(10) }).strict(),
+}).strict();
+export type HistoricalRegistration = z.infer<typeof historicalRegistrationSchema>;
+
+export const historicalBalanceSchema = z.object({ asset_id: researchId, raw }).strict();
+export type HistoricalBalance = z.infer<typeof historicalBalanceSchema>;
+const charge = z.object({ kind: z.enum(["data", "model", "operating", "failed_attempt", "native", "venue"]),
+  asset_id: researchId, amount_raw: z.string().regex(/^(0|[1-9][0-9]{0,95})$/) }).strict();
+export const historicalAttemptSchema = z.object({
+  index: z.number().int().min(0).max(63), decision_id: researchHash, decision_at_ms: researchClock,
+  feature_at_ms: researchClock, donor_at_ms: researchClock.nullable(), fill_at_ms: researchClock.nullable(),
+  score_at_ms: researchClock, actual_delay_ms: z.number().int().nonnegative().nullable(),
+  risk_day: z.number().int().nonnegative(), day_opening_equity: historicalRatioSchema.nullable(),
+  day_opening_input_hash: researchHash.nullable(),
+  outcome: z.enum(["filled", "held", "refused", "no_fill", "failed"]), reason,
+  action: z.enum(["hold", "target", "reduce", "refuse"]), target_weight_bps: z.number().int().min(0).max(10000).nullable(),
+  achieved_base_weight_bps: z.number().int().min(0).max(10000).nullable(),
+  cluster_ids: z.array(researchId).max(32), feature_hash: researchHash.nullable(), decision_input_hash: researchHash.nullable(),
+  causal_input_hash: researchHash.nullable(),
+  fill_input_hash: researchHash.nullable(), score_input_hash: researchHash.nullable(), cost_input_hash: researchHash.nullable(),
+  input_hash: researchHash, comparable: z.boolean(), costs_complete: z.boolean(), valuation_complete: z.boolean(),
+  net_equity: historicalRatioSchema.nullable(), period_return: historicalRatioSchema.nullable(),
+  turnover_value: historicalRatioSchema, balances: z.array(historicalBalanceSchema).min(2).max(8),
+  charges: z.array(charge).max(6), attempt_hash: researchHash,
+}).strict();
+export type HistoricalAttempt = z.infer<typeof historicalAttemptSchema>;
+export const historicalCellSchema = z.object({
+  version: z.literal("spawn.historical-cell.v1"), id: researchHash, registration_hash: researchHash,
+  dataset_hash: researchHash, partition: researchPartition, stress_id: stressId, arm,
+  partition_input_hash: researchHash.nullable(), cursor: z.number().int().min(0).max(HISTORICAL_LIMITS.decisions),
+  state: z.enum(["pending", "running", "complete", "partial", "incomparable", "failed"]), reason: reason.nullable(),
+  initial_equity: historicalRatioSchema.nullable(), balances: z.array(historicalBalanceSchema).min(2).max(8),
+  attempts: z.array(historicalAttemptSchema).max(HISTORICAL_LIMITS.decisions),
+}).strict();
+export type HistoricalCell = z.infer<typeof historicalCellSchema>;
+const fitSample = z.object({ at_ms: researchClock, attempt_hash: researchHash,
+  achieved_base_weight_bps: z.number().int().min(0).max(10000).nullable(),
+  outcome: historicalAttemptSchema.shape.outcome, reason }).strict();
+export const historicalFitSchema = z.object({
+  version: z.literal("spawn.historical-fit.v1"), registration_hash: researchHash,
+  rule: z.literal("training-post-attempt-mean-base-weight.v1"), status: z.enum(["frozen", "unavailable"]),
+  reason: reason.nullable(), training_input_hash: researchHash, canonical_cell_id: researchHash,
+  samples: z.array(fitSample).min(1).max(HISTORICAL_LIMITS.decisions),
+  target_weight_bps: z.number().int().min(0).max(10000).nullable(),
+  scope: z.literal("static-training-average-not-dynamic-matching"), fit_hash: researchHash,
+}).strict();
+export type HistoricalFit = z.infer<typeof historicalFitSchema>;
+
+const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict();
+const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive", "unavailable"]), reason: reason.nullable(),
+  pair_hash: researchHash, observations: z.number().int().min(0).max(64), blocks: z.number().int().min(0).max(64),
+  clusters: z.number().int().min(0).max(64), observed_mean: historicalRatioSchema.nullable(),
+  block_percentile: interval.nullable(), block_basic: interval.nullable(),
+  cluster_percentile: interval.nullable(), cluster_basic: interval.nullable(), conservative_union: interval.nullable(),
+  block_p: historicalRatioSchema.nullable(), cluster_p: historicalRatioSchema.nullable(),
+  conservative_p: historicalRatioSchema.nullable(), holm_adjusted_p: historicalRatioSchema.nullable(),
+  inference_qualification: z.literal("unavailable"), economic_claim: z.literal("unavailable") }).strict();
+export type HistoricalContrastResult = z.infer<typeof contrastResult>;
+const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z.array(historicalRatioSchema).max(52),
+  exceedances: z.number().int().min(0).max(1999) }).strict();
+export const historicalInferenceSchema = z.object({
+  version: z.literal("spawn.historical-inference.v1"), registration_hash: researchHash,
+  cells_hash: researchHash, state: z.enum(["pending", "running", "complete", "unavailable"]),
+  contrast_index: z.number().int().min(0).max(10), replicate: z.number().int().min(0).max(1999),
+  rng_state: z.number().int().min(1).max(0xffffffff), block: tails, cluster: tails,
+  results: z.array(contrastResult).max(10), reason: reason.nullable(),
+  qualification: z.literal("synthetic_descriptive_only"), inference_qualification: z.literal("unavailable"),
+  economic_claim: z.literal("unavailable"), live_execution_available: z.literal(false),
+}).strict();
+export type HistoricalInference = z.infer<typeof historicalInferenceSchema>;
+
+export const historicalReportSchema = z.object({
+  version: z.literal("spawn.historical-report.v1"), registration_hash: researchHash, dataset_hash: researchHash,
+  qualification: researchQualificationSchema, cells_hash: researchHash, fit_hash: researchHash,
+  inference_hash: researchHash, family_complete: z.boolean(), mechanical_success: z.boolean(),
+  cells: z.array(z.object({ id: researchHash, partition: researchPartition, stress_id: stressId, arm,
+    state: historicalCellSchema.shape.state, reason: reason.nullable(), attempts: z.number().int().min(0).max(64),
+    filled: z.number().int().min(0).max(64), no_fills: z.number().int().min(0).max(64),
+    refused: z.number().int().min(0).max(64), failed: z.number().int().min(0).max(64),
+    coverage_bps: z.number().int().min(0).max(10000), initial_equity: historicalRatioSchema.nullable(),
+    net_equity: historicalRatioSchema.nullable(), net_return: historicalRatioSchema.nullable(),
+    maximum_drawdown: historicalRatioSchema.nullable(), turnover_value: historicalRatioSchema,
+    final_exposures: z.array(historicalBalanceSchema).min(2).max(8),
+    aggregate_charges: z.array(charge).max(48), mean_base_weight_bps: z.number().int().min(0).max(10000).nullable(),
+    target_mismatch_bps: z.number().int().min(-10000).max(10000).nullable(),
+    timing: z.array(z.object({ decision_at_ms: researchClock, actual_delay_ms: z.number().int().nonnegative().nullable(),
+      outcome: historicalAttemptSchema.shape.outcome, reason, input_hash: researchHash }).strict()).max(64),
+    attempts_hash: researchHash, partition_input_hash: researchHash.nullable(),
+  }).strict()).min(1).max(HISTORICAL_LIMITS.cells),
+  inference: historicalInferenceSchema, economic_claim: z.literal("unavailable"),
+  live_execution_available: z.literal(false), stress_attribution: z.literal("coupled-fee-and-minimum-delay-not-factorial"),
+  exposure_comparator: z.literal("static-training-average-not-dynamic-matching"),
+}).strict();
+export type HistoricalReport = z.infer<typeof historicalReportSchema>;
+export const historicalCellSummarySchema = historicalReportSchema.shape.cells.element;
+export type HistoricalCellSummary = z.infer<typeof historicalCellSummarySchema>;
+
+export function sourceManifestHash(dataset: ResearchDataset): string {
+  return hash({ corpus_id: dataset.corpus_id, producer_policy_hash: dataset.producer_policy_hash,
+    partitions: dataset.partitions, source_event_ids: dataset.source_event_ids, assets: dataset.assets });
+}
+
+export function fixtureHistoricalRegistration(dataset: ResearchDataset): HistoricalRegistration {
+  return historicalRegistrationSchema.parse({
+    version: "spawn.historical-registration.v1", implementation_version: HISTORICAL_IMPLEMENTATION,
+    dataset_id: dataset.id, dataset_hash: dataset.manifest_hash, allocation_id: dataset.allocation_id,
+    dataset_version: "trusted_fixture_dataset_v1", normalizer_version: "trusted_fixture_normalizer_v1",
+    assets: dataset.assets, source_manifest_hash: sourceManifestHash(dataset), fixed_register_hash: hash(FIXED_REGISTER),
+    partition_record_counts: dataset.partitions.map(part => part.record_hashes.length),
+    arms: HISTORICAL_ARMS, stresses: HISTORICAL_STRESSES,
+    splits: dataset.intervals.map((v, i) => ({ partition: ["train", "calibration", "final"][i], ...v,
+      decisions: [0, 10000, 20000, 30000].map(offset => v.start_ms + offset) })),
+    estimator: "fixed-trailing-arithmetic-mean.v1", trailing_offsets_ms: [1000, 2000], mark_max_age_ms: 60000,
+    max_leg_skew_ms: 1000, label_horizon_ms: 2000, purge_ms: 2000, embargo_ms: 2000, semantic_delay_ms: 1000,
+    initial_quote_raw: "100000000", valuation_currency: "fixture-usd",
+    execution_rule: "explicit-depth-price-fees-and-fill-time.v1",
+    cost_rule: "all-attempt-data-model-operating;failed-on-refusal-no-fill;native-on-fill.v1",
+    fit_rule: "training-post-attempt-mean-base-weight.v1", donor_rule: "strictly-earlier-in-split-semantic-cluster-hash.v1",
+    risk_day_rule: "UTC-day-first-scheduled-decision-pre-cost-equity.v1",
+    shuffle_seed: 1729, risk: HISTORICAL_FIXED_RISK, success: HISTORICAL_FIXED_SUCCESS,
+    inference: { method: "paired-block-and-whole-cluster.v1", seed: 271828, replicates: 1999,
+      minimum_blocks: 20, minimum_clusters: 20, chronological_block_decisions: 2,
+      dependence: "declared-fixture-stationary-blocks-exchangeable-clusters", qualification: "unqualified_fixture",
+      alpha: "0.05", quantile: "floor-p-times-n-minus-one", centering: "resampled-mean-minus-observed-mean",
+      intervals: "union-of-percentile-and-basic-over-both-methods", p_value: "one-plus-null-centered-exceedances-over-2000",
+      correction: "Holm-complete-family", family: HISTORICAL_FAMILY },
+  });
+}

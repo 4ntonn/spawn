@@ -9,7 +9,12 @@ import { DEFAULT_MANIFEST, runCapacityHarness } from './capacity-harness.mjs';
 const usage = 'Usage: node protocol/workbench/capacity-perf.mjs [--samples N] [--capacity N] [--histories a,b,...] [--research-rows a,b,...] [--competing a,b,c] [--json]';
 const args = process.argv.slice(2), manifest = {};
 let json = false;
-const number = raw => { if (!/^(0|[1-9][0-9]*)$/.test(raw ?? '')) throw Error(usage); return Number(raw); };
+const number = raw => {
+  if (!/^(0|[1-9][0-9]*)$/.test(raw ?? '')) throw Error(usage);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) throw Error(usage);
+  return n;
+};
 const numbers = raw => { if (typeof raw !== 'string') throw Error(usage); return raw.split(',').map(number); };
 for (let i = 0; i < args.length; i++) {
   const flag = args[i];
@@ -18,7 +23,12 @@ for (let i = 0; i < args.length; i++) {
   else if (flag === '--capacity') manifest.capacity = number(args[++i]);
   else if (flag === '--histories') manifest.histories = numbers(args[++i]);
   else if (flag === '--research-rows') manifest.researchRows = numbers(args[++i]);
-  else if (flag === '--competing') { const [a, b, c] = numbers(args[++i]); manifest.competing = { a, b, c }; }
+  else if (flag === '--competing') {
+    const vals = numbers(args[++i]);
+    if (vals.length !== 3) throw Error(usage);
+    const [a, b, c] = vals;
+    manifest.competing = { a, b, c };
+  }
   else throw Error(usage);
 }
 

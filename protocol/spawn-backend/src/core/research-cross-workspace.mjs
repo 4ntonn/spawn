@@ -24,9 +24,17 @@ const sides = ['coordinator','participant'];
 
 export async function crossWorkspaceResearchExchange(authority, binding, raw) {
   const {sql,auth,hash,noSecrets,observeRoom,observeDestinationReceipt,now = Date.now} = authority;
-  const cmd = JSON.parse(wire.canonicalJson(raw));
+  let cmd;
+  try {
+    cmd = JSON.parse(wire.canonicalJson(raw));
+  } catch {
+    throw Error('RESEARCH_CROSS_COMMAND');
+  }
   require(cmd !== null && typeof cmd === 'object' && !Array.isArray(cmd), 'RESEARCH_CROSS_COMMAND');
   const H = x => hash(wire.canonicalJson(x));
+  const safeHash = (x, code) => {
+    try { return H(x); } catch { throw Error(code); }
+  };
   const checked = fn => current => {
     authority.connected?.assertCurrent();
     return fn(current);
@@ -46,7 +54,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     require(parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed), 'RESEARCH_CROSS_CORRUPT');
     return parsed;
   };
-  const load = exchangeId => { const row=one('SELECT body FROM research_cross_exchanges_v1 WHERE id=?',exchangeId);if(!row)return null;const r=parseStored(row.body);require(r.id===exchangeId && H(r.spec)===exchangeId,'RESEARCH_CROSS_CORRUPT');return r; };
+  const load = exchangeId => { const row=one('SELECT body FROM research_cross_exchanges_v1 WHERE id=?',exchangeId);if(!row)return null;const r=parseStored(row.body);require(r.id===exchangeId && safeHash(r.spec,'RESEARCH_CROSS_CORRUPT')===exchangeId,'RESEARCH_CROSS_CORRUPT');return r; };
   const save = r => sql.exec('INSERT INTO research_cross_exchanges_v1(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body',r.id,JSON.stringify(r));
   const active = r => r.state === 'active' && r.spec.expires_at_ms > clock();
   function sideFor(spec, principal) {
@@ -73,7 +81,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
   }
   function messageBy(exchangeId,column,value){
     const query = column==='ref' ? 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND ref=?' : column==='decision' ? 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND decision=?' : 'SELECT body FROM research_cross_messages_v1 WHERE exchange_id=? AND delivery_id=?';
-    const row=one(query,exchangeId,value);if(!row)return null;const m=parseStored(row.body);require(m.exchange_id===exchangeId && H(m.envelope)===m.envelope_sha256,'RESEARCH_CROSS_CORRUPT');return m;
+    const row=one(query,exchangeId,value);if(!row)return null;const m=parseStored(row.body);require(m.exchange_id===exchangeId && safeHash(m.envelope,'RESEARCH_CROSS_CORRUPT')===m.envelope_sha256,'RESEARCH_CROSS_CORRUPT');return m;
   }
   const putMessage = (m,insert) => {if(insert)sql.exec('INSERT INTO research_cross_messages_v1(exchange_id,ref,decision,delivery_id,body) VALUES(?,?,?,?,?)',m.exchange_id,m.grant.ref,m.disclosure.ref,null,JSON.stringify(m));else sql.exec('UPDATE research_cross_messages_v1 SET delivery_id=?,body=? WHERE exchange_id=? AND ref=?',m.receipt.delivery_id,JSON.stringify(m),m.exchange_id,m.grant.ref);};
   function checkObservation(value, expected, nativeLink) {
@@ -158,7 +166,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
       const p=original && parseStored(original.packet);
       const receipt=p && messageBy(exchange.id,'delivery',p.delivery_id)?.destination_receipt;
       require(original?.state==='delivered' && receipt?.envelope_sha256===p.envelope_sha256 &&
-        eq(receipt.recipient,exchange.spec.participant) && p.envelope_sha256===H(p.envelope) && p.envelope.payload.kind==='request' &&
+        eq(receipt.recipient,exchange.spec.participant) && p.envelope_sha256===safeHash(p.envelope,'RESEARCH_CROSS_ASSIGNMENT_DENIED') && p.envelope.payload.kind==='request' &&
         p.envelope.payload.purpose==='review' && p.envelope.disclosure.purpose==='review' &&
         p.envelope.payload.question_sha256===reviewDigest(exchange.spec) && eq(p.envelope.source,endpoint(exchange,'coordinator')) &&
         eq(p.envelope.target,endpoint(exchange,'participant')) && eq(p.envelope.assignment,exchange.spec.assignment),'RESEARCH_CROSS_ASSIGNMENT_DENIED');
@@ -175,7 +183,7 @@ export async function crossWorkspaceResearchExchange(authority, binding, raw) {
     const outbox = Array.from(sql.exec("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? ORDER BY seq",ns,exchange.spec.thread_ref));
     const decision = outbox.map(row => ({packet: parseStored(row.packet), state: row.state})).find(row => row.packet?.envelope?.payload?.kind === 'accept');
     const packet = decision?.packet;
-    require(decision?.state === 'delivered' && packet.envelope_sha256 === H(packet.envelope) &&
+    require(decision?.state === 'delivered' && packet.envelope_sha256 === safeHash(packet.envelope,'RESEARCH_CROSS_ASSIGNMENT_DENIED') &&
       eq(packet.envelope.assignment,thread.assignment) && eq(packet.envelope.source,thread.target) &&
       eq(packet.envelope.target,thread.source), 'RESEARCH_CROSS_ASSIGNMENT_DENIED');
     if(review) {

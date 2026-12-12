@@ -1,3 +1,4 @@
+import { isCliEntry } from './cli-entry.mjs';
 import { hash, planCommission } from './plan.mjs';
 
 export function fixture() {
@@ -73,4 +74,4 @@ export function fixture() {
   return { now, card, order, commercial };
 }
 
-if (import.meta.main) console.log(JSON.stringify(planCommission(fixture()), null, 2));
+if (isCliEntry(import.meta)) console.log(JSON.stringify(planCommission(fixture()), null, 2));

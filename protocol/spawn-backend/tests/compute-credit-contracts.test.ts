@@ -159,6 +159,43 @@ describe("compute-credit-contracts positive microUsd validation", () => {
     ).toBe(false);
   });
 
+  it("rejects a settleInput whose actual cost exceeds the charge", () => {
+    const validSettle = {
+      action: "settle" as const,
+      reservation_id: "res1",
+      receipt_id: "rcpt1",
+      effect_id: "eff1",
+      evidence_hash: HASH,
+      charge_micro_usd: "100",
+      actual_cost_micro_usd: "75",
+      provider_charge_micro_usd: "70",
+      platform_fee_micro_usd: "15",
+      room_fee_micro_usd: "10",
+      tax_micro_usd: "5",
+    };
+    expect(settleInput.safeParse(validSettle).success).toBe(true);
+    expect(
+      settleInput.safeParse({ ...validSettle, actual_cost_micro_usd: "100" })
+        .success,
+    ).toBe(true);
+    expect(
+      settleInput.safeParse({ ...validSettle, actual_cost_micro_usd: "101" })
+        .success,
+    ).toBe(false);
+    expect(
+      settleInput.safeParse({
+        ...validSettle,
+        actual_cost_micro_usd: "1000000",
+      }).success,
+    ).toBe(false);
+    expect(
+      hostCommand.safeParse({
+        ...validSettle,
+        actual_cost_micro_usd: "101",
+      }).success,
+    ).toBe(false);
+  });
+
   it("returns safeParse failure without throwing on malformed settleInput amounts", () => {
     const validSettle = {
       action: "settle" as const,
