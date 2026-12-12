@@ -60,11 +60,11 @@ const x402Schema = z.object({
     z.object({
       scheme: key,
       network: z.string().regex(/^[a-z0-9-]+:[A-Za-z0-9_-]+$/),
-      x402Version: z.number().int(),
+      x402Version: z.number().int().positive(),
       extra: z.object({
         assetSymbol: label,
         asset: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
-        assetDecimals: z.number().int().nonnegative(),
+        assetDecimals: z.number().int().min(0).max(255),
         maxWindowSeconds: z.number().int().nonnegative(),
       }),
     }),
