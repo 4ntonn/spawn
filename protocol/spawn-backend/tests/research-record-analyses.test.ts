@@ -90,7 +90,9 @@ describe("researchExperimentRecord analyses", () => {
         });
         record.assignments[0]!.condition_id = "other-condition";
       },
-      "RESEARCH_ANALYSIS_WRONG_COMPARISON",
+      // Mutating the preregistration stales its hash, which the domain
+      // refuses first (base precedence); schema alone still refuses.
+      "RESEARCH_PREREGISTRATION_CHANGED",
     ],
     [
       "an included attempt without an observed measurement",
@@ -129,12 +131,32 @@ describe("researchExperimentRecord analyses", () => {
         if (sampling.kind === "confirmatory")
           sampling.target_assignment_units = 3;
       },
-      "RESEARCH_CONFIRMATORY_SAMPLE_INCOMPLETE",
+      "RESEARCH_PREREGISTRATION_CHANGED",
     ],
   ] as const)("rejects %s", (_label, mutate, code) => {
     const record = fixture();
     mutate(record);
     expect(researchExperimentRecord.safeParse(record).success).toBe(false);
     expect(refusalCode(record)).toBe(code);
+  });
+  it("keeps base precedence for mixed defects: stale hash and manifest win", () => {
+    const staleHash = fixture();
+    staleHash.analyses = [];
+    staleHash.preregistration_sha256 = `sha256:${"0".repeat(64)}`;
+    expect(refusalCode(staleHash)).toBe("RESEARCH_PREREGISTRATION_CHANGED");
+    const staleManifest = fixture();
+    staleManifest.analyses = [];
+    staleManifest.assignments[0]!.unit_id = "unit-elsewhere";
+    expect(refusalCode(staleManifest)).toBe(
+      "RESEARCH_ASSIGNMENT_MANIFEST_CHANGED",
+    );
+  });
+
+  it("rejects an included attempt whose assignment does not exist", () => {
+    const record = fixture();
+    record.attempts[0]!.assignment_id = "ghost-assignment";
+    expect(researchExperimentRecord.safeParse(record).success).toBe(false);
+    // The ghost assignment also stales the manifest, refused first.
+    expect(refusalCode(record)).toBe("RESEARCH_ASSIGNMENT_MANIFEST_CHANGED");
   });
 });

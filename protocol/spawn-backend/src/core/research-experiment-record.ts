@@ -246,17 +246,21 @@ export function validateResearchExperimentRecord(
   const snapshot = snapshotBounded(value, "RESEARCH_RECORD_INVALID");
   const parsed = researchExperimentRecord.safeParse(snapshot);
   if (!parsed.success) {
-    // Schema-alone refusals tagged with params.researchCode (the
-    // attempt-timestamp rules and the analysis rules) preserve the domain
-    // validator's typed refusal when they are the sole failure, instead
-    // of collapsing to RESEARCH_RECORD_INVALID.
-    // Each entry is [phase, sub-order]: phases follow the domain checks
-    // below, and issues inside one loop sort by their record index first.
+    // Schema-alone refusals tagged with params.researchCode preserve the
+    // domain validator's typed refusal instead of collapsing to
+    // RESEARCH_RECORD_INVALID: a record whose only schema problems are
+    // tagged refusals (or duplicate ids, tagged researchDuplicateCode)
+    // falls through to the domain checks below, which refuse it in the
+    // domain's own order -- preregistration hash and assignment manifest
+    // first -- exactly as the base validator did for mixed-defect
+    // records. Every tagged code below is refused by a check below
+    // before this function can return. Preserve the owned snapshot.
     const order: Record<string, readonly [number, number]> = {
       RESEARCH_UNSTARTED_TIMESTAMPS: [0, 0],
       RESEARCH_TERMINAL_TIMESTAMPS: [0, 1],
       RESEARCH_ATTEMPT_TIME_ORDER: [0, 2],
-      RESEARCH_ANALYSIS_COVERAGE: [1, 0],
+      RESEARCH_ATTEMPT_ASSIGNMENT: [1, 0],
+      RESEARCH_ANALYSIS_COVERAGE: [1, 1],
       RESEARCH_ANALYSIS_ENDPOINT: [2, 0],
       RESEARCH_ANALYSIS_DROPPED_ATTEMPT: [2, 1],
       RESEARCH_INELIGIBLE_ANALYSIS: [2, 2],
@@ -270,7 +274,6 @@ export function validateResearchExperimentRecord(
       code: (issue as { params?: { researchCode?: unknown } }).params
         ?.researchCode,
       duplicate: issue.params?.researchDuplicateCode,
-      index: typeof issue.path[1] === "number" ? issue.path[1] : 0,
     }));
     const taggedOnly =
       tagged.length > 0 &&
@@ -279,26 +282,6 @@ export function validateResearchExperimentRecord(
           (typeof item.code === "string" && item.code in order) ||
           typeof item.duplicate === "string",
       );
-    if (taggedOnly && !tagged.some((item) => typeof item.duplicate === "string")) {
-      const ranked = tagged
-        .filter(
-          (item): item is typeof item & { code: string } =>
-            typeof item.code === "string",
-        )
-        .sort((a, b) => {
-          const [phaseA, subA] = order[a.code]!;
-          const [phaseB, subB] = order[b.code]!;
-          return phaseA - phaseB || a.index - b.index || subA - subB;
-        });
-      throw new DomainError(ranked[0]!.code, 422);
-    }
-    // A record whose only schema problems are duplicate ids (tagged with
-    // params.researchDuplicateCode), alone or beside the tagged refusals
-    // above, must keep the domain's specific refusal below, in the
-    // domain's own order (hash and manifest checks included), instead of
-    // the generic RESEARCH_RECORD_INVALID. Every such issue is refused by
-    // a check below before this function can return. Preserve the owned
-    // snapshot for these checks.
     assert(taggedOnly, "RESEARCH_RECORD_INVALID", 422);
   }
   const record = parsed.success ? parsed.data : snapshot as ResearchExperimentRecord;

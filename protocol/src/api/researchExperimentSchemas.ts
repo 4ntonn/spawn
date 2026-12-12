@@ -522,6 +522,15 @@ export const researchExperimentRecord = z.object({
       value.assignments.map((item) => [item.assignment_id, item] as const),
     );
     const tasksById = new Map(plan.tasks.map((item) => [item.task_id, item] as const));
+    for (let i = 0; i < value.attempts.length; i++) {
+      if (!assignmentsById.has(value.attempts[i]!.assignment_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "assignment_id"],
+          message: "Attempt assignment_id must reference an assignment",
+          params: { researchCode: "RESEARCH_ATTEMPT_ASSIGNMENT" },
+        });
+    }
     if (
       value.record_status === "closed" &&
       (value.analyses.length !== plan.endpoints.length ||
