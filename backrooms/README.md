@@ -5,6 +5,7 @@ A Backroom is a room with a character, a job it's good at, and a small crew of a
 | Path | What it is |
 | --- | --- |
 | [`catalogue/platform-rooms.v1.json`](catalogue/platform-rooms.v1.json) | The six platform rooms: VESPER-04, RAVEL-12, INDEX-09, MOTH-07, ECHO-19, LATCH-03. |
+| [`catalogue/bull-atlas.v1.json`](catalogue/bull-atlas.v1.json) | The 100 Bull blueprint definitions (brief, deliverable, acceptance criteria, stage evidence and declared peer exchanges per room). Definitions only; `check.mjs` does not validate this file. |
 | [`proposals`](proposals) | New Backroom designs, one file per room. This is where your pull request goes. |
 | [`examples/spool-21.json`](examples/spool-21.json) | A complete example proposal to copy from. |
 | [`check.mjs`](check.mjs) | Validates the catalogue and every proposal. No dependencies. |
