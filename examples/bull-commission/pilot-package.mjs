@@ -86,9 +86,14 @@ function validateManifest(manifest) {
     'invalid_manifest');
   requireCondition(manifest.evidence !== null && typeof manifest.evidence === 'object' && !Array.isArray(manifest.evidence) &&
     Object.keys(manifest.evidence).length <= 128, 'invalid_evidence_index');
+  const evidencePaths = new Set();
   for (const [key, entry] of Object.entries(manifest.evidence)) {
     object(entry, ['path', 'sha256', 'kind'], 'invalid_evidence_index');
     requireCondition(id(key) && opaque(entry.path) && hash(entry.sha256) && KINDS.includes(entry.kind), 'invalid_evidence_index');
+    // One file indexed under two refs (say terms and selected input) lets a
+    // single artifact satisfy two distinct evidence roles in the scope.
+    requireCondition(!evidencePaths.has(entry.path), 'duplicate_evidence_path');
+    evidencePaths.add(entry.path);
   }
   const disclosure = manifest.disclosure;
   object(disclosure, ['selected_evidence', 'proposed_publication_target', 'proposed_claims_evidence', 'partner', 'consent_evidence']);

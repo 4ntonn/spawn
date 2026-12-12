@@ -415,6 +415,12 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
   await assert.rejects(data.inspect(), /invalid_json/);
 });
 
+test('one evidence file cannot be indexed under two refs', async t => {
+  const data = await fixture(t);
+  data.manifest.evidence['input-copy'] = { ...data.manifest.evidence['input-0'], kind: 'terms' };
+  await assert.rejects(data.inspect(), /duplicate_evidence_path/);
+});
+
 test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
   const data = await fixture(t);
   for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil']) {
