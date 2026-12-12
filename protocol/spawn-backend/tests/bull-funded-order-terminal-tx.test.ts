@@ -9,6 +9,7 @@ import {
   BullFundedOrderStore,
   type BullFundedTerms,
 } from "../src/external-work/bull-funded-order";
+import { seedRecordedBullOrder } from "./bull-recorded-order.fixture";
 import { TestSql } from "./sql";
 
 interface Sample {
@@ -81,10 +82,11 @@ describe("BullFundedOrderStore terminal_tx persistence and uniqueness", () => {
       const id = terms.order_id;
       const rpc = replay(s);
 
-      store.reserve(terms, {
+      const retained = seedRecordedBullOrder(sql, terms, {
         buyer: role(terms, "buyer"),
         seller: role(terms, "seller"),
       });
+      expect(store.read(id)).toEqual(retained);
       store.bindFundingTransaction(id, funding_tx);
 
       const found = await discoverBaseBullSettlement(
@@ -127,7 +129,7 @@ describe("BullFundedOrderStore terminal_tx persistence and uniqueness", () => {
       expect(row.terminal_tx).toBe(terminal_tx);
 
       const otherTerms = other.terms;
-      store.reserve(otherTerms, {
+      seedRecordedBullOrder(sql, otherTerms, {
         buyer: role(otherTerms, "buyer"),
         seller: role(otherTerms, "seller"),
       });

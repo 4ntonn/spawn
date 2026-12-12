@@ -8,7 +8,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/contracts.ts",
-      "git_blob_sha1": "c90dbef4c05ae84185b9f23b64e46f2b41f2c3b9"
+      "git_blob_sha1": "ac7b986f49c66c29b6d321632fe172277c920b58"
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/xstocks.ts",
@@ -24,11 +24,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/domain.ts",
-      "git_blob_sha1": "eca6ffc8d2c0351d4e8fe3ca2c1f2d904868a8ce"
+      "git_blob_sha1": "fefe5ab755a54efb038265cad0b08adf86ea38e1"
     },
     {
       "path": "protocol/spawn-backend/src/trading/contracts.ts",
-      "git_blob_sha1": "234e65b9135be438074a2e6261316c1e5ea950bb"
+      "git_blob_sha1": "0b72a63d5e62b2892d093008566acaa599e43b75"
     },
     {
       "path": "protocol/spawn-backend/src/trading/fixtures.ts",
@@ -68,7 +68,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/paper.ts",
-      "git_blob_sha1": "8ec3c143fd9af6af54506419107501b9486e4b30"
+      "git_blob_sha1": "15e7fe245a9b0ec5529b5d6ed410bd0b5bab373c"
     },
     {
       "path": "protocol/spawn-backend/src/trading/policy.ts",
@@ -76,11 +76,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/research-resolution.ts",
-      "git_blob_sha1": "d24c301f8dfd1c65ed32fcad40833b669a514267"
+      "git_blob_sha1": "fb0e5ebd65d12a6b682a86873e57b6be9ad0de92"
     },
     {
       "path": "protocol/spawn-backend/src/trading/trusted-research-contracts.ts",
-      "git_blob_sha1": "b198d759448e070c9c946a6f78974ec80d002b53"
+      "git_blob_sha1": "e6ccc7e8fd637d25be944de27ed82c1eb700ed13"
     },
     {
       "path": "protocol/spawn-backend/src/trading/trusted-research-fixtures.ts",
@@ -164,7 +164,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "ddf82823280cbe725587f5131ccccf9556abdb37",
+    "public_blob": "0755c65f6e10941ead9211d5ca4cd026d854a431",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },
