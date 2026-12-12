@@ -170,6 +170,8 @@ async function manifests(errors) {
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
     else if (entry.isFile() && entry.name.endsWith(".json"))
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
+    else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
+      errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
   }
   return out.sort();
 }
