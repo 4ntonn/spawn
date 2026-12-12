@@ -288,7 +288,11 @@ export const autonomousAdmissionSchema = z
     admitted_at_ms: autonomousTime,
     expires_at_ms: autonomousTime,
   })
-  .strict();
+  .strict()
+  .refine((v) => v.expires_at_ms >= v.admitted_at_ms, {
+    path: ["expires_at_ms"],
+    message: "expires_at_ms must not precede admitted_at_ms",
+  });
 export type AutonomousAdmission = z.infer<typeof autonomousAdmissionSchema>;
 
 export interface AutonomousBalance {
