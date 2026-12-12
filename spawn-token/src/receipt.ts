@@ -3,7 +3,7 @@ import { BorshInstructionCoder,type Idl } from '@coral-xyz/anchor';
 import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
-import { validatePreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
+import { validateHistoricalPreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
 import { LaunchError,isRecord,requireCondition,canonicalJson,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
@@ -52,7 +52,7 @@ function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt
 export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string,rpc:ReceiptRpc,clock:Clock={now:()=>new Date()}):Promise<ReceiptResult>{
   try {
     launch=structuredClone(launch);
-    await validatePreparedLaunch(launch);
+    await validateHistoricalPreparedLaunch(launch);
     assertValidSignature(signature);
     const genesis=await read(()=>rpc.getGenesisHash());requireCondition(genesis===launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const rawStatus=await read(()=>rpc.getSignatureStatus(signature));
