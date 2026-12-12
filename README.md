@@ -50,14 +50,11 @@ Expected output:
 
 Copy an example and validate your own version using the [Backroom guide](backrooms/README.md) or [mod guide](mods/README.md). You can also **[build and play Signal Below](examples/README.md#build-and-play-signal-below)** with synthetic receipts.
 
-### 2. Run the credential-free offline workbench (pinned candidate commit)
+### 2. Run the credential-free offline workbench (on `main`)
 
-The local two-room offline workbench (`protocol/workbench/`) is staged on candidate PR [#173](https://github.com/Spawn-Backrooms/spawn/pull/173) at immutable commit `d67790c19dc6a4d5db07e08a09908148aa1d3e01` and requires only Node.js 24+:
+The local two-room offline workbench (`protocol/workbench/`) is on `main` (merged via [#173](https://github.com/Spawn-Backrooms/spawn/pull/173)) and requires only Node.js 24+. From a clean checkout of `main`:
 
 ```sh
-git fetch origin pull/173/head
-git checkout --detach d67790c19dc6a4d5db07e08a09908148aa1d3e01
-test "$(git rev-parse HEAD)" = "d67790c19dc6a4d5db07e08a09908148aa1d3e01"
 node protocol/workbench/check.mjs --all --verify-upstream
 node --experimental-sqlite protocol/workbench/demo.mjs
 ```
