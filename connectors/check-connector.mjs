@@ -85,6 +85,16 @@ function assertBoundedString(v, minLen, maxLen, reason) {
   return v;
 }
 
+function assertVisibleString(value, minLen, maxLen, reason) {
+  const text = assertBoundedString(value, minLen, maxLen, reason);
+  // Ignore invisible characters only for this check. Joiners in visible
+  // text must remain intact for emoji sequences and shaped scripts.
+  if (!text.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
+    throw new Error(reason);
+  }
+  return text;
+}
+
 function assertNoSecrets(value, reason) {
   for (const pattern of FORBIDDEN_SECRET_PATTERNS) {
     if (pattern.test(value)) throw new Error(reason);
@@ -406,22 +416,12 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   }
   assertNoSecrets(hostId, 'host_id_contains_secret');
 
-  const displayName = assertBoundedString(
+  const displayName = assertVisibleString(
     readOwn(manifest, 'display_name', 'display_name_invalid'),
     1,
     80,
     'display_name_invalid',
   );
-  // U+200C/U+200D stay allowed above, but they and the other
-  // default-ignorable format characters render as nothing on their own, as
-  // do the blank fillers outside that property (U+2800 Braille blank,
-  // U+115F/U+3164/U+FFA0 Hangul fillers): a display name made only of them
-  // passes the length check yet shows blank in the connector listing. Strip
-  // them from a validation copy only, so joiners inside visible text keep
-  // working. Same rule as mods/check.mjs (#1314).
-  if (!displayName.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
-    throw new Error('display_name_invalid');
-  }
   assertNoSecrets(displayName, 'display_name_contains_secret');
 
   const transport = readOwn(manifest, 'transport', 'transport_invalid');
@@ -504,7 +504,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
 
   let verifiedHostVersion;
   if (Object.prototype.hasOwnProperty.call(manifest, 'verified_host_version')) {
-    verifiedHostVersion = assertBoundedString(
+    verifiedHostVersion = assertVisibleString(
       readOwn(manifest, 'verified_host_version', 'verified_host_version_invalid'),
       1,
       120,
@@ -522,7 +522,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   }
 
   if (Object.prototype.hasOwnProperty.call(manifest, 'setup_command')) {
-    const setupCommand = assertBoundedString(
+    const setupCommand = assertVisibleString(
       readOwn(manifest, 'setup_command', 'setup_command_invalid'),
       1,
       512,

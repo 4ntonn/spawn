@@ -703,6 +703,25 @@ test('rejects a display_name that renders blank but keeps joiners inside visible
   }
 });
 
+test('setup_command and verified_host_version must contain visible text', () => {
+  for (const blank of [' \u200d ', '\u00ad\u034f', '\u2800', '\u3164']) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: blank }), ALLOWED_SCOPES),
+      /setup_command_invalid/,
+    );
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ status: 'verified', verified_host_version: blank }), ALLOWED_SCOPES,
+      ),
+      /verified_host_version_invalid/,
+    );
+  }
+  assert.doesNotThrow(() => validateConnectorManifest(
+    makeManifest({ status: 'verified', setup_command: 'example-agent mcp add spawn', verified_host_version: '2.4.0' }),
+    ALLOWED_SCOPES,
+  ));
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
