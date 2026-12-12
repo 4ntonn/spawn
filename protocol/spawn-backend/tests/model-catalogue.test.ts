@@ -309,6 +309,12 @@ describe("modelCatalogue authorization, deduplication, and options guards", () =
 
     const blankPricing = makeRoute({ pricing_version: "   " });
     expect(executionRoute(model, [blankPricing])).toBeNull();
+
+    // Blank-rendering-only versions survive trim() but name no pricing
+    // version a reader can see, matching generation_routes' nonBlankVisible.
+    for (const pricing_version of ["\u2800", "\u200B", "\u115F", "\u0085"]) {
+      expect(executionRoute(model, [makeRoute({ pricing_version })])).toBeNull();
+    }
   });
 
   it("deduplicates trimmed media output modalities and handles trimmed text in outputPriceSummary", () => {

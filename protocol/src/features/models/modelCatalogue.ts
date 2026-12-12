@@ -301,7 +301,8 @@ export function executionRoute(
         route.authorized !== false &&
         route.configured === true &&
         route.available === true &&
-        !!route.pricing_version?.trim() &&
+        route.pricing_version !== null &&
+        hasVisibleContent(route.pricing_version) &&
         route.input_micro_usd_per_token !== null &&
         route.output_micro_usd_per_token !== null &&
         knownBasePrice(route.input_micro_usd_per_token) === modelInputPrice &&
