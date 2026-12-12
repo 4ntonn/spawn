@@ -78,21 +78,36 @@ export class NativeResearchBridge {
   }
   async abort(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'abort');
-    // Both effects are attempted: a failing native stop must not leave the
-    // live conversation running, and the first failure surfaces.
+    // Validate the handle before any side-effect, but still attempt both
+    // cancellations: an unavailable handle must not skip the native stop,
+    // and a failing native stop must not leave the live conversation
+    // running. A native stop failure surfaces first, as on main: the run
+    // may still be active, which outranks an unavailable handle.
+    let conversation: RuntimeConversation | undefined;
     let failure: unknown;
     let failed = false;
+    let stopFailure: unknown;
+    let stopFailed = false;
     try {
-      await this.native.stop({ ...binding.selector });
+      conversation = this.openConversation(binding.conversation_id);
     } catch (error) {
       failure = error;
       failed = true;
     }
     try {
-      await this.openConversation(binding.conversation_id).abort();
+      await this.native.stop({ ...binding.selector });
     } catch (error) {
-      if (!failed) { failure = error; failed = true; }
+      stopFailure = error;
+      stopFailed = true;
     }
+    if (conversation) {
+      try {
+        await conversation.abort();
+      } catch (error) {
+        if (!failed) { failure = error; failed = true; }
+      }
+    }
+    if (stopFailed) throw stopFailure;
     if (failed) throw failure;
   }
 }
