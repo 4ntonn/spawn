@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { boundedFile, readDelivery, runPinnedVerifier } from '../handoff.mjs';
-import { canonicalJson, verifyEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../../spawn-backend/src/core/research-exchange.mjs';
 
 const localJson = name => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
 const mission = localJson('./mission.json');
@@ -47,7 +47,7 @@ export async function prepareDelta(delivery, stage, input, artifact) {
     throw Error('expected Delta candidate delivery');
   }
   const inputDigest = sha(candidateBytes);
-  const { envelope, envelope_sha256 } = await verifyEnvelope(originalDelivery, tagged);
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(originalDelivery, tagged);
   const payload = envelope?.payload;
   if (!payload || typeof payload !== 'object' || !['candidate', 'correction'].includes(payload.kind)) {
     throw Error('expected Delta candidate delivery');
@@ -107,8 +107,20 @@ export async function verifyDeltaRiscZeroDelivery(deliveryPath, stage, inputPath
 // alias or a checkout reached through a directory alias compared unequal here and the CLI
 // exited 0 without producing the guest input or a verdict.
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  if (import.meta.main === true) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  // Node drops empty URL delimiters when resolving module identity.
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
+  }
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 

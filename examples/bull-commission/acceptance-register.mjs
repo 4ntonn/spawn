@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRegistry, templates, projectBlocks, chainPins, recipes, bridgePins } from './registry-conformance.mjs';
+import { parseManifestJson } from '../../connectors/check-catalog.mjs';
 
 // Evidence register only. Never mount as admission, wallet policy, or an
 // execution permission. This is a closed observed profile; upstream changes
@@ -244,7 +246,11 @@ export function buildAcceptanceRegister(observation,atlasBytes){
  const raw=Buffer.from(atlasBytes);
  const gitBlob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');
  check(gitBlob===observation.atlas.blob,'atlas exact Git blob changed; refresh observation');
- const atlas=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ // Reject duplicate object keys at any depth, like the sibling Bull
+ // readers: JSON.parse keeps only the last duplicate, so an atlas naming
+ // rooms twice would build contexts from the second array while a reader
+ // that keeps the first sees a different atlas than the one pinned here.
+ const atlas=parseManifestJson(new TextDecoder('utf-8',{fatal:true}).decode(raw));
  const contexts=contextsFromAtlas(observation,atlas);
  const capabilities=[];
  const templateByKey=new Map(catalog.template_rows.map(r=>[r.chain+':'+r.operation,r]));
@@ -304,6 +310,19 @@ export function* enumerateAcceptanceRows(register,filters={}){
   check(known.has(k)&&typeof v==='string'&&v.length>0,'filter '+k);
   if(k==='network'||k==='destination')check(networks.includes(v),'filter '+k);
  }
+ // A mistyped kind/capability/role/room/asset_path otherwise enumerates zero
+ // rows and the CLI exits 0 printing nothing, which reads as "no such rows in
+ // the register" instead of "no such filter value". Network and destination
+ // already fail closed above; hold the other filters to the register itself.
+ const knownValues={
+  kind:new Set(register.capabilities.map(c=>c.kind)),
+  capability:new Set(register.capabilities.map(c=>c.capability)),
+  role:new Set(register.capabilities.flatMap(c=>c.roles)),
+  room:new Set(register.contexts.map(c=>c.room)),
+  asset_path:new Set(register.capabilities.map(c=>c.asset_path).filter(Boolean)),
+ };
+ for(const [k,values] of Object.entries(knownValues))
+  if(filters[k]!==undefined)check(values.has(filters[k]),'filter '+k);
  for(const c of register.capabilities){
   if(['network','capability','kind','destination','asset_path'].some(k=>filters[k]!==undefined&&filters[k]!==c[k]))continue;
   for(const context of register.contexts){
@@ -322,16 +341,36 @@ export function* enumerateAcceptanceRows(register,filters={}){
  }
 }
 export function loadAcceptanceRegister(){
- const o=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
+ const o=parseManifestJson(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
  const raw=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
  return buildAcceptanceRegister(o,raw);
 }
-if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
+function isCliEntry(entryArg){
+ if(import.meta.main===true)return true;
+ if(!entryArg||process.execArgv.some(arg=>/^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg)))return false;
+ // Preloads and the entry module can share a file but have distinct URL
+ // suffixes. Compare those before fileURLToPath drops the query and fragment.
+ const suffix=href=>href.match(/[?#].*$/)?.[0]??'';
+ let entryPath=entryArg,entrySuffix='';
+ if(entryArg.startsWith('file:')){
+  try{
+   const url=new URL(entryArg);
+   entrySuffix=suffix(url.href);
+   entryPath=fileURLToPath(url);
+  }catch{return false;}
+ }
+ if(suffix(import.meta.url)!==entrySuffix)return false;
+ const self=fileURLToPath(import.meta.url),entry=resolve(entryPath);
+ try{return realpathSync(self)===realpathSync(entry);}catch{return self===entry;}
+}
+if(isCliEntry(process.argv[1])){
  const register=loadAcceptanceRegister();
  const args=process.argv.slice(2);
  if(args.length===0)console.log(JSON.stringify({schema:register.schema,scope:register.scope,summary:register.summary,atlas:register.atlas,authorized_to_spend:false},null,2));
  else if(args[0]==='--rows'){
-  const filters=Object.fromEntries(args.slice(1).map(arg=>{const i=arg.indexOf('=');check(i>0,'filter syntax');return [arg.slice(0,i),arg.slice(i+1)];}));
+  const filterArgs=args.slice(1).map(arg=>{const i=arg.indexOf('=');check(i>0,'filter syntax');return [arg.slice(0,i),arg.slice(i+1)];});
+check(new Set(filterArgs.map(([k])=>k)).size===filterArgs.length,'duplicate filter');
+const filters=Object.fromEntries(filterArgs);
   for(const r of enumerateAcceptanceRows(register,filters))console.log(JSON.stringify(r));
  }else throw new Error('Usage: node acceptance-register.mjs [--rows network=base room=BACKLABEL-84 capability=arbiter_escrow]');
 }

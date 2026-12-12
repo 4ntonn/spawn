@@ -91,7 +91,7 @@ class AudioMapTest(unittest.TestCase):
             # `_render`'s cut is the only input to verticalisation, so its
             # ffmpeg command belongs in this list too.
             runner._render(Path(d) / "source.mp4", [{"in_ms": 500, "out_ms": 3500}],
-                           {"aspect": "9:16", "clip_put_urls": ["https://example.invalid/x"]}, d)
+                           {"aspect": "9:16", "clip_put_urls": ["https://example.com/x"]}, d)
             commands = [call[0][0] for call in run.call_args_list]
         self.assertEqual(len(commands), 5)
         for argv in commands:
@@ -135,7 +135,7 @@ class OneAudioTrackTest(unittest.TestCase):
             cut = Path(d) / "cut-0.mp4"
             with patch.dict(sys.modules, {"main": fake_main()}), patch.object(runner, "_put"):
                 runner._render(source, [{"in_ms": 500, "out_ms": 3500}],
-                               {"aspect": "9:16", "clip_put_urls": ["https://example.invalid/x"]}, d)
+                               {"aspect": "9:16", "clip_put_urls": ["https://example.com/x"]}, d)
             self.assertEqual(audio_streams(cut), [2])
 
     def test_silent_sources_still_render_without_audio(self):

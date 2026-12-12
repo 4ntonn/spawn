@@ -91,3 +91,17 @@ test('verifyOpenVmReceipt accepts plain, cross-realm, and valid empty Uint8Array
     );
   }
 });
+
+test('verifyOpenVmReceipt refuses an oversized journal or receipt before the pinned verifier check', () => {
+  const original = { envelope_sha256: 'sha256:00', stage: 'stage-01', rule: 'spawn.check.count-lf.v1' };
+  const valid = new Uint8Array([1, 2, 3, 4]);
+  const oversized = new Uint8Array(8 * 1024 * 1024 + 1);
+  assert.throws(
+    () => verifyOpenVmReceipt({ original, expectedJournal: oversized }, valid, inertVerifier),
+    /invalid expectedJournal/,
+  );
+  assert.throws(
+    () => verifyOpenVmReceipt({ original, expectedJournal: valid }, oversized, inertVerifier),
+    /invalid receipt/,
+  );
+});

@@ -3,14 +3,25 @@ import { BorshInstructionCoder,type Idl } from '@coral-xyz/anchor';
 import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
-import { validatePreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
-import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateText } from './metadata.js';
+import { validateHistoricalPreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
+import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateStoredReceiptUri,validateText } from './metadata.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,VerifiedReceipt,Clock } from './types.js';
 class RpcReadError extends Error {}
 async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await operation();}catch{throw new RpcReadError('RPC_READ_UNAVAILABLE');}}
 function pubkey(value:unknown):string {requireCondition(value !== null && typeof value === 'object' && 'toBase58' in value && typeof value.toBase58 === 'function','INVALID_DECODED_PUBLIC_KEY');return value.toBase58() as string;}
 function optionFalse(value:unknown):boolean {return value !== null && typeof value === 'object' && (value as Record<string,unknown>)['0'] === false;}
 const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+const typedArraySet=typedArrayProto.set;
+function snapshotAccountData(value:unknown):Buffer {
+  if (typedArrayTag.call(value)!=='Uint8Array') throw new LaunchError('MALFORMED_TRANSACTION_OR_ACCOUNT');
+  const byteLength=typedArrayLength.call(value) as number;
+  const copy=Buffer.allocUnsafe(byteLength);
+  typedArraySet.call(copy,value as Uint8Array);
+  return copy;
+}
 function assertValidSignature(signature:unknown,code='INVALID_TRANSACTION_SIGNATURE'):asserts signature is string {
   requireCondition(typeof signature==='string'&&signature.length>0&&signature.length<=128,code);
   let decoded:Uint8Array;
@@ -23,7 +34,7 @@ function assertValidPublicKey(value:unknown,code:string):void {
   try{key=new PublicKey(value);}catch{throw new LaunchError(code);}
   requireCondition(key.toBase58()===value && !key.equals(PublicKey.default),code);
 }
-function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt {
+function validateVerifiedReceipt(value:unknown,mode:'new'|'replay'):asserts value is VerifiedReceipt {
   requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value),'UNVERIFIED_RECEIPT');
   const r=value as VerifiedReceipt;
   requireCondition(r.status==='finalized','UNVERIFIED_RECEIPT');
@@ -39,7 +50,10 @@ function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt
   for(const field of ['parameters_hash','message_hash','metadata_hash'] as const)
     requireCondition(typeof r[field]==='string'&&/^sha256:[0-9a-f]{64}$/.test(r[field]),'UNVERIFIED_RECEIPT');
   requireCondition(typeof r.verified_at==='string'&&Number.isFinite(Date.parse(r.verified_at))&&new Date(r.verified_at).toISOString()===r.verified_at,'UNVERIFIED_RECEIPT');
-  try{validatePublicHttps(r.metadata_uri,200);}catch{throw new LaunchError('UNVERIFIED_RECEIPT');}
+  try{
+    if(mode==='replay')validateStoredReceiptUri(r.metadata_uri);
+    else validatePublicHttps(r.metadata_uri,200);
+  }catch{throw new LaunchError('UNVERIFIED_RECEIPT');}
   assertValidSignature(r.transaction_signature,'UNVERIFIED_RECEIPT');
   for(const field of ['mint_address','wallet_public_key','creator_public_key','pump_program','token_program','bonding_curve_address'] as const)assertValidPublicKey(r[field],'UNVERIFIED_RECEIPT');
   requireCondition(Number.isSafeInteger(r.slot)&&r.slot>=0&&Number.isSafeInteger(r.decimals)&&r.decimals>=0,'UNVERIFIED_RECEIPT');
@@ -51,7 +65,7 @@ function validateVerifiedReceipt(value:unknown):asserts value is VerifiedReceipt
 export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string,rpc:ReceiptRpc,clock:Clock={now:()=>new Date()}):Promise<ReceiptResult>{
   try {
     launch=structuredClone(launch);
-    await validatePreparedLaunch(launch);
+    await validateHistoricalPreparedLaunch(launch);
     assertValidSignature(signature);
     const genesis=await read(()=>rpc.getGenesisHash());requireCondition(genesis===launch.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
     const rawStatus=await read(()=>rpc.getSignatureStatus(signature));
@@ -103,7 +117,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const mintOwner=rawMintAccount.owner;
     const mintData=rawMintAccount.data;
     requireCondition(mintExecutable===false && ownerBase58(mintOwner)===TOKEN_PROGRAM,'MINT_OWNER_MISMATCH');
-    const mintAccount={...rawMintAccount,executable:mintExecutable,owner:mintOwner,data:Buffer.isBuffer(mintData)?Buffer.from(mintData):mintData};
+    const mintAccount={...rawMintAccount,executable:mintExecutable,owner:mintOwner,data:snapshotAccountData(mintData)};
     const mint=unpackMint(new PublicKey(launch.mint_address),mintAccount,TOKEN_2022_PROGRAM_ID);
     requireCondition(mint.isInitialized && mint.decimals===6,'MINT_DECIMALS_OR_INITIALIZATION_MISMATCH');
     requireCondition(typeof rawCurveAccount==='object'&&!Array.isArray(rawCurveAccount),'BONDING_CURVE_OWNER_MISMATCH');
@@ -111,7 +125,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const curveOwner=rawCurveAccount.owner;
     const curveData=rawCurveAccount.data;
     requireCondition(curveExecutable===false && ownerBase58(curveOwner)===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
-    const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:Buffer.isBuffer(curveData)?Buffer.from(curveData):curveData};
+    const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:snapshotAccountData(curveData)};
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
     requireCondition(isRecord(clock),'INVALID_VERIFICATION_CLOCK');
@@ -136,9 +150,11 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
 }
 /** Call only after verifyLaunchReceipt. Backend must apply unique intent and (network,mint) constraints atomically. */
 export function receiptLinkDecision(receipt:VerifiedReceipt,existing?:VerifiedReceipt):'new'|'duplicate'{
-  validateVerifiedReceipt(receipt);
+  // Only a match against an existing receipt can return duplicate. The
+  // identity comparison below includes the complete original metadata URI.
+  validateVerifiedReceipt(receipt,existing===undefined?'new':'replay');
   if(existing===undefined)return 'new';
-  validateVerifiedReceipt(existing);
+  validateVerifiedReceipt(existing,'replay');
   const identity=(r:VerifiedReceipt)=>({intent_id:r.intent_id,parameters_hash:r.parameters_hash,message_hash:r.message_hash,transaction_signature:r.transaction_signature,network:r.network,genesis_hash:r.genesis_hash,mint_address:r.mint_address,wallet_public_key:r.wallet_public_key,metadata_uri:r.metadata_uri,metadata_hash:r.metadata_hash,creator_public_key:r.creator_public_key,slot:r.slot,pump_program:r.pump_program,token_program:r.token_program,decimals:r.decimals,bonding_curve_address:r.bonding_curve_address});
   requireCondition(canonicalJson(identity(receipt))===canonicalJson(identity(existing)),'TOKEN_LINK_CONFLICT');return 'duplicate';
 }

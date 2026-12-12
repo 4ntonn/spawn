@@ -31,23 +31,30 @@ const check = (ok, code = 'CONVERSATION_INVALID') => { if (!ok) fail(code); };
 const plain = x => x !== null && typeof x === 'object' && !Array.isArray(x) && [Object.prototype, null].includes(Object.getPrototypeOf(x));
 const REF = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_DEPTH = 16;
+const MAX_NODES = 10_000;
 
 /** Fresh plain-JSON copy of own data only: no accessors, inherited fields,
  * holes, cycles, non-finite numbers or lone surrogates. */
-function jsonCopy(v, code, depth = 0) {
-  check(depth <= MAX_DEPTH, code);
+function jsonCopy(v, code, depth = 0, budget = { nodes: 0 }) {
+  // Depth alone does not bound the copy: a shared-object DAG within the
+  // depth limit expands exponentially (13 objects at fan-out 3 already copy
+  // to megabytes), so count every copied node against one budget. Real
+  // descriptors, options and schema-valid arguments are far below it.
+  check(depth <= MAX_DEPTH && ++budget.nodes <= MAX_NODES, code);
   if (v === null || typeof v === 'boolean') return v;
   if (typeof v === 'string') { check(v.isWellFormed(), code); return v; }
   if (typeof v === 'number') { check(Number.isFinite(v), code); return v; }
   check(typeof v === 'object', code);
   const own = k => { const d = Object.getOwnPropertyDescriptor(v, k); check(d && 'value' in d && d.enumerable, code); return d.value; };
   if (Array.isArray(v)) {
-    check(Object.getPrototypeOf(v) === Array.prototype && Reflect.ownKeys(v).length === v.length + 1, code);
-    return Array.from({length: v.length}, (_, i) => jsonCopy(own(String(i)), code, depth + 1));
+    check(Object.getPrototypeOf(v) === Array.prototype && Reflect.ownKeys(v).length === v.length + 1 && v.length <= MAX_NODES - budget.nodes, code);
+    return Array.from({length: v.length}, (_, i) => jsonCopy(own(String(i)), code, depth + 1, budget));
   }
   check(plain(v) && Reflect.ownKeys(v).every(k => typeof k === 'string'), code);
+  const keys = Object.keys(v);
+  check(keys.length <= MAX_NODES - budget.nodes, code);
   const out = {};
-  for (const k of Object.keys(v).sort()) Object.defineProperty(out, k, {value: jsonCopy(own(k), code, depth + 1), enumerable: true, writable: true, configurable: true});
+  for (const k of keys.sort()) Object.defineProperty(out, k, {value: jsonCopy(own(k), code, depth + 1, budget), enumerable: true, writable: true, configurable: true});
   return out;
 }
 

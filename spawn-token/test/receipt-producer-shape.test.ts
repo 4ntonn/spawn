@@ -52,3 +52,19 @@ describe('receiptLinkDecision producer shapes', () => {
     }
   });
 });
+
+describe('receiptLinkDecision historical metadata URLs', () => {
+  it.each(['alt', 'onion'])('relinks a finalized .%s receipt without admitting a new one', suffix => {
+    const stored = { ...receipt, metadata_uri: `https://assets.${suffix}/receipt.json` };
+    expect(() => receiptLinkDecision(stored)).toThrow('UNVERIFIED_RECEIPT');
+    expect(receiptLinkDecision({ ...stored }, stored)).toBe('duplicate');
+    expect(() => receiptLinkDecision({ ...stored, slot: stored.slot + 1 }, stored)).toThrow('TOKEN_LINK_CONFLICT');
+  });
+
+  it('keeps the original URL checks during duplicate replay', () => {
+    for (const uri of ['http://assets.alt/x', 'https://assets.local/x', 'https://assets.alt/x?query']) {
+      const invalid = { ...receipt, metadata_uri: uri };
+      expect(() => receiptLinkDecision(invalid, { ...invalid })).toThrow('UNVERIFIED_RECEIPT');
+    }
+  });
+});

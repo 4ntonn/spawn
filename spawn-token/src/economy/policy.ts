@@ -7,7 +7,13 @@ export function onlyFields(value:object,fields:readonly string[],code:string):vo
 export function lamports(value:unknown):bigint {requireCondition(typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(value)&&value.length<=80,'INVALID_LAMPORT_AMOUNT');return BigInt(value);}
 export function amount(value:bigint):Lamports{return String(value) as Lamports;}
 export function publicKey(value:string):string {requireCondition(typeof value==='string','INVALID_PUBLIC_KEY');let key:PublicKey;try{key=new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}requireCondition(key.toBase58()===value&&!key.equals(PublicKey.default),'INVALID_PUBLIC_KEY');return value;}
-export function frozen<T>(value:T):T {if(value!==null&&typeof value==='object'){for(const item of Object.values(value))frozen(item);Object.freeze(value);}return value;}
+// Visit each object once, like isDeeplyFrozen below: structuredClone
+// preserves cycles and shared references, so a cyclic value reaching a
+// frozen verdict (for example a cyclic proposal agent_id, which evaluates
+// to a blocked identity mismatch) must not recurse until the stack
+// overflows, and a doubling shared-object DAG must not be re-walked per
+// reference.
+export function frozen<T>(value:T,seen=new Set<object>()):T {if(value!==null&&typeof value==='object'&&!seen.has(value)){seen.add(value);for(const item of Object.values(value))frozen(item,seen);Object.freeze(value);}return value;}
 function isDeeplyFrozen(value:unknown,seen=new Set<object>()):boolean{
  try{
   if(value===null||typeof value!=='object')return true;
@@ -115,15 +121,16 @@ export function policyBlockReason(binding:EconomyBinding,policy:EconomyPolicy):s
 /** Stored audit entries come from recordEconomyProposal. Evaluating re-reads that stored list, so a
  * corrupted or forged entry must fail closed with a typed error instead of crashing with a raw
  * TypeError or silently undercounting the reserved budget. Recording appends to the same list, so it
- * runs the same check before it searches the list or copies it forward. Only eligible_human_review entries reach
- * the reserved sum, so only their proposal is checked field by field; a blocked entry is never
- * counted and stays readable even when a writer before #165 stored it without validation. When
+ * runs the same check before it searches the list or copies it forward, and economyTreasuryReport
+ * runs it before counting the list, so a duplicated or forged entry cannot inflate its counts. Only eligible_human_review entries reach
+ * the reserved sum, so only their proposal is checked field by field; a blocked entry never
+ * reaches that sum and stays readable even when a writer before #165 stored it without validation. When
  * evaluating, the caller also passes the normalized binding and policy: an eligible entry that
  * reaches this policy's reserved sum (same economy and policy version) must be one this policy
  * could have produced — an action outside allowed_actions, or a request above
  * max_proposal_lamports, is forged. Entries from another economy or policy version belong to a
  * different policy and are not judged against this one. */
-function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
+export function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;policy:EconomyPolicy}):void{
  onlyFields(item as object,['proposal','status','reason','can_sign','can_execute'],'INVALID_PROPOSAL_AUDIT');
  const entry=item as EvaluatedEconomyProposal;
  requireCondition(entry.can_sign===false&&entry.can_execute===false&&(entry.status==='blocked'||entry.status==='eligible_human_review'),'INVALID_PROPOSAL_AUDIT');
@@ -152,21 +159,31 @@ function requireStoredAuditEntry(item:unknown,context?:{binding:EconomyBinding;p
  // that reaches this policy's reserved sum and breaks either bound is forged
  // too — even when the action itself is real. Entries under another economy
  // or policy version never reach this reserved sum and are left alone.
+ // Identity is part of the same invariant: the writer blocks a proposal
+ // whose agent_id or owner_id differs from the binding
+ // (PROPOSAL_IDENTITY_MISMATCH), so an eligible entry under this economy and
+ // policy version carrying a foreign agent or owner is forged as well.
  if(context&&entry.proposal.economy_id===context.binding.economy_id&&entry.proposal.policy_version===context.policy.version){
   requireCondition(context.policy.allowed_actions.includes(entry.proposal.action),'INVALID_PROPOSAL_AUDIT');
   requireCondition(requested<=lamports(context.policy.max_proposal_lamports),'INVALID_PROPOSAL_AUDIT');
+  requireCondition(entry.proposal.agent_id===context.binding.agent_id&&entry.proposal.owner_id===context.binding.owner_id,'INVALID_PROPOSAL_AUDIT');
  }
 }
-// recordEconomyProposal is idempotent by proposal_id, so a stored ledger can
-// never hold two eligible entries for one proposal. A duplicated eligible
-// entry would count its reservation twice toward the reserved budget and
-// veto legitimate proposals, so it is forged/corrupt like the entries above.
-function requireUniqueEligibleProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
+// recordEconomyProposal is idempotent by proposal_id whatever the status, so
+// a stored ledger can never hold two entries for one proposal. A duplicated
+// eligible entry would count its reservation twice toward the reserved
+// budget, a duplicated blocked entry inflates the treasury report's proposal
+// counts, and one id in both statuses is a state the writer cannot produce:
+// all are forged/corrupt like the entries above. A legacy blocked entry stored
+// without proposal validation may carry no string proposal_id; it stays
+// readable and simply cannot take part in this check.
+export function requireUniqueProposalIds(audit:readonly EvaluatedEconomyProposal[]):void{
  const seen=new Set<string>();
  for(const item of audit){
-  if(item.status!=='eligible_human_review')continue;
-  requireCondition(!seen.has(item.proposal.proposal_id),'INVALID_PROPOSAL_AUDIT');
-  seen.add(item.proposal.proposal_id);
+  const id=item.proposal?.proposal_id;
+  if(typeof id!=='string'||id.length===0)continue;
+  requireCondition(!seen.has(id),'INVALID_PROPOSAL_AUDIT');
+  seen.add(id);
  }
 }
 export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPolicy,proposal:EconomyProposal,audit:readonly EvaluatedEconomyProposal[]):Readonly<EvaluatedEconomyProposal>{
@@ -178,7 +195,7 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  const normalizedPolicy=normalizeEconomyPolicy(policy,{zeroWidth:'stored'});
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  const auditSnapshot=cloneStructured(audit,'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i],{binding:bindingSnapshot,policy:normalizedPolicy});}requireUniqueEligibleProposalIds(auditSnapshot);
+ for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i],{binding:bindingSnapshot,policy:normalizedPolicy});}requireUniqueProposalIds(auditSnapshot);
  requireCondition(proposal!==null&&typeof proposal==='object'&&!Array.isArray(proposal),'UNKNOWN_PROPOSAL_FIELD');
  const proposalSnapshot=cloneStructured(proposal,'UNKNOWN_PROPOSAL_FIELD');
  onlyFields(proposalSnapshot,['proposal_id','agent_id','owner_id','economy_id','policy_version','action','requested_lamports','reason'],'UNKNOWN_PROPOSAL_FIELD');
@@ -207,7 +224,7 @@ export function recordEconomyProposal(audit:readonly EvaluatedEconomyProposal[],
  const alreadyFrozenAudit=Array.isArray(audit)&&isDeeplyFrozen(audit);
  requireCondition(Array.isArray(audit),'INVALID_PROPOSAL_AUDIT');
  const auditSnapshot=cloneStructured(audit,'INVALID_PROPOSAL_AUDIT');
- for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i]);}requireUniqueEligibleProposalIds(auditSnapshot);
+ for(let i=0;i<auditSnapshot.length;i++){requireCondition(i in auditSnapshot,'INVALID_PROPOSAL_AUDIT');requireStoredAuditEntry(auditSnapshot[i]);}requireUniqueProposalIds(auditSnapshot);
  requireCondition(item!==null&&typeof item==='object'&&!Array.isArray(item),'INVALID_EVALUATED_PROPOSAL');
  const itemSnapshot=cloneStructured(item,'INVALID_EVALUATED_PROPOSAL');
  onlyFields(itemSnapshot,['proposal','status','reason','can_sign','can_execute'],'INVALID_EVALUATED_PROPOSAL');

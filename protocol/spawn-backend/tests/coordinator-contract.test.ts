@@ -73,6 +73,21 @@ describe("work decision", () => {
     const stop = { ...assessment, unmet_requirements: ["Needs web browsing"], requires_additional_authority: true };
     expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment: stop, plan: null }), contract()).plan).toBeNull();
   });
+  it("rejects a plan beside a foreign-capability assessment", () => {
+    const assessment = { required_capabilities: ["art.image_generate"], unmet_requirements: [], requires_additional_authority: false, rationale: "Needs an image." };
+    expect(() =>
+      coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan }), contract()),
+    ).toThrow(/COORDINATOR_WORK_DECISION_INVALID/);
+    const mixed = { ...assessment, required_capabilities: ["research.cited_findings", "video.render"] };
+    expect(() =>
+      coordinatorWorkDecisionOutput(JSON.stringify({ assessment: mixed, plan }), contract()),
+    ).toThrow(/COORDINATOR_WORK_DECISION_INVALID/);
+  // The same foreign-capability assessment with plan null still parses
+  // (honest stop), and a repeated local capability beside a plan parses.
+    expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: null }), contract()).plan).toBeNull();
+    const repeated = { ...assessment, required_capabilities: ["research.cited_findings", "research.cited_findings"] };
+    expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment: repeated, plan }), contract()).plan).toEqual(plan);
+  });
   it("accepts a repeated capability, because the strict response schema never asks for unique items", () => {
     // response_format is {type:"array", maxItems:4, items:{enum}} with no
     // uniqueItems, and the prompt says nothing about uniqueness. A repeated

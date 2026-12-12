@@ -127,31 +127,43 @@ export const paperMark = z
   .strict()
   .refine((m) => m.valid_until_ms >= m.observed_at_ms);
 export type PaperMark = z.infer<typeof paperMark>;
-export const paperSnapshot = z
+const paperSessionBase = z
   .object({
-    snapshot_id: identifier,
-    evidence_mode: z.literal("fixture"),
-    source_id: z.literal(FIXTURE_SOURCE),
-    endpoint: z.literal("local/replay"),
-    instrument: paperInstrument,
-    observed_at_ms: timestamp,
-    data_cost_usdc_micros: raw,
-    retry_count: z.number().int().nonnegative().max(3),
-    issuer_status: z.enum(["eligible", "halted", "unavailable"]),
-    issuer_evidence_expires_at_ms: timestamp,
-    session: z
-      .object({
-        status: z.enum(["regular", "closed", "halted", "unavailable"]),
-        calendar: z.literal("America/New_York"),
-        verified: z.boolean(),
-        opens_at_ms: timestamp,
-        closes_at_ms: timestamp,
-      })
-      .strict(),
-    mark: paperMark.nullable(),
-    unavailable_reason: z.string().max(240).nullable(),
+    status: z.enum(["regular", "closed", "halted", "unavailable"]),
+    calendar: z.literal("America/New_York"),
+    verified: z.boolean(),
+    opens_at_ms: timestamp,
+    closes_at_ms: timestamp,
   })
   .strict();
+
+function makePaperSnapshotSchema<T extends z.ZodTypeAny>(sessionSchema: T) {
+  return z
+    .object({
+      snapshot_id: identifier,
+      evidence_mode: z.literal("fixture"),
+      source_id: z.literal(FIXTURE_SOURCE),
+      endpoint: z.literal("local/replay"),
+      instrument: paperInstrument,
+      observed_at_ms: timestamp,
+      data_cost_usdc_micros: raw,
+      retry_count: z.number().int().nonnegative().max(3),
+      issuer_status: z.enum(["eligible", "halted", "unavailable"]),
+      issuer_evidence_expires_at_ms: timestamp,
+      session: sessionSchema,
+      mark: paperMark.nullable(),
+      unavailable_reason: z.string().max(240).nullable(),
+    })
+    .strict();
+}
+
+export const paperSnapshot = makePaperSnapshotSchema(
+  paperSessionBase.refine((s) => s.closes_at_ms >= s.opens_at_ms, {
+    path: ["closes_at_ms"],
+    message: "session closes_at_ms must not precede opens_at_ms",
+  }),
+);
+const historicalPaperSnapshot = makePaperSnapshotSchema(paperSessionBase);
 export type PaperSnapshot = z.infer<typeof paperSnapshot>;
 export const paperQuoteObservation = z
   .object({
@@ -183,6 +195,30 @@ export const paperReplayCommand = z
     expected_strategy_version: z.number().int().positive(),
     decision_at_ms: timestamp,
     snapshot: paperSnapshot,
+    quote_observations: z.array(paperQuoteObservation).max(16),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      new Set(v.quote_observations.map((q) => q.quote_id)).size ===
+      v.quote_observations.length,
+  )
+  .refine(
+    (v) =>
+      v.quote_observations.every(
+        (q) => q.snapshot_id === v.snapshot.snapshot_id,
+      ),
+    {
+      path: ["quote_observations"],
+      message:
+        "quote_observations snapshot_id must match snapshot.snapshot_id",
+    },
+  );
+export const historicalPaperReplayCommand = z
+  .object({
+    expected_strategy_version: z.number().int().positive(),
+    decision_at_ms: timestamp,
+    snapshot: historicalPaperSnapshot,
     quote_observations: z.array(paperQuoteObservation).max(16),
   })
   .strict()

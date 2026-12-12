@@ -15,6 +15,13 @@ test("room names compare case-insensitively after trimming", () => {
   assert.equal(roomNameKey("VESPER-04"), roomNameKey("VESPER-04  "));
 });
 
+test("room names that differ only in internal whitespace share a key", () => {
+  assert.equal(roomNameKey("Neon  Room"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\tRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\nRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\u00a0Room"), roomNameKey("Neon Room"));
+});
+
 test("canonically equivalent room names share a key", () => {
   assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
 });
@@ -61,6 +68,16 @@ test("clean catalogue still passes", () => {
   const result = runChecker();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /6 rooms/);
+});
+
+test("catalogue with no rooms fails", () => {
+  // The catalogue seeds the platform rooms; a truncated templates list
+  // used to pass as a valid catalogue of zero rooms.
+  const result = runChecker((catalogue) => {
+    catalogue.templates = [];
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /templates: must be a list of at least one room/);
 });
 
 test("catalogue with a duplicate key fails", () => {
@@ -141,6 +158,15 @@ test("catalogue with a duplicate name padded with whitespace fails", () => {
   });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /the name "  vesper-04  " is already used/);
+});
+
+test("catalogue source path must be repository-relative", () => {
+  for (const path of ["/etc/passwd", "../outside.ts", "src/../../outside.ts", "src\\api\\demo.ts", "https://example.com/demo.ts", "./src/api/demo.ts", "src//api/demo.ts",
+    "C:/src/file.ts", "c:outside.ts", "https:/example.com/demo.ts"]) {
+    const result = runChecker((catalogue) => { catalogue.source.path = path; });
+    assert.equal(result.status, 1, path);
+    assert.match(result.stderr, /source\.path: must be a repository-relative path/, path);
+  }
 });
 
 test("catalogue with a malformed source pin fails", () => {
@@ -266,6 +292,22 @@ function videoTemplate(shots) {
   };
 }
 
+test("template_version past the safe-integer range fails", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // JSON 9007199254740993 parses to this value, so accepting it would let
+  // two distinct template versions validate as the same revision.
+  template.template_version = 9007199254740992;
+  assert.ok(checkTemplate(template, "test", "proposed").some((error) => error.includes("template_version")));
+  template.template_version = 2;
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("catalogue_version past the safe-integer range fails", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_version = 9007199254740992; });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_version/);
+});
+
 test("template text must not contain lone surrogates", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\ud800Room";
@@ -288,6 +330,27 @@ test("template text rejects control characters but keeps prose whitespace", () =
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("template text must contain visible text, not only blank-rendering characters", () => {
+  for (const value of ["\u2800", "\u3164", "\u200d", "\ufe0f", " \u2800\u3164\u200d "]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["\u2800"];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[0]:") && error.includes("visible text")));
+  const shots = videoTemplate([{ shot_id: "\u2800", description: "Open.", duration_seconds: 5 }]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[0].shot_id:") && error.includes("visible text")));
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("template text rejects bidi embedding, override and isolate controls", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\u202ERoom";
@@ -299,6 +362,40 @@ test("template text rejects bidi embedding, override and isolate controls", () =
   template.description = "A test room.";
   template.purpose = "Answer questions.";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text rejects zero-width format characters", () => {
+  // trim() does not remove U+200B, so a name of only U+200B passed the
+  // non-empty check yet displayed blank, and "SPOOL\u200B-21" rendered as
+  // the taken name "SPOOL-21" while roomNameKey kept them distinct.
+  // U+2060 and U+FEFF are likewise invisible. U+200C/U+200D stay allowed:
+  // real scripts and emoji sequences need them.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "\u200B";
+  template.description = "Neon\u2060Room";
+  template.purpose = "Neon\uFEFFRoom";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 3);
+  template.name = "Neon\u200DRoom";
+  template.description = "A test room.";
+  template.purpose = "Answer questions.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  // In prose, U+200B is a word-break hint for scripts written without
+  // spaces: a Thai description using it passes (as mod descriptions do
+  // since #1046), while the same character in the room name is rejected.
+  template.name = "TEST-01";
+  template.description = "ห้อง\u200Bวิจัย\u200Bสำหรับ\u200Bคำถาม";
+  template.purpose = "ตอบ\u200Bคำถาม";
+  template.input_brief = "ถาม [คำถาม]\u200Bที่นี่";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  template.name = "SPOOL\u200B-21";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"),
+    ["test.name: must not contain control characters"]);
+  // Prose of only U+200B has no visible text and still fails.
+  template.name = "TEST-01";
+  template.description = "\u200B\u200B";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"),
+    ["test.description: must contain visible text"]);
 });
 
 test("research rooms need at least one question", () => {
@@ -363,6 +460,23 @@ test("a whitespace-only bracket is not a [placeholder]", () => {
   assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
   // A named field with surrounding spaces still counts.
   template.input_brief = "Ask [ question ].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a blank-rendering-only bracket is not a [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // Each of these matches \S, so the old placeholder regex accepted a
+  // bracket that renders as "[]" and names no fillable field.
+  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164"]) {
+    template.input_brief = `Ask [${blank}].`;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));
+  }
+  // A blank bracket beside a real placeholder, and a word-break mark
+  // inside a visible placeholder name, still count.
+  template.input_brief = "Ask [\u200b] about [question].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  template.input_brief = "Ask [ques\u200btion].";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
@@ -716,6 +830,21 @@ test("the checker runs through a symlinked script", () => {
   }
 });
 
+test("a missing proposals or examples directory is reported instead of passing unchecked", () => {
+  for (const folder of ["proposals", "examples"]) {
+    const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+    try {
+      cpSync(here, dir, { recursive: true });
+      rmSync(join(dir, folder), { recursive: true, force: true });
+      const result = spawnSync(process.execPath, [join(dir, "check.mjs")], { encoding: "utf8" });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, new RegExp(`${folder}: cannot read directory`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 test("a directory ending in .json inside proposals/ is reported instead of throwing EISDIR", () => {
   const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dir-"));
   try {
@@ -944,4 +1073,168 @@ test("a FIFO proposal is reported instead of being skipped", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an oversized proposal or catalogue is refused before it is read whole", () => {
+  // Every sibling checker bounds its input (connectors 64 KiB, check-catalog
+  // 8 MiB, mods manifests bounded too); this one readFile()d the catalogue
+  // and every proposal unbounded, so a whitespace-padded multi-megabyte
+  // file was loaded and duplicate-scanned whole before any field cap ran.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-oversized-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "padded-01";
+    template.name = "Padded Room";
+    template.mapping_status = "proposed";
+    const text = JSON.stringify(template);
+    writeFileSync(
+      join(dir, "proposals", "padded-01.json"),
+      text.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}",
+    );
+    const proposal = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(proposal.status, 1, proposal.stdout);
+    assert.match(proposal.stderr, /proposals\/padded-01\.json: must be at most 8388608 bytes/);
+
+    rmSync(join(dir, "proposals", "padded-01.json"));
+    const cataloguePath = join(dir, "catalogue", "platform-rooms.v1.json");
+    const catalogue = readFileSync(cataloguePath, "utf8").trimEnd();
+    writeFileSync(cataloguePath, catalogue.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}");
+    const padded = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(padded.status, 1, padded.stdout);
+    assert.match(padded.stderr, /catalogue\/platform-rooms\.v1\.json: must be at most 8388608 bytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Word-break permission follows prose semantics, including nested room
+// configuration and agent instructions. Names and other identity fields
+// remain strict. These cases also pin optional empty prose separately.
+function wordBreakAvatarTemplate() {
+  return {
+    ...researchTemplate(["Only one question?"]),
+    kind: "live_avatar",
+    config: { kind: "live_avatar", persona: "An attentive host.", scene: "A quiet room.", feed_mode: "text" },
+    roles: [{ role: "presenter", instructions: "Present the supplied topic." }],
+    contact_role: "presenter",
+    required_work_capabilities: ["avatar.live_session"],
+  };
+}
+
+function wordBreakCodingTemplate() {
+  return {
+    ...researchTemplate(["Only one question?"]),
+    kind: "coding",
+    config: { kind: "coding", language: null, repository_label: null },
+    roles: [{ role: "builder", instructions: "Build the requested change." }],
+    contact_role: "builder",
+    required_work_capabilities: ["text.generate", "coding.diff_review"],
+  };
+}
+
+const wordBreakProseCases = [
+  { path: "description", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.description = value; } },
+  { path: "purpose", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.purpose = value; } },
+  { path: "input_brief", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.input_brief = value; } },
+  { path: "deliverable_brief", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.deliverable_brief = value; } },
+  { path: "roles[0].instructions", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.roles[0].instructions = value; } },
+  { path: "config.questions[0]", required: true, make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.config.questions[0] = value; } },
+  { path: "config.style_notes", required: false, make: () => artTemplate(["art.image_generate"]), set: (room, value) => { room.config.style_notes = value; } },
+  { path: "config.storyboard", required: false, make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.storyboard = value; } },
+  { path: "config.shots[0].description", required: true, make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.shots[0].description = value; } },
+  { path: "config.persona", required: true, make: wordBreakAvatarTemplate, set: (room, value) => { room.config.persona = value; } },
+  { path: "config.scene", required: true, make: wordBreakAvatarTemplate, set: (room, value) => { room.config.scene = value; } },
+];
+
+for (const { path, make, set } of wordBreakProseCases) {
+  test("prose " + path + " accepts word breaks only with other text", () => {
+    const room = make();
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path + " fixture");
+    set(room, "ข้อมูล\u200Bสำหรับ [คำถาม]");
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path);
+    set(room, " \u200B\t\u200B ");
+    assert.ok(checkTemplate(room, "test", "proposed").includes(
+      "test." + path + ": must contain visible text"), path);
+  });
+}
+
+test("required prose retains its non-empty rule", () => {
+  for (const { path, make, set } of wordBreakProseCases.filter((entry) => entry.required)) {
+    const room = make();
+    set(room, " \t\n ");
+    assert.ok(checkTemplate(room, "test", "proposed").includes(
+      "test." + path + ": must not be empty"), path);
+  }
+});
+
+for (const { path, make, set } of wordBreakProseCases.filter((entry) => !entry.required)) {
+  test("optional prose " + path + " preserves empty and whitespace values", () => {
+    for (const value of ["", " \t\n "]) {
+      const room = make();
+      set(room, value);
+      assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path);
+    }
+  });
+}
+
+for (const [label, character] of [["U+2060", "\u2060"], ["U+FEFF", "\uFEFF"]]) {
+  test(label + " remains rejected in every prose family", () => {
+    for (const { path, make, set } of wordBreakProseCases) {
+      const room = make();
+      set(room, "ข้อมูล" + character + "สำหรับ [คำถาม]");
+      assert.deepEqual(checkTemplate(room, "test", "proposed"),
+        ["test." + path + ": must not contain control characters"], path);
+    }
+  });
+}
+
+test("word breaks remain rejected in names, identifiers, labels and section headings", () => {
+  const strictCases = [
+    { path: "name", make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.name = value; } },
+    { path: "output_sections[0]", make: () => researchTemplate(["Only one question?"]), set: (room, value) => { room.output_sections[0] = value; } },
+    { path: "config.shots[0].shot_id", make: () => videoTemplate([{ shot_id: "intro", description: "A quiet setting.", duration_seconds: null }]), set: (room, value) => { room.config.shots[0].shot_id = value; } },
+    { path: "config.language", make: wordBreakCodingTemplate, set: (room, value) => { room.config.language = value; } },
+    { path: "config.repository_label", make: wordBreakCodingTemplate, set: (room, value) => { room.config.repository_label = value; } },
+  ];
+  for (const { path, make, set } of strictCases) {
+    const room = make();
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path + " fixture");
+    set(room, "Name\u200BLabel");
+    assert.deepEqual(checkTemplate(room, "test", "proposed"),
+      ["test." + path + ": must not contain control characters"], path);
+  }
+});
+
+test("catalogue IDs and provenance paths retain their word-break ban", () => {
+  for (const field of ["catalogue_id", "source.path"]) {
+    const result = runChecker((catalogue) => {
+      if (field === "catalogue_id") catalogue.catalogue_id = "spawn\u200B-demo";
+      else catalogue.source.path = "source\u200B/platform-rooms.ts";
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.ok(result.stderr.includes(
+      "catalogue/platform-rooms.v1.json." + field + ": must not contain control characters"), result.stderr);
+  }
+});
+
+for (const operator of ["\u2061", "\u2062", "\u2063", "\u2064"]) {
+  const code = "U+" + operator.codePointAt(0).toString(16).toUpperCase();
+  test(code + " is rejected in room names, shot IDs and catalogue IDs", () => {
+    const room = videoTemplate([{ shot_id: "intro" + operator + "scene", description: "A quiet setting.", duration_seconds: null }]);
+    room.name = "Demo" + operator + "Room";
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [
+      "test.name: must not contain invisible mathematical operators",
+      "test.config.shots[0].shot_id: must not contain invisible mathematical operators",
+    ]);
+    const result = runChecker((catalogue) => { catalogue.catalogue_id = "spawn" + operator + "-demo"; });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue_id: must not contain invisible mathematical operators/);
+  });
+}
+
+test("visible mathematical prose can retain its invisible operators", () => {
+  const room = researchTemplate(["Explain the notation."]);
+  room.description = "Compare f\u2061(x), a\u2062b, x\u2063y and 2\u2064½.";
+  assert.deepEqual(checkTemplate(room, "test", "proposed"), []);
 });

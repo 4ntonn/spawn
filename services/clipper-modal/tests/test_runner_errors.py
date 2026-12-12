@@ -45,6 +45,33 @@ class DirectUrlAndRunnerErrorsTest(unittest.TestCase):
                 runner._put("https://r2.example.com/out.json", b"{}", "application/json")
             self.assertEqual(caught.exception.code, "SUGGESTION_UPLOAD_FAILED")
 
+    def test_manual_encode_and_probes_bound_subprocess_time(self):
+        # The auto/contain encodes already run ffmpeg with timeout=180;
+        # the manual encode (the default framing) and the ffprobe calls
+        # had no timeout, so a hung ffmpeg/ffprobe held the single GPU
+        # container until Modal's 20-minute function timeout killed it
+        # with the job row still "running".
+        with tempfile.TemporaryDirectory() as tmpdir:
+            clip = {"in_ms": 0, "out_ms": 2000, "aspect": "9:16",
+                    "framing": "manual", "captions": []}
+            with mock.patch.object(runner.subprocess, "run") as run:
+                runner._encode_vertical(
+                    Path(tmpdir) / "source.mp4", Path(tmpdir) / "out.mp4",
+                    clip, 720, 1280)
+            self.assertEqual(run.call_args.kwargs.get("timeout"), 180)
+
+        with mock.patch.object(
+            runner.subprocess, "run",
+            side_effect=subprocess.TimeoutExpired("ffprobe", 30),
+        ) as run:
+            with self.assertRaises(PolicyError) as caught:
+                runner._probe_size(Path("hung.mp4"))
+            self.assertEqual(caught.exception.code, "RENDER_FAILED")
+            self.assertIn("timeout", run.call_args.kwargs)
+            # Sample-aspect probing is best-effort: a hung ffprobe falls
+            # back to square pixels instead of hanging the suggestion job.
+            self.assertEqual(runner._sample_aspect_ratio(Path("hung.mp4")), 1.0)
+
     def test_probe_size_maps_non_integer_dimensions_to_render_failed(self):
         fake = subprocess.CompletedProcess(
             args=["ffprobe"], returncode=0, stdout='{"streams": [{"width": "N/A", "height": "N/A"}]}', stderr="")

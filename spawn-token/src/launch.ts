@@ -1,7 +1,7 @@
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
 import { PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
 import { TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, validateText, validatePublicHttps } from './metadata.js';
+import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, requireVisibleText, validateText, validatePublicHttps } from './metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch, Quote, LaunchReview, Lamports } from './types.js';
 export const OFFICIAL_PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 export const TOKEN_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -107,6 +107,7 @@ function quoteTime(clock:Clock):{ ms: number; iso: string } {
 export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=SYSTEM_CLOCK):Promise<PreparedLaunch> {
   input=cloneStructured(input,'INVALID_LAUNCH_INPUT');
   validateLaunchInput(input);
+  requireVisibleText(input.name,'INVALID_NAME'); requireVisibleText(input.symbol,'INVALID_SYMBOL');
   const now=quoteTime(clock); const expiry=Date.parse(input.expires_at);
   requireCondition(expiry > now.ms && expiry <= now.ms+QUOTE_TTL_MS,'EXPIRED_OR_STALE_QUOTE');
   requireCondition(await rpc.getGenesisHash() === input.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
@@ -128,9 +129,14 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   const accountRentLamports=simulation.account_rent_lamports as Lamports | null;
   const walletBalanceLamports=simulation.wallet_balance_lamports as Lamports;
   const rentSource=simulation.rent_source;
-  requireCondition(accountRentLamports !== null && rentSource === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
+  // Creation allocates new accounts, so simulated rent is always positive;
+  // a zero-rent quote understates what the wallet will actually pay.
+  requireCondition(accountRentLamports !== null && lamports(accountRentLamports) > 0n && rentSource === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
   const fee=await rpc.getFeeForMessage(unsigned_message_base64);
-  requireCondition(fee !== null,'INCOMPLETE_NETWORK_QUOTE');
+  // The message always carries two required signers (wallet and mint), so
+  // its network fee is always positive; a zero-fee quote understates what
+  // the wallet will actually pay.
+  requireCondition(fee !== null && lamports(fee) > 0n,'INCOMPLETE_NETWORK_QUOTE');
   const rent=lamports(accountRentLamports); const networkFee=lamports(fee); const total=rent+networkFee;
   requireCondition(total <= lamports(input.max_user_spend_lamports),'MAX_SPEND_EXCEEDED');
   requireCondition(total <= lamports(walletBalanceLamports),'INSUFFICIENT_WALLET_BALANCE');
@@ -143,7 +149,10 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   return {...input,mode:'creation_only',parameters_hash,message_hash,unsigned_message_base64,unsigned_transaction_base64,required_signer_public_keys,blockhash,last_valid_block_height:lastValidBlockHeight,quote,review:reviewFor(input,parameters_hash,message_hash,required_signer_public_keys,lastValidBlockHeight,quote)};
 }
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
-export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
+export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> { return validatePreparedLaunchQuote(launch,false); }
+/** Historical receipt reconciliation only: a stored launch quoted by an older writer may carry a zero network fee; an inaccurate quote must not revoke a confirmed creation. New preparation/signing paths keep the strict check above. */
+export async function validateHistoricalPreparedLaunch(launch:PreparedLaunch):Promise<void> { return validatePreparedLaunchQuote(launch,true); }
+async function validatePreparedLaunchQuote(launch:PreparedLaunch,allowZeroNetworkFee:boolean):Promise<void> {
   requireCondition(isRecord(launch), 'UNKNOWN_LAUNCH_FIELD');
   launch=cloneStructured(launch,'INVALID_LAUNCH_STATE');
   requireCondition(isRecord(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
@@ -158,7 +167,7 @@ export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void
   const q=launch.quote;
   requireCondition(q !== null && typeof q === 'object' && !Array.isArray(q) && Object.keys(q).every(key=>QUOTE_KEYS.includes(key as typeof QUOTE_KEYS[number])), 'QUOTE_MISMATCH');
   const total=lamports(q.account_rent_lamports)+lamports(q.network_fee_lamports);
-  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
+  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && lamports(q.account_rent_lamports) > 0n && (allowZeroNetworkFee || lamports(q.network_fee_lamports) > 0n) && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
   requireCondition(q.expires_at === input.expires_at && typeof q.quoted_at === 'string' && Number.isFinite(Date.parse(q.quoted_at)) && new Date(q.quoted_at).toISOString() === q.quoted_at && Date.parse(q.expires_at)>Date.parse(q.quoted_at) && Date.parse(q.expires_at)-Date.parse(q.quoted_at)<=QUOTE_TTL_MS,'STALE_QUOTE');
   requireCondition(canonicalJson(launch.review) === canonicalJson(reviewFor(input,launch.parameters_hash,launch.message_hash,launch.required_signer_public_keys,launch.last_valid_block_height,q)),'REVIEW_MISMATCH');
 }

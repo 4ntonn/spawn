@@ -67,8 +67,12 @@ export function assertCreatorVideoHeader(
       422,
     );
     const size = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+    // An ftyp is major brand, minor version, then whole 4-byte compatible
+    // brands: a size that is not a multiple of four cuts a brand in half,
+    // and the social media inspector already refuses such a box.
     assert(
-      size >= 16 &&
+      size % 4 === 0 &&
+        size >= 16 &&
         size <= 4096 &&
         bytes.length >= size &&
         [
@@ -190,7 +194,8 @@ export function assertCreatorSourceHeader(
   }
   assert(size >= headerBytes && size <= expectedBytes - offset, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   if (text(bytes, 4, "ftyp")) {
-    assert(size >= headerBytes + 8 && bytes.length >= headerBytes + 8 && text(bytes, headerBytes, "qt  "),
+    // Same brand layout as MP4: major, minor, whole compatible brands.
+    assert(size % 4 === 0 && size >= headerBytes + 8 && bytes.length >= headerBytes + 8 && text(bytes, headerBytes, "qt  "),
       "CREATOR_SOURCE_CONTAINER_INVALID", 422);
     return { state: "verified" };
   }
@@ -407,6 +412,11 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
           return;
         }
         const view = readIntrinsicUint8View(rawValue, "CREATOR_UPLOAD_INTEGRITY_FAILED");
+        // A zero-length chunk never grows count, so a source yielding only
+        // empty chunks would be forwarded forever without reaching the size
+        // cap or the completion digest (readCreatorSourceHeader already
+        // refuses empty parts the same way).
+        assert(view.byteLength > 0, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
         assert(view.byteLength <= expectedBytes - count, "CREATOR_UPLOAD_TOO_LARGE", 413);
         const chunk = new Uint8Array(view.byteLength);
         chunk.set(view);

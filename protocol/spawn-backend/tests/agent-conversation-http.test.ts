@@ -304,4 +304,33 @@ describe("conversation HTTP mutation authority", () => {
     );
   });
 
+  it("rejects a POST body with duplicate JSON keys instead of last-wins", async () => {
+    const f = fixture();
+    const before = f.snapshot();
+    const rawReq = (body: string) =>
+      new Request("https://spawn.test/api/v1/external-work/conversations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      });
+    await expect(
+      routeAgentConversations(
+        rawReq(
+          '{"idempotency_key":"open","message":"First","message":"Hello",' +
+            '"target":{"kind":"backroom","alias":"al1c3"}}',
+        ),
+        f.ports,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_JSON", status: 422 });
+    expect(f.snapshot()).toBe(before);
+    // Control: the same body without the duplicate still opens.
+    const ok = await routeAgentConversations(
+      rawReq(
+        '{"idempotency_key":"open","message":"Hello",' +
+          '"target":{"kind":"backroom","alias":"al1c3"}}',
+      ),
+      f.ports,
+    );
+    expect(ok?.status).toBe(200);
+  });
 });

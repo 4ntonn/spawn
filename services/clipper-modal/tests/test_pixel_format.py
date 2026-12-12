@@ -95,6 +95,12 @@ class DeliverablePixelFormatTest(unittest.TestCase):
                         self.assertEqual(argv[argv.index("-pix_fmt") + 1], "yuv420p", argv)
                         # An output option: after the input it converts, before the file it writes.
                         self.assertGreater(argv.index("-pix_fmt"), argv.index("-i"))
+                    # The delivered file carries its moov up front, so a
+                    # browser can start playing before the whole clip has
+                    # downloaded; intermediate cuts are re-read locally and
+                    # do not need it.
+                    final = encodes[-1]
+                    self.assertEqual(final[final.index("-movflags") + 1], "+faststart", final)
 
 
 if __name__ == "__main__":

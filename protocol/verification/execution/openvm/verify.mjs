@@ -18,11 +18,17 @@ const getTypedArrayTag = Object.getOwnPropertyDescriptor(TypedArrayProto, Symbol
 const getTypedArrayLength = Object.getOwnPropertyDescriptor(TypedArrayProto, 'length').get;
 const typedArraySet = TypedArrayProto.set;
 
+// Same 8 MiB ceiling the file entry point (boundedFile) and the RISC Zero
+// receipt path enforce; without it this byte entry point copies an unbounded
+// receipt and hex-encodes an unbounded journal into the verifier argv.
+const MAX_BYTES = 8 * 1024 * 1024;
+
 function snapshotBytes(value, label) {
   let out;
   try {
     if (getTypedArrayTag.call(value) !== 'Uint8Array') throw TypeError('not Uint8Array');
     const length = getTypedArrayLength.call(value);
+    if (length > MAX_BYTES) throw RangeError('too large');
     out = Buffer.allocUnsafe(length);
     typedArraySet.call(out, value);
   } catch {
@@ -45,8 +51,20 @@ export function verifyOpenVmReceipt({ original, expectedJournal }, receipt, loca
 // alias or a checkout reached through a directory alias compared unequal here and the CLI
 // exited 0 without verifying the proof or reporting a usage error.
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  if (import.meta.main === true) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  // Node drops empty URL delimiters when resolving module identity.
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
+  }
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 

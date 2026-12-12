@@ -137,6 +137,18 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://foo.test/callback',
     'https://db.internal/callback',
     'https://router.home.arpa/callback',
+    // Remaining special-use TLDs (.example, .onion, .alt, non-home .arpa)
+    // and single-label hosts: none can name a public https host or carry a
+    // publicly trusted certificate, same as .local/.test/.internal above.
+    'https://agent.example/callback',
+    'https://agent.example./callback',
+    'https://example/callback',
+    'https://foo.onion/callback',
+    'https://foo.alt/callback',
+    'https://foo.arpa/callback',
+    'https://in-addr.arpa/callback',
+    'https://intranet/callback',
+    'https://intranet./callback',
     'https://localhost./callback',
     'https://127.0.0.2/callback',
     'https://0.0.0.0/callback',
@@ -156,7 +168,19 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       'https://169.254.169.254/callback',
       'https://[fd00::1]/callback',
       'https://[fe80::1]/callback',
+      'https://224.0.0.1/callback',
+      'https://239.255.255.255/callback',
+      'https://240.0.0.1/callback',
+      'https://255.255.255.255/callback',
+      'https://[ff02::1]/callback',
+      'https://[::ffff:e000:1]/callback',
       'https://[::ffff:c0a8:101]/callback',
+      'https://[::7f00:1]/callback',
+      'https://[::a00:1]/callback',
+      'https://[::c0a8:101]/callback',
+      'https://[::e000:1]/callback',
+    'https://[::100]/callback',
+    'https://[::ffff]/callback',
     // IPv6 special-purpose prefixes the IANA registry marks non-global:
     // documentation 2001:db8::/32, benchmarking 2001:2::/48, discard-only
     // 100::/64, and Teredo 2001::/32 — none can name a public https host.
@@ -212,6 +236,20 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::c633:6401]/callback',
     'https://[::cb00:7101]/callback',
     'https://[::c612:1]/callback',
+    // The NAT64 well-known prefix embeds its IPv4 address in the last
+    // 32 bits, so a non-global embedded address is not a public host
+    // either: loopback, unspecified, private, link-local metadata,
+    // CGNAT and documentation forms refuse. The embedded public
+    // 8.8.8.8 control stays accepted (pinned below).
+    'https://[64:ff9b::7f00:1]/callback',
+    'https://[64:ff9b::1:203]/callback',
+    'https://[64:ff9b::c0a8:101]/callback',
+    'https://[64:ff9b::a00:5]/callback',
+    'https://[64:ff9b::a9fe:a9fe]/callback',
+    'https://[64:ff9b::6440:1]/callback',
+    'https://[64:ff9b::c000:201]/callback',
+    'https://[64:ff9b::]/callback',
+    'https://[64:ff9b::100]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -234,7 +272,7 @@ test('rejects client_secret, unknown keys, none/loopback mismatch, and unverifie
     /loopback_redirect_forbidden_for_none_mode/,
   );
   assert.throws(
-    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example/callback'] }), ALLOWED_SCOPES),
+    () => validateConnectorManifest(makeManifest({ loopback_port_mode: 'fixed', redirect_uris: ['https://agent.example.com/callback'] }), ALLOWED_SCOPES),
     /loopback_redirect_required/,
   );
   assert.throws(
@@ -245,6 +283,15 @@ test('rejects client_secret, unknown keys, none/loopback mismatch, and unverifie
     () => validateConnectorManifest(makeManifest({ status: 'verified' }), ALLOWED_SCOPES),
     /verified_requires_host_version/,
   );
+  for (const status of ['proposed', 'documented']) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ status, verified_host_version: 'Example Agent 1.0' }),
+        ALLOWED_SCOPES,
+      ),
+      /verified_host_version_requires_verified_status/,
+    );
+  }
 });
 
 test('rejects duplicate keys in connector manifests', async () => {
@@ -383,6 +430,25 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
   });
   assert.equal(fifoFolder.status, 1, fifoFolder.stdout);
   assert.match(fifoFolder.stderr, /connector_entry_symlink:new-host/);
+
+  // A manifest JSON placed directly in connectors/ instead of a host folder
+  // must not be skipped: --all is the CI gate, so silently ignoring it lets
+  // an unchecked (here bogus-scope) manifest pass.
+  const strayManifest = scanTree((connectors) => {
+    writeFileSync(
+      join(connectors, 'stray-host.json'),
+      JSON.stringify(makeManifest({ host_id: 'stray-host', requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(strayManifest.status, 1, strayManifest.stdout);
+  assert.match(strayManifest.stderr, /connector_manifest_misplaced:stray-host\.json/);
+
+  const linkedManifestFile = scanTree((connectors, root) => {
+    writeFileSync(join(root, 'outside.json'), JSON.stringify(makeManifest({ host_id: 'stray-host' })));
+    symlinkSync(join(root, 'outside.json'), join(connectors, 'stray-host.json'));
+  });
+  assert.equal(linkedManifestFile.status, 1, linkedManifestFile.stdout);
+  assert.match(linkedManifestFile.stderr, /connector_manifest_misplaced:stray-host\.json/);
 
   const linkedFile = scanTree((connectors, root) => {
     writeFileSync(join(root, 'shared.md'), '# shared\n');
@@ -554,6 +620,38 @@ test('rejects fine-grained GitHub PATs and secrets in display fields', () => {
   );
 });
 
+test('rejects AWS access key IDs and api-key assignments like the sibling checkers', () => {
+  // mods/check.mjs and backrooms/check.mjs both refuse AKIA/ASIA key IDs and
+  // api-key= assignments in public text; the connector manifest is likewise
+  // a public committed file, so its secret scan must not be the one gap.
+  for (const setup_command of [
+    'aws configure set aws_access_key_id AKIAABCDEFGH23456789',
+    'example-agent mcp add spawn --api-key=abcdefghijklmnop1234',
+    'example-agent mcp add spawn --api_key=abcdefghijklmnop1234',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+      setup_command,
+    );
+  }
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'Example ASIAABCDEFGH23456789' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  // Controls: prose that merely resembles the prefixes still passes.
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(
+      makeManifest({ setup_command: 'example-agent mcp add spawn --api-key=short' }),
+      ALLOWED_SCOPES,
+    ),
+  );
+});
+
 test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
   // A display name is rendered in the connector listing, so the same
   // spoof backrooms/check.mjs rejects in template text applies here:
@@ -579,6 +677,51 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
   );
 });
 
+test('rejects a display_name that renders blank but keeps joiners inside visible text', () => {
+  // U+200C/U+200D pass the zero-width check above, and like the other
+  // default-ignorable characters and the blank fillers they render as
+  // nothing on their own: such a name shows blank in the connector listing.
+  for (const display_name of [
+    '\u200d',
+    '\u200c\u200d',
+    '\u00ad\u034f',
+    '\ufe0f',
+    '\u2800',
+    '\u3164',
+    '\u115f\uffa0',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+      JSON.stringify(display_name),
+    );
+  }
+  for (const display_name of ['Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent', 'می\u200cخواهم']) {
+    assert.doesNotThrow(() =>
+      validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+    );
+  }
+});
+
+test('setup_command and verified_host_version must contain visible text', () => {
+  for (const blank of [' \u200d ', '\u00ad\u034f', '\u2800', '\u3164']) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: blank }), ALLOWED_SCOPES),
+      /setup_command_invalid/,
+    );
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ status: 'verified', verified_host_version: blank }), ALLOWED_SCOPES,
+      ),
+      /verified_host_version_invalid/,
+    );
+  }
+  assert.doesNotThrow(() => validateConnectorManifest(
+    makeManifest({ status: 'verified', setup_command: 'example-agent mcp add spawn', verified_host_version: '2.4.0' }),
+    ALLOWED_SCOPES,
+  ));
+});
+
 test('rejects loopback, reserved and non-canonical docs_url values', () => {
   for (const docs_url of [
     'https://localhost/docs',
@@ -591,6 +734,17 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://foo.test/docs',
     'https://db.internal/docs',
     'https://router.home.arpa/docs',
+    // Same remaining special-use TLDs and single-label hosts as
+    // redirect_uris refuse.
+    'https://agent.example/docs',
+    'https://agent.example./docs',
+    'https://example/docs',
+    'https://foo.onion/docs',
+    'https://foo.alt/docs',
+    'https://foo.arpa/docs',
+    'https://in-addr.arpa/docs',
+    'https://intranet/docs',
+    'https://intranet./docs',
     'https://foo.invalid/docs',
     'https://invalid/docs',
     'https://invalid./docs',
@@ -619,7 +773,19 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
       'https://169.254.169.254/docs',
       'https://[fd00::1]/docs',
       'https://[fe80::1]/docs',
+      'https://224.0.0.1/docs',
+      'https://239.255.255.255/docs',
+      'https://240.0.0.1/docs',
+      'https://255.255.255.255/docs',
+      'https://[ff02::1]/docs',
+      'https://[::ffff:e000:1]/docs',
       'https://[::ffff:c0a8:101]/docs',
+      'https://[::7f00:1]/docs',
+      'https://[::a00:1]/docs',
+      'https://[::c0a8:101]/docs',
+      'https://[::e000:1]/docs',
+    'https://[::100]/docs',
+    'https://[::ffff]/docs',
     // Same non-global IPv6 special-purpose prefixes as redirect_uris,
     // including the IETF 2001::/23 block, 6to4, 3fff::/20, SRv6 SIDs,
     // local-use NAT64 and the dummy prefix.
@@ -704,6 +870,9 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     'https://192.0.3.1/callback',
     'https://198.17.0.1/callback',
     'https://198.20.0.1/callback',
+    // The .example refusal is the TLD only: example.com is a second-level
+    // name under a public TLD and stays accepted.
+    'https://example.com/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(
@@ -724,6 +893,7 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     'https://192.0.3.1/docs',
     'https://198.17.0.1/docs',
     'https://198.20.0.1/docs',
+    'https://example.com/docs',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
@@ -750,6 +920,20 @@ test('uses the most specific IANA classification in the IETF protocol assignment
     '2001:1::', '2001:1::4', '2001:1::1:1', '2001:2::1',
     '2001:4:111::1', '2001:4:113::1', '2001:1f::1', '2001:40::1',
   ]) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
+test('rejects deprecated site-local fec0::/10 hosts in both https fields', () => {
+  // fec0::/10 starts right after link-local fe80::/10 (which ends at febf)
+  // and names a local site. feff::1 pins the upper edge of the /10, and
+  // the full form pins the expansion.
+  for (const host of ['fec0::1', 'fed0::1', 'feff::1', 'fec0:0:0:0:0:0:0:1']) {
     const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
     const redirect = makeManifest({
       loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
@@ -796,6 +980,55 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
       validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
       makeManifest().host_id,
       docs_url,
+    );
+  }
+});
+
+test('rejects https hosts that are not valid DNS hostnames', () => {
+  // isReservedHttpsHost refused reserved ranges/names, but a host that
+  // cannot exist in DNS at all passed: underscore labels, empty labels,
+  // hyphen-edged labels and labels over 63 octets can never carry a
+  // publicly trusted certificate, so they cannot be a public https
+  // redirect or docs host either. The clipper import policy already
+  // enforces the same label grammar (_HOST_LABEL in policy.py).
+  for (const uri of [
+    'https://exa_mple.com/callback',
+    'https://example..com/callback',
+    'https://.example.com/callback',
+    'https://-example.com/callback',
+    'https://example-.com/callback',
+    `https://${'a'.repeat(64)}.com/callback`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ docs_url: 'https://exa_mple.com/docs' }),
+      ALLOWED_SCOPES,
+    ),
+    /docs_url_invalid/,
+  );
+  // Punycode labels, a trailing root dot and IP literals stay valid.
+  for (const uri of [
+    'https://xn--nxasmq6b.example.com/callback',
+    'https://example.com./callback',
+    'https://8.8.8.8/callback',
+    `https://${'a'.repeat(63)}.com/callback`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
     );
   }
 });

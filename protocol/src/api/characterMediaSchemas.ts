@@ -3,6 +3,17 @@ import { context, role } from "./roomSchemas";
 import { modelRecommendationSchema } from "../features/models/modelCatalogue";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
+// Default-ignorable format characters (U+200B, U+2060, U+FEFF, joiners on
+// their own, variation selectors) and the blank fillers outside that
+// property (U+2800, U+115F/U+1160/U+3164/U+FFA0) survive trim(), so text
+// made only of them passes a trim-based blank check while displaying as
+// nothing. Strip them from a validation copy only, so joiners inside
+// visible text keep working. Same rule affiliateExecutionSchemas and
+// memeLookSchemas apply.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const characterAmount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
 const POSITIVE_AMOUNT_PATTERN = /^[1-9][0-9]{0,17}$/;
@@ -150,10 +161,21 @@ const characterPrompt = z
   .string()
   .min(1)
   .max(4000)
+  .refine(hasVisibleText, "Prompt must not be blank");
+// Retained reviews were accepted under the trim-only rule, so reading one
+// back must not fail on a prompt that was valid when it was stored; only
+// new creation applies the visible-text rule.
+const retainedCharacterPrompt = z
+  .string()
+  .min(1)
+  .max(4000)
   .refine((value) => value.trim().length > 0, "Prompt must not be blank");
-const characterRequestBase = z.discriminatedUnion("kind", [
+const makeCharacterRequestBase = (
+  prompt: typeof characterPrompt | typeof retainedCharacterPrompt,
+) =>
+  z.discriminatedUnion("kind", [
   imageSettings.extend({
-    prompt: characterPrompt,
+    prompt,
     input_references: z
       .array(imageReference)
       .max(4)
@@ -167,7 +189,7 @@ const characterRequestBase = z.discriminatedUnion("kind", [
   }),
   videoSettings
     .extend({
-      prompt: characterPrompt,
+      prompt,
       input_references: z
         .array(
           z.discriminatedUnion("type", [
@@ -230,8 +252,56 @@ const characterRequestBase = z.discriminatedUnion("kind", [
           value.frame_images.length
       )
         issue.addIssue({ code: "custom", message: "Duplicate keyframe role" });
+      // The same artifact may legitimately repeat (identity + style, or
+      // first + last frame), but every pin naming that artifact_id must
+      // describe the same artifact: a different owner, project, hash or
+      // mime type is a contradictory pin, not a second reference.
+      // One shared map across both lists: the invariant is per request,
+      // so a pin in frame_images must also agree with any pin for the
+      // same artifact_id in input_references (and vice versa).
+      const pins = new Map<string, string>();
+      const checkPins = (
+        artifacts: readonly {
+          artifact_id: string;
+          owner_id: string;
+          project_id: string;
+          sha256: string;
+          mime_type: string;
+        }[],
+        path: string,
+      ) => {
+        for (const artifact of artifacts) {
+          const pin = [
+            artifact.owner_id,
+            artifact.project_id,
+            artifact.sha256,
+            artifact.mime_type,
+          ].join("\0");
+          const seen = pins.get(artifact.artifact_id);
+          if (seen !== undefined && seen !== pin)
+            issue.addIssue({
+              code: "custom",
+              path: [path],
+              message: "Conflicting pins for the same artifact_id",
+            });
+          pins.set(artifact.artifact_id, pin);
+        }
+      };
+      if (value.input_references)
+        checkPins(
+          value.input_references.map((ref) => ref.artifact),
+          "input_references",
+        );
+      if (value.frame_images)
+        checkPins(
+          value.frame_images.map((frame) => frame.artifact),
+          "frame_images",
+        );
     }),
-]);
+  ]);
+const characterRequestBase = makeCharacterRequestBase(characterPrompt);
+const retainedCharacterRequestBase =
+  makeCharacterRequestBase(retainedCharacterPrompt);
 const nativeRequestRefinement = (
   r: z.infer<typeof characterRequestBase>,
   c: z.RefinementCtx,
@@ -299,7 +369,30 @@ const nativeRequestRefinement = (
 export const characterRequest = characterRequestBase.superRefine(
   nativeRequestRefinement,
 );
-export const characterConsent = z
+const retainedCharacterRequest = retainedCharacterRequestBase.superRefine(
+  nativeRequestRefinement,
+);
+const publicWorkTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n\u0000-\u001f]+$/)
+  .refine(hasVisibleText, "Public work title must not be blank")
+  .optional();
+// Same grandfathering as the prompt: a retained title accepted under the
+// trim-only rule stays readable; new creation stays strict.
+const retainedPublicWorkTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n\u0000-\u001f]+$/)
+  .optional();
+const makeCharacterConsent = (
+  title: typeof publicWorkTitle | typeof retainedPublicWorkTitle,
+) =>
+  z
   .object({
     mode: z.literal("live"),
     allow_media_calls: z.literal(true),
@@ -307,13 +400,7 @@ export const characterConsent = z
     max_generation_micro_usd: positiveAmount.optional(),
     allow_reference_disclosure: z.boolean(),
     allow_result_access: z.literal(true),
-    public_work_title: z
-      .string()
-      .trim()
-      .min(1)
-      .max(100)
-      .regex(/^[^\r\n\u0000-\u001f]+$/)
-      .optional(),
+    public_work_title: title,
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -331,6 +418,10 @@ export const characterConsent = z
       });
     }
   });
+export const characterConsent = makeCharacterConsent(publicWorkTitle);
+const retainedCharacterConsent = makeCharacterConsent(
+  retainedPublicWorkTitle,
+);
 export const characterRecipe = z
   .object({
     recipe_id: id,
@@ -348,11 +439,62 @@ export const characterRecipe = z
     reason: z.string().nullable(),
   })
   .strict()
-  .refine(
-    (value) =>
-      !value.available ||
-      (value.upper_bound_micro_usd !== null && value.reason === null),
-  );
+  .superRefine((value, ctx) => {
+    if (
+      value.available &&
+      (value.upper_bound_micro_usd === null || value.reason !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [value.reason !== null ? "reason" : "upper_bound_micro_usd"],
+        message:
+          "Available recipe must carry an upper bound and no reason",
+      });
+    }
+    if (!value.available && !value.reason?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Unavailable recipe must include a reason",
+      });
+    }
+    // frame_images exist only on the video request shape, and an image
+    // request carries at most 4 input references (video at most 6): a
+    // recipe must not advertise inputs its request kind cannot take.
+    if (value.request.kind === "image" && value.max_frame_images > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_frame_images"],
+        message: "Image recipe must not advertise frame images",
+      });
+    }
+    if (value.request.kind === "image" && value.max_references > 4) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Image recipe must not promise more than 4 references",
+      });
+    }
+    if (value.max_references === 0 && (value.reference_types?.length ?? 0) > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message:
+          "Recipe with zero max_references must not advertise reference types",
+      });
+    }
+    if (
+      value.max_references === 0 &&
+      (value.reference_mode === "image" || value.reference_mode === "video")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_mode"],
+        message:
+          "Recipe with zero max_references must not use a non-prompt reference mode",
+      });
+    }
+  });
 export const characterCapabilities = z
   .object({
     version: z.literal("character-room-capabilities-v1"),
@@ -403,6 +545,10 @@ export const characterCapabilities = z
   .refine((value) => !value.available || value.reason === null, {
     path: ["reason"],
     message: "Available character capabilities must not include a reason",
+  })
+  .refine((value) => value.available || !!value.reason?.trim(), {
+    path: ["reason"],
+    message: "Unavailable character capabilities must include a reason",
   });
 export const characterWorkflow = z
   .object({
@@ -471,8 +617,8 @@ export const characterStatus = z
 export const characterReview = z
   .object({
     workflow: characterWorkflow,
-    request: characterRequest,
-    consent: characterConsent,
+    request: retainedCharacterRequest,
+    consent: retainedCharacterConsent,
     room_revision: revision,
     role_snapshot: role.strict(),
     context_snapshot: z.array(context.strict()),
