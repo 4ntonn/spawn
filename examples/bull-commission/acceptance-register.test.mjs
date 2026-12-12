@@ -135,4 +135,24 @@ assert.match(result.stderr,/duplicate filter/);
   assert.equal(entryUrl.status,0,entryUrl.stderr);
   assert.deepEqual(JSON.parse(entryUrl.stdout),JSON.parse(direct.stdout));
  });
+
+ test('preloads with matching or differing URL suffixes print exactly one register',()=>{
+  const script=fileURLToPath(location);
+  const direct=spawnSync(process.execPath,[script],{encoding:'utf8'});
+  assert.equal(direct.status,0,direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).schema,'spawn.bull-acceptance-register.v1');
+  const url=location.href;
+  for(const [preload,entry] of [
+   [script,url+'?v=2'],[script,url+'#v2'],[url+'?v=1',url+'?v=2'],
+   [url+'?v=2',url+'?v=2'],[url+'#v2',url+'#v2'],[url+'#v1',url+'#v2'],
+   [url+'?v=2#old',url+'?v=2#new'],
+  ]){
+   const result=spawnSync(process.execPath,['--import',preload,'--entry-url',entry],{encoding:'utf8'});
+   assert.equal(result.status,0,result.stderr);
+   assert.equal(result.stdout,direct.stdout,entry);
+  }
+  const plain=spawnSync(process.execPath,['--import',url+'?v=2',script],{encoding:'utf8'});
+  assert.equal(plain.status,0,plain.stderr);
+  assert.equal(plain.stdout,direct.stdout);
+ });
 }
