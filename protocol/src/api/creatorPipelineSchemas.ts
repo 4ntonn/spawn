@@ -424,6 +424,12 @@ export const creatorRun = z
     const definedNodes = new Map(
       value.review.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
+    if (value.nodes.length !== definedNodes.size)
+      ctx.addIssue({
+        code: "custom",
+        path: ["nodes"],
+        message: "Run must carry a state for every definition node",
+      });
     // A completed artifact has exactly one producing node: the per-node
     // refine above only rejects a repeat inside one node, so the same
     // artifact could still be claimed by two different generate_video
