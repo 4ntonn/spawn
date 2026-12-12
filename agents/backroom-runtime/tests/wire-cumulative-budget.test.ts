@@ -90,3 +90,16 @@ test('prepareModelRequest still accepts a large legitimate request and replaced 
   assert.ok(second.wire_text.includes('small'));
   assert.ok(!second.wire_text.includes('ssss'));
 });
+
+test('empty system sections do not reduce the wire budget for a nearly full request', async () => {
+  const { binding, hash } = await makeBinding();
+  const user = { role: 'user' as const, content: 'x'.repeat(130_800), timestamp: 0 };
+  const sections = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`section-${i}`, '']));
+  const system = { role: 'system' as const, content: 'System.', timestamp: 0 };
+  const unchanged = await prepareModelRequest(binding, hash, 'root', model,
+    normalizeContext({ messages: [system, user] }));
+  const withEmptySections = await prepareModelRequest(binding, hash, 'root', model,
+    normalizeContext({ messages: [{ ...system, sections }, user] }));
+  assert.ok(unchanged.wire_bytes > 130_800 && unchanged.wire_bytes <= 131_072);
+  assert.equal(withEmptySections.wire_text, unchanged.wire_text);
+});

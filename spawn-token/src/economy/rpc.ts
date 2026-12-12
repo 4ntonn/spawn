@@ -7,11 +7,25 @@ const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 function safe(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
 function decodeInnerData(value:unknown):string{requireCondition(typeof value==='string','MALFORMED_INNER_INSTRUCTION_DATA');try{return Buffer.from(bs58.decode(value)).toString('base64');}catch{throw new LaunchError('MALFORMED_INNER_INSTRUCTION_DATA');}}
-// instanceof Uint8Array fails for a Uint8Array from another realm, and a
-// detached one silently encodes as empty base64 below; mirror the launch
-// receipt adapter and check the intrinsic toStringTag instead.
-const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
-function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
+// instanceof Uint8Array fails for a Uint8Array from another realm, and
+// Uint8Array.from() invokes user-defined [Symbol.iterator] on subclasses;
+// snapshot through %TypedArray% intrinsic slots inside try/catch so revoked
+// Proxies, detached buffers, and out-of-bounds resized views fail closed.
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+const typedArraySet=typedArrayProto.set;
+function snapshotUint8Array(value:unknown,code:string):Uint8Array{
+ try{
+  if(typedArrayTag.call(value)!=='Uint8Array')throw new TypeError();
+  const length=typedArrayLength.call(value) as number;
+  const copy=new Uint8Array(new ArrayBuffer(length));
+  typedArraySet.call(copy,value as Uint8Array);
+  return copy;
+ }catch{
+  throw new LaunchError(code);
+ }
+}
 function denseArray<T>(value:unknown,code:string):T[]{
  requireCondition(Array.isArray(value),code);
  const out:T[]=[];
@@ -66,11 +80,9 @@ export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc
    const compiled=denseArray<{programIdIndex:number;accountKeyIndexes:unknown;data:Uint8Array}>(message.compiledInstructions,'MALFORMED_TRANSACTION_MESSAGE');
    const instructions:InstructionDto[]=compiled.map(ix=>{
     requireCondition(ix!==null&&typeof ix==='object','MALFORMED_TRANSACTION_MESSAGE');
-    const ixData=ix.data;
-    requireCondition(isUint8Array(ixData),'MALFORMED_TRANSACTION_MESSAGE');
+    const ixBytes=snapshotUint8Array(ix.data,'MALFORMED_TRANSACTION_MESSAGE');
     const accountIndexes=denseArray<number>(ix.accountKeyIndexes,'MALFORMED_TRANSACTION_MESSAGE');
-    let data_base64:string;
-    try{data_base64=Buffer.from(Uint8Array.from(ixData)).toString('base64');}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+    const data_base64=Buffer.from(ixBytes).toString('base64');
     return {program_id:account(ix.programIdIndex),accounts:accountIndexes.map(index=>({public_key:account(index),is_signer:flag(message.isAccountSigner(index)),is_writable:flag(message.isAccountWritable(index))})),data_base64};
    });
    let inner_instructions=null;

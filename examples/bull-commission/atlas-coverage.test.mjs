@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const command = fileURLToPath(new URL('./atlas-coverage.mjs', import.meta.url));
 const snapshot = JSON.parse(readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json', import.meta.url), 'utf8'));
-const run = (entry, ...args) => spawnSync(process.execPath, ['--experimental-transform-types', entry, ...args], { encoding: 'utf8' });
+const run = (entry, ...args) => spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8' });
 
 test('the coverage register prints when the CLI is reached through a symlinked file or directory', t => {
   // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, as for a

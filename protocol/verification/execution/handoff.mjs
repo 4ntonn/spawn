@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
+import { constants, openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
+import { canonicalJson, verifyRetainedEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
 
 export const PROFILE = 'spawn.execution.count-lf.risc0-3.1.0-composite.v1';
 export const RULE = 'spawn.check.count-lf.v1';
@@ -48,8 +48,13 @@ function readBoundedFd(fd, limit) {
   return bytes;
 }
 
+// O_NONBLOCK so opening a FIFO (or other non-regular file) cannot block
+// forever before readBoundedFd's isFile check gets to refuse it. It has no
+// effect on the regular files these readers accept.
+const openReadOnly = path => openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+
 export function boundedFile(path, limit) {
-  const fd = openSync(path, 'r');
+  const fd = openReadOnly(path);
   try {
     return readBoundedFd(fd, limit);
   } finally {
@@ -62,7 +67,7 @@ export async function prepare(delivery, stage, input, selectedArtifact) {
   // Keep one byte snapshot for the whole verification, including async envelope validation.
   const inputBytes = snapshotUint8Array(input, 0, 4096, 'wrong fixture size');
   const artifactBytes = snapshotUint8Array(selectedArtifact, 4, 4, 'wrong fixture size');
-  const { envelope, envelope_sha256 } = await verifyEnvelope(delivery, tagged);
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(delivery, tagged);
   if (!['candidate', 'correction'].includes(envelope.payload.kind)) throw Error('expected a candidate delivery');
   if (typeof stage !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(stage)) throw Error('invalid stage');
   const candidate = envelope.payload.candidate;
@@ -97,7 +102,7 @@ export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, r
   }
   // Execute the very same open inode we hashed. A renamed pathname cannot
   // substitute another program between the digest check and execution.
-  const fd = openSync(resolve(localVerifier), 'r');
+  const fd = openReadOnly(resolve(localVerifier));
   let verified;
   try {
     let verifierBytes;
