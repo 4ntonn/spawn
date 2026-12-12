@@ -261,6 +261,11 @@ function isSpecialUseHextets(parts) {
     // 6to4 2002::/16 and SRv6 SIDs 5f00::/16.
     n[0] === 0x2002 ||
     n[0] === 0x5f00 ||
+    // Deprecated site-local fec0::/10 (RFC 3879). It is not in the
+    // special-purpose registry and sits just above link-local fe80::/10,
+    // but it still names a local site, never a public host (the clipper
+    // import DNS guard refuses it for the same reason).
+    (n[0] & 0xffc0) === 0xfec0 ||
     // Local-use NAT64 64:ff9b:1::/48 (third hextet 1; the well-known
     // prefix 64:ff9b::/96 has third hextet 0 and stays public).
     (n[0] === 0x0064 && n[1] === 0xff9b && n[2] === 0x0001)
