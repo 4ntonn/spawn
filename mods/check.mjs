@@ -149,7 +149,7 @@ export function checkManifest(m, at = "mod.json") {
   if (!exact(errors, at, m, ["schema_version", "id", "version", "kind", "name", "description", "author", "license", "content"])) return errors;
   if (m.schema_version !== "spawn.mod.v1") errors.push(`${at}.schema_version: must be "spawn.mod.v1"`);
   if (typeof m.id !== "string" || !ID.test(m.id) || m.id.length > 64) errors.push(`${at}.id: lowercase letters, digits and single hyphens, at most 64 characters`);
-  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number, 1 or more`);
+  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number from 1 to 10000`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
@@ -170,6 +170,8 @@ async function manifests(errors) {
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
     else if (entry.isFile() && entry.name.endsWith(".json"))
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
+    else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
+      errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
   }
   return out.sort();
 }

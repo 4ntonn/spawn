@@ -331,7 +331,9 @@ if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.ur
  const args=process.argv.slice(2);
  if(args.length===0)console.log(JSON.stringify({schema:register.schema,scope:register.scope,summary:register.summary,atlas:register.atlas,authorized_to_spend:false},null,2));
  else if(args[0]==='--rows'){
-  const filters=Object.fromEntries(args.slice(1).map(arg=>{const i=arg.indexOf('=');check(i>0,'filter syntax');return [arg.slice(0,i),arg.slice(i+1)];}));
+  const filterArgs=args.slice(1).map(arg=>{const i=arg.indexOf('=');check(i>0,'filter syntax');return [arg.slice(0,i),arg.slice(i+1)];});
+check(new Set(filterArgs.map(([k])=>k)).size===filterArgs.length,'duplicate filter');
+const filters=Object.fromEntries(filterArgs);
   for(const r of enumerateAcceptanceRows(register,filters))console.log(JSON.stringify(r));
  }else throw new Error('Usage: node acceptance-register.mjs [--rows network=base room=BACKLABEL-84 capability=arbiter_escrow]');
 }

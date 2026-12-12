@@ -140,7 +140,7 @@ test('prepareModelRequest leaves out aborted, errored and empty assistant turns 
   const kept = await wireFor('unreplayable_direct', [
     user('one'), turn('stop', [{ type: 'text', text: 'answer' }]),
     user('two'), turn('toolUse', [call]),
-    { role: 'toolResult', toolCallId: 'call_1', content: 'file text', timestamp: 0 },
+    { role: 'toolResult', toolCallId: 'call_1', toolName: 'native_read_v1', isError: false, content: 'file text', timestamp: 0 },
     turn('length', [{ type: 'text', text: 'cut off' }]),
   ]);
   assertEveryAssistantMessageIsSendable(kept);

@@ -420,3 +420,11 @@ test('one evidence file cannot be indexed under two refs', async t => {
   data.manifest.evidence['input-copy'] = { ...data.manifest.evidence['input-0'], kind: 'terms' };
   await assert.rejects(data.inspect(), /duplicate_evidence_path/);
 });
+
+test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
+  const data = await fixture(t);
+  for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
+  }
+});
