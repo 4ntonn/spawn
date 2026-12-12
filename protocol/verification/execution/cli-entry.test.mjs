@@ -82,5 +82,13 @@ test('preloading a CLI module itself does not suppress its intended invocation',
     assert.equal(direct.status, status, `${script} ${args.join(' ')}: ${direct.stderr}`);
     const preloaded = spawnSync(process.execPath, ['--import', join(here, script), script, ...args], { cwd: here });
     assert.deepEqual(outcome(preloaded), outcome(direct), `${script} ${args.join(' ')} when preloaded itself`);
+    // A --entry-url entry arrives as a file: URL in argv[1]; preloaded that way the
+    // CLI must still run instead of exiting 0 silently (stderr also carries Node's
+    // experimental warning, so compare status/stdout and require the direct error).
+    const entryUrl = spawnSync(process.execPath,
+      ['--import', join(here, script), '--entry-url', pathToFileURL(join(here, script)).href, ...args], { cwd: here });
+    assert.equal(entryUrl.status, direct.status, `${script} ${args.join(' ')} via --entry-url: ${entryUrl.stderr}`);
+    assert.deepEqual(entryUrl.stdout, direct.stdout, `${script} ${args.join(' ')} via --entry-url`);
+    if (direct.stderr.length) assert.ok(entryUrl.stderr.includes(direct.stderr), `${script} via --entry-url: ${entryUrl.stderr}`);
   }
 });
