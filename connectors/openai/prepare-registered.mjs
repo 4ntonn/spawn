@@ -127,8 +127,13 @@ function isCliEntry(entryArg = process.argv[1]) {
   // An inline (-e) caller naming this file must not trigger the CLI body.
   if (typeof import.meta.main === "boolean" && import.meta.main) return true;
   if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  // A --entry-url entry arrives as a file: URL, not a filesystem path.
+  let entryPath = entryArg;
+  if (entryPath.startsWith("file:")) {
+    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  }
   const self = fileURLToPath(import.meta.url);
-  const entry = resolve(entryArg);
+  const entry = resolve(entryPath);
   try {
     return realpathSync(self) === realpathSync(entry);
   } catch {

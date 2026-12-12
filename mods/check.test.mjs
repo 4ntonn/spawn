@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -589,6 +589,16 @@ test("CLI does not run when imported by an inline caller, but still runs preload
     const preloaded = spawnSync(process.execPath, ["--import", script, script, file], { encoding: "utf8" });
     assert.equal(preloaded.status, 0, preloaded.stderr);
     assert.match(preloaded.stdout, /1 mod\(s\) are valid/);
+
+    // A --entry-url entry arrives as a file: URL; preloaded that way the
+    // checker must still emit its report, not exit 0 silently.
+    const entryUrl = spawnSync(
+      process.execPath,
+      ["--import", script, "--entry-url", pathToFileURL(script).href, file],
+      { encoding: "utf8" },
+    );
+    assert.equal(entryUrl.status, 0, entryUrl.stderr);
+    assert.match(entryUrl.stdout, /1 mod\(s\) are valid/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
