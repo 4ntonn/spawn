@@ -123,9 +123,23 @@ function exactKeys(errors, where, value, required, optional = []) {
     check(errors, where, required.includes(key) || optional.includes(key), `unknown field "${key}"`);
   return true;
 }
+// Default-ignorable format characters and the blank-rendering fillers
+// outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul
+// fillers) survive trim(), so text made only of them passes a non-empty
+// check yet renders blank in the listing — and two different blank room
+// names would defeat the uniqueness rule. Strip them from a validation
+// copy only, so joiners inside visible text keep working. Same rule
+// mods/check.mjs applies to mod display text since #1314.
+function hasVisibleText(value) {
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+}
 function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
+  // Optional prose may legitimately be empty, but a value that is present
+  // must still render as something.
+  if (required || value.trim().length > 0)
+    check(errors, where, hasVisibleText(value), "must contain visible text");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the room would carry a different text
@@ -193,6 +207,7 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
+          check(errors, at + ".shot_id", hasVisibleText(shot.shot_id), "must contain visible text");
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
@@ -389,6 +404,7 @@ async function main() {
       // validated. The prose fields get these guards through text(); the
       // catalogue id is checked inline in main(), like shot_id in
       // checkTemplate, so it needs them here.
+      check(errors, `${catalogueWhere}.catalogue_id`, hasVisibleText(catalogue.catalogue_id), "must contain visible text");
       check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
       check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
