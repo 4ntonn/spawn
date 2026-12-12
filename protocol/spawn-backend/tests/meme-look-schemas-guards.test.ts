@@ -124,4 +124,26 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       }).success,
     ).toBe(false);
   });
+  it("rejects duplicate look names, case- and NFC-folded", () => {
+    const catalogue = (secondName: string) => ({
+      schema: "spawn.meme-looks.v1",
+      looks: [
+        { ...baseLook(), name: "Reaction meme" },
+        { ...baseLook(), look_id: "classic_two", name: secondName },
+      ],
+      default_look_ids: ["classic"],
+    });
+    for (const bad of ["Reaction meme", "REACTION MEME"])
+      expect(memeLookCatalogue.safeParse(catalogue(bad)).success).toBe(false);
+    const composed = {
+      ...catalogue("Deep-fried"),
+      looks: [
+        { ...baseLook(), name: "Caf\u00e9" },
+        { ...baseLook(), look_id: "classic_two", name: "Cafe\u0301" },
+      ],
+    };
+    expect(memeLookCatalogue.safeParse(composed).success).toBe(false);
+    // Control: distinct names parse.
+    expect(memeLookCatalogue.safeParse(catalogue("Deep-fried")).success).toBe(true);
+  });
 });
