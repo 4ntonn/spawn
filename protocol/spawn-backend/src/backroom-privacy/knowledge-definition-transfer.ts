@@ -54,9 +54,10 @@ function fields(value: unknown, keys: readonly string[]): value is Record<string
   });
 }
 // Chars that render as nothing but are not whitespace, so trim() does not
-// strip them (Default_Ignorable_Code_Point, U+2800 Braille blank, and
-// \p{White_Space} for U+0085): required text made only of them is empty.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+// strip them (Default_Ignorable_Code_Point, U+2800 Braille blank,
+// \p{White_Space} for U+0085, and \p{Cc} C0/C1 controls): required text
+// made only of them is empty.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
 function boundedText(value: unknown,max: number,allowEmpty: boolean): value is string {
   return typeof value === 'string' && (allowEmpty || value.replace(BLANK_RENDERING, '').trim().length > 0) && encoder.encode(value).length <= max && decoder.decode(encoder.encode(value)) === value;
 }

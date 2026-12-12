@@ -16,7 +16,7 @@ describe("portable agent definition blank-rendering text", () => {
   it("refuses a blank-rendering-only name or system instructions", () => {
     // trim() strips none of these, so a name/instructions made only of
     // them passed the non-empty check yet displays as nothing.
-    for (const blank of ["\u2800", "\u200b", "\u115f\u1160", "\u3164", "\uffa0", "\u0085", " \u2800 "])
+    for (const blank of ["\u2800", "\u200b", "\u115f\u1160", "\u3164", "\uffa0", "\u0085", " \u2800 ", "\u0000", "\u0007", "\u001b", "\u007f"])
       for (const field of ["name", "systemInstructions"])
         expect(() =>
           readPortableAgentDefinition(definition({ [field]: blank })),
