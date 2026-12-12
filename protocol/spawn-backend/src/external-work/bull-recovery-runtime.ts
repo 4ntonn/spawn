@@ -1,4 +1,4 @@
-import { DomainError, type SqlLike } from "../common";
+import { DomainError, type SqlLike } from "../common.ts";
 import { BullObservationQueue } from "./bull-observation-queue.ts";
 import { BullOriginalRecoverySource, runBullOriginalObservation } from "./bull-original-recovery.ts";
 
