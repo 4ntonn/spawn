@@ -53,8 +53,12 @@ function fields(value: unknown, keys: readonly string[]): value is Record<string
     return !!descriptor?.enumerable && 'value' in descriptor;
   });
 }
+// Chars that render as nothing but are not whitespace, so trim() does not
+// strip them (Default_Ignorable_Code_Point, U+2800 Braille blank, and
+// \p{White_Space} for U+0085): required text made only of them is empty.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
 function boundedText(value: unknown,max: number,allowEmpty: boolean): value is string {
-  return typeof value === 'string' && (allowEmpty || value.trim().length > 0) && encoder.encode(value).length <= max && decoder.decode(encoder.encode(value)) === value;
+  return typeof value === 'string' && (allowEmpty || value.replace(BLANK_RENDERING, '').trim().length > 0) && encoder.encode(value).length <= max && decoder.decode(encoder.encode(value)) === value;
 }
 export function readPortableAgentDefinition(value: unknown): PortableAgentDefinition {
   requireImport(fields(value,['schemaVersion','name','systemInstructions','backstory']) && value.schemaVersion === AGENT_DEFINITION_VERSION);
