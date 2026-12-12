@@ -13,6 +13,8 @@ let doomed=step(s,'wait',(4.1-s.time%4+4)%4);doomed=step(doomed,'right',dt);asse
 assert.deepEqual(step(doomed,'retry'),start(),'instant retry restores complete initial state');
 let waited=step({...s,x:8,y:2,time:3.9,moveAt:0},'wait',2.6);
 assert.equal(waited.phase,DEAD,'waiting on spikes through a raised interval kills even after they lower again');
+let eons=step({...s,x:8,y:2,time:3,moveAt:0},'wait',2**35);
+assert.equal(eons.phase,DEAD,'a wait long enough to wrap a 32-bit cycle count still crossed raised spikes');
 let sheltered=step({...s,x:8,y:2,time:2.4,moveAt:0},'wait',.5);
 assert.equal(sheltered.phase,PLAYING,'waiting on lowered spikes within the inactive window is safe');
 s=safe(s);assert.equal(active(s.time),false);s=walk(s,repeat('right',8));assert.equal(s.phase,PLAYING);
