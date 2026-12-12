@@ -274,3 +274,39 @@ function makeTwoChainRegistry(
     },
   };
 }
+
+
+describe("bull x402 kind bounds", () => {
+  const kind = (x402Version: number, assetDecimals: number) => ({
+    kinds: [
+      {
+        x402Version,
+        scheme: "bull-agreement",
+        network: "eip155:8453",
+        extra: {
+          assetSymbol: "USDC",
+          asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+          assetDecimals,
+          maxWindowSeconds: 604800,
+        },
+      },
+    ],
+  });
+
+  it.each([
+    [0, 6],
+    [-3, 6],
+    [2, 256],
+  ])("rejects version %s with %s decimals", async (version, decimals) => {
+    const fixture = makeFixture({ "/api/x402/supported": kind(version, decimals) });
+    await expect(readBullCapabilities(fixture.client)).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+
+  it("accepts a valid kind", async () => {
+    const fixture = makeFixture({ "/api/x402/supported": kind(2, 6) });
+    await expect(readBullCapabilities(fixture.client)).resolves.toBeDefined();
+  });
+});
