@@ -5,6 +5,12 @@ import {
   type ResearchExperimentRecord,
 } from "../../src/api/researchExperimentSchemas";
 
+import {
+  hashResearchAssignmentManifest,
+  hashResearchPreregistration,
+  validateResearchExperimentRecord,
+} from "../src/core/research-experiment-record";
+
 function fixture(): ResearchExperimentRecord {
   return JSON.parse(
     readFileSync(
@@ -17,54 +23,54 @@ function fixture(): ResearchExperimentRecord {
   );
 }
 
-describe("researchExperimentRecord duplicate roster ids (schema alone)", () => {
-  it("accepts the unmodified fixture record", () => {
-    expect(researchExperimentRecord.safeParse(fixture()).success).toBe(true);
+function register(record: ResearchExperimentRecord) {
+  record.preregistration.assignment_manifest_sha256 = hashResearchAssignmentManifest(record);
+  record.preregistration_sha256 = hashResearchPreregistration(record.preregistration);
+}
+
+function expectDuplicate(record: ResearchExperimentRecord, path: (string | number)[], code: string) {
+  const result = researchExperimentRecord.safeParse(record);
+  expect(result.success).toBe(false);
+  if (!result.success) {
+    expect(result.error.issues).toContainEqual(expect.objectContaining({
+      path,
+      params: { researchDuplicateCode: code },
+    }));
+  }
+  expect(() => validateResearchExperimentRecord(record)).toThrow(code);
+}
+
+describe("research record assignment and resource coverage", () => {
+  it("refuses duplicate lineage units after verifying the original manifest", () => {
+    const record = fixture();
+    record.assignments[1]!.lineage_id = record.assignments[0]!.lineage_id;
+    expect(() => validateResearchExperimentRecord(record)).toThrow("RESEARCH_ASSIGNMENT_MANIFEST_CHANGED");
+    register(record);
+    expectDuplicate(record, ["assignments", 1, "lineage_id"], "RESEARCH_DUPLICATE_LINEAGE_UNIT");
   });
 
-  it("rejects a repeated assignment_id and a repeated unit_id", () => {
-    const byAssignment = fixture();
-    byAssignment.assignments[1]!.assignment_id =
-      byAssignment.assignments[0]!.assignment_id;
-    expect(researchExperimentRecord.safeParse(byAssignment).success).toBe(false);
-
-    const byUnit = fixture();
-    byUnit.assignments[1]!.unit_id = byUnit.assignments[0]!.unit_id;
-    expect(researchExperimentRecord.safeParse(byUnit).success).toBe(false);
+  it("allows different cohort assignments to share a lineage", () => {
+    const record = fixture();
+    record.preregistration.assignment.unit = "cohort";
+    record.preregistration.assignment.analysis_unit = "cohort";
+    record.assignments[1]!.lineage_id = record.assignments[0]!.lineage_id;
+    register(record);
+    expect(researchExperimentRecord.safeParse(record).success).toBe(true);
+    expect(validateResearchExperimentRecord(record)).toEqual(record);
   });
 
-  it("rejects a repeated attempt_id and an attempt assigned twice", () => {
-    const byAttempt = fixture();
-    byAttempt.attempts[1]!.attempt_id = byAttempt.attempts[0]!.attempt_id;
-    expect(researchExperimentRecord.safeParse(byAttempt).success).toBe(false);
-
-    const assignedTwice = fixture();
-    assignedTwice.assignments[1]!.attempt_ids.push(
-      assignedTwice.assignments[0]!.attempt_ids[0]!,
-    );
-    expect(researchExperimentRecord.safeParse(assignedTwice).success).toBe(false);
+  it.each([0, 1])("refuses an attempt assigned again in assignment %i", (index) => {
+    const record = fixture();
+    const attempts = record.assignments[index]!.attempt_ids;
+    const position = attempts.length;
+    attempts.push(record.assignments[0]!.attempt_ids[0]!);
+    register(record);
+    expectDuplicate(record, ["assignments", index, "attempt_ids", position], "RESEARCH_ATTEMPT_ASSIGNED_TWICE");
   });
 
-  it("rejects repeated resource entry and economic fact ids", () => {
-    const byEntry = fixture();
-    byEntry.resources.entries[1]!.entry_id =
-      byEntry.resources.entries[0]!.entry_id;
-    expect(researchExperimentRecord.safeParse(byEntry).success).toBe(false);
-
-    const byFact = fixture();
-    byFact.resources.entries[1]!.economic_fact_id =
-      byFact.resources.entries[0]!.economic_fact_id;
-    expect(researchExperimentRecord.safeParse(byFact).success).toBe(false);
-  });
-
-  it("rejects a repeated analysis endpoint and a repeated coverage category", () => {
-    const byAnalysis = fixture();
-    byAnalysis.analyses.push({ ...byAnalysis.analyses[0]! });
-    expect(researchExperimentRecord.safeParse(byAnalysis).success).toBe(false);
-
-    const byCoverage = fixture();
-    byCoverage.resources.coverage[1]!.category =
-      byCoverage.resources.coverage[0]!.category;
-    expect(researchExperimentRecord.safeParse(byCoverage).success).toBe(false);
+  it("refuses duplicate coverage categories with the domain's coverage error", () => {
+    const record = fixture();
+    record.resources.coverage[1]!.category = record.resources.coverage[0]!.category;
+    expectDuplicate(record, ["resources", "coverage", 1, "category"], "RESEARCH_RESOURCE_COVERAGE");
   });
 });

@@ -208,7 +208,15 @@ export function parseRetainedEnvelope(raw) { return envelope(raw,retainedPaths);
  * It must hash the exact UTF-8 input and return a sha256: prefix. */
 export async function verifyEnvelope(raw, sha256) {
   check(typeof sha256==="function");
-  const envelope=parseEnvelope(raw);
+  return verified(parseEnvelope(raw),sha256);
+}
+/** The same digest check for a stored original, under the retained v1 path
+ * grammar. It grants no fresh admission or filesystem materialization. */
+export async function verifyRetainedEnvelope(raw, sha256) {
+  check(typeof sha256==="function");
+  return verified(parseRetainedEnvelope(raw),sha256);
+}
+async function verified(envelope, sha256) {
   const actual=await sha256(canonicalJson(envelope.payload));
   digest(actual); check(actual===envelope.payload_sha256,"RESEARCH_PAYLOAD_DIGEST");
   const envelope_sha256=await sha256(canonicalJson(envelope)); digest(envelope_sha256);

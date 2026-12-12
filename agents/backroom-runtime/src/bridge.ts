@@ -112,9 +112,23 @@ export class NativeRuntimeBridge {
     // Stop the native run first: it is the one effect that still works when
     // the conversation handle is broken, and the run may already be live.
     // The refusal still surfaces below when the conversation cannot be
-    // opened, so a broken handle is never reported as a clean abort.
-    await this.native.stop(binding.binding_ref);
-    const conversation = this.openConversation(intent.conversation_id);
-    await conversation.abort();
+    // opened, so a broken handle is never reported as a clean abort. A
+    // failing stop must not skip the conversation abort either: both effects
+    // are attempted, and the first failure surfaces.
+    let failure: unknown;
+    let failed = false;
+    try {
+      await this.native.stop(binding.binding_ref);
+    } catch (error) {
+      failure = error;
+      failed = true;
+    }
+    try {
+      const conversation = this.openConversation(intent.conversation_id);
+      await conversation.abort();
+    } catch (error) {
+      if (!failed) { failure = error; failed = true; }
+    }
+    if (failed) throw failure;
   }
 }

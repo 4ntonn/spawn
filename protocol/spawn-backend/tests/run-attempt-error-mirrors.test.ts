@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+import { run } from "../../src/api/schemas";
+
+const attempts = [
+  { attempt_id: "att_1", number: 1, state: "failed", error_code: "TIMEOUT" },
+  {
+    attempt_id: "att_2",
+    number: 2,
+    state: "failed",
+    error_code: "RATE_LIMITED",
+  },
+];
+
+const baseRun = { run_id: "run_1", revision: 1, state: "failed" as const };
+
+describe("run top-level attempt_id/error mirrors", () => {
+  it("accepts mirrors that match the latest attempt, and derives absent ones", () => {
+    const explicit = run.safeParse({
+      ...baseRun,
+      attempt_id: "att_2",
+      error: { code: "RATE_LIMITED", message: "Rate limited, retry later" },
+      attempts,
+    });
+    expect(explicit.success).toBe(true);
+
+    const derived = run.safeParse({ ...baseRun, attempts });
+    expect(derived.success).toBe(true);
+    if (derived.success) {
+      expect(derived.data.attempt_id).toBe("att_2");
+      expect(derived.data.error?.code).toBe("RATE_LIMITED");
+    }
+  });
+
+  it("rejects a stale or foreign top-level attempt_id beside a complete attempts list", () => {
+    for (const attempt_id of ["att_1", "att_9"]) {
+      const parsed = run.safeParse({ ...baseRun, attempt_id, attempts });
+      expect(parsed.success, attempt_id).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path).toEqual(["attempt_id"]);
+      }
+    }
+  });
+
+  it("rejects a top-level error that disagrees with the latest attempt", () => {
+    const stale = run.safeParse({
+      ...baseRun,
+      error: { code: "TIMEOUT", message: "timeout" },
+      attempts,
+    });
+    expect(stale.success).toBe(false);
+    if (!stale.success) {
+      expect(stale.error.issues[0]?.path).toEqual(["error", "code"]);
+    }
+
+    const afterSuccess = run.safeParse({
+      ...baseRun,
+      state: "succeeded",
+      error: { code: "TIMEOUT", message: "timeout" },
+      attempts: [
+        attempts[0],
+        { attempt_id: "att_2", number: 2, state: "succeeded", error_code: null },
+      ],
+    });
+    expect(afterSuccess.success).toBe(false);
+  });
+
+  it("does not derive either missing mirror from a truncated attempt history", () => {
+    const partial = { ...baseRun, attempts, attempt_count: 3 };
+    const explicitId = run.parse({ ...partial, attempt_id: "att_3" });
+    expect(explicitId.attempt_id).toBe("att_3");
+    expect(explicitId.error).toBeNull();
+
+    const error = { code: "OTHER", message: "Unlisted attempt failed" };
+    const explicitError = run.parse({ ...partial, error });
+    expect(explicitError.attempt_id).toBeUndefined();
+    expect(explicitError.error).toEqual(error);
+
+    const neither = run.parse(partial);
+    expect(neither.attempt_id).toBeUndefined();
+    expect(neither.error).toBeNull();
+  });
+
+  it("does not second-guess mirrors when the attempts list is partial or absent", () => {
+    // attempt_count above attempts.length means the list is truncated:
+    // the latest attempt overall may not be listed.
+    expect(
+      run.safeParse({
+        ...baseRun,
+        attempt_count: 3,
+        attempt_id: "att_3",
+        error: { code: "TIMEOUT", message: "timeout" },
+        attempts,
+      }).success,
+    ).toBe(true);
+    expect(
+      run.safeParse({
+        ...baseRun,
+        attempt_id: "att_1",
+        error: { code: "TIMEOUT", message: "timeout" },
+      }).success,
+    ).toBe(true);
+  });
+});

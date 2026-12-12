@@ -284,7 +284,19 @@ export class SocialExportLedger {
 
 function validReview(review: SocialReview, scope: SocialScope): boolean {
   const media = review?.body?.media;
+  // A preview that carries a hash or lease expiry must describe this same
+  // export, as the journal's referenceState already requires; a mismatch is
+  // malformed stored data and confers no deletion authority. Legacy previews
+  // carrying neither field keep their existing cleanup path.
+  const previewSha = review?.preview?.content_sha256;
+  const previewExpires = review?.preview?.expires_at;
   return (
+    (previewSha === undefined ||
+      (HASH.test(hex(previewSha)) &&
+        hex(previewSha) === hex(review.artifact?.content_sha256))) &&
+    (previewExpires === undefined ||
+      (typeof previewExpires === "string" &&
+        Date.parse(previewExpires) === review.export_expires_at_ms)) &&
     review?.scope?.owner_id === scope.owner_id &&
     review.scope.project_id === scope.project_id &&
     typeof review.approved === "boolean" &&

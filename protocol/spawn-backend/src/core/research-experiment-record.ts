@@ -210,8 +210,20 @@ export function validateResearchExperimentRecord(
   const resolvedOptions = readValidationOptions(options);
   const snapshot = snapshotBounded(value, "RESEARCH_RECORD_INVALID");
   const parsed = researchExperimentRecord.safeParse(snapshot);
-  assert(parsed.success, "RESEARCH_RECORD_INVALID", 422);
-  const record = parsed.data;
+  if (!parsed.success) {
+    // A record whose only schema problem is a duplicate id (the schema
+    // tags those issues with params.researchDuplicateCode) must keep the
+    // domain's specific RESEARCH_DUPLICATE_* refusal below, in the
+    // domain's own order, instead of the generic RESEARCH_RECORD_INVALID.
+    // Every tagged duplicate is refused by a unique() check below before
+    // this function can return. Preserve the owned snapshot for these checks.
+    const duplicateOnly = parsed.error.issues.length > 0 &&
+      parsed.error.issues.every((issue) =>
+        issue.code === "custom" &&
+        typeof issue.params?.researchDuplicateCode === "string");
+    assert(duplicateOnly, "RESEARCH_RECORD_INVALID", 422);
+  }
+  const record = parsed.success ? parsed.data : snapshot as ResearchExperimentRecord;
   bounded(record);
   const plan = validateResearchPreregistration(record.preregistration);
   assert(record.preregistration_sha256 === hash(plan), "RESEARCH_PREREGISTRATION_CHANGED", 422);
