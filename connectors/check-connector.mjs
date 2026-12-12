@@ -142,14 +142,16 @@ function isMappedLoopbackOrUnspecified(host) {
 }
 
 // Private, link-local and CGNAT IPv4 ranges, plus IPv6 unique-local and
-// link-local literals, are not public hosts either.
+// link-local literals, multicast 224.0.0.0/4, reserved 240.0.0.0/4 (including
+// broadcast), and IPv6 multicast ff00::/8 are not public hosts either.
 function isPrivateIpv4(first, second) {
   return (
     first === 10 ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168) ||
     (first === 169 && second === 254) ||
-    (first === 100 && second >= 64 && second <= 127)
+    (first === 100 && second >= 64 && second <= 127) ||
+    first >= 224
   );
 }
 function isPrivateIpv4Host(host) {
@@ -166,7 +168,7 @@ function isPrivateIpv6Host(host) {
   const match = /^\[([0-9a-f]{1,4}):/.exec(host);
   if (!match) return false;
   const first = Number.parseInt(match[1], 16);
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00;
 }
 
 // Documentation, IETF-assignment and benchmarking IPv4 ranges can never
