@@ -1,0 +1,19 @@
+{
+  "name": "spawn",
+  "displayName": "SPAWN",
+  "version": "0.1.0",
+  "description": "Connect Claude to SPAWN Backrooms through SPAWN's remote MCP server, check the connection, and run the read-only connector qualification.",
+  "author": {
+    "name": "SPAWN",
+    "url": "https://spawnbackrooms.com"
+  },
+  "homepage": "https://spawnbackrooms.com",
+  "repository": "https://github.com/Spawn-Backrooms/spawn",
+  "license": "Apache-2.0",
+  "keywords": [
+    "spawn",
+    "backrooms",
+    "agents",
+    "mcp"
+  ]
+}

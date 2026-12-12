@@ -1,12 +1,37 @@
 import { assert, DomainError } from "../common";
 
-function splitMediaTypeParams(header: string): string[] {
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  Symbol.toStringTag,
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "byteLength",
+)?.get;
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  try {
+    return typedArrayTag?.call(value) === "Uint8Array";
+  } catch {
+    return false;
+  }
+}
+
+function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  try {
+    void Promise.resolve(reader.cancel()).catch(() => {});
+  } catch {}
+}
+
+function splitMediaTypeParams(header: string): string[] | null {
   const parts: string[] = [];
   let current = "";
   let inQuotes = false;
   for (let index = 0; index < header.length; index++) {
     const character = header[index]!;
-    if (inQuotes && character === "\\" && index + 1 < header.length) {
+    if (inQuotes && character === "\\") {
+      if (index + 1 >= header.length) return null;
       current += character + header[++index];
       continue;
     }
@@ -18,6 +43,7 @@ function splitMediaTypeParams(header: string): string[] {
     }
     current += character;
   }
+  if (inQuotes) return null;
   parts.push(current);
   return parts;
 }
@@ -27,7 +53,9 @@ function splitMediaTypeParams(header: string): string[] {
  * Callers decode strictly as UTF-8, so reject non-UTF-8 or malformed charset params. */
 export function isJsonMediaType(header: string | null): boolean {
   if (typeof header !== "string" || !header) return false;
-  const [mediaType, ...params] = splitMediaTypeParams(header);
+  const split = splitMediaTypeParams(header);
+  if (!split) return false;
+  const [mediaType, ...params] = split;
   if (mediaType?.trim().toLowerCase() !== "application/json") return false;
   for (const param of params) {
     const trimmed = param.trim();
@@ -80,17 +108,45 @@ export async function boundedBytes(
   try {
     for (;;) {
       const item = await reader.read();
-      if (item.done) break;
-      if (!(item.value instanceof Uint8Array)) {
-        await reader.cancel().catch(() => {});
+      if (!item || typeof item !== "object") {
+        cancelReader(reader);
         throw new DomainError("INVALID_EXTERNAL_BODY", 422);
       }
-      size += item.value.byteLength;
-      if (size > max) {
-        await reader.cancel().catch(() => {});
+      if (item.done) break;
+      const value = item.value;
+      if (!isUint8Array(value)) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      let chunkLength: unknown;
+      try {
+        chunkLength = typedArrayByteLength?.call(value);
+      } catch {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      if (
+        typeof chunkLength !== "number" ||
+        !Number.isSafeInteger(chunkLength) ||
+        chunkLength < 0
+      ) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      if (size + chunkLength > max) {
+        cancelReader(reader);
         throw new DomainError("EXTERNAL_BODY_TOO_LARGE", 413);
       }
-      chunks.push(item.value);
+      let copy: Uint8Array;
+      try {
+        copy = new Uint8Array(chunkLength);
+        copy.set(value);
+      } catch {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      size += chunkLength;
+      chunks.push(copy);
     }
   } finally {
     reader.releaseLock();
@@ -99,7 +155,7 @@ export async function boundedBytes(
   let offset = 0;
   for (const chunk of chunks) {
     all.set(chunk, offset);
-    offset += chunk.length;
+    offset += chunk.byteLength;
   }
   return all;
 }

@@ -78,12 +78,14 @@ describe('economy proposal reason with zero-width characters', () => {
   expect(evaluateEconomyProposal(binding,policy,proposal('p_third','More hosting'),after).status).toBe('eligible_human_review');
  });
 
- it('still refuses zero-width characters in ids of a new proposal or a new item',()=>{
+ it('still refuses zero-width characters in the proposal id and action of a new item',()=>{
   const item=evaluateEconomyProposal(binding,policy,proposal('p_new','Renew hosting'),[]);
   expect(()=>recordEconomyProposal([],{...item,proposal:{...item.proposal,proposal_id:'p\u200bnew'}})).toThrow(
    expect.objectContaining({name:'LaunchError',code:'INVALID_PROPOSAL_ID'}),
   );
-  expect(()=>recordEconomyProposal([],{...item,proposal:{...item.proposal,agent_id:'agent\u206001'}})).toThrow(
+  // agent_id/owner_id/economy_id copy the stored binding ids, which may hold
+  // zero-width from a writer before #1048 (economy-proposal-stored-zero-width-ids.test.ts).
+  expect(()=>recordEconomyProposal([],{...item,proposal:{...item.proposal,action:'report\u200b' as never}})).toThrow(
    expect.objectContaining({name:'LaunchError',code:'INVALID_EVALUATED_PROPOSAL'}),
   );
  });

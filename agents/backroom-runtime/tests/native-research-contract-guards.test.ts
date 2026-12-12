@@ -73,3 +73,25 @@ test('valid research contract helpers continue to round-trip cleanly', () => {
   assert.ok(system.startsWith('Sealed instructions\n\n'));
   assert.ok(system.endsWith('\n\nDate: Thu, Nov 12, 2026'));
 });
+
+test('nativeResearchConversation normalizes revoked and throwing Proxy selectors', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable(
+    { owner_id: 'owner1', project_id: 'proj1', run_id: 'run1' },
+    {},
+  );
+  revoke();
+  const throwingProto = new Proxy(
+    { owner_id: 'owner1', project_id: 'proj1', run_id: 'run1' },
+    { getPrototypeOf() { throw new Error('proto trap boom'); } },
+  );
+  const throwingDesc = new Proxy(
+    { owner_id: 'owner1', project_id: 'proj1', run_id: 'run1' },
+    { getOwnPropertyDescriptor() { throw new Error('desc trap boom'); } },
+  );
+  for (const bad of [revoked, throwingProto, throwingDesc]) {
+    assert.throws(
+      () => nativeResearchConversation(bad as never),
+      /NATIVE_RESEARCH_CONVERSATION_INVALID/,
+    );
+  }
+});

@@ -58,11 +58,24 @@ export function authenticateResearchParticipant(subject, expected, action, ports
 
 /** No financial inference from a contributor's externally borne compute. */
 export function researchFundingEvidence(budget, grant) {
-  if (!budget || !grant || !grant.sender?.actor || !grant.recipient?.actor ||
-    budget.mode !== 'external_self' || budget.cap_micro_usd !== null ||
-    budget.authorization_ref !== null || !id(budget.payer_ref) || budget.payer_ref !== grant.payer_ref ||
-    ![grant.sender.actor.principal_ref,grant.recipient.actor.principal_ref].includes(budget.payer_ref)) return null;
-  return {mode:'external_self',payer_ref:budget.payer_ref,platform_charge_micro_usd:'0',buyer_charge_micro_usd:'0',external_cost:'unknown'};
+  try {
+    if (!budget || typeof budget !== 'object' || Array.isArray(budget) ||
+      !grant || typeof grant !== 'object' || Array.isArray(grant)) return null;
+    const senderActor = grant.sender?.actor;
+    const recipientActor = grant.recipient?.actor;
+    if (!senderActor || typeof senderActor !== 'object' || !recipientActor || typeof recipientActor !== 'object') return null;
+    const mode = budget.mode;
+    const capMicroUsd = budget.cap_micro_usd;
+    const authorizationRef = budget.authorization_ref;
+    const payerRef = budget.payer_ref;
+    const grantPayerRef = grant.payer_ref;
+    const senderPrincipal = senderActor.principal_ref;
+    const recipientPrincipal = recipientActor.principal_ref;
+    if (mode !== 'external_self' || capMicroUsd !== null ||
+      authorizationRef !== null || !id(payerRef) || payerRef !== grantPayerRef ||
+      (payerRef !== senderPrincipal && payerRef !== recipientPrincipal)) return null;
+    return {mode:'external_self',payer_ref:payerRef,platform_charge_micro_usd:'0',buyer_charge_micro_usd:'0',external_cost:'unknown'};
+  } catch { return null; }
 }
 
 /** Build the ResearchTransportAuthority gate. readGrant/readDisclosure return
@@ -74,7 +87,7 @@ export function createResearchParticipationAuthority(wire, hash, ports, now = Da
   return (action,subject,packet) => {
     try {
       if (!senderActions.has(action) && !serviceActions.has(action) && action !== 'read') return false;
-      const e=wire.parseEnvelope(packet.envelope), time=now();
+      const e=(historic.has(action)||action==='read'?wire.parseRetainedEnvelope:wire.parseEnvelope)(packet.envelope), time=now();
       if (!Number.isSafeInteger(time) || time < 0 || !digest(packet.delivery_id) ||
         hash(wire.canonicalJson(e)) !== packet.envelope_sha256 || hash(wire.canonicalJson(e.payload)) !== e.payload_sha256) return false;
       const g=ports.readGrant(e.grant.ref,e.grant.epoch);

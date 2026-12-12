@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import vm from 'node:vm';
 import {captureWorkflowDefinition,decodeRetainedDefinition} from '../src/backroom-privacy/knowledge-definition-transfer.ts';
 const canonical = value=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonical).join(',')+']':'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
 const hash = value=>'sha256:'+createHash('sha256').update(value).digest('hex');
@@ -31,4 +32,23 @@ test('noncanonical bytes, corrupt digest and credential-like content refuse',()=
 });
 test('agent definition is inert text only, no donor key, route, identity, grant or balance',()=>{
   const d={schemaVersion:'backrooms.agent-definition.v1',name:'Critic',systemInstructions:'Evaluate exact evidence',backstory:''};assert.deepEqual(decodeRetainedDefinition(deps,retained('agent_definition',canonical(d))),{kind:'agent_definition',definition:d});for(const k of ['credentials','agent_id','grant','balance','model_route_id','job_id','session'])assert.throws(()=>decodeRetainedDefinition(deps,retained('agent_definition',canonical({...d,[k]:'donor'}))));
+});
+test('decodeRetainedDefinition rejects detached, out-of-bounds resized, revoked Proxy, and forged oversized subclass bytes while accepting cross-realm Uint8Array',()=>{
+  const d={schemaVersion:'backrooms.agent-definition.v1',name:'Critic',systemInstructions:'Evaluate exact evidence',backstory:''};
+  const base=retained('agent_definition',canonical(d));
+
+  const ab=new ArrayBuffer(base.sizeBytes);const detached=new Uint8Array(ab);ab.transfer();
+  assert.throws(()=>decodeRetainedDefinition(deps,{...base,bytes:detached}),/KNOWLEDGE_DEFINITION_IMPORT_REFUSED/);
+
+  const rab=new ArrayBuffer(base.sizeBytes,{maxByteLength:base.sizeBytes+16});const oob=new Uint8Array(rab,0,base.sizeBytes);rab.resize(2);
+  assert.throws(()=>decodeRetainedDefinition(deps,{...base,bytes:oob}),/KNOWLEDGE_DEFINITION_IMPORT_REFUSED/);
+
+  const {proxy:revoked,revoke}=Proxy.revocable(new Uint8Array(base.bytes),{});revoke();
+  assert.throws(()=>decodeRetainedDefinition(deps,{...base,bytes:revoked}),/KNOWLEDGE_DEFINITION_IMPORT_REFUSED/);
+
+  class ForgedOversized extends Uint8Array { get length(){ return base.sizeBytes; } }
+  assert.throws(()=>decodeRetainedDefinition(deps,{...base,bytes:new ForgedOversized(40000)}),/KNOWLEDGE_DEFINITION_IMPORT_REFUSED/);
+
+  const crossRealm=vm.runInNewContext(`new Uint8Array(${JSON.stringify([...base.bytes])})`);
+  assert.deepEqual(decodeRetainedDefinition(deps,{...base,bytes:crossRealm}),{kind:'agent_definition',definition:d});
 });

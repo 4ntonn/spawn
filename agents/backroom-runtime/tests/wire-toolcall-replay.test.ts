@@ -169,3 +169,38 @@ test('prepareModelRequest consumes a declared tool call id after its first resul
       /NATIVE_TOOL_CALL_ID_INVALID/,
     );
 });
+
+test('prepareModelRequest rejects a toolResult whose toolName differs from the declared call', async () => {
+    const { binding, hash } = await makeBinding();
+    const call = {
+      role: 'assistant',
+      content: [{ type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: {} }],
+      timestamp: 0,
+    };
+    const result = (toolName: string, text: string) => ({
+      role: 'toolResult', toolCallId: 'call_1', toolName,
+      content: text, isError: false, timestamp: 0,
+    });
+    // A matching result replays as the declared call's tool message.
+    const matchCtx = {
+      messages: [{ role: 'user', content: 'Hi', timestamp: 0 }, call, result('native_read_v1', 'matched')],
+    } as unknown as TranscriptContext;
+    const req = await prepareModelRequest(binding, hash, 'root', model, matchCtx);
+    assert.ok(req.wire_text.includes('"matched"'));
+    // A result naming a different tool must not be replayed as this call's
+    // result, even though the id matches.
+    const mismatchCtx = {
+      messages: [{ role: 'user', content: 'Hi', timestamp: 0 }, call, result('native_summarize_v1', 'mismatched')],
+    } as unknown as TranscriptContext;
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model, mismatchCtx),
+      /NATIVE_TOOL_NAME_INVALID/,
+    );
+    // An orphan result (no declared call with its id) is still dropped,
+    // whatever tool it names.
+    const orphanCtx = {
+      messages: [{ role: 'user', content: 'Hi', timestamp: 0 }, result('native_summarize_v1', 'orphan')],
+    } as unknown as TranscriptContext;
+    const orphanReq = await prepareModelRequest(binding, hash, 'root', model, orphanCtx);
+    assert.ok(!orphanReq.wire_text.includes('"orphan"'));
+});

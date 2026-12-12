@@ -8,6 +8,23 @@ const snapshot = value => JSON.parse(canonicalJson(value));
 const check = (ok, code) => { if (!ok) throw Error(code); };
 const ref = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(value);
 const hashRef = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
+const snapshotBytes = (value, min, max, code) => {
+  let out;
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(value);
+    if (length < min || length > max) throw RangeError();
+    out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+  } catch {
+    throw Error(code);
+  }
+  return out;
+};
 
 // Node workbench host only. resolveReview must synchronously resolve the
 // authenticated independent arbiter's current approval of the exact original,
@@ -43,10 +60,8 @@ export class BullProofReviews {
         H(host.review.delivery) === H(order.delivery) &&
         (!order.review || H(host.review) === H(order.review)),
         'BULL_PROOF_REVIEW_AUTHORITY_REQUIRED');
-      check(host.input instanceof Uint8Array && host.input.length <= 4096 &&
-        host.artifact instanceof Uint8Array && host.artifact.length === 4,
-        'BULL_PROOF_BYTE_LIMIT');
-      const input = Buffer.from(host.input), artifact = Buffer.from(host.artifact);
+      const input = snapshotBytes(host.input, 0, 4096, 'BULL_PROOF_BYTE_LIMIT');
+      const artifact = snapshotBytes(host.artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
       const request = snapshot(host.request), criteria = snapshot(host.criteria), review = snapshot(host.review);
       const stage = request.stage_id;
       // Read the receiver's authorized retained envelope, not supplied proof JSON.

@@ -1,0 +1,42 @@
+{
+  "schema": "spawn.local-test-evidence.v1",
+  "source_revision": "c621f24b794fdc85dc7e13dfb8b6ba5c9592b95a",
+  "accounting_version": "risk-accounting.v2",
+  "historical_implementation": "historical-evaluation-kernel.v3",
+  "runtime": "Node 22.16.0",
+  "command": "node --test spawn-backend/tests/paper-input-boundary.test.mjs spawn-backend/tests/historical-clock.test.mjs",
+  "tested_blobs": [
+    {
+      "path": "protocol/spawn-backend/src/trading/paper-input-boundary.mjs",
+      "git_blob_sha1": "6ae7ebdd9019a044472338d267a29779cc733a3a"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/paper-input-boundary.test.mjs",
+      "git_blob_sha1": "95810843b63073881ab768a98f352e0ff8046741"
+    },
+    {
+      "path": "protocol/spawn-backend/src/trading/historical-clock.mjs",
+      "git_blob_sha1": "d5434055dc81b83363a05ac78f563272f38383c8"
+    },
+    {
+      "path": "protocol/spawn-backend/tests/historical-clock.test.mjs",
+      "git_blob_sha1": "43be10bdbc72c362523acdb7e3ebfbd759ce4a54"
+    }
+  ],
+  "result": {
+    "passed": 15,
+    "failed": 0,
+    "skipped": 0
+  },
+  "tap_sha256": "10eb756f3b76ec02a00a8309dcc797d8f0d4e8edd4e87651cfe41dd5f1a56a8d",
+  "static_boundary": {
+    "modules": 18,
+    "import_references": 49,
+    "negative_probes_rejected": 5
+  },
+  "limits": [
+    "Synthetic input only",
+    "Exact standalone helper and test bytes, not full TypeScript/Vitest",
+    "No qualification, native migration, signing, live execution or deployment"
+  ]
+}

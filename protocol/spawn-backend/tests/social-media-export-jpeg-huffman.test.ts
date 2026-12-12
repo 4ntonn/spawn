@@ -60,6 +60,49 @@ describe("JPEG Huffman, arithmetic-conditioning, and restart-interval segments",
     ).toThrow(SocialMediaError);
   });
 
+  it("rejects Huffman tables no decoder could use", () => {
+    // No symbols at all: the table defines no code.
+    expect(() =>
+      inspectGeneratedMediaBytes(
+        jpeg(dht(0x00, Array(16).fill(0), [])),
+      ),
+    ).toThrow(SocialMediaError);
+    // Three 1-bit codes: only two exist, so the counts oversubscribe
+    // the code space (Kraft sum 3/2 > 1).
+    expect(() =>
+      inspectGeneratedMediaBytes(
+        jpeg(
+          dht(0x00, [3, ...Array(15).fill(0)], [0x00, 0x01, 0x02]),
+        ),
+      ),
+    ).toThrow(SocialMediaError);
+    // 257 symbols: a table maps byte values, so it holds at most 256.
+    expect(() =>
+      inspectGeneratedMediaBytes(
+        jpeg(
+          dht(
+            0x10,
+            [0, 0, 0, 0, 0, 0, 0, 0, 255, 2, 0, 0, 0, 0, 0, 0],
+            Array.from({ length: 257 }, (_, i) => i & 255),
+          ),
+        ),
+      ),
+    ).toThrow(SocialMediaError);
+    // Two 1-bit codes assign codeword 1, the all-ones codeword JPEG
+    // reserves at every length (ITU-T T.81 Annex C), so the counts
+    // must leave a slot unused at each length, not merely fit.
+    expect(() =>
+      inspectGeneratedMediaBytes(
+        jpeg(dht(0x00, [2, ...Array(15).fill(0)], [0x00, 0x01])),
+      ),
+    ).toThrow(SocialMediaError);
+    // A repeated symbol byte gets two codewords while another byte
+    // value gets none, so the table cannot encode what it claims.
+    expect(() =>
+      inspectGeneratedMediaBytes(jpeg(dht(0x00, twoSymbols, [0x00, 0x00]))),
+    ).toThrow(SocialMediaError);
+  });
+
   it("accepts DC and AC Huffman tables", () => {
     expect(
       inspectGeneratedMediaBytes(

@@ -142,7 +142,7 @@ test('native_summarize_v1 bypasses cached Flue step when work_preference is boun
   });
 });
 
-test('native_summarize_v1 still uses step.do("summarize-v1", ...) for ordinary non-preference work', async () => {
+test('native_summarize_v1 still uses a summarize-v1 step bound to its text for ordinary non-preference work', async () => {
   const summarize = summarizeTool(false);
   const stepNames: string[] = [];
   const res = await inTool('op-ordinary', () => summarize.run({
@@ -156,7 +156,7 @@ test('native_summarize_v1 still uses step.do("summarize-v1", ...) for ordinary n
       },
     },
   }));
-  assert.deepEqual(stepNames, ['summarize-v1']);
+  assert.deepEqual(stepNames, [`summarize-v1:${hash(JSON.stringify('ordinary text'))}`]);
   assert.deepEqual(res, {
     output: {
       version: 'spawn.native-summary-result.v1',

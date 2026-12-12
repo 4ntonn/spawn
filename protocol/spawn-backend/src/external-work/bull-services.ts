@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assert, DomainError, hash, id, rows, type SqlLike } from "../common";
-import { serviceCardSchema } from "../commissioning/contracts";
+import { retainedServiceCardSchema } from "../commissioning/contracts";
 import { evidenceHash, identifier } from "../compute-credit-contracts";
 import { idSchema, moneySchema, type ExternalPrincipal } from "./contracts";
 import type {
@@ -15,7 +15,13 @@ const wallet = z
   .refine((v) => !/^0x0{40}$/.test(v));
 const provider = z
   .object({
-    card: serviceCardSchema,
+    // Retained re-read, not a new write: the host resolves the currently
+    // published card, which may predate the #1153 visible-text guard and
+    // carry a blank-only name/description the prior writer accepted.
+    // Parsing it with the strict schema strands the service (409) on
+    // every hire/list/ownerView re-read; see commissioning/protocol.ts
+    // validateRetainedCommissionTerms for the same rule on terms/cards.
+    card: retainedServiceCardSchema,
     publication_hash: evidenceHash,
     owner_id: idSchema,
     project_id: idSchema,

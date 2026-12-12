@@ -7,9 +7,24 @@ const version = 'spawn.research.stage-execution-evidence.v1';
 const sha = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 const isRef = text => typeof text === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(text);
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
+
 function bytes(value, limit) {
-  if (!(value instanceof Uint8Array) || value.byteLength > limit) throw Error('invalid stage evidence bytes');
-  return Buffer.from(value);
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
+    const length = typedArrayLength.call(value);
+    if (length > limit) throw Error();
+    // %TypedArray%.prototype.set copies via internal slots and rejects both detached
+    // ArrayBuffers and out-of-bounds views backed by resized ArrayBuffers.
+    const out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+    return out;
+  } catch {
+    throw Error('invalid stage evidence bytes');
+  }
 }
 
 // resolveStage is a trusted, synchronous host port in the workbench transaction.
@@ -38,23 +53,39 @@ export class ResearchStageEvidence {
   }
 
   #selection(action, subject, context) {
-    const host = this.resolveStage(action, subject, structuredClone(context));
-    if (!host || host.stage !== context.stage || !isRef(host.fence)) throw Error('stage authority denied');
+    const rawHost = this.resolveStage(action, subject, structuredClone(context));
+    let hostStage, fence, hostRequirement, rule, hostProfile, verifier, hostInput, hostArtifact;
+    try {
+      if (!rawHost || typeof rawHost !== 'object') throw Error();
+      ({
+        stage: hostStage,
+        fence,
+        requirement: hostRequirement,
+        rule,
+        profile: hostProfile,
+        verifier,
+        input: hostInput,
+        artifact: hostArtifact,
+      } = rawHost);
+    } catch {
+      throw Error('stage authority denied');
+    }
+    if (hostStage !== context.stage || !isRef(fence)) throw Error('stage authority denied');
     const defaultRequirement = action === 'evaluate' ? 'direct_replay' : 'independent_receipt';
-    const requirement = host.requirement === undefined ? defaultRequirement : host.requirement;
+    const requirement = hostRequirement === undefined ? defaultRequirement : hostRequirement;
     if (requirement !== 'independent_receipt' && !(action === 'evaluate' && requirement === 'direct_replay')) {
       throw Error('invalid stage evidence requirement');
     }
     let profile;
     if (requirement === 'direct_replay') {
-      if (!isRef(host.rule) || host.profile !== undefined || host.verifier !== undefined) throw Error('invalid replay selection');
+      if (!isRef(rule) || hostProfile !== undefined || verifier !== undefined) throw Error('invalid replay selection');
     } else {
-      profile = host.rule === undefined && action !== 'evaluate' ? host.profile : receiptProfile(host.rule, host.profile);
-      if (!isRef(profile) || typeof host.verifier !== 'string' || !host.verifier) throw Error('stage authority denied');
+      profile = rule === undefined && action !== 'evaluate' ? hostProfile : receiptProfile(rule, hostProfile);
+      if (!isRef(profile) || typeof verifier !== 'string' || !verifier) throw Error('stage authority denied');
     }
-    const input = bytes(host.input, 4096);
-    const artifact = bytes(host.artifact, 4);
-    return { input, artifact, localVerifier: host.verifier, profile, requirement, rule: host.rule, fence: host.fence,
+    const input = bytes(hostInput, 4096);
+    const artifact = bytes(hostArtifact, 4);
+    return { input, artifact, localVerifier: verifier, profile, requirement, rule, fence,
       input_sha256: sha(input), artifact_sha256: sha(artifact) };
   }
 

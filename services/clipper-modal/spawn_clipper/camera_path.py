@@ -163,6 +163,8 @@ def frame_aligned_commands(xs: Sequence[int], fps: float, target: str = "crop@c"
         x_val = _finite_number(x)
         if x_val is None or x_val < 0:
             raise ValueError("Invalid camera position")
+        if x_val == 0 and isinstance(x, float) and math.copysign(1.0, x_val) < 0:
+            x = 0.0
         if x != previous:
             timestamp = max(0.0, (i - .5) / fps_val)
             if not math.isfinite(timestamp):

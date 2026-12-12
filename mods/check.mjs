@@ -59,6 +59,16 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // is permitted there if visible text remains.
   const zeroWidth = allowWordBreak ? /[\u2060\ufeff]/u : /[\u200b\u2060\ufeff]/u;
   if (zeroWidth.test(value) || (allowWordBreak && !value.replaceAll("\u200b", "").trim())) errors.push(`${at}: no zero-width characters`);
+  // The allowed joiners (U+200C/U+200D) and other default-ignorable format
+  // characters render as nothing on their own, as do the blank fillers
+  // outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0
+  // Hangul fillers): a name or description made only of them passes the
+  // non-empty check above yet displays blank in the catalogue. Strip them
+  // from a validation copy only, so joiners inside visible text (Persian
+  // and Arabic shaping, emoji sequences) keep working. Same rule as
+  // protocol's knowledge-release label guard.
+  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim())
+    errors.push(`${at}: must contain visible text`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
   // name than the manifest was validated with, and distinct lone surrogates
@@ -139,7 +149,7 @@ export function checkManifest(m, at = "mod.json") {
   if (!exact(errors, at, m, ["schema_version", "id", "version", "kind", "name", "description", "author", "license", "content"])) return errors;
   if (m.schema_version !== "spawn.mod.v1") errors.push(`${at}.schema_version: must be "spawn.mod.v1"`);
   if (typeof m.id !== "string" || !ID.test(m.id) || m.id.length > 64) errors.push(`${at}.id: lowercase letters, digits and single hyphens, at most 64 characters`);
-  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number, 1 or more`);
+  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number from 1 to 10000`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
@@ -160,6 +170,8 @@ async function manifests(errors) {
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
     else if (entry.isFile() && entry.name.endsWith(".json"))
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
+    else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
+      errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
   }
   return out.sort();
 }

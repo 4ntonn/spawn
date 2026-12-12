@@ -48,14 +48,19 @@ function indexRows(sql,kind,ns,condition,...args) {
 /** Advance at most one page per namespace in an independently committed,
  * session-fenced transaction. A rejected admission cannot strand the cursor. */
 export function prepareLocalResearchCapacity(sql,scopes) {
-  if(!Array.isArray(scopes))throw Error('RESEARCH_CAPACITY_SCOPE');
   const validated=[];
-  for(let i=0;i<scopes.length;i++){
-    if(!Object.hasOwn(scopes,i))throw Error('RESEARCH_CAPACITY_SCOPE');
-    const entry=scopes[i];
-    if(!Array.isArray(entry)||entry.length!==2||!Object.hasOwn(entry,0)||!Object.hasOwn(entry,1))throw Error('RESEARCH_CAPACITY_SCOPE');
-    validateScope(entry[0],entry[1]);
-    validated.push([entry[0],entry[1]]);
+  try {
+    if(!Array.isArray(scopes))throw Error('RESEARCH_CAPACITY_SCOPE');
+    for(let i=0;i<scopes.length;i++){
+      if(!Object.hasOwn(scopes,i))throw Error('RESEARCH_CAPACITY_SCOPE');
+      const entry=scopes[i];
+      if(!Array.isArray(entry)||entry.length!==2||!Object.hasOwn(entry,0)||!Object.hasOwn(entry,1))throw Error('RESEARCH_CAPACITY_SCOPE');
+      const kind=entry[0], ns=entry[1];
+      validateScope(kind,ns);
+      validated.push([kind,ns]);
+    }
+  } catch {
+    throw Error('RESEARCH_CAPACITY_SCOPE');
   }
   sql.exec('CREATE TABLE IF NOT EXISTS research_capacity_v1(kind TEXT NOT NULL,ns TEXT NOT NULL,id TEXT NOT NULL,until_ms INTEGER NOT NULL,PRIMARY KEY(kind,ns,id))');
   sql.exec('CREATE INDEX IF NOT EXISTS research_capacity_expiry_v1 ON research_capacity_v1(kind,ns,until_ms)');
@@ -93,15 +98,33 @@ function advanceNamespace(sql,kind,ns) {
  * A terminal transition can change earlier packets in its bounded (65-row)
  * thread. Point lookups also allow a stop that never reached its recipient. */
 export function indexLocalResearchDelivery(sql,workspace,coordinator,packet,terminal) {
-  const env=packet&&typeof packet==='object'?packet.envelope:null;
-  if(!nonEmpty(workspace)||!nonEmpty(coordinator)||!env||typeof env!=='object'||!nonEmpty(env.thread_id))
+  let threadId, deliveryId, targetProjectRef, targetRoomRef, grantRef;
+  try {
+    if(!nonEmpty(workspace)||!nonEmpty(coordinator)||!packet||typeof packet!=='object'||Array.isArray(packet))
+      throw Error('RESEARCH_CAPACITY_SCOPE');
+    const env=packet.envelope;
+    if(!env||typeof env!=='object'||Array.isArray(env))throw Error('RESEARCH_CAPACITY_SCOPE');
+    threadId=env.thread_id;
+    if(!nonEmpty(threadId))throw Error('RESEARCH_CAPACITY_SCOPE');
+    if(!terminal){
+      deliveryId=packet.delivery_id;
+      const target=env.target;
+      const grant=env.grant;
+      if(!nonEmpty(deliveryId)||!target||typeof target!=='object'||Array.isArray(target)||!grant||typeof grant!=='object'||Array.isArray(grant))
+        throw Error('RESEARCH_CAPACITY_SCOPE');
+      targetProjectRef=target.project_ref;
+      targetRoomRef=target.room_ref;
+      grantRef=grant.ref;
+      if(!nonEmpty(targetProjectRef)||!nonEmpty(targetRoomRef)||!nonEmpty(grantRef))
+        throw Error('RESEARCH_CAPACITY_SCOPE');
+    }
+  } catch {
     throw Error('RESEARCH_CAPACITY_SCOPE');
-  if(!terminal && (!nonEmpty(packet.delivery_id)||!env.target||typeof env.target!=='object'||!nonEmpty(env.target.project_ref)||!nonEmpty(env.target.room_ref)||!env.grant||typeof env.grant!=='object'||!nonEmpty(env.grant.ref)))
-    throw Error('RESEARCH_CAPACITY_SCOPE');
+  }
   const rows=terminal?Array.from(sql.exec(`SELECT id,target,json_valid(packet) AS valid_json,
     CASE WHEN json_valid(packet)=1 THEN json_extract(packet,'$.envelope.grant.ref') END AS ref
-    FROM research_outbox_v1 WHERE ns=? AND thread=? LIMIT 66`,coordinator,env.thread_id)):
-    [{id:packet.delivery_id,target:JSON.stringify([env.target.project_ref,env.target.room_ref]),valid_json:1,ref:env.grant.ref}];
+    FROM research_outbox_v1 WHERE ns=? AND thread=? LIMIT 66`,coordinator,threadId)):
+    [{id:deliveryId,target:JSON.stringify([targetProjectRef,targetRoomRef]),valid_json:1,ref:grantRef}];
   if(rows.length>65)throw Error('RESEARCH_WORKSPACE_THREAD_CORRUPT');
   for(const row of rows){
     if(terminal&&(!row.valid_json||!nonEmpty(row.id)||!nonEmpty(row.target)))
