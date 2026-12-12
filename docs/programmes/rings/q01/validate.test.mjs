@@ -70,6 +70,15 @@ test('an independent historical row cannot acquire an unexplained programme mapp
   rejects(data, /independent relationship disagrees/);
 });
 
+test('projection text rejects lone surrogates and control characters', () => {
+  const surrogate = copy();
+  surrogate.units[0].accountable_owner = { state: 'assigned', identity: 'owner\ud800' };
+  rejects(surrogate, /lone surrogate/);
+  const bidi = copy();
+  bidi.units[0].accountable_owner = { state: 'assigned', identity: 'owner\u202Eten' };
+  rejects(bidi, /control characters/);
+});
+
 test('a declared owner must identify the actual accountable party', () => {
   const data = copy(); data.units[0].accountable_owner.state = 'assigned';
   rejects(data, /owner state and identity disagree/);

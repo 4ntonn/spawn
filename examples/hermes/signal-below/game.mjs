@@ -32,9 +32,12 @@ import {maps,W,H} from './layout.mjs';
     if(r===2&&x===15&&y===6&&!n.hasKey){stay();n.message='Key required.';}
     if(r!==n.room)n.message=hints[r];
     n.room=r;n.x=x;n.y=y;
-    if(r===2&&powered(n)&&!n.hasKey)n.message='Key: upper right.';
-    if(r===2&&x===keyAt[0]&&y===keyAt[1]&&powered(n)){n.hasKey=true;n.message='Key found. Go east.';}
-    if(hazard(r,x,y)&&active(n.time)){n.phase=DEAD;n.message='Spikes! Retry.';}
+    const chamberPowered=r===2&&powered(n);
+    if(chamberPowered&&!n.hasKey)n.message='Key: upper right.';
+    if(chamberPowered&&x===keyAt[0]&&y===keyAt[1]){n.hasKey=true;n.message='Key found. Go east.';}
+    // Staying on spikes while they rise kills even if they have lowered
+    // again by the end of a long wait: the interval crossed a cycle start.
+    if(hazard(r,x,y)&&(active(n.time)||(x===s.x&&y===s.y&&(active(s.time)||(n.time/4|0)>(s.time/4|0))))){n.phase=DEAD;n.message='Spikes! Retry.';}
     if(r===2&&x===exit[0]&&y===exit[1]&&n.hasKey){n.phase=WON;n.message='Signal restored!';}
     return n;
   }

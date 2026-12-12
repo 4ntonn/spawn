@@ -154,6 +154,14 @@ export const modelOptionsSchema = z
           message: "Unavailable model must have an unavailable_reason",
         });
       }
+      if (!model.available && model.coordinator_available === true) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_available"],
+          message:
+            "Unavailable model cannot have coordinator_available set to true",
+        });
+      }
       if (
         model.coordinator_available &&
         model.coordinator_unavailable_reason != null
@@ -163,6 +171,17 @@ export const modelOptionsSchema = z
           path: ["models", i, "coordinator_unavailable_reason"],
           message:
             "Coordinator-available model cannot have a coordinator_unavailable_reason",
+        });
+      }
+      if (
+        model.coordinator_available === undefined &&
+        model.coordinator_unavailable_reason != null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "coordinator_unavailable_reason requires coordinator_available",
         });
       }
       if (
@@ -337,7 +356,10 @@ function projectedOfficialName(raw: string): string {
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
     .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.length > 0);
+    // A modality of only zero-width/blank-rendering characters survives the
+    // length filter and would be labelled " output"; it names no media
+    // output, so drop it like the empty entries.
+    .filter((value) => hasVisibleContent(value));
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
     ...media.map((value) => {

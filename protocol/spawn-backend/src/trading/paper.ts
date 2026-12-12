@@ -528,11 +528,16 @@ export function cashFlow(
     );
     if (input.kind === "recover_rent")
       state.cash_usdc_micros = add(state.cash_usdc_micros, amount);
-    else
+    else {
       state.execution_costs_usdc_micros = add(
         state.execution_costs_usdc_micros,
         amount,
       );
+      // A lost deposit is an execution cost; the zero-cost benchmark cannot carry it.
+      state.benchmark.initialized_at_ms = null;
+      state.benchmark.unavailable_reason =
+        "SIZE_SPECIFIC_BENCHMARK_COSTS_UNAVAILABLE";
+    }
   }
   state.as_of_ms = input.at_ms;
   state.revision++;

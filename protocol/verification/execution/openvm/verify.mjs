@@ -18,11 +18,17 @@ const getTypedArrayTag = Object.getOwnPropertyDescriptor(TypedArrayProto, Symbol
 const getTypedArrayLength = Object.getOwnPropertyDescriptor(TypedArrayProto, 'length').get;
 const typedArraySet = TypedArrayProto.set;
 
+// Same 8 MiB ceiling the file entry point (boundedFile) and the RISC Zero
+// receipt path enforce; without it this byte entry point copies an unbounded
+// receipt and hex-encodes an unbounded journal into the verifier argv.
+const MAX_BYTES = 8 * 1024 * 1024;
+
 function snapshotBytes(value, label) {
   let out;
   try {
     if (getTypedArrayTag.call(value) !== 'Uint8Array') throw TypeError('not Uint8Array');
     const length = getTypedArrayLength.call(value);
+    if (length > MAX_BYTES) throw RangeError('too large');
     out = Buffer.allocUnsafe(length);
     typedArraySet.call(out, value);
   } catch {

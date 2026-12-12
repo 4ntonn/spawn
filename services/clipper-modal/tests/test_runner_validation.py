@@ -105,6 +105,26 @@ class RunnerInputValidationTest(unittest.TestCase):
         self.assertEqual(len(dialogues), 1)
         self.assertIn("valid line", dialogues[0])
 
+    def test_ass_non_dict_caption_with_word_timing_falls_back_instead_of_crashing(self):
+        # _ass skips non-dict rows on the sentence path, but the karaoke
+        # match read caption.get("text") on every row first, so valid
+        # word timing turned a skipped row into an AttributeError.
+        ass = runner._ass(
+            [
+                "not-a-dict",
+                {"text": "valid line", "from_ms": 500, "to_ms": 1500},
+            ],
+            [
+                {"text": "valid", "from_ms": 500, "to_ms": 1000},
+                {"text": "line", "from_ms": 1000, "to_ms": 1500},
+            ],
+            duration_ms=5000,
+        )
+        dialogues = [line for line in ass.splitlines() if line.startswith("Dialogue:")]
+        self.assertEqual(len(dialogues), 1)
+        self.assertIn("valid line", dialogues[0])
+        self.assertIn(",Default,", dialogues[0])
+
     def test_ass_time_rounds_to_nearest_centisecond(self):
         self.assertEqual(runner._ass_time(9), "0:00:00.01")
         self.assertEqual(runner._ass_time(1005), "0:00:01.01")

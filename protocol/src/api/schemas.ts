@@ -3,7 +3,21 @@ const str = z.string(),
   id = str.min(1),
   visibility = z.enum(["private", "public"]),
   nonneg = z.number().int().nonnegative(),
-  decimal = str.regex(/^\d+(\.\d+)?$/);
+  decimal = str.regex(/^\d+(\.\d+)?$/),
+  // Lamports are the indivisible Solana unit: a quote field naming them
+  // cannot carry a fraction (or a non-canonical leading zero), unlike the
+  // micro-USD decimals above. Same integer-string form runDiagnostics uses.
+  lamports = str.regex(/^(0|[1-9][0-9]*)$/);
+// Decimal strings name the same amount when their normalized spellings
+// match ("100" and "100.0"); compare textually so long amounts keep
+// full precision.
+const sameDecimal = (a: string, b: string) => {
+  const normalize = (value: string) => {
+    const [whole, fraction = ""] = value.split(".");
+    return `${whole.replace(/^0+(?=\d)/, "")}.${fraction.replace(/0+$/, "")}`;
+  };
+  return normalize(a) === normalize(b);
+};
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -108,12 +122,53 @@ export const run = z
       message: "run.attempt_count must be at least run.attempts.length",
     },
   )
-  .transform((value) => {
-    const attempt = value.attempts?.length
-      ? value.attempts.reduce((latest, item) =>
+  // usage mirrors the top-level amounts (the transform below fills each
+  // from the other), so a payload carrying both spellings of one amount
+  // must not disagree about what was spent or held.
+  .superRefine((value, ctx) => {
+    for (const field of ["spent_micro_usd", "held_micro_usd"] as const) {
+      const mirrored = value.usage?.[field];
+      const topLevel = value[field];
+      if (
+        mirrored !== undefined &&
+        topLevel !== undefined &&
+        !sameDecimal(mirrored, topLevel)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["usage", field],
+          message: `run.usage.${field} must match run.${field}`,
+        });
+      }
+    }
+  })
+  .transform((value, ctx) => {
+    const attempts = value.attempts;
+    const completeAttempts = attempts !== undefined &&
+      (value.attempt_count === undefined || value.attempt_count === attempts.length);
+    const attempt = completeAttempts && attempts.length
+      ? attempts.reduce((latest, item) =>
           item.number >= latest.number ? item : latest,
         )
       : undefined;
+
+    // A truncated history may omit the actual latest attempt.
+    if (completeAttempts) {
+      if (value.attempt_id !== undefined && value.attempt_id !== attempt?.attempt_id) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempt_id"],
+          message: "run.attempt_id must match the latest attempt",
+        });
+      }
+      if (value.error && value.error.code !== attempt?.error_code) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["error", "code"],
+          message: "run.error.code must match the latest attempt error_code",
+        });
+      }
+    }
     return {
       ...value,
       attempt_id: value.attempt_id ?? attempt?.attempt_id,
@@ -145,8 +200,8 @@ export const runDiagnostics = z.object({
           "outcome_unknown",
           "released",
         ]),
-        held_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/),
-        spent_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).nullable(),
+        held_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30),
+        spent_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30).nullable(),
         diagnostic: z.object({
           version: z.literal(1),
           evidence_complete: z.boolean(),
@@ -221,7 +276,7 @@ export const runDiagnostics = z.object({
           settlement: z
             .object({
               output_tokens: nonneg.max(Number.MAX_SAFE_INTEGER),
-              settled_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/),
+              settled_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30),
             })
             .optional(),
         }),
@@ -388,10 +443,12 @@ export const publicRoom = z
     // one agent or once by two different agents. (A public_tasks entry
     // that mirrors a room-level task is the same task, not a duplicate.)
     const publicTaskIds = new Set<string>();
+    const roomTasks = new Map(value.tasks.map((task) => [task.task_id, task]));
     for (let i = 0; i < value.agents.length; i++) {
       const publicTasks = value.agents[i]!.public_tasks ?? [];
       for (let j = 0; j < publicTasks.length; j++) {
-        const taskId = publicTasks[j]!.task_id;
+        const publicTask = publicTasks[j]!;
+        const taskId = publicTask.task_id;
         if (publicTaskIds.has(taskId)) {
           ctx.addIssue({
             code: "custom",
@@ -400,6 +457,35 @@ export const publicRoom = z
           });
         }
         publicTaskIds.add(taskId);
+        // A public_tasks entry is published under its containing agent, so
+        // its own agent_id must name that agent — otherwise the projection
+        // attributes one agent's task to another agent's listing.
+        if (publicTask.agent_id !== value.agents[i]!.agent_id) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "agent_id"],
+            message:
+              "publicRoom public_tasks.agent_id must match the containing agent.agent_id",
+          });
+        }
+        // A public_tasks entry that mirrors a room-level task is the same
+        // task (see above), so it must carry the same title, output and
+        // agent — otherwise one task_id publishes two different tasks
+        // depending on which listing a reader renders.
+        const roomTask = roomTasks.get(taskId);
+        if (
+          roomTask &&
+          (roomTask.title !== publicTask.title ||
+            roomTask.output !== publicTask.output ||
+            roomTask.agent_id !== publicTask.agent_id)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["agents", i, "public_tasks", j, "task_id"],
+            message:
+              "publicRoom public_tasks entry must match the room task it mirrors",
+          });
+        }
       }
     }
   });
@@ -451,12 +537,12 @@ export const launch = z.object({
     .optional(),
   quote: z
     .object({
-      max_user_spend_lamports: decimal,
-      estimated_fees_lamports: decimal,
-      account_rent_lamports: decimal.optional(),
-      platform_fee_lamports: decimal.optional(),
-      estimated_total_lamports: decimal.optional(),
-      wallet_balance_lamports: decimal.optional(),
+      max_user_spend_lamports: lamports,
+      estimated_fees_lamports: lamports,
+      account_rent_lamports: lamports.optional(),
+      platform_fee_lamports: lamports.optional(),
+      estimated_total_lamports: lamports.optional(),
+      wallet_balance_lamports: lamports.optional(),
       quoted_at: str.optional(),
     })
     .nullable()

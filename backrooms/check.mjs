@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -123,9 +123,34 @@ function exactKeys(errors, where, value, required, optional = []) {
     check(errors, where, required.includes(key) || optional.includes(key), `unknown field "${key}"`);
   return true;
 }
-function text(errors, where, value, max, { required = true } = {}) {
+// Default-ignorable format characters and the blank-rendering fillers
+// outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul
+// fillers) survive trim(), so text made only of them passes a non-empty
+// check yet renders blank in the listing — and two different blank room
+// names would defeat the uniqueness rule. Strip them from a validation
+// copy only, so joiners inside visible text keep working. Same rule
+// mods/check.mjs applies to mod display text since #1314.
+function hasVisibleText(value) {
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+}
+// U+200B can separate words in sentence or instruction prose (e.g. Thai).
+// Names, headings and identifiers must reject it even within visible text.
+function hasTextControl(value, allowWordBreak = false) {
+  return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2060\ufeff]/u.test(value)
+    || (!allowWordBreak && value.includes("\u200b"));
+}
+// U+2061–U+2064 carry meaning in mathematical prose but render invisibly in identifiers.
+function checkIdentifierOperators(errors, where, value) {
+  if (typeof value === "string")
+    check(errors, where, !/[\u2061-\u2064]/u.test(value), "must not contain invisible mathematical operators");
+}
+function text(errors, where, value, max, { required = true, allowWordBreak = false } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
+  // Optional prose may legitimately be empty, but a value that is present
+  // must still render as something.
+  if (required || value.trim().length > 0)
+    check(errors, where, hasVisibleText(value), "must contain visible text");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the room would carry a different text
@@ -133,13 +158,7 @@ function text(errors, where, value, max, { required = true } = {}) {
   // would collide on the same replacement character. Same guard
   // mods/check.mjs applies to mod display text.
   check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
-  // Prose fields may carry tabs and newlines, but other C0/C1 controls
-  // (NUL, ESC, NEL) corrupt or spoof the listing the text is rendered into,
-  // the same reason mods/check.mjs rejects them in display text. The bidi
-  // embedding, override and isolate controls (U+202A-U+202E, U+2066-U+2069)
-  // spoof it too: "\u202Eyalp" displays as "play". Same set mods/check.mjs
-  // refuses since #931.
-  check(errors, where, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value), "must not contain control characters");
+  check(errors, where, !hasTextControl(value, allowWordBreak), "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }
 function nullableText(errors, where, value, max) {
@@ -163,18 +182,18 @@ function checkConfig(errors, where, kind, config) {
           typeof question === "string" ? question.trim().normalize("NFC") : question);
         check(errors, where + ".questions", new Set(questionKeys).size === questionKeys.length, "must be a list without duplicates");
         // Indexed, not forEach: forEach skips sparse holes, so a missing
-      // question would pass unchecked.
-      for (let i = 0; i < config.questions.length; i++) text(errors, `${where}.questions[${i}]`, config.questions[i], 2048);
+        // question would pass unchecked.
+        for (let i = 0; i < config.questions.length; i++) text(errors, `${where}.questions[${i}]`, config.questions[i], 2048, { allowWordBreak: true });
       }
       check(errors, where + ".citation_policy", config.citation_policy === "provided_sources_only", 'must be "provided_sources_only"');
       break;
     case "art":
       if (!exactKeys(errors, where, config, ["kind", "style_notes"])) return;
-      text(errors, where + ".style_notes", config.style_notes, 8192, { required: false });
+      text(errors, where + ".style_notes", config.style_notes, 8192, { required: false, allowWordBreak: true });
       break;
     case "video": {
       if (!exactKeys(errors, where, config, ["kind", "storyboard", "shots"], ["tool", "workspace_mode"])) return;
-      text(errors, where + ".storyboard", config.storyboard, 16384, { required: false });
+      text(errors, where + ".storyboard", config.storyboard, 16384, { required: false, allowWordBreak: true });
       if (config.tool !== undefined)
         check(errors, where + ".tool", ["clips", "memes", "affiliate"].includes(config.tool), 'must be "clips", "memes" or "affiliate"');
       if (config.workspace_mode !== undefined)
@@ -193,7 +212,9 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
-          check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
+          checkIdentifierOperators(errors, at + ".shot_id", shot.shot_id);
+          check(errors, at + ".shot_id", hasVisibleText(shot.shot_id), "must contain visible text");
+          check(errors, at + ".shot_id", !hasTextControl(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
         }
@@ -203,7 +224,7 @@ function checkConfig(errors, where, kind, config) {
         const shotKey = typeof shot.shot_id === "string" ? shot.shot_id.trim().normalize("NFC") : shot.shot_id;
         check(errors, at + ".shot_id", !ids.has(shotKey), "must be unique");
         ids.add(shotKey);
-        text(errors, at + ".description", shot.description, 4096);
+        text(errors, at + ".description", shot.description, 4096, { allowWordBreak: true });
         check(errors, at + ".duration_seconds",
           shot.duration_seconds === null || (typeof shot.duration_seconds === "number" && shot.duration_seconds >= 0.1 && shot.duration_seconds <= 600),
           "must be null or between 0.1 and 600");
@@ -212,8 +233,8 @@ function checkConfig(errors, where, kind, config) {
     }
     case "live_avatar":
       if (!exactKeys(errors, where, config, ["kind", "persona", "scene", "feed_mode"])) return;
-      text(errors, where + ".persona", config.persona, 8192);
-      text(errors, where + ".scene", config.scene, 8192);
+      text(errors, where + ".persona", config.persona, 8192, { allowWordBreak: true });
+      text(errors, where + ".scene", config.scene, 8192, { allowWordBreak: true });
       check(errors, where + ".feed_mode", config.feed_mode === "text", 'must be "text"');
       break;
   }
@@ -226,18 +247,33 @@ export function checkTemplate(template, where, status) {
   if (!exactKeys(errors, where, template, TEMPLATE_KEYS)) return errors;
   check(errors, where + ".seed_id", typeof template.seed_id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(template.seed_id) && template.seed_id.length <= 64,
     "must be lowercase letters, digits and single hyphens, at most 64 characters (for example \"spool-21\")");
-  check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
+  // A version past the safe-integer range cannot name one revision: JSON
+  // 9007199254740993 parses to 9007199254740992, so two distinct template
+  // versions would validate as the same one.
+  check(errors, where + ".template_version", Number.isSafeInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
+  checkIdentifierOperators(errors, where + ".name", template.name);
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
-  text(errors, where + ".description", template.description, 2048);
+  text(errors, where + ".description", template.description, 2048, { allowWordBreak: true });
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
   const roles = typeof template.kind === "string" && Object.hasOwn(ROLES_BY_KIND, template.kind) ? ROLES_BY_KIND[template.kind] : undefined;
   if (!check(errors, where + ".kind", !!roles, `must be one of ${Object.keys(ROLES_BY_KIND).join(", ")}`)) return errors;
-  text(errors, where + ".purpose", template.purpose, 4096);
-  text(errors, where + ".input_brief", template.input_brief, 16384);
+  text(errors, where + ".purpose", template.purpose, 4096, { allowWordBreak: true });
+  text(errors, where + ".input_brief", template.input_brief, 16384, { allowWordBreak: true });
   if (typeof template.input_brief === "string")
-    check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
-  text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
+    // \S is not enough: a bracket holding only blank-rendering characters
+    // ("[\u200b]", "[\u2800]") matches \S yet names no field a customer can
+    // see or fill in, the same reason a whitespace-only bracket is refused.
+    // Default-ignorable format characters and the blank fillers outside
+    // that property (U+2800, U+115F/U+3164/U+FFA0) are stripped from a
+    // validation copy of each bracket's contents; a placeholder counts
+    // only when visible text remains, so such characters inside a visible
+    // name stay allowed.
+    check(errors, where + ".input_brief",
+      [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0),
+      "must contain at least one [placeholder]");
+  text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384, { allowWordBreak: true });
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
     `must list 1-${roles.length} roles from: ${roles.join(", ")}`)) {
@@ -249,7 +285,7 @@ export function checkTemplate(template, where, status) {
       check(errors, at + ".role", roles.includes(role.role), `must be one of ${roles.join(", ")} for a ${template.kind} room`);
       check(errors, at + ".role", !seen.has(role.role), "must not repeat");
       seen.add(role.role);
-      text(errors, at + ".instructions", role.instructions, 16384);
+      text(errors, at + ".instructions", role.instructions, 16384, { allowWordBreak: true });
     }
     check(errors, where + ".contact_role", seen.has(template.contact_role), "must be one of the room's roles");
   }
@@ -281,9 +317,37 @@ export function checkTemplate(template, where, status) {
   return errors;
 }
 
+// Every sibling checker bounds its input before parsing (connector
+// manifests 64 KiB, host catalog captures 8 MiB, mod manifests bounded
+// too); the catalogue and proposal files here were read whole unbounded,
+// so a padded multi-megabyte file was loaded and duplicate-scanned before
+// any field cap ran. 8 MiB matches check-catalog's capture bound and is
+// far above any template the field caps admit (~230 KiB decoded).
+const MAX_JSON_BYTES = 8 * 1024 * 1024;
 async function json(path) {
+  let bytes;
+  let handle;
   try {
-    return parseManifestJson(utf8.decode(await readFile(path)));
+    handle = await open(path, "r");
+    const info = await handle.stat();
+    if (info.size > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    const buf = Buffer.allocUnsafe(MAX_JSON_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    bytes = buf.subarray(0, offset);
+  } catch (error) {
+    if (error.message === `must be at most ${MAX_JSON_BYTES} bytes`) throw error;
+    throw new Error(`not valid JSON (${error.message})`);
+  } finally {
+    await handle?.close();
+  }
+  try {
+    return parseManifestJson(utf8.decode(bytes));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
@@ -337,7 +401,12 @@ async function main() {
   if (
     catalogueParsed &&
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
-    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+    // The catalogue is the seeded platform rooms (six in v1): an emptied
+    // or truncated templates list must fail here, not pass as a valid
+    // catalogue of zero rooms and seed nothing.
+    check(errors, `${catalogueWhere} templates`,
+      Array.isArray(catalogue.templates) && catalogue.templates.length >= 1,
+      "must be a list of at least one room")
   ) {
     check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
       'must be "spawn.platform-room-seeds.v1"');
@@ -356,12 +425,14 @@ async function main() {
       // validated. The prose fields get these guards through text(); the
       // catalogue id is checked inline in main(), like shot_id in
       // checkTemplate, so it needs them here.
-      check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
+      checkIdentifierOperators(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id);
+      check(errors, `${catalogueWhere}.catalogue_id`, hasVisibleText(catalogue.catalogue_id), "must contain visible text");
+      check(errors, `${catalogueWhere}.catalogue_id`, !hasTextControl(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
       check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
     }
     check(errors, `${catalogueWhere}.catalogue_version`,
-      Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
+      Number.isSafeInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
       "must be a whole number, 1 or more");
     // The source pin is the provenance of the seeded rooms: a missing or
     // malformed path/commit/hash would let the catalogue claim a source it
@@ -369,6 +440,16 @@ async function main() {
     if (exactKeys(errors, `${catalogueWhere}.source`, catalogue.source,
       ["path", "commit", "sha256"])) {
       text(errors, `${catalogueWhere}.source.path`, catalogue.source.path, 512);
+      // The pin names a file in the source repository. An absolute path, a
+      // ".." escape, a backslash spelling or a URL does not identify that
+      // file, so the catalogue would claim a provenance nobody can check.
+      if (typeof catalogue.source.path === "string")
+        check(errors, `${catalogueWhere}.source.path`,
+          !catalogue.source.path.startsWith("/") &&
+          !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(catalogue.source.path) &&
+          !catalogue.source.path.includes("\\") &&
+          catalogue.source.path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+          "must be a repository-relative path");
       check(errors, `${catalogueWhere}.source.commit`,
         typeof catalogue.source.commit === "string" &&
           /^[0-9a-f]{40}$/.test(catalogue.source.commit),

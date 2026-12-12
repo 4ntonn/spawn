@@ -112,13 +112,51 @@ export const contentWorkflowSource = z
         {
           message: "Duplicate node_id in workflow source outputs",
         },
+      )
+      // A generated artifact has exactly one producing node (the same
+      // invariant creatorRun enforces for completed nodes): the per-output
+      // refine only rejects a repeat inside one output, so the same
+      // artifact could still be claimed by two different nodes and leave
+      // its producer ambiguous. A shared browser-reported digest stays
+      // allowed — identical bytes are not a shared identity.
+      .refine(
+        (outputs) => {
+          const claimed = new Set<string>();
+          for (const output of outputs) {
+            if (output.kind !== "generated_artifacts") continue;
+            for (const artifactId of output.artifact_ids) {
+              if (claimed.has(artifactId)) return false;
+              claimed.add(artifactId);
+            }
+          }
+          return true;
+        },
+        {
+          message:
+            "Generated artifact claimed by more than one workflow source output",
+        },
       ),
   })
   .strict();
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
+// trim().min(1) alone accepts text made only of blank-rendering fillers
+// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner):
+// they survive trimming yet render as nothing, so a name or tag would look
+// empty. visibleText validates a stripped copy only; the stored value is
+// unchanged, so text mixing fillers with visible characters keeps them.
+// U+11FF is deliberately not stripped, so it counts as visible.
+const visibleText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu, "").trim().length > 0, {
+      message: "Text must contain visible characters",
+    });
 const workflowTags = z
-  .array(z.string().trim().min(1).max(32))
+  .array(visibleText(32))
   .max(8)
   .refine((tags) => new Set(tags).size === tags.length, {
     message: "Duplicate tag",
@@ -134,12 +172,18 @@ const storedWorkflowTags = z
   )
   .max(8);
 
-const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags) => z
+const storedWorkflowName = z
+  .string()
+  .refine((value) => {
+    const trimmed = value.trim().length;
+    return trimmed >= 1 && trimmed <= 100;
+  }, { message: "Stored name must trim to 1-100 characters" });
+const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, name: z.ZodType<string>) => z
   .object({
     record_version: z.literal(1),
     workflow_id: id,
     room_id: id,
-    name: z.string().trim().min(1).max(100),
+    name,
     summary: z.string().trim().max(2_000),
     tags,
     definition: creatorDefinition,
@@ -174,18 +218,19 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags) =>
       }
     }
   });
-export const contentWorkflowEntry = workflowEntry(workflowTags);
+export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100));
 /** Reads an entry that is already stored. Entries saved before the
- * repeated-tag rule may repeat a tag; a new entry must not. Stored tags are
+ * repeated-tag and visible-text rules may repeat a tag or have a
+ * blank-rendering name; a new entry must not. Stored tags and names are
  * returned byte for byte. */
-export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags);
+export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags, storedWorkflowName);
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z
   .object({
     source_run_id: id,
     expected_run_revision: revision,
     expected_room_revision: revision,
-    name: z.string().trim().min(1).max(100),
+    name: visibleText(100),
     summary: z.string().trim().max(2_000),
     tags: workflowTags,
   })

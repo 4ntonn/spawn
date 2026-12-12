@@ -77,6 +77,25 @@ export class OAuthError extends Error {
   }
 }
 
+// RFC 6749 §3.1: request parameters MUST NOT be included more than once.
+// URLSearchParams.get() is first-wins, so a duplicated parameter would let
+// this module validate one value while a host re-parsing the same request
+// last-wins acts on another (e.g. grant_type=refresh_token first skips the
+// code_verifier check here, then grant_type=authorization_code is what the
+// host redeems; or client_id=claude first returns null for the host's
+// pre-registered path while the host sees the CIMD client_id second).
+// Reject duplicates before looking at any value, so neither ordering slips
+// through and the error is never redirectable to an untrusted redirect_uri.
+function rejectDuplicateParams(params) {
+  const seen = new Set();
+  for (const key of params.keys()) {
+    if (seen.has(key)) {
+      throw new OAuthError("invalid_request", `duplicate parameter: ${key}`);
+    }
+    seen.add(key);
+  }
+}
+
 function trimTrailingSlash(value) {
   return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
 }
@@ -103,7 +122,6 @@ function parseScope(scope) {
  * because Claude Code declares it. Everything else must match exactly.
  */
 export function redirectUriMatches(registered, requested) {
-  if (registered === requested) return true;
   let a;
   let b;
   try {
@@ -112,6 +130,13 @@ export function redirectUriMatches(registered, requested) {
   } catch {
     return false;
   }
+  // No fragment or credentials in a redirect_uri (RFC 6749 §3.1.2), even
+  // when the requested value repeats the registered one exactly — the
+  // exact-match shortcut must not bypass the checks below.
+  if (registered.includes("#") || requested.includes("#") || a.username !== "" || b.username !== "" || a.password !== "" || b.password !== "") {
+    return false;
+  }
+  if (registered === requested) return true;
   if (a.protocol !== "http:" || b.protocol !== "http:") return false;
   if (!LOOPBACK_HOSTS.has(a.hostname) || a.hostname !== b.hostname) return false;
   return (
@@ -129,7 +154,13 @@ export function redirectUriMatches(registered, requested) {
 function isLoopbackRedirect(uri) {
   try {
     const u = new URL(uri);
-    return u.protocol === "http:" && LOOPBACK_HOSTS.has(u.hostname);
+    return (
+      u.protocol === "http:" &&
+      LOOPBACK_HOSTS.has(u.hostname) &&
+      !uri.includes("#") &&
+      u.username === "" &&
+      u.password === ""
+    );
   } catch {
     return false;
   }
@@ -279,7 +310,11 @@ export function createClaudeOAuth(config = {}) {
       const claims = await verifyToken(token);
       if (!claims) return unauthorizedResponse({ description: "The SPAWN sign-in has expired" });
       const audiences = [claims.resource, claims.aud].flat().filter((v) => typeof v === "string");
-      if (audiences.length > 0 && !audiences.some((v) => isAcceptedResource(v))) {
+      // Fail closed when the token names no audience at all: a missing,
+      // empty or non-string aud/resource claim is not evidence the token
+      // was issued for this MCP server, so it gets the same 401 as a
+      // foreign audience instead of reaching the handler unchecked.
+      if (!audiences.some((v) => isAcceptedResource(v))) {
         return unauthorizedResponse({ description: "The token was issued for another resource" });
       }
       return handler(request);
@@ -354,11 +389,17 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Client asks for an unsupported grant type");
     }
     const responseTypes = doc.response_types ?? ["code"];
-    if (!Array.isArray(responseTypes) || responseTypes.some((t) => t !== "code")) {
+    if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
       throw new OAuthError("invalid_client", "Client must use response_type code");
+    }
+    if (doc.scope != null && typeof doc.scope !== "string") {
+      throw new OAuthError("invalid_client", "Client scope must be a string");
     }
     const declaredScopes = parseScope(doc.scope);
     const clientScopes = declaredScopes.length > 0 ? declaredScopes.filter((s) => scopeSet.has(s)) : [...scopeCeiling];
+    if (clientScopes.length === 0) {
+      throw new OAuthError("invalid_client", "None of the client's scopes are available for SPAWN");
+    }
     return Object.freeze({
       clientId,
       // Show the host, not the self-asserted client_name, on the consent screen.
@@ -377,7 +418,9 @@ export function createClaudeOAuth(config = {}) {
       response = await doFetch(url.href, {
         method: "GET",
         headers: { accept: "application/json" },
-        redirect: "error",
+        // Cloudflare Workers throws on redirect "error". With "manual", a 3xx
+        // (or an opaque redirect, status 0) is not ok and is refused below.
+        redirect: "manual",
         signal: AbortSignal.timeout(CIMD_TIMEOUT_MS),
       });
     } catch {
@@ -452,6 +495,7 @@ export function createClaudeOAuth(config = {}) {
    */
   async function validateAuthorizeRequest(input) {
     const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
     const clientId = params.get("client_id") ?? "";
     if (!isMetadataClientId(clientId)) return null;
     const client = await resolveMetadataClient(clientId);
@@ -496,6 +540,7 @@ export function createClaudeOAuth(config = {}) {
    */
   async function validateTokenClient(input, headers) {
     const params = input instanceof URLSearchParams ? input : new URLSearchParams(input);
+    rejectDuplicateParams(params);
     const clientId = params.get("client_id") ?? "";
     if (!isMetadataClientId(clientId)) return null;
     if (params.has("client_secret") || /^Basic\s/i.test(headers?.get("authorization") ?? "")) {

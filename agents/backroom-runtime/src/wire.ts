@@ -1,6 +1,6 @@
 import {
-  getCurrentSystemPrompt, getCurrentTools,
-  type Api, type AssistantMessage, type Model, type SimpleStreamOptions, type TranscriptContext,
+  getCurrentSystemPrompt,
+  type Api, type AssistantMessage, type Model, type SimpleStreamOptions, type Tool, type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import {
   MAX_RESPONSE_BYTES, MAX_WIRE_BYTES, MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID,
@@ -66,8 +66,29 @@ function readDenseParts(content: unknown, code: string): unknown[] {
   }
 }
 
-function textContent(content: string | readonly { type: string; text?: string }[]): string {
-  if (typeof content === 'string') return content;
+// The finished wire text is capped at MAX_WIRE_BYTES, but that check runs
+// after every message has been joined and canonicalized. Repeated references
+// to one long string (shared message/part objects) expand far beyond the
+// in-memory graph before the check sees them: 5,000 messages sharing a
+// 100k string materialize ~500M characters. Charge each retained text piece
+// (plus a separator/overhead allowance) against the wire cap as it is read,
+// so an over-cap request is refused before the expansion is built. A text
+// piece contributes at least its UTF-16 length to the wire bytes, so this
+// never refuses a request the byte check would have accepted.
+class WireBudget {
+  private used = 0;
+  charge(units: number): void {
+    this.used += units;
+    requireCondition(this.used <= MAX_WIRE_BYTES, 'NATIVE_REQUEST_TOO_LARGE');
+  }
+}
+
+function textContent(content: string | readonly { type: string; text?: string }[],
+  budget: WireBudget): string {
+  if (typeof content === 'string') {
+    budget.charge(content.length);
+    return content;
+  }
   const parts = readDenseParts(content, 'NATIVE_TEXT_CONTENT_REQUIRED');
   const texts: string[] = [];
   for (const part of parts) {
@@ -78,6 +99,7 @@ function textContent(content: string | readonly { type: string; text?: string }[
     requireCondition(typeDesc !== undefined && 'value' in typeDesc && typeDesc.value === 'text' &&
       textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
     'NATIVE_TEXT_CONTENT_REQUIRED');
+    budget.charge(textDesc.value.length + (texts.length ? 1 : 0));
     texts.push(textDesc.value);
   }
   return texts.join('\n');
@@ -126,24 +148,38 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     modelQualified = false;
   }
   requireCondition(modelQualified, 'NATIVE_MODEL_NOT_QUALIFIED');
-  requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
-    'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
-  const opts = options as (SimpleStreamOptions & {
-    onProviderStreamEvent?: unknown;
-    metadata?: unknown;
-    thinkingBudgets?: unknown;
-  }) | undefined;
-  requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
-    opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
-    opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
-    opts?.reasoning === undefined && opts?.deferred === undefined && opts?.metadata === undefined &&
-    opts?.thinkingBudgets === undefined, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(opts?.maxTokens === undefined ||
-    (Number.isSafeInteger(opts.maxTokens) && opts.maxTokens > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
-  requireCondition(opts?.temperature === undefined ||
-    (Number.isFinite(opts.temperature) && opts.temperature >= 0 && opts.temperature <= 2),
+  // Options are caller-supplied like the model: read each wire field once, so
+  // an unstable getter cannot pass the checks below and then put a different
+  // value on the wire, and a revoked Proxy or throwing getter fails as
+  // not-qualified instead of a raw TypeError.
+  let maxTokens: unknown;
+  let temperature: unknown;
+  let toolChoice: unknown;
+  try {
+    requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
+      'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+    const opts = options as (SimpleStreamOptions & {
+      onProviderStreamEvent?: unknown;
+      metadata?: unknown;
+      thinkingBudgets?: unknown;
+    }) | undefined;
+    requireCondition(opts?.apiKey === undefined && opts?.fetch === undefined && opts?.env === undefined &&
+      opts?.headers === undefined && opts?.onPayload === undefined && opts?.onResponse === undefined &&
+      opts?.onProviderStreamEvent === undefined && opts?.samplingParams === undefined &&
+      opts?.reasoning === undefined && opts?.deferred === undefined && opts?.metadata === undefined &&
+      opts?.thinkingBudgets === undefined, 'NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+    maxTokens = opts?.maxTokens;
+    temperature = opts?.temperature;
+    toolChoice = opts?.toolChoice;
+  } catch {
+    throw new Error('NATIVE_PROVIDER_OVERRIDE_NOT_QUALIFIED');
+  }
+  requireCondition(maxTokens === undefined ||
+    (Number.isSafeInteger(maxTokens) && (maxTokens as number) > 0), 'NATIVE_TOKEN_LIMIT_INVALID');
+  requireCondition(temperature === undefined ||
+    (Number.isFinite(temperature) && (temperature as number) >= 0 && (temperature as number) <= 2),
   'NATIVE_TEMPERATURE_INVALID');
-  requireCondition(opts?.toolChoice === undefined || opts.toolChoice === 'auto' || opts.toolChoice === 'none',
+  requireCondition(toolChoice === undefined || toolChoice === 'auto' || toolChoice === 'none',
     'NATIVE_TOOL_CHOICE_INVALID');
   requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
@@ -165,6 +201,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     }
     roles.push(readOwnData(item, 'role', 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED'));
   }
+  const budget = new WireBudget();
   const systemMessages: TranscriptContext['messages'] = [];
   for (let i = 0; i < snapshotMessages.length; i++) {
     if (roles[i] !== 'system') continue;
@@ -173,7 +210,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     let sections: Record<string, string | null> | undefined;
     let ts: unknown;
     try {
-      text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[]);
+      text = textContent((message as { content: unknown }).content as string | readonly { type: string; text?: string }[], budget);
       sections = readSystemSections((message as { sections?: unknown }).sections, 'NATIVE_TEXT_CONTENT_REQUIRED');
       ts = (message as { timestamp?: unknown }).timestamp;
     } catch (error) {
@@ -187,12 +224,33 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       timestamp: typeof ts === 'number' ? ts : 0,
     });
   }
-  let rawTools: ReturnType<typeof getCurrentTools>;
+  // Preserve Pi's ordered tool additions and removals, keeping the selected
+  // name as the map key so serialization never reads it from the tool again.
+  const currentTools = new Map<string, Tool>();
   try {
-    rawTools = getCurrentTools(snapshotMessages);
+    for (const message of snapshotMessages) {
+      if (message.role !== 'system') continue;
+      for (const removed of message.toolsRemoved ?? []) currentTools.delete(removed.name);
+      for (const tool of message.toolsAdded ?? []) currentTools.set(tool.name, tool);
+    }
   } catch {
     throw new Error('NATIVE_TOOL_PARAMETERS_INVALID');
   }
+  // Only the sections that survive replay reach the prompt (a later message
+  // may replace or delete an earlier section), so charge the final values
+  // before getCurrentSystemPrompt joins them.
+  const finalSections = new Map<string, string>();
+  for (const message of systemMessages) {
+    const sections = (message as { sections?: Record<string, string | null> }).sections;
+    if (!sections) continue;
+    for (const [name, value] of Object.entries(sections)) {
+      if (value === null) finalSections.delete(name);
+      else finalSections.set(name, value);
+    }
+  }
+  // Pi omits empty sections. Charge only their retained text here; the
+  // final UTF-8 byte check also accounts for separators between sections.
+  for (const value of finalSections.values()) budget.charge(value.length);
   let system: string;
   try {
     system = getCurrentSystemPrompt(systemMessages);
@@ -200,7 +258,9 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
   }
   const messages: unknown[] = system ? [{ role: 'system', content: system }] : [];
-  const declaredCallIds = new Set<string>();
+  // Declared tool calls awaiting a result, by id, with the tool name each
+  // call declared so a result can be checked against it.
+  const declaredCalls = new Map<string, string>();
   for (let i = 0; i < snapshotMessages.length; i++) {
     const role = roles[i];
     const message = snapshotMessages[i];
@@ -209,28 +269,35 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       let userText: string;
       try {
         const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
-        userText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+        userText = textContent(rawContent as string | readonly { type: string; text?: string }[], budget);
       } catch (error) {
         if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
         throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
       }
+      budget.charge(27);
       messages.push({ role: 'user', content: userText });
     } else if (role === 'toolResult') {
       const toolCallId = readOwnData(message, 'toolCallId', 'NATIVE_TOOL_CALL_ID_INVALID');
       requireCondition(typeof toolCallId === 'string' && TOOL_CALL_ID_PATTERN.test(toolCallId),
         'NATIVE_TOOL_CALL_ID_INVALID');
-      if (!declaredCallIds.has(toolCallId)) continue;
+      if (!declaredCalls.has(toolCallId)) continue;
+      // The result must name the tool the declared call invoked; a result
+      // for a different tool must not be replayed as this call's result.
+      const toolName = readOwnData(message, 'toolName', 'NATIVE_TOOL_NAME_INVALID');
+      requireCondition(typeof toolName === 'string' && toolName === declaredCalls.get(toolCallId),
+        'NATIVE_TOOL_NAME_INVALID');
       // One declared call takes one result; a duplicate result for the same
       // id is an orphan, and the id may be declared again by a later turn.
-      declaredCallIds.delete(toolCallId);
+      declaredCalls.delete(toolCallId);
       let toolText: string;
       try {
         const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
-        toolText = textContent(rawContent as string | readonly { type: string; text?: string }[]);
+        toolText = textContent(rawContent as string | readonly { type: string; text?: string }[], budget);
       } catch (error) {
         if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
         throw new Error('NATIVE_TEXT_CONTENT_REQUIRED');
       }
+      budget.charge(45 + toolCallId.length);
       messages.push({ role: 'tool', tool_call_id: toolCallId, content: toolText });
     } else if (role === 'assistant') {
       // A turn that ended in an error or an abort is not a reply. The provider
@@ -258,6 +325,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
         if (partType === 'text') {
           const textVal = readOwnData(part, 'text', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
           requireCondition(typeof textVal === 'string', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
+          budget.charge(textVal.length + (texts.length ? 1 : 0));
           texts.push(textVal);
         } else if (partType === 'toolCall') {
           const idVal = readOwnData(part, 'id', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
@@ -265,7 +333,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
           const argsVal = readOwnData(part, 'arguments', 'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
           requireCondition(typeof idVal === 'string' && typeof nameVal === 'string',
             'NATIVE_REASONING_REPLAY_NOT_QUALIFIED');
-          requireCondition(TOOL_CALL_ID_PATTERN.test(idVal) && !callIds.has(idVal) && !declaredCallIds.has(idVal),
+          requireCondition(TOOL_CALL_ID_PATTERN.test(idVal) && !callIds.has(idVal) && !declaredCalls.has(idVal),
             'NATIVE_TOOL_CALL_ID_INVALID');
           callIds.add(idVal);
           requireCondition(TOOL_NAME_PATTERN.test(nameVal), 'NATIVE_TOOL_NAME_INVALID');
@@ -282,6 +350,7 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
           } catch {
             throw new Error('NATIVE_TOOL_ARGUMENTS_INVALID');
           }
+          budget.charge(canonicalArgs.length + idVal.length + nameVal.length + 64);
           calls.push({
             id: idVal,
             type: 'function',
@@ -295,28 +364,34 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       // The chat-completions wire refuses an assistant message that has neither
       // content nor tool calls, so a turn with nothing to replay is left out.
       if (!text && !calls.length) continue;
-      for (const id of callIds) declaredCallIds.add(id);
+      budget.charge(32);
+      for (const call of calls) declaredCalls.set(call.id, call.function.name);
       messages.push({ role: 'assistant', content: text || null,
         ...(calls.length ? { tool_calls: calls } : {}) });
     } else {
       throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
     }
   }
-  const tools = rawTools.map(tool => {
+  // Every funded call prompts with a non-system turn (the dispatched command,
+  // a tool result, or the summary/compaction text). A system-only or empty
+  // context has nothing for the model to answer and must not be dispatched
+  // against the binding.
+  requireCondition(messages.some(message =>
+    (message as { role?: unknown }).role !== 'system'), 'NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
+  const tools = Array.from(currentTools, ([name, tool]) => {
     requireCondition(tool !== null && typeof tool === 'object' && !Array.isArray(tool), 'NATIVE_TOOL_PARAMETERS_INVALID');
-    requireCondition(typeof tool.name === 'string' && TOOL_NAME_PATTERN.test(tool.name),
-      'NATIVE_TOOL_NAME_INVALID');
-    requireCondition(typeof tool.description === 'string' &&
-      tool.parameters !== null && typeof tool.parameters === 'object' && !Array.isArray(tool.parameters),
+    requireCondition(typeof name === 'string' && TOOL_NAME_PATTERN.test(name), 'NATIVE_TOOL_NAME_INVALID');
+    const { description, parameters } = tool;
+    requireCondition(typeof description === 'string' &&
+      parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters),
     'NATIVE_TOOL_PARAMETERS_INVALID');
-    return { type: 'function', function: {
-      name: tool.name, description: tool.description, parameters: tool.parameters,
-    } };
+    budget.charge(name.length + description.length + 64);
+    return { type: 'function', function: { name, description, parameters } };
   });
   const wireText = canonicalJson({ model: modelId, messages,
-    max_tokens: Math.min(binding.max_output_tokens, options?.maxTokens ?? binding.max_output_tokens),
-    ...(options?.temperature === undefined ? {} : { temperature: options.temperature }),
-    ...(options?.toolChoice === undefined ? {} : { tool_choice: options.toolChoice }),
+    max_tokens: Math.min(binding.max_output_tokens, (maxTokens as number | undefined) ?? binding.max_output_tokens),
+    ...(temperature === undefined ? {} : { temperature }),
+    ...(toolChoice === undefined ? {} : { tool_choice: toolChoice }),
     stream: false, ...(tools.length ? { tools } : {}),
     provider: { allow_fallbacks: false },
   });
@@ -341,7 +416,12 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   const modelContextWindow = safeModelField(model, 'contextWindow');
   requireCondition(typeof modelId === 'string' && modelId.length > 0, 'NATIVE_RESPONSE_INVALID');
   const raw = parseWireJson(rawText, 'NATIVE_RESPONSE_INVALID');
-  if (httpStatus === 400 && raw?.error?.code === 'context_length_exceeded') {
+  // OpenAI-compatible bodies name the overflow in a string `error.code`. OpenRouter,
+  // the gateway this wire targets, puts the HTTP status in a numeric `error.code` and
+  // the typed reason in `error.metadata.error_type`. Both are the same overflow.
+  const overflow = raw?.error?.code === 'context_length_exceeded' ||
+    (raw?.error?.code === 400 && raw.error.metadata?.error_type === 'context_length_exceeded');
+  if (httpStatus === 400 && overflow) {
     const responseId = typeof raw.id === 'string' && raw.id.length > 0 ? raw.id : undefined;
     requireCondition(Number.isSafeInteger(modelContextWindow), 'NATIVE_RESPONSE_INVALID');
     return { role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
@@ -383,7 +463,13 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition(raw.usage && typeof raw.usage === 'object' && !Array.isArray(raw.usage) &&
     ['prompt_tokens', 'completion_tokens'].every(key =>
       Number.isSafeInteger(raw.usage[key]) && raw.usage[key] >= 0) &&
-    Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens), 'NATIVE_USAGE_REQUIRED');
+    Number.isSafeInteger(raw.usage.prompt_tokens + raw.usage.completion_tokens) &&
+    // The recorded usage is accounting evidence: a total the provider states
+    // must be the sum it claims to total, not a second, disagreeing figure
+    // silently dropped in favour of the computed one.
+    (raw.usage.total_tokens === undefined ||
+      raw.usage.total_tokens === raw.usage.prompt_tokens + raw.usage.completion_tokens),
+  'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
     responseId: raw.id, stopReason: choice.finish_reason === 'tool_calls' ? 'toolUse' : choice.finish_reason,

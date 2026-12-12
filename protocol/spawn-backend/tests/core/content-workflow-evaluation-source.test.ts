@@ -152,7 +152,9 @@ describe("ContentWorkflowRecords evaluation source outputs vs definition", () =>
           {
             node_id: "ghost-node",
             kind: "generated_artifacts",
-            artifact_ids: ["artifact-1"],
+            // Distinct from the video node's artifact: reusing it would
+            // trip the one-producer rule before the unknown-node check.
+            artifact_ids: ["artifact-ghost"],
           },
         ],
       },

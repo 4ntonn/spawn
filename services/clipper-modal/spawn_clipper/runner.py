@@ -35,6 +35,7 @@ from spawn_clipper.policy import (
     caption_word_text_units,
     refuse_publish_environment,
     suggestion_document,
+    truncate_caption_text,
     validate_caption_style,
     validate_caption_words,
     windows_from_transcript,
@@ -43,6 +44,22 @@ from spawn_clipper.transcript import normalize_transcript
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
 MAX_SHORTS_SCAN = 64
+MAX_RENDER_BYTES = 64 * 1024 * 1024
+
+
+def _read_render(path: Path) -> bytes:
+    """Read a finished render, refusing an oversized one from its file size.
+
+    The manual encode path sets no maxrate, so a noisy 60-second clip can
+    encode well past the cap; measuring it with read_bytes() first would
+    load the whole oversized file into memory just to reject it.
+    """
+    if path.stat().st_size > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    body = path.read_bytes()
+    if len(body) > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    return body
 
 
 def run_job(job: dict) -> dict:
@@ -303,14 +320,17 @@ def _sample_aspect_ratio(source: Path) -> float:
     The frame is measured after its display matrix, so a 90/270-degree source's
     pixels stand on end and the stored ratio inverts.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
-            "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
+                "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return 1.0
     try:
         stream = json.loads(probe.stdout)["streams"][0]
         num, den = (int(part) for part in stream["sample_aspect_ratio"].split(":"))
@@ -381,7 +401,7 @@ def _words_between(segment: dict, start: int, end: int) -> list[dict]:
         try:
             word_start = int(word["start_ms"])
             word_end = int(word["end_ms"])
-        except (TypeError, ValueError, OverflowError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             return []
         text = str(word.get("text") or "").strip()
         if word_end <= word_start or not text:
@@ -401,7 +421,7 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                 {
                     "start_ms": segment["start_ms"],
                     "end_ms": segment["end_ms"],
-                    "text": segment["text"],
+                    "text": truncate_caption_text(segment["text"]),
                 }
             )
         else:
@@ -418,7 +438,9 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                     {
                         "start_ms": min(word["start_ms"] for word in words),
                         "end_ms": max(word["end_ms"] for word in words),
-                        "text": " ".join(word["text"] for word in words),
+                        "text": truncate_caption_text(
+                            " ".join(word["text"] for word in words)
+                        ),
                     }
                 )
         if len(captions) >= 32:
@@ -467,11 +489,25 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         capture.release()
 
 
+def _nine_sixteen_window(frame_aspect: float) -> tuple[float, float]:
+    """Width and height share of the largest 9:16 window of a displayed picture.
+
+    A picture wider than 9:16 keeps its full height. A taller one (a 9:19.5
+    or 9:20 phone recording) keeps its full width instead: the manual render
+    scales the crop to 720x1280, so a full-frame crop squeezed it vertically.
+    """
+    if frame_aspect >= 9 / 16:
+        return (9 / 16) / frame_aspect, 1
+    return 1.0, frame_aspect / (9 / 16)
+
+
 def _crop_around(face: dict, frame_aspect: float) -> dict:
-    norm_w = min(1.0, (9 / 16) / frame_aspect)
+    norm_w, norm_h = _nine_sixteen_window(frame_aspect)
     center = face["x"] + face["width"] / 2
     x = min(max(0.0, center - norm_w / 2), 1 - norm_w)
-    return {"x": x, "y": 0, "width": norm_w, "height": 1}
+    middle = face["y"] + face["height"] / 2
+    y = min(max(0.0, middle - norm_h / 2), 1 - norm_h) if norm_h < 1 else 0
+    return {"x": x, "y": y, "width": norm_w, "height": norm_h}
 
 
 def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) -> dict | None:
@@ -479,8 +515,8 @@ def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) ->
         return {"x": 0, "y": 0, "width": 1, "height": 1} if aspect == "16:9" else None
     # A 9:16 window of the picture as displayed, not of its stored pixel grid.
     ratio = frame["width"] * sample_aspect / frame["height"]
-    width = min(1.0, (9 / 16) / ratio)
-    return {"x": (1 - width) / 2, "y": 0, "width": width, "height": 1}
+    width, height = _nine_sixteen_window(ratio)
+    return {"x": (1 - width) / 2, "y": (1 - height) / 2 if height < 1 else 0, "width": width, "height": height}
 
 
 def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
@@ -527,12 +563,11 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
             ],
             check=True,
             capture_output=True,
+            timeout=180,
         )
         aspect = 9 / 16 if job["aspect"] == "9:16" else 16 / 9
         main.process_video_to_vertical(str(cut), str(rendered), aspect_ratio=aspect, watermark=False)
-        body = rendered.read_bytes()
-        if len(body) > 64 * 1024 * 1024:
-            raise PolicyError("RENDER_TOO_LARGE")
+        body = _read_render(rendered)
         _put(urls[index], body, "video/mp4")
         clip["rendered_object"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
 
@@ -559,9 +594,7 @@ def render_chosen(job: dict, on_clip=None) -> dict:
         for index, clip in enumerate(job["clips"]):
             output = Path(work) / f"clip-{index}.mp4"
             _encode_vertical(source, output, clip, width, height)
-            body = output.read_bytes()
-            if len(body) > 64 * 1024 * 1024:
-                raise PolicyError("RENDER_TOO_LARGE")
+            body = _read_render(output)
             _put(clip["put_url"], body, "video/mp4")
             record = {
                 "index": index,
@@ -597,14 +630,17 @@ def _probe_size(source: Path) -> tuple[int, int]:
     name in 5.x, and the render image installs 4.4, which rejects the whole
     ``-show_entries`` value and fails every render.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height:stream_side_data_list",
-            "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:stream_side_data_list",
+                "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise PolicyError("RENDER_FAILED") from error
     if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
@@ -682,9 +718,12 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-map", "0:v:0", "-map", "0:a:0?",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            # Like the auto/contain deliverable: moov up front, so playback
+            # can start before the whole clip has downloaded.
+            "-movflags", "+faststart", str(output),
         ],
-        check=True, capture_output=True,
+        check=True, capture_output=True, timeout=180,
     )
 
 
@@ -772,6 +811,12 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
     try:
         validate_caption_words(words, duration_ms)
     except PolicyError:
+        return False
+    # _ass skips non-dict caption rows on the sentence path; a malformed
+    # row's text is unknown, so word timing cannot be verified against
+    # the captions. Refuse the karaoke match instead of crashing on
+    # caption.get(...) and let the sentence path skip the row.
+    if not isinstance(captions, list) or any(not isinstance(caption, dict) for caption in captions):
         return False
     # casefold, like read_edit_manifest: a v2 manifest admitted there with
     # "STRASSE" captions over "straße" words must still render its karaoke.
