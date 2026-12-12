@@ -95,6 +95,12 @@ export function checkRegistry({ registry, catalogs, recipeIndex, project, trade,
   // Pin the whole chains inventory (name, id, status), not just the planned
   // names and a live count: a live row renamed to a planned network, or a
   // drifted chain id, is registry drift this checker exists to refuse.
+  // A missing id field reads as undefined and JSON.stringify would turn
+  // it into null, identical to the explicitly-null Solana/NEAR rows, so
+  // require the field to exist before serializing the tuple.
+  check(Array.isArray(registry?.chains) &&
+    registry.chains.every(c => c && Object.hasOwn(c, 'name') &&
+      Object.hasOwn(c, 'id') && Object.hasOwn(c, 'status')), 'network inventory');
   sameSet(registry?.chains?.map(c => JSON.stringify([c?.name, c?.id, c?.status])),
     [['Robinhood Chain', 4663, 'live'], ['Base', 8453, 'live'], ['Arc', 5042, 'live'],
      ['Elysium', 99901, 'live'], ['Solana', null, 'live'], ['NEAR', null, 'live'],

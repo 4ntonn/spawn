@@ -64,6 +64,8 @@ for (const [label, mutate] of [
   ['live network renamed to a planned network', f => { f.registry.chains.find(c => c.name === 'Base').name = 'Ethereum'; }],
   ['live network id drift', f => { f.registry.chains.find(c => c.name === 'Base').id = 1; }],
   ['planned network id drift', f => { f.registry.chains.find(c => c.name === 'Ethereum').id = 999; }],
+  // Missing id must not serialize as the explicitly-null Solana row.
+  ['missing Solana id field', f => { delete f.registry.chains.find(c => c.name === 'Solana').id; }],
   ['new deal chain', f => { f.registry.supportedChains.push({ key: 'ethereum', status: 'live' }); }],
   ['Solana case-sensitive program change', f => { f.registry.supportedChains.find(c => c.key === 'solana').contracts.agreement = chainPins.solana.agreement.toLowerCase(); }],
   ['missing template', f => { f.catalogs.base.templates.pop(); }],
