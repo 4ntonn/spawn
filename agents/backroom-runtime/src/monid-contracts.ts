@@ -233,19 +233,27 @@ export const monidToolOriginalSchema = v.strictObject({
 export type MonidToolOriginal = v.InferOutput<typeof monidToolOriginalSchema>;
 
 /** A tool result: provider evidence, validation, review and exact stage return. */
-export const monidToolResultSchema = v.strictObject({
-  version: v.literal(MONID_RESULT_VERSION),
-  resultId: identifier,
-  originalId: identifier,
-  providerEvidenceRef: identifier,
-  normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
-  artifactHash: v.optional(digest),
-  artifactProvenance: v.optional(shortText(1024)),
-  schemaValidation: v.picklist(['passed', 'failed']),
-  domainValidation: v.picklist(['passed', 'failed']),
-  reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
-  stageReturn: identifier,
-});
+export const monidToolResultSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_RESULT_VERSION),
+    resultId: identifier,
+    originalId: identifier,
+    providerEvidenceRef: identifier,
+    normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
+    artifactHash: v.optional(digest),
+    artifactProvenance: v.optional(shortText(1024)),
+    schemaValidation: v.picklist(['passed', 'failed']),
+    domainValidation: v.picklist(['passed', 'failed']),
+    reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
+    stageReturn: identifier,
+  }),
+  v.check(
+    (result) =>
+      result.reviewDecision !== 'accepted' ||
+      (result.schemaValidation === 'passed' && result.domainValidation === 'passed'),
+    'INVALID_MONID_RESULT_ACCEPTANCE',
+  ),
+);
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 
 /** A financial receipt: authenticated billing disposition for one original. */

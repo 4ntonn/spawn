@@ -373,3 +373,17 @@ test('machine-validated examples: the fixture file parses valid entries and reje
   assert.throws(() => parseRoomCapabilityProfile(fixtures.rejected.profileUnknownVersion));
   assert.throws(() => parseQualifiedRoute(fixtures.rejected.routeUnknownEffect));
 });
+
+test('an accepted tool result cannot carry a failed validation', () => {
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8'));
+  const result = fixtures.valid.result;
+  assert.equal(parseToolResult(result).reviewDecision, 'accepted');
+  for (const failed of [{ schemaValidation: 'failed' }, { domainValidation: 'failed' }]) {
+    assert.throws(() => parseToolResult({ ...result, ...failed }), /INVALID_MONID_RESULT_ACCEPTANCE/);
+  }
+  assert.equal(
+    parseToolResult({ ...result, reviewDecision: 'rejected', schemaValidation: 'failed' })
+      .reviewDecision,
+    'rejected',
+  );
+});
