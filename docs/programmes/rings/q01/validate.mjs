@@ -71,6 +71,14 @@ function shape(value, rule, path, errors) {
   const isType = (type) => type === 'object' ? record(value) : type === 'array' ? Array.isArray(value) : type === 'null' ? value === null : type === 'integer' ? Number.isSafeInteger(value) : type === 'number' ? typeof value === 'number' && Number.isFinite(value) : typeof value === type;
   if (types.length && !types.some(isType)) { errors.push(`${path}: wrong type`); return; }
   if (typeof value === 'string') {
+    // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
+    // encoding writes it as U+FFFD, so the projection would carry different
+    // text than it was validated with and distinct values would collide.
+    // Other C0/C1 controls and the bidi embedding/override/isolate controls
+    // corrupt or spoof the listing the text is rendered into. Same set
+    // backrooms/check.mjs refuses in template text; tabs/newlines stay legal.
+    if (!value.isWellFormed()) errors.push(`${path}: lone surrogate`);
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${path}: control characters`);
     if (rule.minLength && value.length < rule.minLength) errors.push(`${path}: empty value`);
     if (rule.pattern && !new RegExp(rule.pattern).test(value)) errors.push(`${path}: invalid format`);
   }

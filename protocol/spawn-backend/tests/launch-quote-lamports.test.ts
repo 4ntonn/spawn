@@ -36,7 +36,7 @@ describe("launch quote lamport amounts", () => {
   it("rejects fractional or non-canonical lamport amounts", () => {
     // Lamports are indivisible: "1.5" lamports cannot be spent, charged or
     // held, so a quote carrying it is malformed, not a rounding choice.
-    for (const quote of [
+    const invalidQuotes: Array<Record<string, string>> = [
       { max_user_spend_lamports: "1.5", estimated_fees_lamports: "5000" },
       { max_user_spend_lamports: "2000000", estimated_fees_lamports: "0.1" },
       {
@@ -46,7 +46,8 @@ describe("launch quote lamport amounts", () => {
       },
       { max_user_spend_lamports: "00100", estimated_fees_lamports: "5000" },
       { max_user_spend_lamports: "-100", estimated_fees_lamports: "5000" },
-    ]) {
+    ];
+    for (const quote of invalidQuotes) {
       expect(launch.safeParse(makeLaunch(quote)).success).toBe(false);
     }
   });

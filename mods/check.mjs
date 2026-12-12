@@ -149,7 +149,7 @@ export function checkManifest(m, at = "mod.json") {
   if (!exact(errors, at, m, ["schema_version", "id", "version", "kind", "name", "description", "author", "license", "content"])) return errors;
   if (m.schema_version !== "spawn.mod.v1") errors.push(`${at}.schema_version: must be "spawn.mod.v1"`);
   if (typeof m.id !== "string" || !ID.test(m.id) || m.id.length > 64) errors.push(`${at}.id: lowercase letters, digits and single hyphens, at most 64 characters`);
-  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number, 1 or more`);
+  if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number from 1 to 10000`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
@@ -170,6 +170,8 @@ async function manifests(errors) {
     if (entry.isDirectory()) out.push(join(here, entry.name, "mod.json"));
     else if (entry.isFile() && entry.name.endsWith(".json"))
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
+    else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
+      errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
   }
   return out.sort();
 }
@@ -193,6 +195,14 @@ async function main() {
     }
     if (!stat.isFile()) {
       errors.push(`${at}: mod manifest must be a regular file`);
+      continue;
+    }
+    // Every manifest field is bounded (name 60, description 200, fixed
+    // content shapes; a real manifest is about a kilobyte), so refuse an
+    // oversized file from its stat instead of reading, decoding and
+    // parsing it whole. 64 KiB leaves generous room for formatting.
+    if (stat.size > 65_536) {
+      errors.push(`${at}: mod manifest must be at most 65536 bytes`);
       continue;
     }
     let manifest;
@@ -245,10 +255,19 @@ async function main() {
   }
   console.log(`✓ ${files.length} mod(s) are valid.`);
 }
-function isCliEntry() {
-  if (!process.argv[1]) return false;
+function isCliEntry(entryArg = process.argv[1]) {
+  // Only a true main short-circuits: a preloaded module keeps main === false when Node then
+  // runs it as the entry point, so false must fall through to the realpath comparison.
+  // An inline (-e) caller naming this file must not trigger the CLI body.
+  if (typeof import.meta.main === "boolean" && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  // A --entry-url entry arrives as a file: URL, not a filesystem path.
+  let entryPath = entryArg;
+  if (entryPath.startsWith("file:")) {
+    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  }
   const self = fileURLToPath(import.meta.url);
-  const entry = resolve(process.argv[1]);
+  const entry = resolve(entryPath);
   try {
     return realpathSync(self) === realpathSync(entry);
   } catch {

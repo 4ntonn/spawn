@@ -113,6 +113,30 @@ class PolicyTest(unittest.TestCase):
             moment_picker({"LLM_BASE_URL": "https://[llm.example.com/v1"}),
             ("transcript_windows_no_llm", False),
         )
+        # An OpenAI-compatible client needs an http(s) base URL with a host
+        # and a usable port. Anything else cannot be the local picker, so it
+        # falls back like an unparseable base instead of recording
+        # local_llm (and an audio_left_infra verdict) for it.
+        for base in (
+            "localhost:11434/v1",
+            "//llm.example.com/v1",
+            "ftp://localhost:11434/v1",
+            "http:///v1",
+            "http://localhost:99999/v1",
+            "http://localhost:notaport/v1",
+            # urlparse silently strips raw tab/CR/LF and accepts a raw
+            # space in the host, but the HTTP client rejects the original
+            # value, so these cannot be the picker.
+            "http://llm example.com/v1",
+            "https://llm.example.com/v1\n",
+            "https://llm.example.com/v1\r\n",
+            "https://llm.exam\tple.com/v1",
+        ):
+            self.assertEqual(
+                moment_picker({"LLM_BASE_URL": base}),
+                ("transcript_windows_no_llm", False),
+                base,
+            )
         self.assertEqual(
             moment_picker({"LLM_BASE_URL": "http://[::1]:8000/v1"}),
             ("local_llm", False),

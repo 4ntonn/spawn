@@ -407,6 +407,11 @@ export function boundedCreatorStream<T extends Pick<CreatorObjectDescriptor, "sh
           return;
         }
         const view = readIntrinsicUint8View(rawValue, "CREATOR_UPLOAD_INTEGRITY_FAILED");
+        // A zero-length chunk never grows count, so a source yielding only
+        // empty chunks would be forwarded forever without reaching the size
+        // cap or the completion digest (readCreatorSourceHeader already
+        // refuses empty parts the same way).
+        assert(view.byteLength > 0, "CREATOR_UPLOAD_INTEGRITY_FAILED", 422);
         assert(view.byteLength <= expectedBytes - count, "CREATOR_UPLOAD_TOO_LARGE", 413);
         const chunk = new Uint8Array(view.byteLength);
         chunk.set(view);
