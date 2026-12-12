@@ -15,6 +15,13 @@ test("room names compare case-insensitively after trimming", () => {
   assert.equal(roomNameKey("VESPER-04"), roomNameKey("VESPER-04  "));
 });
 
+test("room names that differ only in internal whitespace share a key", () => {
+  assert.equal(roomNameKey("Neon  Room"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\tRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\nRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\u00a0Room"), roomNameKey("Neon Room"));
+});
+
 test("canonically equivalent room names share a key", () => {
   assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
 });
