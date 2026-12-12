@@ -330,7 +330,10 @@ export function loadAcceptanceRegister(){
 function isCliEntry(entryArg){
  if(import.meta.main===true)return true;
  if(!entryArg||process.execArgv.some(arg=>/^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg)))return false;
- const self=fileURLToPath(import.meta.url),entry=resolve(entryArg);
+ // A --entry-url entry arrives as a file: URL, not a filesystem path.
+ let entryPath=entryArg;
+ if(entryPath.startsWith('file:')){try{entryPath=fileURLToPath(entryPath);}catch{return false;}}
+ const self=fileURLToPath(import.meta.url),entry=resolve(entryPath);
  try{return realpathSync(self)===realpathSync(entry);}catch{return self===entry;}
 }
 if(isCliEntry(process.argv[1])){
