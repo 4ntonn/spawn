@@ -391,6 +391,15 @@ test("alarm sweeps recover missed/expired watcher hints and persist the next swe
   assert.ok(arms.includes(20));assert.ok(arms.includes(50));
 }));
 
+test("corrupt or missing Bull recovery sweep deadline is a domain error, not NaN",()=>fixture(async open=>{
+  const a=open(); const runtime=controller(a);
+  await runtime.bootstrap(0,async()=>{});
+  a.sql.exec("UPDATE bull_obs_runtime SET next_sweep_at='abc' WHERE id=1");
+  assert.throws(()=>runtime.nextWakeAt(0),error=>error.code==="BULL_OBS_RUNTIME_CORRUPT");
+  a.sql.exec("DELETE FROM bull_obs_runtime WHERE id=1");
+  assert.throws(()=>runtime.nextWakeAt(0),error=>error.code==="BULL_OBS_RUNTIME_CORRUPT");
+}));
+
 test("full queue hint is recovered by recurring sweep; missing provider callback cannot erase another room",()=>fixture(async open=>{
   let a=open(); a.put("a","r1",bound("a","1"),"1");a.put("b","r2",bound("b","2"),"2");
   let runtime=controller(a), now=0;

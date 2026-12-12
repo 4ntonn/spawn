@@ -206,10 +206,13 @@ export async function commissioningJsonBody(
         throw new DomainError("INVALID_JSON", 400);
       }
       const chunkLength = typedArrayByteLength?.call(value);
+      // The cap bounds bytes, not chunk count: an empty chunk never
+      // advances total, so a stream yielding only empty chunks would be
+      // read forever without reaching the cap or the end of the body.
       if (
         typeof chunkLength !== "number" ||
         !Number.isSafeInteger(chunkLength) ||
-        chunkLength < 0
+        chunkLength <= 0
       ) {
         throw new DomainError("INVALID_JSON", 400);
       }

@@ -96,7 +96,10 @@ async function body(request:Request):Promise<Record<string,unknown>> {
    const value=item.value;
    if(!isUint8Array(value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    const chunkLength=typedArrayByteLength?.call(value);
-   if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength<0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   // The cap bounds bytes, not chunk count: an empty chunk never advances
+   // length, so a stream yielding only empty chunks would be read and
+   // retained in chunks forever without reaching the cap or the end.
+   if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength===0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
    let chunk:Uint8Array;
    try {
     chunk=new Uint8Array(chunkLength);

@@ -27,6 +27,18 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
       : !/[\u200b\u2060\ufeff]/u.test(value));
   requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
+// U+200C/U+200D and the other default-ignorable format characters render as
+// nothing on their own, as do the blank fillers outside that property
+// (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul fillers): a token name
+// or symbol made only of them passes validateText yet displays blank on the
+// token page and in wallets. Strip them from a validation copy only, so
+// joiners inside visible text (emoji sequences, Persian and Arabic shaping)
+// keep working. Same rule as mods/check.mjs (#1314). New writes only:
+// validatePreparedLaunch re-reads stored launches and keeps the old rule.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu;
+export function requireVisibleText(value: string, code: string): void {
+  requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
+}
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
   validateText(value, maxBytes, 'INVALID_URL');
@@ -46,8 +58,9 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
-    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names.
-    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
+    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names
+    // and the special-use .onion (RFC 7686) / .alt (RFC 9476) names, which never resolve on the public DNS.
+    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid','onion','alt'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
@@ -81,6 +94,7 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   }
   const { name, symbol, description, image, showName, createdOn, website } = snapshot;
   validateText(name,32,'INVALID_NAME'); validateText(symbol,13,'INVALID_SYMBOL');
+  requireVisibleText(name,'INVALID_NAME'); requireVisibleText(symbol,'INVALID_SYMBOL');
   requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048 && !/\u0000/.test(description), 'INVALID_DESCRIPTION');
   validatePublicHttps(image); validatePublicHttps(createdOn);
   if (website !== undefined) validatePublicHttps(website);
@@ -92,7 +106,14 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   };
   return Object.freeze(normalized) as unknown as PublicMetadata;
 }
-function serializeCanonical(value: unknown, seen: Set<object>): string {
+// A shared-object DAG re-expands at every reference (seen only fences
+// cycles), so a few dozen doubling levels would build a hundreds-of-
+// megabytes string before any hash comparison can refuse the input.
+// Bound the total values visited, as the disclosure snapshot does; every
+// launch/economy value hashed here is orders of magnitude smaller.
+const CANONICAL_NODE_BUDGET = 200_000;
+function serializeCanonical(value: unknown, seen: Set<object>, budget: { remaining: number }): string {
+  requireCondition(--budget.remaining >= 0, 'NON_CANONICAL_VALUE');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
     requireCondition(Number.isSafeInteger(value) && !Object.is(value, -0), 'NON_CANONICAL_NUMBER');
@@ -126,7 +147,7 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
           throw new LaunchError('NON_CANONICAL_VALUE');
         }
         requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-        items.push(serializeCanonical(descriptor.value, seen));
+        items.push(serializeCanonical(descriptor.value, seen, budget));
       }
       return `[${items.join(',')}]`;
     }
@@ -152,31 +173,35 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
       entries.push([key, descriptor.value]);
     }
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen)}`).join(',')}}`;
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen, budget)}`).join(',')}}`;
   } finally {
     seen.delete(value);
   }
 }
 export function canonicalJson(value: unknown): string {
-  return serializeCanonical(value, new Set<object>());
+  return serializeCanonical(value, new Set<object>(), { remaining: CANONICAL_NODE_BUDGET });
 }
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag,
-)?.get;
-
-function isUint8Array(value: unknown): value is Uint8Array {
-  return typedArrayToStringTag?.call(value) === 'Uint8Array';
-}
+)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'length',
+)!.get!;
+const typedArraySet = typedArrayProto.set;
 
 export async function sha256(value: string | Uint8Array): Promise<string> {
   let bytes: Uint8Array<ArrayBuffer>;
   if (typeof value === 'string') {
     bytes = new TextEncoder().encode(value);
   } else {
-    requireCondition(isUint8Array(value), 'INVALID_HASH_INPUT');
     try {
-      bytes = Uint8Array.from(value);
+      if (typedArrayToStringTag.call(value) !== 'Uint8Array') throw new TypeError();
+      const length = typedArrayLength.call(value) as number;
+      bytes = new Uint8Array(new ArrayBuffer(length));
+      typedArraySet.call(bytes, value);
     } catch {
       throw new LaunchError('INVALID_HASH_INPUT');
     }

@@ -77,6 +77,37 @@ export interface SocialMediaBucket {
 // Two owned byte buffers plus hashing/storage overhead must fit a Worker isolate.
 // Larger exports require an external service that measures and streams media.
 const INLINE_MAX_BYTES = 32 * 1024 * 1024;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+
+function snapshotBytes(value: unknown, expectedSize: number, maxBytes: number): Uint8Array<ArrayBuffer> {
+  let length: number;
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    length = typedArrayLength.call(value) as number;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+  requireValue(
+    Number.isSafeInteger(expectedSize) && expectedSize > 0 && expectedSize === length,
+    "SOCIAL_MEDIA_INTEGRITY_FAILED",
+    409,
+  );
+  requireValue(
+    expectedSize <= maxBytes,
+    "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
+    413,
+  );
+  try {
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+}
 const SCHEMA = "spawn-social-export-v1";
 const FETCH_PREFIX = "/_social/media/";
 const STORAGE_PREFIX = "social-exports/v1/";
@@ -208,6 +239,7 @@ function jpeg(bytes: Uint8Array): Measurement {
   let scans = 0;
   let components = 0;
   let componentIds: number[] = [];
+  let componentBlocks: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -260,6 +292,11 @@ function jpeg(bytes: Uint8Array): Measurement {
       // Annex B.2.2): a scan selector names its component by id, so a
       // repeated id leaves the scan ambiguous.
       requireValue(new Set(componentIds).size === components);
+      // Data units per MCU of each component: its sampling factors H x V.
+      componentBlocks = Array.from({ length: components }, (_, i) => {
+        const sampling = bytes[payload + 7 + 3 * i];
+        return (sampling >> 4) * (sampling & 0x0f);
+      });
       imageDimensions(width, height);
     }
     if (marker === 0xdb) {
@@ -359,6 +396,17 @@ function jpeg(bytes: Uint8Array): Measurement {
         new Set(selectors).size === count &&
           selectors.every((id) => componentIds.includes(id)),
       );
+      // An interleaved scan (more than one component) codes each MCU as
+      // the components' H x V data units together, at most 10 in all
+      // (ITU-T T.81 Annex B.2.3). libjpeg-turbo stops on a larger MCU
+      // ("Sampling factors too large for interleaved scan").
+      requireValue(
+        count === 1 ||
+          selectors.reduce(
+            (sum, id) => sum + componentBlocks[componentIds.indexOf(id)],
+            0,
+          ) <= 10,
+      );
       // Each selector's second byte packs the DC and AC Huffman table
       // identifiers (Td/Ta, ITU-T T.81 Annex B.2.3), each 0 to 3 like
       // the DHT identifiers above; a larger nibble names a table no
@@ -369,6 +417,25 @@ function jpeg(bytes: Uint8Array): Measurement {
         const tables = bytes[payload + 2 + 2 * i];
         requireValue(
           (tables >> 4) <= tableLimit && (tables & 0x0f) <= tableLimit,
+        );
+      }
+      // The last three header bytes hold the spectral selection Ss/Se and
+      // the successive-approximation bits Ah/Al (ITU-T T.81 Annex B.2.3,
+      // G.1.1.1). A progressive (SOF2) scan codes either the DC band alone
+      // (Ss = Se = 0) or one AC band of a single component
+      // (1 <= Ss <= Se <= 63); a refinement scan adds exactly one bit
+      // (Al = Ah - 1), and Al runs 0 to 13. libjpeg-turbo stops on any
+      // other combination ("Invalid progressive parameters"). Sequential
+      // decoders only warn about these bytes, so they stay unchecked there.
+      if (frameMarker === 0xc2) {
+        const ss = bytes[payload + 1 + 2 * count];
+        const se = bytes[payload + 2 + 2 * count];
+        const ah = bytes[payload + 3 + 2 * count] >> 4;
+        const al = bytes[payload + 3 + 2 * count] & 0x0f;
+        requireValue(
+          (ss === 0 ? se === 0 : ss <= se && se <= 63 && count === 1) &&
+            (ah === 0 || al === ah - 1) &&
+            al <= 13,
         );
       }
       scans++;
@@ -1264,19 +1331,7 @@ export class ImmutableMediaExporter {
       "SOCIAL_MEDIA_INTEGRITY_FAILED",
       409,
     );
-    requireValue(
-      source.bytes instanceof Uint8Array &&
-        Number.isSafeInteger(source.size_bytes) &&
-        source.size_bytes > 0 &&
-        source.size_bytes === source.bytes.byteLength,
-      "SOCIAL_MEDIA_INTEGRITY_FAILED",
-      409,
-    );
-    requireValue(
-      source.size_bytes <= this.maxBytes,
-      "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
-      413,
-    );
+    const bytes = snapshotBytes(source.bytes, source.size_bytes, this.maxBytes);
     requireValue(
       MIMES.has(source.mime_type),
       "SOCIAL_MEDIA_FORMAT_UNSUPPORTED",
@@ -1289,8 +1344,6 @@ export class ImmutableMediaExporter {
     const isAigc = source.is_aigc;
     const declaredMime = source.mime_type;
     const provenance = provenanceSnapshot(source.provenance);
-    // Copy before hashing/awaiting storage so the source cannot mutate the export.
-    const bytes = new Uint8Array(source.bytes);
     const measured = measure(bytes);
     requireValue(
       measured.mime_type === declaredMime,

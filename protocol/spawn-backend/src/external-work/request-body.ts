@@ -113,6 +113,13 @@ export async function boundedBytes(
         throw new DomainError("INVALID_EXTERNAL_BODY", 422);
       }
       if (item.done) break;
+      // The byte cap alone never trips on empty chunks, so a stream of
+      // them would be read without bound. More than max + 1 chunks cannot
+      // carry a body within the cap without empty-chunk padding.
+      if (chunks.length > max) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
       const value = item.value;
       if (!isUint8Array(value)) {
         cancelReader(reader);

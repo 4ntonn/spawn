@@ -260,6 +260,19 @@ describe("generated conversation descriptors served by the negotiation state mac
     } finally { store.close(); }
   });
 
+  it("bounds jsonCopy expansion on shared-object inputs, not only depth", () => {
+    // 13 source objects, depth 13 (inside the depth limit): copying each
+    // shared reference again expands to megabytes before any schema or
+    // digest check can refuse it.
+    let dag: unknown = { leaf: 1 };
+    for (let i = 0; i < 12; i++) dag = [dag, dag, dag];
+    const drifted = catalog();
+    drifted.tools.find((t: { name: string }) => t.name === "spawn_send_message").description = dag;
+    expect(errorOf(() => conversationContract(drifted))).toBe("CONVERSATION_CONTRACT_CHANGED");
+    // The real generated catalog still copies and digests unchanged.
+    expect(conversationContract(catalog()).sha256).toBe(CONVERSATION_CONTRACT_SHA256);
+  });
+
   it("treats the whole open call as one original and recovers it after restart", () => {
     const path = scratch();
     let host = openHost(path);

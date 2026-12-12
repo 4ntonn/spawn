@@ -34,3 +34,18 @@ test('fixture host who() and ws() fail closed on revoked Proxy and throwing scop
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('openFixtureWorkbench refuses an out-of-range capacity before creating any store', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-fixture-cap-'));
+  try {
+    for (const capacity of [0, -1, 1.5, 513, '8', Number.NaN]) {
+      assert.throws(() => openFixtureWorkbench(dir, { capacity }), /FIXTURE_OPTIONS/);
+    }
+    // The refused opens left no half-prepared topology behind: the same
+    // directory still opens cleanly with a valid capacity.
+    const host = openFixtureWorkbench(dir, { capacity: 2 });
+    host.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
