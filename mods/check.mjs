@@ -152,6 +152,12 @@ export function checkManifest(m, at = "mod.json") {
   if (!int(m.version, 1, 10000)) errors.push(`${at}.version: a whole number from 1 to 10000`);
   if (!KINDS.includes(m.kind)) errors.push(`${at}.kind: one of ${KINDS.join(", ")}`);
   text(errors, `${at}.name`, m.name, 60);
+  // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
+  // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
+  // name than the one validated. backrooms/check.mjs refuses them in room
+  // names for the same reason; the description is prose and keeps them.
+  if (typeof m.name === "string" && /[\u2061-\u2064]/u.test(m.name))
+    errors.push(`${at}.name: no invisible mathematical operators`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
   if (!LICENSES.includes(m.license)) errors.push(`${at}.license: one of ${LICENSES.join(", ")}`);
