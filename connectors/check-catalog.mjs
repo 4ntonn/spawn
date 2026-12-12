@@ -59,6 +59,15 @@ export function parseManifestJson(text) {
   return value;
 }
 
+// qualification.md constructs the capture from exactly these fields and says
+// to strip everything else; identity already refuses extra fields, so the
+// envelope, pages and tools hold the same line instead of silently carrying
+// a pasted token or an uncompared annotations block.
+function requireOnlyKeys(obj, allowed, reason) {
+  const keys = Reflect.ownKeys(obj);
+  requireCondition(keys.every(k => typeof k === 'string' && allowed.includes(k)), reason);
+}
+
 function readOwnData(obj, key, reason) {
   const desc = Object.getOwnPropertyDescriptor(obj, key);
   if (!desc) return undefined;
@@ -165,12 +174,14 @@ function collect(pages) {
   for (let i = 0; i < densePages.length; i++) {
     const page = densePages[i];
     requireCondition(object(page), 'page_chain_invalid');
+    requireOnlyKeys(page, ['cursor', 'tools', 'nextCursor'], 'page_extra_fields');
     const pageCursor = readOwnData(page, 'cursor', 'page_chain_invalid');
     const rawPageTools = readOwnData(page, 'tools', 'page_chain_invalid');
     requireCondition(pageCursor === cursor && plainArray(rawPageTools), 'page_chain_invalid');
     const pageTools = readDenseArray(rawPageTools, 'tool_invalid');
     for (const tool of pageTools) {
       requireCondition(object(tool), 'tool_invalid');
+      requireOnlyKeys(tool, ['name', 'inputSchema'], 'tool_extra_fields');
       const name = readOwnData(tool, 'name', 'tool_invalid');
       const inputSchema = readOwnData(tool, 'inputSchema', 'tool_invalid');
       requireCondition(string(name) && object(inputSchema), 'tool_invalid');
@@ -193,6 +204,7 @@ function collect(pages) {
 export function checkCatalog(capture, contract) {
   // Inputs are self-reported observations, not trusted evidence of authorization.
   requireCondition(object(capture) && readOwnData(capture, 'schema_version', 'capture_version') === 'spawn.host-catalog-observation.v1', 'capture_version');
+  requireOnlyKeys(capture, ['schema_version', 'before', 'after', 'pages'], 'capture_extra_fields');
   requireCondition(object(contract) && readOwnData(contract, 'schema_version', 'contract_version') === 'spawn.mcp-contract.v1', 'contract_version');
   const rawContractTools = readOwnData(contract, 'tools', 'contract_version');
   requireCondition(plainArray(rawContractTools), 'contract_version');

@@ -137,6 +137,29 @@ test('rejects changes to each authority field, extra identity fields, and revoke
   assert.throws(() => run(extraAfter), /identity_extra_fields/);
 });
 
+test('rejects extra fields in the capture envelope, pages and tools', () => {
+  // qualification.md constructs the capture from exactly schema_version,
+  // before, after and pages, with pages carrying cursor/tools/nextCursor and
+  // tools only name and inputSchema, and says to strip everything else.
+  // Identity extra fields are already refused; an extra envelope, page or
+  // tool field (a pasted token, a drifted annotations block) must not pass
+  // silently either.
+  const envelope = fixture();
+  envelope.capture.access_token = 'secret_token';
+  assert.throws(() => run(envelope), /capture_extra_fields/);
+
+  const page = fixture();
+  page.capture.pages[0].extra = 'x';
+  assert.throws(() => run(page), /page_extra_fields/);
+
+  const tool = fixture();
+  tool.capture.pages[0].tools[0].annotations = { readOnlyHint: false };
+  assert.throws(() => run(tool), /tool_extra_fields/);
+
+  // The unmodified fixture still compares clean.
+  assert.equal(run(fixture()).overallMatch, true);
+});
+
 test('rejects incomplete, duplicated, reordered, cyclic, mismatched, and excessive pagination', () => {
   const cases = [
     [p => p.pop(), /incomplete_catalog/],
