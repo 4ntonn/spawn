@@ -185,7 +185,21 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
   roomId: identifier,
   roomRevision: digest,
   workflowRevision: digest,
-  stageRequirements: v.pipe(v.array(monidStageRequirementSchema), v.minLength(1), v.maxLength(64)),
+  // A stageId identifies one requirement: the executability gate looks a
+  // stage up by id, so two requirements under one id would let the first
+  // one's allowedEffects govern while unavailableCapabilities iterates
+  // both. Refuse the ambiguous profile instead of picking a winner.
+  stageRequirements: v.pipe(
+    v.array(monidStageRequirementSchema),
+    v.minLength(1),
+    v.maxLength(64),
+    v.check(
+      (requirements) =>
+        new Set(requirements.map((requirement) => requirement.stageId)).size ===
+        requirements.length,
+      'MONID_STAGE_REQUIREMENT_DUPLICATE',
+    ),
+  ),
   allowedEffects: effectClassSet,
   outputContract: identifier,
   acceptanceContract: identifier,
@@ -242,19 +256,27 @@ export const monidToolOriginalSchema = v.strictObject({
 export type MonidToolOriginal = v.InferOutput<typeof monidToolOriginalSchema>;
 
 /** A tool result: provider evidence, validation, review and exact stage return. */
-export const monidToolResultSchema = v.strictObject({
-  version: v.literal(MONID_RESULT_VERSION),
-  resultId: identifier,
-  originalId: identifier,
-  providerEvidenceRef: identifier,
-  normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
-  artifactHash: v.optional(digest),
-  artifactProvenance: v.optional(shortText(1024)),
-  schemaValidation: v.picklist(['passed', 'failed']),
-  domainValidation: v.picklist(['passed', 'failed']),
-  reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
-  stageReturn: identifier,
-});
+export const monidToolResultSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_RESULT_VERSION),
+    resultId: identifier,
+    originalId: identifier,
+    providerEvidenceRef: identifier,
+    normalizedResult: v.pipe(v.string(), v.maxLength(32_768)),
+    artifactHash: v.optional(digest),
+    artifactProvenance: v.optional(shortText(1024)),
+    schemaValidation: v.picklist(['passed', 'failed']),
+    domainValidation: v.picklist(['passed', 'failed']),
+    reviewDecision: v.picklist(['accepted', 'revision-needed', 'rejected']),
+    stageReturn: identifier,
+  }),
+  v.check(
+    (result) =>
+      result.reviewDecision !== 'accepted' ||
+      (result.schemaValidation === 'passed' && result.domainValidation === 'passed'),
+    'INVALID_MONID_RESULT_ACCEPTANCE',
+  ),
+);
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 
 /** A financial receipt: authenticated billing disposition for one original. */
@@ -363,10 +385,17 @@ export function isRouteExecutableForRoom(
   if (binding.expiresAt !== undefined && !(nowMs <= Date.parse(binding.expiresAt))) {
     return { executable: false, reason: 'MONID_BINDING_EXPIRED' };
   }
-  const requirement = profile.stageRequirements.find((stage) => stage.stageId === stageId);
-  if (requirement === undefined) {
+  const matches = profile.stageRequirements.filter((stage) => stage.stageId === stageId);
+  if (matches.length === 0) {
     return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_MISSING' };
   }
+  // The schema refuses duplicate stageIds, but a profile built in code
+  // (defaultProfileForRoom) never passes through it. Fail closed rather
+  // than let the first duplicate's allowedEffects govern the stage.
+  if (matches.length > 1) {
+    return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_DUPLICATE' };
+  }
+  const requirement = matches[0]!;
   const forbidden = route.effectClasses.filter(
     (effect) => !requirement.allowedEffects.includes(effect) || !profile.allowedEffects.includes(effect),
   );
@@ -408,7 +437,14 @@ export function defaultProfileForRoom(input: {
   continuationPoint: string;
   actorAssignment: { actorId: string; role: string };
 }): MonidRoomCapabilityProfile {
-  return {
+  // Validate the constructed profile against its own schema instead of
+  // returning one the contract itself rejects: empty stageRequirements
+  // derived an empty allowedEffects (both require minLength 1), a roomId
+  // over 186 characters overflowed the identifier cap once prefixed, and
+  // malformed digests/identifiers in the input passed through unchecked.
+  // Such a profile was only refused later, at parse time, far from the
+  // construction that produced it.
+  return parseRoomCapabilityProfile({
     version: MONID_PROFILE_VERSION,
     profileId: `monid-default-${input.roomId}`,
     sourceDefinitionHash: input.sourceDefinitionHash,
@@ -427,7 +463,7 @@ export function defaultProfileForRoom(input: {
     reviewer: input.reviewer,
     continuationPoint: input.continuationPoint,
     supersedes: undefined,
-  };
+  });
 }
 
 /**
@@ -444,13 +480,14 @@ export function unavailableCapabilities(
   const unavailable: Array<{ stageId: string; effectClass: MonidEffectClass; reason: string }> = [];
   for (const requirement of profile.stageRequirements) {
     for (const effect of requirement.allowedEffects) {
-      const covered = routes.some((route) => {
-        if (!route.effectClasses.includes(effect)) return false;
-        const check = isRouteExecutableForRoom(profile, route,
-          bindings.find((binding) => binding.routeId === route.routeId && binding.roomId === profile.roomId),
-          requirement.stageId, nowMs);
-        return check.executable;
-      });
+      // Any executable (route, binding) pair covers the effect. Taking only
+      // the first same-room binding for a route would let a stale disabled
+      // or expired binding listed before an enabled one falsely report the
+      // effect as unavailable.
+      const covered = routes.some((route) => route.effectClasses.includes(effect) &&
+        bindings.some((binding) => binding.routeId === route.routeId &&
+          binding.roomId === profile.roomId &&
+          isRouteExecutableForRoom(profile, route, binding, requirement.stageId, nowMs).executable));
       if (!covered) {
         unavailable.push({ stageId: requirement.stageId, effectClass: effect, reason: 'MONID_NO_ENABLED_ROUTE' });
       }

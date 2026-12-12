@@ -277,6 +277,22 @@ export function coordinatorWorkDecisionOutput(
       action_schema_issues: projectActionIssues(parsed.error.issues),
     });
   assert(parsed.success, "COORDINATOR_WORK_DECISION_INVALID", 502);
+  // The prompt's decision contract: an indispensable unmet need (or added
+  // authority, or no named capability) means plan:null and a stop for a
+  // new owner-reviewed quote; a plan is only the "otherwise" branch, with
+  // unmet_requirements:[] and requires_additional_authority:false. A plan
+  // paired with either flag declares the work both locally executable and
+  // not, and must not reach execution on the plan half alone.
+  const { assessment } = parsed.data;
+  if (
+    parsed.data.plan &&
+    (assessment.unmet_requirements.length > 0 ||
+      assessment.requires_additional_authority ||
+      assessment.required_capabilities.length === 0)
+  ) {
+    diagnostic?.({ structured_output_rejection: "contract" });
+    assert(false, "COORDINATOR_WORK_DECISION_INVALID", 502);
+  }
   if (parsed.data.plan)
     coordinatorPlanOutput(
       JSON.stringify(parsed.data.plan),

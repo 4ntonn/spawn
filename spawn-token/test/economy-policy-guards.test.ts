@@ -185,4 +185,28 @@ describe('economy policy stored audit and registry guards', () => {
     expect(result.reason).toBe('PROPOSAL_IDENTITY_MISMATCH');
     expect(result.proposal.owner_id).toBe(12345);
   });
+
+  it('returns a blocked verdict when the mismatched identity value is cyclic or shared', () => {
+    // structuredClone preserves cycles and shared references, so a cyclic
+    // agent_id reaches the deep-freeze of the blocked verdict; freezing
+    // must visit each object once (as isDeeplyFrozen does) instead of
+    // recursing until the stack overflows, and a doubling shared-object
+    // DAG must not be re-walked per reference.
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const cyclicResult = evaluateEconomyProposal(
+      binding, policy, { ...proposal, agent_id: cyclic as unknown as string }, [],
+    );
+    expect(cyclicResult.status).toBe('blocked');
+    expect(cyclicResult.reason).toBe('PROPOSAL_IDENTITY_MISMATCH');
+    expect(Object.isFrozen(cyclicResult.proposal.agent_id)).toBe(true);
+
+    let shared: Record<string, unknown> = { leaf: true };
+    for (let i = 0; i < 30; i++) shared = { left: shared, right: shared };
+    const sharedResult = evaluateEconomyProposal(
+      binding, policy, { ...proposal, agent_id: shared as unknown as string }, [],
+    );
+    expect(sharedResult.status).toBe('blocked');
+    expect(sharedResult.reason).toBe('PROPOSAL_IDENTITY_MISMATCH');
+  });
 });

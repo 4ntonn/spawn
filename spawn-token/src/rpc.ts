@@ -137,11 +137,20 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       requireCondition(message!=null&&typeof message==='object'&&typeof message.serialize==='function','MALFORMED_TRANSACTION_MESSAGE');
       let serialized:unknown;
       try{serialized=message.serialize();}catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
-      const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
-      requireCondition(typedArrayTag?.call(serialized)==='Uint8Array','MALFORMED_TRANSACTION_MESSAGE');
-      let message_base64:string;
-      try{message_base64=Buffer.from(Uint8Array.from(serialized as Uint8Array)).toString('base64');}
-      catch{throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');}
+      const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+      const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+      const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+      const typedArraySet=typedArrayProto.set;
+      let serializedBytes:Uint8Array;
+      try{
+        if(typedArrayTag.call(serialized)!=='Uint8Array')throw new TypeError();
+        const length=typedArrayLength.call(serialized) as number;
+        serializedBytes=new Uint8Array(new ArrayBuffer(length));
+        typedArraySet.call(serializedBytes,serialized as Uint8Array);
+      }catch{
+        throw new LaunchError('MALFORMED_TRANSACTION_MESSAGE');
+      }
+      const message_base64=Buffer.from(serializedBytes).toString('base64');
       return {message_base64,signatures,meta_err:metaErr,slot};
     },
     async getAccount(address,minimum_slot){

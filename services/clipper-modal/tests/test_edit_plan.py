@@ -29,7 +29,7 @@ def render_clip(manifest):
     plan = read_edit_manifest(manifest)
     return {"in_ms": plan["spans"][0]["source_in_ms"], "out_ms": plan["spans"][0]["source_out_ms"],
             "aspect": "9:16", "edit_manifest": manifest,
-            "put_url": "https://objects.example.test/output.mp4"}
+            "put_url": "https://objects.example.com/output.mp4"}
 
 
 class EditManifestTest(unittest.TestCase):
@@ -134,7 +134,7 @@ class EditManifestTest(unittest.TestCase):
         self.assertNotIn("caption_words", parsed)
 
     def test_worker_admission_binds_the_plan_and_keeps_legacy_request_unchanged(self):
-        request = {"job_id": "render_edit_fixture", "source_get_url": "https://objects.example.test/source.mp4",
+        request = {"job_id": "render_edit_fixture", "source_get_url": "https://objects.example.com/source.mp4",
                    "source_sha256": "ab" * 32, "source_bytes": 2000, "duration_ms": 6000,
                    "openshorts_commit": OPENSHORTS_COMMIT, "clips": [render_clip(fixture())]}
         parsed = parse_render_request(json.dumps(request).encode())
@@ -158,7 +158,7 @@ class EditManifestTest(unittest.TestCase):
         groups = [plan["caption_words"][index:index + 8] for index in range(0, 256, 8)]
         plan["captions"] = [{"from_ms": group[0]["from_ms"], "to_ms": group[-1]["to_ms"],
                              "text": " ".join(word["text"] for word in group)} for group in groups]
-        request = {"job_id": "render_unicode", "source_get_url": "https://objects.example.test/source.mp4",
+        request = {"job_id": "render_unicode", "source_get_url": "https://objects.example.com/source.mp4",
                    "source_sha256": plan["source_sha256"], "source_bytes": 2000, "duration_ms": 60_000,
                    "openshorts_commit": OPENSHORTS_COMMIT, "clips": [dict(clip, put_url=clip["put_url"] + str(index)) for index, clip in enumerate(render_clip(envelope(plan)) for _ in range(4))]}
         raw = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode()
@@ -194,7 +194,7 @@ class EditRenderTest(unittest.TestCase):
             plan["source_sha256"] = source_sha
             manifest = envelope(plan)
             request = parse_render_request(json.dumps({
-                "job_id": "render_edit_fixture", "source_get_url": "https://objects.example.test/source.mp4",
+                "job_id": "render_edit_fixture", "source_get_url": "https://objects.example.com/source.mp4",
                 "source_sha256": source_sha, "source_bytes": len(data), "duration_ms": 6000,
                 "openshorts_commit": OPENSHORTS_COMMIT, "clips": [render_clip(manifest)],
             }).encode())
@@ -204,7 +204,7 @@ class EditRenderTest(unittest.TestCase):
                 destination.write_bytes(data)
 
             def retained_output(url, body, content_type):
-                self.assertEqual((url, content_type), ("https://objects.example.test/output.mp4", "video/mp4"))
+                self.assertEqual((url, content_type), ("https://objects.example.com/output.mp4", "video/mp4"))
                 output.write_bytes(body)
 
             with patch("spawn_clipper.runner._download", side_effect=local_source), patch("spawn_clipper.runner._put", side_effect=retained_output):
