@@ -113,6 +113,10 @@ function contextsFromAtlas(o,atlas){
  check(atlas?.version===1&&Array.isArray(atlas.rooms)&&Array.isArray(atlas.native_targets),'atlas schema');
  const ids=atlas.rooms.map(r=>r.id),targets=atlas.native_targets.map(r=>r.id);
  check(ids.length===o.atlas.rooms&&targets.length===o.atlas.native_targets&&new Set([...ids,...targets]).size===ids.length+targets.length,'atlas room/target identities');
+ // Two native targets naming one native room claim the same installed room
+ // twice; the coverage schema requires room ids unique, so refuse it here too.
+ const nativeRoomIds=atlas.native_targets.map(t=>t.room_id);
+ check(nativeRoomIds.every(id=>typeof id==='string'&&id.length>0)&&new Set(nativeRoomIds).size===nativeRoomIds.length,'native target room identities');
  const validId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
  check([...ids,...targets].every(validId),'room id');
  const known=new Set([...ids,...targets]),contexts=[];
@@ -128,8 +132,13 @@ function contextsFromAtlas(o,atlas){
    contexts.push({key:'stage:'+room.id+':'+stage.id,kind:'stage',room:room.id,
     definition_hash:room.definition_hash,stage:stage.id,contributor:stage.contributor,evidence_kind:stage.evidence});
   }
+  const exchangeTargets=new Set();
   for(const [i,exchange] of room.exchanges.entries()){
-   check(known.has(exchange.target)&&typeof exchange.request==='string'&&exchange.request.length>0,'peer target '+room.id);
+   // One peer named twice is one direction, not two: the coverage schema
+   // requires exchange targets unique per room, and counting the repeat
+   // would inflate this room's peer-direction contexts.
+   check(known.has(exchange.target)&&!exchangeTargets.has(exchange.target)&&typeof exchange.request==='string'&&exchange.request.length>0,'peer direction '+room.id);
+   exchangeTargets.add(exchange.target);
    directions++;contexts.push({key:'direction:'+room.id+':'+i+':'+exchange.target,kind:'peer_direction',room:room.id,
     definition_hash:room.definition_hash,target:exchange.target,target_kind:targets.includes(exchange.target)?'native_target':'blueprint',direction_index:i});
   }
