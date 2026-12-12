@@ -18,6 +18,8 @@ const sameDecimal = (a: string, b: string) => {
   };
   return normalize(a) === normalize(b);
 };
+const BLANK_RENDERING_MODEL_REASON =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -54,7 +56,8 @@ export const model = z.object({
   },
 ).refine(
   (value) =>
-    value.available !== false || !!value.unavailable_reason?.trim(),
+    value.available !== false ||
+    !!value.unavailable_reason?.replace(BLANK_RENDERING_MODEL_REASON, "").trim(),
   {
     path: ["unavailable_reason"],
     message: "Unavailable model must include an unavailable_reason",
