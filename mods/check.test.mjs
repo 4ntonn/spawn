@@ -141,7 +141,7 @@ test("rejects invisible format characters embedded in the name", () => {
   // validated — the same spoof the U+2061-U+2064 rule above refuses. The
   // blank-only cases are already refused by the visible-text rule; these
   // embedded cases passed before.
-  for (const invisible of ["\u00ad", "\u034f", "\u180e"]) {
+  for (const invisible of ["\u00ad", "\u034f", "\u180e", "\u206a", "\u206f", "\ufff9", "\ufffb", "\u{e0001}", "\u{e0020}", "\u{e0041}", "\u{e007f}"]) {
     const m = structuredClone(validStyle);
     m.name = `Neon${invisible}Karaoke`;
     const errors = checkManifest(m);
