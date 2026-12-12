@@ -90,6 +90,18 @@ const result=spawnSync(process.execPath,[fileURLToPath(location),'--rows','netwo
 assert.notEqual(result.status,0);
 assert.match(result.stderr,/duplicate filter/);
  });
+ test('refuses duplicate JSON keys in the pinned atlas bytes',async ()=>{
+  const {createHash}=await import('node:crypto');
+  // Same atlas, but the rooms array is named twice: JSON.parse keeps only
+  // the last value, so a first-keeping reader sees a different atlas than
+  // the register built here. The blob pin is recomputed so only the
+  // duplicate key can refuse it.
+  const text=atlasBytes.toString('utf8');
+  const dup=Buffer.from(text.replace('"rooms":','"rooms":[],"rooms":'),'utf8');
+  const o=structuredClone(observation);
+  o.atlas.blob=createHash('sha1').update('blob '+dup.length+'\0').update(dup).digest('hex');
+  assert.throws(()=>build(o,dup),/duplicate key/);
+ });
  test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
   const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
   assert.throws(()=>build(observation,changedRole),/raw bytes required/);
