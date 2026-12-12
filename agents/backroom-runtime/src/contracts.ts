@@ -28,6 +28,14 @@ function isRealCalendarTimestamp(value: string): boolean {
   );
 }
 
+// valibot's isoTimestamp also admits offsets such as `+00` or ` +00:00` that
+// Date.parse cannot read (NaN), so an acceptedAt in that form would pass the
+// schema yet be unusable by any consumer comparing it as an instant (the
+// monid contracts already refuse the same forms). Require a finite parse.
+export function isReadableTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+
 const preferenceHash = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 export const workPreferenceSchema = v.strictObject({
   version: v.literal('spawn.accepted-work-preference.v1'), selectionId: identifier, releaseId: identifier, operationId: identifier,
@@ -71,7 +79,8 @@ export interface NativeDispatchIntent {
 }
 export const receiptSchema = v.strictObject({
   submissionId: identifier,
-  acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_RECEIPT_TIMESTAMP')),
+  acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_RECEIPT_TIMESTAMP'),
+    v.check(isReadableTimestamp, 'INVALID_RECEIPT_TIMESTAMP')),
   uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });

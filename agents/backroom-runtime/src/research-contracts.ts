@@ -3,7 +3,7 @@ import {
   NATIVE_RESEARCH_OWNER, NATIVE_RESEARCH_PROTOCOL, NATIVE_RESEARCH_NORMALIZATION,
   nativeResearchConversation, type NativeResearchBinding,
 } from './native-research-contract.ts';
-import { canonicalJson, requireCondition, sha256 } from './contracts.ts';
+import { canonicalJson, isReadableTimestamp, requireCondition, sha256 } from './contracts.ts';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -61,7 +61,7 @@ export const retainedResearchBindingSchema = v.strictObject({
   date_label: v.pipe(v.string(), v.regex(LEGACY_DATE_LABEL_PATTERN)),
 });
 export const researchAdmissionSchema = v.strictObject({
-  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isValidIsoCalendarDate)), uid: identifier,
+  submissionId: identifier, acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isValidIsoCalendarDate), v.check(isReadableTimestamp)), uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
 export const researchReplySchema = v.pipe(
