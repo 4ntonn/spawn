@@ -41,9 +41,22 @@ export function requireVisibleText(value: string, code: string): void {
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
+  const host = validatedLaunchHost(value, maxBytes);
+  // RFC 2606 reserves the .example TLD. Second-level names such as example.com remain valid.
+  requireCondition(!host.endsWith('.example'), 'INVALID_PUBLIC_URL');
+}
+
+// Only for reconstructing a previously prepared creation during receipt verification.
+// Before the .example rule, these launches still had to pass all other host checks.
+export function validateStoredLaunchUri(value: unknown): void {
+  validatedLaunchHost(value, 200);
+}
+
+function validatedLaunchHost(value: unknown, maxBytes: number): string {
   const host = validatedHttpsHost(value, maxBytes);
   // Special-use .onion (RFC 7686) and .alt (RFC 9476) names are never public DNS names.
   requireCondition(!host.endsWith('.onion') && !host.endsWith('.alt'), 'INVALID_PUBLIC_URL');
+  return host;
 }
 
 // The pre-#1496 writer could record these suffixes. This check is for comparing
