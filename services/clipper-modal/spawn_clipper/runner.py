@@ -467,11 +467,25 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         capture.release()
 
 
+def _nine_sixteen_window(frame_aspect: float) -> tuple[float, float]:
+    """Width and height share of the largest 9:16 window of a displayed picture.
+
+    A picture wider than 9:16 keeps its full height. A taller one (a 9:19.5
+    or 9:20 phone recording) keeps its full width instead: the manual render
+    scales the crop to 720x1280, so a full-frame crop squeezed it vertically.
+    """
+    if frame_aspect >= 9 / 16:
+        return (9 / 16) / frame_aspect, 1
+    return 1.0, frame_aspect / (9 / 16)
+
+
 def _crop_around(face: dict, frame_aspect: float) -> dict:
-    norm_w = min(1.0, (9 / 16) / frame_aspect)
+    norm_w, norm_h = _nine_sixteen_window(frame_aspect)
     center = face["x"] + face["width"] / 2
     x = min(max(0.0, center - norm_w / 2), 1 - norm_w)
-    return {"x": x, "y": 0, "width": norm_w, "height": 1}
+    middle = face["y"] + face["height"] / 2
+    y = min(max(0.0, middle - norm_h / 2), 1 - norm_h) if norm_h < 1 else 0
+    return {"x": x, "y": y, "width": norm_w, "height": norm_h}
 
 
 def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) -> dict | None:
@@ -479,8 +493,8 @@ def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) ->
         return {"x": 0, "y": 0, "width": 1, "height": 1} if aspect == "16:9" else None
     # A 9:16 window of the picture as displayed, not of its stored pixel grid.
     ratio = frame["width"] * sample_aspect / frame["height"]
-    width = min(1.0, (9 / 16) / ratio)
-    return {"x": (1 - width) / 2, "y": 0, "width": width, "height": 1}
+    width, height = _nine_sixteen_window(ratio)
+    return {"x": (1 - width) / 2, "y": (1 - height) / 2 if height < 1 else 0, "width": width, "height": height}
 
 
 def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
