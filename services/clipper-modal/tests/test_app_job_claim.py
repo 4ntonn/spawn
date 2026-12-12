@@ -139,6 +139,9 @@ class _Request:
     async def body(self):
         return self._body
 
+    async def stream(self):
+        yield self._body
+
 
 def _job_body():
     return json.dumps({
