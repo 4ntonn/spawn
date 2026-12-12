@@ -274,6 +274,31 @@ export const artifact = z.object({
     value.provenance.input_artifact_ids,
     "input_artifact_ids",
   );
+  // An artifact cannot be its own input, nor the diff/review it bundles:
+  // provenance and code_diff_review references name the earlier artifacts
+  // this one was derived from, so a self-reference is a derivation cycle
+  // of length one.
+  const selfInput = value.provenance.input_artifact_ids.indexOf(
+    value.artifact_id,
+  );
+  if (selfInput !== -1) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "input_artifact_ids", selfInput],
+      message: "Artifact must not list itself in input_artifact_ids",
+    });
+  }
+  if (
+    value.content.type === "code_diff_review" &&
+    (value.content.diff_artifact_id === value.artifact_id ||
+      value.content.review_artifact_id === value.artifact_id)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["content"],
+      message: "code_diff_review must not reference its own artifact",
+    });
+  }
 });
 const attempt = z.enum([
   "queued",
