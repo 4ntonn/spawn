@@ -321,6 +321,9 @@ export const capability = z.object({
 }).refine((value) => !value.available || value.reason === null, {
   path: ["reason"],
   message: "Available capability must not include a reason",
+}).refine((value) => value.available || !!value.reason?.trim(), {
+  path: ["reason"],
+  message: "Unavailable capability must include a reason",
 });
 export const room = z
   .object({

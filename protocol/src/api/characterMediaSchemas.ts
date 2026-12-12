@@ -435,6 +435,10 @@ export const characterCapabilities = z
   .refine((value) => !value.available || value.reason === null, {
     path: ["reason"],
     message: "Available character capabilities must not include a reason",
+  })
+  .refine((value) => value.available || !!value.reason?.trim(), {
+    path: ["reason"],
+    message: "Unavailable character capabilities must include a reason",
   });
 export const characterWorkflow = z
   .object({
