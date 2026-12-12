@@ -220,7 +220,10 @@ function isPrivateIpv6Host(host) {
 // name a public https host: IETF protocol assignments 192.0.0.0/24
 // (RFC 6890), TEST-NET-1 192.0.2.0/24, TEST-NET-2 198.51.100.0/24 and
 // TEST-NET-3 203.0.113.0/24 (RFC 5737), and benchmarking 198.18.0.0/15
-// (RFC 2544). The ::ffff: mapped and :: compatible forms name the same
+// (RFC 2544). The deprecated 6to4 relay anycast prefix 192.88.99.0/24
+// (RFC 7526) must not be reassigned except by IETF Standards Action, and
+// the 6a44-relay anycast address inside it is not globally reachable.
+// The ::ffff: mapped and :: compatible forms name the same
 // hosts, so they are refused too. Inside 192.0.0.0/24 only two
 // assignments are globally reachable per the IANA registry and stay
 // public: 192.0.0.9 (PCP anycast, RFC 7723) and 192.0.0.10 (TURN
@@ -236,6 +239,7 @@ function isSpecialUseIpv4(first, second, third, fourth) {
     (first === 192 && second === 0 && third === 0 &&
       fourth !== 9 && fourth !== 10) ||
     (first === 192 && second === 0 && third === 2) ||
+    (first === 192 && second === 88 && third === 99) ||
     (first === 198 && second === 51 && third === 100) ||
     (first === 203 && second === 0 && third === 113) ||
     (first === 198 && second >= 18 && second <= 19)
