@@ -230,6 +230,51 @@ const characterRequestBase = z.discriminatedUnion("kind", [
           value.frame_images.length
       )
         issue.addIssue({ code: "custom", message: "Duplicate keyframe role" });
+      // The same artifact may legitimately repeat (identity + style, or
+      // first + last frame), but every pin naming that artifact_id must
+      // describe the same artifact: a different owner, project, hash or
+      // mime type is a contradictory pin, not a second reference.
+      // One shared map across both lists: the invariant is per request,
+      // so a pin in frame_images must also agree with any pin for the
+      // same artifact_id in input_references (and vice versa).
+      const pins = new Map<string, string>();
+      const checkPins = (
+        artifacts: readonly {
+          artifact_id: string;
+          owner_id: string;
+          project_id: string;
+          sha256: string;
+          mime_type: string;
+        }[],
+        path: string,
+      ) => {
+        for (const artifact of artifacts) {
+          const pin = [
+            artifact.owner_id,
+            artifact.project_id,
+            artifact.sha256,
+            artifact.mime_type,
+          ].join("\0");
+          const seen = pins.get(artifact.artifact_id);
+          if (seen !== undefined && seen !== pin)
+            issue.addIssue({
+              code: "custom",
+              path: [path],
+              message: "Conflicting pins for the same artifact_id",
+            });
+          pins.set(artifact.artifact_id, pin);
+        }
+      };
+      if (value.input_references)
+        checkPins(
+          value.input_references.map((ref) => ref.artifact),
+          "input_references",
+        );
+      if (value.frame_images)
+        checkPins(
+          value.frame_images.map((frame) => frame.artifact),
+          "frame_images",
+        );
     }),
 ]);
 const nativeRequestRefinement = (
