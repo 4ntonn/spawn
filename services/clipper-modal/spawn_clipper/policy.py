@@ -294,6 +294,16 @@ def assert_public_addresses(addresses: list[str]) -> None:
                 isinstance(address, ipaddress.IPv6Address)
                 and int(address) >> 108 == 0x3FFF0
             )
+            # Deprecated 6to4 relay anycast 192.88.99.0/24 (RFC 7526)
+            # likewise reports is_global and neither private nor reserved
+            # in ipaddress, yet the prefix must not be reassigned and
+            # never names a public import host. The mapped form reaches
+            # here already unwrapped above, so ::ffff:192.88.99.1 is
+            # refused by the same check.
+            or (
+                isinstance(address, ipaddress.IPv4Address)
+                and int(address) >> 8 == 0xC05863
+            )
             or address.is_private
             or address.is_unspecified
         ):
