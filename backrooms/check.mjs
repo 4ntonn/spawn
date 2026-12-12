@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -123,9 +123,23 @@ function exactKeys(errors, where, value, required, optional = []) {
     check(errors, where, required.includes(key) || optional.includes(key), `unknown field "${key}"`);
   return true;
 }
+// Default-ignorable format characters and the blank-rendering fillers
+// outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul
+// fillers) survive trim(), so text made only of them passes a non-empty
+// check yet renders blank in the listing — and two different blank room
+// names would defeat the uniqueness rule. Strip them from a validation
+// copy only, so joiners inside visible text keep working. Same rule
+// mods/check.mjs applies to mod display text since #1314.
+function hasVisibleText(value) {
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+}
 function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
+  // Optional prose may legitimately be empty, but a value that is present
+  // must still render as something.
+  if (required || value.trim().length > 0)
+    check(errors, where, hasVisibleText(value), "must contain visible text");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the room would carry a different text
@@ -193,6 +207,7 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
+          check(errors, at + ".shot_id", hasVisibleText(shot.shot_id), "must contain visible text");
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
@@ -226,7 +241,10 @@ export function checkTemplate(template, where, status) {
   if (!exactKeys(errors, where, template, TEMPLATE_KEYS)) return errors;
   check(errors, where + ".seed_id", typeof template.seed_id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(template.seed_id) && template.seed_id.length <= 64,
     "must be lowercase letters, digits and single hyphens, at most 64 characters (for example \"spool-21\")");
-  check(errors, where + ".template_version", Number.isInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
+  // A version past the safe-integer range cannot name one revision: JSON
+  // 9007199254740993 parses to 9007199254740992, so two distinct template
+  // versions would validate as the same one.
+  check(errors, where + ".template_version", Number.isSafeInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048);
@@ -236,7 +254,18 @@ export function checkTemplate(template, where, status) {
   text(errors, where + ".purpose", template.purpose, 4096);
   text(errors, where + ".input_brief", template.input_brief, 16384);
   if (typeof template.input_brief === "string")
-    check(errors, where + ".input_brief", /\[[^\[\]\n]*\S[^\[\]\n]*\]/.test(template.input_brief), "must contain at least one [placeholder]");
+    // \S is not enough: a bracket holding only blank-rendering characters
+    // ("[\u200b]", "[\u2800]") matches \S yet names no field a customer can
+    // see or fill in, the same reason a whitespace-only bracket is refused.
+    // Default-ignorable format characters and the blank fillers outside
+    // that property (U+2800, U+115F/U+3164/U+FFA0) are stripped from a
+    // validation copy of each bracket's contents; a placeholder counts
+    // only when visible text remains, so such characters inside a visible
+    // name stay allowed.
+    check(errors, where + ".input_brief",
+      [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0),
+      "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384);
   checkConfig(errors, where + ".config", template.kind, template.config);
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
@@ -281,9 +310,37 @@ export function checkTemplate(template, where, status) {
   return errors;
 }
 
+// Every sibling checker bounds its input before parsing (connector
+// manifests 64 KiB, host catalog captures 8 MiB, mod manifests bounded
+// too); the catalogue and proposal files here were read whole unbounded,
+// so a padded multi-megabyte file was loaded and duplicate-scanned before
+// any field cap ran. 8 MiB matches check-catalog's capture bound and is
+// far above any template the field caps admit (~230 KiB decoded).
+const MAX_JSON_BYTES = 8 * 1024 * 1024;
 async function json(path) {
+  let bytes;
+  let handle;
   try {
-    return parseManifestJson(utf8.decode(await readFile(path)));
+    handle = await open(path, "r");
+    const info = await handle.stat();
+    if (info.size > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    const buf = Buffer.allocUnsafe(MAX_JSON_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    bytes = buf.subarray(0, offset);
+  } catch (error) {
+    if (error.message === `must be at most ${MAX_JSON_BYTES} bytes`) throw error;
+    throw new Error(`not valid JSON (${error.message})`);
+  } finally {
+    await handle?.close();
+  }
+  try {
+    return parseManifestJson(utf8.decode(bytes));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
@@ -337,7 +394,12 @@ async function main() {
   if (
     catalogueParsed &&
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
-    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+    // The catalogue is the seeded platform rooms (six in v1): an emptied
+    // or truncated templates list must fail here, not pass as a valid
+    // catalogue of zero rooms and seed nothing.
+    check(errors, `${catalogueWhere} templates`,
+      Array.isArray(catalogue.templates) && catalogue.templates.length >= 1,
+      "must be a list of at least one room")
   ) {
     check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
       'must be "spawn.platform-room-seeds.v1"');
@@ -356,12 +418,13 @@ async function main() {
       // validated. The prose fields get these guards through text(); the
       // catalogue id is checked inline in main(), like shot_id in
       // checkTemplate, so it needs them here.
+      check(errors, `${catalogueWhere}.catalogue_id`, hasVisibleText(catalogue.catalogue_id), "must contain visible text");
       check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
       check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");
     }
     check(errors, `${catalogueWhere}.catalogue_version`,
-      Number.isInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
+      Number.isSafeInteger(catalogue.catalogue_version) && catalogue.catalogue_version >= 1,
       "must be a whole number, 1 or more");
     // The source pin is the provenance of the seeded rooms: a missing or
     // malformed path/commit/hash would let the catalogue claim a source it
@@ -471,9 +534,22 @@ async function main() {
 // alias compared unequal here and the checker exited 0 without validating
 // anything. Compare real paths instead, like mods/check.mjs does.
 function isCliEntry(entryArg) {
-  if (typeof import.meta.main === 'boolean') return import.meta.main;
-  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
-  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
+  // Only a true main short-circuits: a preloaded module keeps main === false when Node then
+  // runs it as the entry point, so false must fall through to the realpath comparison.
+  // An inline (-e) caller naming this file must not trigger the CLI body.
+  if (typeof import.meta.main === "boolean" && import.meta.main) return true;
+  if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  // A --entry-url entry arrives as a file: URL, not a filesystem path.
+  let entryPath = entryArg;
+  if (entryPath.startsWith("file:")) {
+    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  }
+  const self = fileURLToPath(import.meta.url);
+  const entry = resolve(entryPath);
+  try {
+    return realpathSync(self) === realpathSync(entry);
+  } catch {
+    return self === entry;
+  }
 }
 if (isCliEntry(process.argv[1])) await main();

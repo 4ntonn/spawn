@@ -30,7 +30,7 @@ A maintainer reviews taste, licensing and honesty, then adds it to SPAWN's mod c
 | --- | --- |
 | `schema_version` | `"spawn.mod.v1"` |
 | `id` | Lowercase letters, digits and single hyphens, at most 64 characters. Must match the folder name. |
-| `version` | A whole number, 1 or more |
+| `version` | A whole number from 1 to 10000 |
 | `kind` | `"caption-style"` or `"clip-recipe"` |
 | `name` | Up to 60 characters, no markup |
 | `description` | Up to 200 characters, no markup |

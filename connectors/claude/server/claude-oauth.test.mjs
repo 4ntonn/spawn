@@ -176,7 +176,7 @@ test("a valid Claude hosted-app authorize request resolves through CIMD", async 
   assert.equal(result.resource, MCP_URL);
   assert.equal(result.state, "xyz");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].init.redirect, "error");
+  assert.equal(calls[0].init.redirect, "manual");
   // Second request is served from cache.
   await oauth.validateAuthorizeRequest(authorizeParams());
   assert.equal(calls.length, 1);
@@ -282,6 +282,13 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     hostedDoc({ grant_types: ["client_credentials"] }),
     hostedDoc({ grant_types: ["authorization_code", "password"] }),
     hostedDoc({ response_types: ["token"] }),
+    // An empty list declares no usable flow; it must not pass vacuously
+    // the way grant_types: [] and redirect_uris: [] already fail.
+    hostedDoc({ response_types: [] }),
+    // A declared scope with no overlap with the ceiling leaves the client
+    // with no scopes at all, and a non-string scope is not client metadata.
+    hostedDoc({ scope: FORBIDDEN_SCOPES.join(" ") }),
+    hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],
   ];
@@ -298,6 +305,10 @@ test("fetch failures, non-JSON, oversize and HTTP errors are refused", async () 
     new Response(big, { headers: { "content-type": "application/json" } }),
     new Response("{not json", { headers: { "content-type": "application/json" } }),
     new Response("", { status: 500 }),
+    new Response(JSON.stringify(hostedDoc()), {
+      status: 302,
+      headers: { "content-type": "application/json", location: "https://claude.ai/elsewhere" },
+    }),
   ];
   for (const res of responses) {
     const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
@@ -398,4 +409,72 @@ test("published Claude metadata allows PKCE and refresh without enabling JWT bea
   assert.deepEqual(client.redirectUris, [CLAUDE_HOSTED_CALLBACK]);
   assert.deepEqual(client.grantTypes, ["authorization_code", "refresh_token"]);
   await rejects(oauth.validateTokenClient({ client_id: HOSTED_ID, grant_type: jwtBearer }), "unauthorized_client");
+});
+
+test("authorize: duplicated parameters are rejected in either order (RFC 6749 §3.1)", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+
+  // A second redirect_uri must not ride along behind the registered one
+  // (params.get is first-wins here; a last-wins host would redirect to it),
+  // and a registered one must not rescue a request that leads with another.
+  const goodFirst = authorizeParams();
+  goodFirst.append("redirect_uri", "https://evil.example/cb");
+  await rejects(oauth.validateAuthorizeRequest(goodFirst), "invalid_request");
+  const evilFirst = authorizeParams({ redirect_uri: "https://evil.example/cb" });
+  evilFirst.append("redirect_uri", CLAUDE_HOSTED_CALLBACK);
+  await rejects(oauth.validateAuthorizeRequest(evilFirst), "invalid_request");
+
+  // Duplicated client_id: neither the CIMD id nor the pre-registered
+  // `claude` id may hide behind the other (the latter would otherwise
+  // return null and hand the request to the host's pre-registered path).
+  const cimdFirst = authorizeParams();
+  cimdFirst.append("client_id", "claude");
+  await rejects(oauth.validateAuthorizeRequest(cimdFirst), "invalid_request");
+  const preregisteredFirst = authorizeParams({ client_id: "claude" });
+  preregisteredFirst.append("client_id", HOSTED_ID);
+  await assert.rejects(
+    oauth.validateAuthorizeRequest(preregisteredFirst),
+    (err) =>
+      err instanceof OAuthError &&
+      err.code === "invalid_request" &&
+      /duplicate parameter: client_id/.test(err.message) &&
+      err.redirectable === false,
+  );
+
+  const dupChallenge = authorizeParams();
+  dupChallenge.append("code_challenge", "attacker-controlled-challenge");
+  await rejects(oauth.validateAuthorizeRequest(dupChallenge), "invalid_request");
+});
+
+test("token: duplicated parameters are rejected in either order (RFC 6749 §3.1)", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+
+  // grant_type=refresh_token first skips the code_verifier check in
+  // validateTokenClient (which returns only the client), while a host
+  // re-reading grant_type last-wins would redeem an authorization code.
+  const refreshFirst = new URLSearchParams({
+    client_id: HOSTED_ID,
+    grant_type: "refresh_token",
+    refresh_token: "r",
+  });
+  refreshFirst.append("grant_type", "authorization_code");
+  await rejects(oauth.validateTokenClient(refreshFirst), "invalid_request");
+
+  const codeFirst = new URLSearchParams({
+    client_id: HOSTED_ID,
+    grant_type: "authorization_code",
+    code: "c",
+    code_verifier: "v",
+  });
+  codeFirst.append("grant_type", "refresh_token");
+  await rejects(oauth.validateTokenClient(codeFirst), "invalid_request");
+
+  const dupClient = new URLSearchParams({
+    client_id: "claude",
+    grant_type: "authorization_code",
+    code: "c",
+    code_verifier: "v",
+  });
+  dupClient.append("client_id", HOSTED_ID);
+  await rejects(oauth.validateTokenClient(dupClient), "invalid_request");
 });

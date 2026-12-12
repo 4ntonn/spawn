@@ -20,7 +20,10 @@ function decodeStrictBase64(value:unknown):Buffer{
  return decoded;
 }
 function assertValidSignature(signature:unknown):asserts signature is string {
- requireCondition(typeof signature==='string'&&signature.length>0,'INVALID_TRANSACTION_SIGNATURE');
+ // A 64-byte signature is at most 88 base58 characters; cap before decoding
+ // like the launch receipt verifier, since bs58 decoding is quadratic in
+ // input length (20,000 chars took ~3.9s locally before being refused).
+ requireCondition(typeof signature==='string'&&signature.length>0&&signature.length<=128,'INVALID_TRANSACTION_SIGNATURE');
  let decoded:Uint8Array;
  try{decoded=bs58.decode(signature);}catch{throw new LaunchError('INVALID_TRANSACTION_SIGNATURE');}
  requireCondition(decoded.length===64&&signature!==ZERO_SIGNATURE,'INVALID_TRANSACTION_SIGNATURE');

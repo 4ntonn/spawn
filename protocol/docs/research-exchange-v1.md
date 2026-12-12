@@ -14,7 +14,7 @@ A coordinator retains an agenda, question and assignment. Separate source/target
 
 ### Retained Git paths
 
-Fresh Git-source admission and capture reject Windows reserved device names, forbidden filename characters and case-colliding selected paths. `parseRetainedEnvelope` validates stored v1 envelopes with the original case-sensitive path grammar so previously accepted records remain readable under current authority. Retained snapshot reads, consent reads and revocation, exact transport replays and receipt recovery preserve the original paths, bytes and digest inputs. They do not normalize or rename files, create a new grant, or permit filesystem materialization. A replay must match an existing stored original; a new append, receive, consent or capture still passes the stricter portable-path validation.
+Fresh Git-source admission and capture reject Windows reserved device names, forbidden filename characters and case-colliding selected paths. `parseRetainedEnvelope` validates stored v1 envelopes with the original case-sensitive path grammar so previously accepted records remain readable under current authority. Retained snapshot reads, consent reads and revocation, exact transport replays and receipt recovery preserve the original paths, bytes and digest inputs. They do not normalize or rename files, create a new grant, or permit filesystem materialization. A replay must match an existing stored original; a new append, receive, consent or capture still passes the stricter portable-path validation. Detached execution verification reads the candidate delivery as a stored original with `verifyRetainedEnvelope`, so replay, attachment and reverification of a retained stage keep the same paths and envelope digest.
 
 ### Conversation and review
 

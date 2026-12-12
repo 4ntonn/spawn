@@ -98,7 +98,7 @@ Run `check` to obtain that scope. Obtain a separate `publish_case_study` record 
 
 ```sh
 node --test examples/bull-commission/pilot-package.test.mjs
-node --experimental-transform-types --test examples/bull-commission/*.test.mjs
+node --test examples/bull-commission/*.test.mjs
 ```
 
 The second command uses the existing protocol dependencies. The tests run the actual CLI with empty and synthetic packages, exercise exact-scope changes and refusal paths, and check that raw private content does not appear in output. They establish local package behavior. Mounted operational recovery, production deployment, live funds, external operator identity, accepted service delivery and public consent need their own evidence.
