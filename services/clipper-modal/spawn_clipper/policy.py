@@ -327,6 +327,55 @@ def classify_import_url(url: str) -> tuple[str, str, tuple[str, ...]]:
     return "direct", "direct", ()
 
 
+_UNRESERVED = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+)
+_PERCENT_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+
+
+def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
+    """The object a signed URL names, ignoring how it was signed.
+
+    A presigned GET and a presigned PUT for one object never share a
+    string: the signature covers the method, so the query differs even
+    when both name the same object. Whole-URL comparison therefore let a
+    PUT land on the source object (or on another clip) whenever it was
+    signed separately, which is how signed URLs always arrive. Host case,
+    a trailing root dot, the default port, percent-encoded unreserved
+    characters and dot segments are likewise spellings of one object, so
+    the key folds them; the query and fragment, which carry the
+    authorization rather than the object identity, are dropped.
+    """
+    parsed = _parse_url(url, "REQUEST_INVALID")
+    host = (parsed.hostname or "").lower().removesuffix(".")
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if port == 443:
+        port = None
+
+    def unescape(match: re.Match) -> str:
+        char = chr(int(match.group(1), 16))
+        return char if char in _UNRESERVED else "%" + match.group(1).upper()
+
+    segments: list[str] = []
+    for segment in _PERCENT_ESCAPE.sub(unescape, parsed.path or "/").split("/"):
+        if segment == ".":
+            continue
+        if segment == "..":
+            if segments:
+                segments.pop()
+            continue
+        segments.append(segment)
+    path = "/".join(segments)
+    if parsed.path.endswith(("/.", "/..")) and not path.endswith("/"):
+        path += "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    return (parsed.scheme.lower(), host, port, path)
+
+
 def parse_import_request(raw: bytes) -> dict:
     """An import names one public link and one signed upload URL. Nothing is published."""
     if len(raw) > MAX_REQUEST_BYTES:
@@ -353,7 +402,7 @@ def parse_import_request(raw: bytes) -> dict:
     classify_import_url(payload.get("source_url"))
     # A PUT back onto the direct source URL overwrites the object being
     # imported; duplicate write targets are refused within a job below.
-    if put == payload.get("source_url"):
+    if _object_url_key(put) == _object_url_key(payload.get("source_url")):
         raise PolicyError("REQUEST_INVALID")
     size = payload.get("max_bytes")
     duration = payload.get("max_duration_ms")
@@ -425,7 +474,8 @@ def parse_job_request(raw: bytes) -> dict:
     # Every signed URL in the job names a different object: a suggestion or
     # clip PUT reusing the source GET URL (or each other's) overwrites the
     # object another role is still reading or writing.
-    role_urls = [payload["source_get_url"], payload["suggestion_put_url"], *urls]
+    role_urls = [_object_url_key(url) for url in
+                 (payload["source_get_url"], payload["suggestion_put_url"], *urls)]
     if len(set(role_urls)) != len(role_urls):
         raise PolicyError("REQUEST_INVALID")
     return payload
@@ -699,7 +749,7 @@ def parse_render_request(raw: bytes) -> dict:
     if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
         raise PolicyError("REQUEST_INVALID")
     # A clip PUT reusing the source GET URL overwrites the source object.
-    put_urls = {source}
+    put_urls = {_object_url_key(source)}
     for clip in clips:
         if not isinstance(clip, dict):
             raise PolicyError("REQUEST_INVALID")
@@ -707,9 +757,9 @@ def parse_render_request(raw: bytes) -> dict:
         if not isinstance(put, str):
             raise PolicyError("REQUEST_INVALID")
         assert_direct_source_url(put)
-        if put in put_urls:
+        if _object_url_key(put) in put_urls:
             raise PolicyError("REQUEST_INVALID")
-        put_urls.add(put)
+        put_urls.add(_object_url_key(put))
         start = clip.get("in_ms")
         end = clip.get("out_ms")
         if (
