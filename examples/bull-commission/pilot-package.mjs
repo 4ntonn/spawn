@@ -2,7 +2,7 @@ import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { readRegularFileBounded } from '../../connectors/check-catalog.mjs';
+import { parseManifestJson, readRegularFileBounded } from '../../connectors/check-catalog.mjs';
 
 const MANIFEST_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
@@ -14,7 +14,11 @@ const KINDS = ['build', 'listing', 'verifier', 'service_qualification', 'terms',
 const EVENTS = ['inquiry', 'quote', 'funded', 'reviewed_delivery', 'released', 'refunded',
   'referral_attribution', 'referral_paid'];
 const id = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,63}$/.test(value);
-const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value && !/[\x00-\x1f\x7f]/.test(value);
+// Opaque refs are identities compared across records and shown to reviewers:
+// bidi/zero-width format characters spoof them, C1 controls corrupt them, and
+// a lone surrogate is not a Unicode scalar value another reader can reproduce.
+const opaque = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value &&
+  value.isWellFormed() && !/[\x00-\x1f\x7f-\x9f\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069]/u.test(value);
 const hash = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 const uint = value => Number.isSafeInteger(value) && value >= 0;
 const nullable = (value, predicate) => value === null || predicate(value);
@@ -39,7 +43,7 @@ function array(value, limit, predicate, code = 'invalid_manifest') {
 
 function json(bytes) {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return parseManifestJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new Error('invalid_json');
   }
@@ -82,9 +86,14 @@ function validateManifest(manifest) {
     'invalid_manifest');
   requireCondition(manifest.evidence !== null && typeof manifest.evidence === 'object' && !Array.isArray(manifest.evidence) &&
     Object.keys(manifest.evidence).length <= 128, 'invalid_evidence_index');
+  const evidencePaths = new Set();
   for (const [key, entry] of Object.entries(manifest.evidence)) {
     object(entry, ['path', 'sha256', 'kind'], 'invalid_evidence_index');
     requireCondition(id(key) && opaque(entry.path) && hash(entry.sha256) && KINDS.includes(entry.kind), 'invalid_evidence_index');
+    // One file indexed under two refs (say terms and selected input) lets a
+    // single artifact satisfy two distinct evidence roles in the scope.
+    requireCondition(!evidencePaths.has(entry.path), 'duplicate_evidence_path');
+    evidencePaths.add(entry.path);
   }
   const disclosure = manifest.disclosure;
   object(disclosure, ['selected_evidence', 'proposed_publication_target', 'proposed_claims_evidence', 'partner', 'consent_evidence']);

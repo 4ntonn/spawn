@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   isOutsideTemplate,
   prepareRegistered,
@@ -140,4 +140,34 @@ test("CLI still reports its usage when it is reached through a symlinked directo
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("CLI does not run when imported by an inline caller, but still runs preloaded as the entry point", () => {
+  const script = join(HERE, "prepare-registered.mjs");
+
+  // An inline (-e) caller naming this file as argv[1] must not trigger the CLI body.
+  const inline = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);", script],
+    { encoding: "utf8" },
+  );
+  assert.equal(inline.status, 0, inline.stderr);
+  assert.equal(inline.stdout, "");
+  assert.equal(inline.stderr, "");
+
+  // A preloaded run as the entry point still reports usage like a direct run.
+  const preloaded = spawnSync(process.execPath, ["--import", script, script], { encoding: "utf8" });
+  assert.equal(preloaded.status, 1);
+  assert.match(preloaded.stderr, /^Usage: node connectors\/openai\/prepare-registered\.mjs /);
+
+  // A --entry-url entry arrives as a file: URL; preloaded that way the CLI
+  // must still report its usage error, not exit 0 silently.
+  const entryUrl = spawnSync(
+    process.execPath,
+    ["--import", script, "--entry-url", pathToFileURL(script).href],
+    { encoding: "utf8" },
+  );
+  assert.equal(entryUrl.status, 1);
+  // --entry-url prints an ExperimentalWarning to stderr before the usage.
+  assert.match(entryUrl.stderr, /(^|\n)Usage: node connectors\/openai\/prepare-registered\.mjs /);
 });

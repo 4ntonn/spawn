@@ -14,6 +14,8 @@ import time
 import modal
 
 from spawn_clipper.policy import (
+    MAX_RENDER_REQUEST_BYTES,
+    MAX_REQUEST_BYTES,
     OPENSHORTS_COMMIT,
     PIN_PATH,
     PolicyError,
@@ -339,6 +341,41 @@ def _format_import_view(job_id: str, row: dict | None) -> dict:
     return view
 
 
+async def _read_capped_body(request, limit: int) -> bytes | None:
+    """Read a request body up to ``limit`` bytes, or None when it is larger.
+
+    The signature covers the whole body, so it can only be verified after
+    the body is read; reading it unbounded first would let an unauthenticated
+    caller make this worker materialize an arbitrarily large body before the
+    size caps in policy.py ever run. Stream instead and stop as soon as the
+    route's cap is exceeded, without consuming the rest. A declared
+    Content-Length past the cap is refused without reading at all; the
+    streamed count still decides for chunked or understated lengths.
+    """
+    declared = request.headers.get("content-length")
+    if isinstance(declared, str):
+        declared = declared.strip()
+        # Compare by length first: int() refuses absurdly long digit strings.
+        if declared.isascii() and declared.isdigit() and (
+            len(declared) > len(str(limit)) or int(declared) > limit
+        ):
+            return None
+    chunks = []
+    total = 0
+    stream = request.stream()
+    try:
+        async for chunk in stream:
+            total += len(chunk)
+            if total > limit:
+                return None
+            chunks.append(chunk)
+    finally:
+        aclose = getattr(stream, "aclose", None)
+        if aclose is not None:
+            await aclose()
+    return b"".join(chunks)
+
+
 def _secret() -> str:
     secret = os.environ.get("SPAWN_CLIP_MODAL_SECRET", "")
     if not secret:
@@ -424,7 +461,9 @@ def api():
 
     @web.post("/v1/jobs")
     async def create(request: Request):
-        body = await request.body()
+        body = await _read_capped_body(request, MAX_REQUEST_BYTES)
+        if body is None:
+            return JSONResponse({"error": "REQUEST_TOO_LARGE"}, status_code=413)
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
@@ -462,7 +501,9 @@ def api():
 
     @web.post("/v1/renders")
     async def render(request: Request):
-        body = await request.body()
+        body = await _read_capped_body(request, MAX_RENDER_REQUEST_BYTES)
+        if body is None:
+            return JSONResponse({"error": "REQUEST_TOO_LARGE"}, status_code=413)
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
@@ -494,7 +535,9 @@ def api():
 
     @web.post("/v1/imports")
     async def create_import(request: Request):
-        body = await request.body()
+        body = await _read_capped_body(request, MAX_REQUEST_BYTES)
+        if body is None:
+            return JSONResponse({"error": "REQUEST_TOO_LARGE"}, status_code=413)
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         try:
@@ -529,7 +572,9 @@ def api():
 
     @web.post("/v1/imports/{job_id}/cancel")
     async def import_cancel(job_id: str, request: Request):
-        body = await request.body()
+        body = await _read_capped_body(request, MAX_REQUEST_BYTES)
+        if body is None:
+            return JSONResponse({"error": "REQUEST_TOO_LARGE"}, status_code=413)
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         if not job_id.startswith("srcimport_") or len(job_id) > 160:
@@ -554,7 +599,9 @@ def api():
 
     @web.post("/v1/jobs/{job_id}/cancel")
     async def cancel(job_id: str, request: Request):
-        body = await request.body()
+        body = await _read_capped_body(request, MAX_REQUEST_BYTES)
+        if body is None:
+            return JSONResponse({"error": "REQUEST_TOO_LARGE"}, status_code=413)
         if not _authorized(request, body):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         if not job_id or len(job_id) > 160:

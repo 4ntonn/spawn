@@ -6,14 +6,14 @@ const publicValue={name:'SPAWN Archivist',symbol:'SPWN',description:'Fictional a
 // overrides; the description was only checked for length, NUL and lone
 // surrogates, so a blank or display-spoofing description was stored forever.
 describe('validatePublicMetadata description must render as plain visible text',()=>{
- it.each(['   ','\n\t ','​','⁠﻿'])('rejects blank-rendering description %j',description=>{
+ it.each(['   ','\n\t ','\u200b','\u2060\ufeff','\u200d','\u2800','\u115f','\u3164','\uffa0'])('rejects blank-rendering description %j',description=>{
   expect(()=>validatePublicMetadata({...publicValue,description})).toThrow('INVALID_DESCRIPTION');
  });
  it.each(['\u202Eevil','a\u2066b','a\u0007b','a\u001Bb','a\u0085b'])('rejects control/bidi description %j',description=>{
   expect(()=>validatePublicMetadata({...publicValue,description})).toThrow('INVALID_DESCRIPTION');
  });
  it('still accepts ordinary multiline description text',()=>{
-  const description='First line.\r\nSecond line with a\ttab and an emoji 🐣.';
+  const description='First line.\r\nSecond line with a\ttab and an emoji sequence 👩\u200d💻.';
   expect(validatePublicMetadata({...publicValue,description}).description).toBe(description);
  });
 });

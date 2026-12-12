@@ -11,6 +11,17 @@ async function read<T>(operation:()=>Promise<T>):Promise<T>{try{return await ope
 function pubkey(value:unknown):string {requireCondition(value !== null && typeof value === 'object' && 'toBase58' in value && typeof value.toBase58 === 'function','INVALID_DECODED_PUBLIC_KEY');return value.toBase58() as string;}
 function optionFalse(value:unknown):boolean {return value !== null && typeof value === 'object' && (value as Record<string,unknown>)['0'] === false;}
 const ZERO_SIGNATURE=bs58.encode(Buffer.alloc(64));
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+const typedArraySet=typedArrayProto.set;
+function snapshotAccountData(value:unknown):Buffer {
+  if (typedArrayTag.call(value)!=='Uint8Array') throw new LaunchError('MALFORMED_TRANSACTION_OR_ACCOUNT');
+  const byteLength=typedArrayLength.call(value) as number;
+  const copy=Buffer.allocUnsafe(byteLength);
+  typedArraySet.call(copy,value as Uint8Array);
+  return copy;
+}
 function assertValidSignature(signature:unknown,code='INVALID_TRANSACTION_SIGNATURE'):asserts signature is string {
   requireCondition(typeof signature==='string'&&signature.length>0&&signature.length<=128,code);
   let decoded:Uint8Array;
@@ -93,7 +104,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const mintOwner=rawMintAccount.owner;
     const mintData=rawMintAccount.data;
     requireCondition(mintExecutable===false && ownerBase58(mintOwner)===TOKEN_PROGRAM,'MINT_OWNER_MISMATCH');
-    const mintAccount={...rawMintAccount,executable:mintExecutable,owner:mintOwner,data:Buffer.isBuffer(mintData)?Buffer.from(mintData):mintData};
+    const mintAccount={...rawMintAccount,executable:mintExecutable,owner:mintOwner,data:snapshotAccountData(mintData)};
     const mint=unpackMint(new PublicKey(launch.mint_address),mintAccount,TOKEN_2022_PROGRAM_ID);
     requireCondition(mint.isInitialized && mint.decimals===6,'MINT_DECIMALS_OR_INITIALIZATION_MISMATCH');
     requireCondition(typeof rawCurveAccount==='object'&&!Array.isArray(rawCurveAccount),'BONDING_CURVE_OWNER_MISMATCH');
@@ -101,7 +112,7 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     const curveOwner=rawCurveAccount.owner;
     const curveData=rawCurveAccount.data;
     requireCondition(curveExecutable===false && ownerBase58(curveOwner)===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
-    const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:Buffer.isBuffer(curveData)?Buffer.from(curveData):curveData};
+    const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:snapshotAccountData(curveData)};
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
     requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
     requireCondition(isRecord(clock),'INVALID_VERIFICATION_CLOCK');

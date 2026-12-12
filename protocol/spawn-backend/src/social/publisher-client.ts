@@ -117,7 +117,10 @@ export async function boundedJSON(
       if (signal?.aborted) throw uncertainRequest();
       if (item.done) break;
       size += item.value.byteLength;
-      if (size > 2 * 1024 * 1024) {
+      // The byte cap alone never trips on empty chunks, so a stream of
+      // them would be read without bound. Bound chunk count as the
+      // peer-artifact reader does (65,536 chunks).
+      if (size > 2 * 1024 * 1024 || parts.length >= 65_536) {
         cancel();
         throw new PublisherFailure("PUBLISHER_RESPONSE_TOO_LARGE", 502);
       }

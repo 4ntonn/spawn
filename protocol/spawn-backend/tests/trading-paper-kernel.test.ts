@@ -413,6 +413,44 @@ describe("Index Allocation v1 and exact paper accounting", () => {
       }),
     ).toThrow("TRADING_RENT_UNAVAILABLE");
   });
+  it("withholds the zero-cost benchmark once a proven rent loss is charged as an execution cost", () => {
+    const filled = run(initial(), inputFor(initial()));
+    expect(filled.receipt.status).toBe("filled");
+    expect(portfolioView(filled.state).benchmark_unavailable_reason).toBeNull();
+    let state = cashFlow(filled.state, {
+      at_ms: OPEN + 1000,
+      kind: "restrict_rent",
+      amount_usdc_micros: "1000000",
+    }).state;
+    state = cashFlow(state, {
+      at_ms: OPEN + 1001,
+      kind: "recover_rent",
+      amount_usdc_micros: "400000",
+    }).state;
+    // Recoverable rent stays in equity, so the benchmark is still comparable.
+    expect(portfolioView(state).benchmark_unavailable_reason).toBeNull();
+    const fee = cashFlow(state, {
+      at_ms: OPEN + 1002,
+      kind: "execution_fee",
+      amount_usdc_micros: "600000",
+    }).state;
+    const lost = cashFlow(state, {
+      at_ms: OPEN + 1002,
+      kind: "lose_rent",
+      amount_usdc_micros: "600000",
+    }).state;
+    expect(lost.execution_costs_usdc_micros).toBe(fee.execution_costs_usdc_micros);
+    expect(portfolioView(lost).equity_usdc_micros).toBe(
+      portfolioView(fee).equity_usdc_micros,
+    );
+    expect(portfolioView(lost).equity_usdc_micros).toBe("9999400000");
+    for (const charged of [fee, lost]) {
+      expect(portfolioView(charged).benchmark_equity_usdc_micros).toBeNull();
+      expect(portfolioView(charged).benchmark_unavailable_reason).toBe(
+        "SIZE_SPECIFIC_BENCHMARK_COSTS_UNAVAILABLE",
+      );
+    }
+  });
   it("uses the New York calendar across daylight-saving changes", () => {
     expect(riskDay(Date.parse("2026-10-31T03:59:59Z"))).toBe("2026-10-30");
     expect(riskDay(Date.parse("2026-11-03T04:59:59Z"))).toBe("2026-11-02");
