@@ -236,6 +236,20 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::c633:6401]/callback',
     'https://[::cb00:7101]/callback',
     'https://[::c612:1]/callback',
+    // The NAT64 well-known prefix embeds its IPv4 address in the last
+    // 32 bits, so a non-global embedded address is not a public host
+    // either: loopback, unspecified, private, link-local metadata,
+    // CGNAT and documentation forms refuse. The embedded public
+    // 8.8.8.8 control stays accepted (pinned below).
+    'https://[64:ff9b::7f00:1]/callback',
+    'https://[64:ff9b::1:203]/callback',
+    'https://[64:ff9b::c0a8:101]/callback',
+    'https://[64:ff9b::a00:5]/callback',
+    'https://[64:ff9b::a9fe:a9fe]/callback',
+    'https://[64:ff9b::6440:1]/callback',
+    'https://[64:ff9b::c000:201]/callback',
+    'https://[64:ff9b::]/callback',
+    'https://[64:ff9b::100]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(

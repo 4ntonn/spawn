@@ -229,6 +229,30 @@ function isSpecialUseIpv4Host(host) {
   return isSpecialUseIpv4(high >> 8, high & 0xff, low >> 8, low & 0xff);
 }
 
+// The NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address in its
+// last 32 bits, and that prefix must not represent a non-global IPv4
+// address: [64:ff9b::7f00:1] is 127.0.0.1 through a translator, not a
+// public host, exactly like the ::ffff: mapped form above. The embedded
+// address gets the same non-public ranges as a plain IPv4 host
+// (loopback/unspecified, private/link-local/CGNAT/multicast/reserved via
+// isPrivateIpv4, and the documentation/IETF/benchmarking ranges via
+// isSpecialUseIpv4); an embedded public address (64:ff9b::808:808, i.e.
+// 8.8.8.8) stays valid.
+function isNat64EmbeddedNonPublicIpv4(host) {
+  const match = /^\[64:ff9b::([0-9a-f:]*)\]$/.exec(host);
+  if (!match) return false;
+  // The URL parser compresses a zero high hextet away, so an embedded
+  // 0.0.0.0 arrives as [64:ff9b::] and 0.0.1.0 as [64:ff9b::100].
+  const tail = match[1] === '' ? [] : match[1].split(':');
+  if (tail.length > 2) return false;
+  const [high, low] = tail.length === 2
+    ? tail.map((h) => Number.parseInt(h, 16))
+    : [0, tail.length === 1 ? Number.parseInt(tail[0], 16) : 0];
+  const first = high >> 8, second = high & 0xff;
+  return first === 0 || first === 127 || isPrivateIpv4(first, second) ||
+    isSpecialUseIpv4(first, second, low >> 8, low & 0xff);
+}
+
 // Registry source: https://www.iana.org/assignments/iana-ipv6-special-registry/
 // Use the more-specific assignment when a globally reachable entry lies
 // within a non-global block.
@@ -318,6 +342,7 @@ function isReservedHttpsHost(hostname) {
     isSpecialUseIpv4Host(host) ||
     isMappedPrivateIpv4(host) ||
     isCompatibleNonPublicIpv4(host) ||
+    isNat64EmbeddedNonPublicIpv4(host) ||
     isPrivateIpv6Host(host) ||
     isSpecialUseIpv6Host(host) ||
     host === '[::1]' ||
