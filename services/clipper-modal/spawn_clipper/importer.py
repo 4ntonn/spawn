@@ -267,12 +267,25 @@ def _validate_platform_media_url(media: object) -> str:
     return host
 
 
-def _validate_platform_format_urls(chosen: dict) -> None:
-    resolve_public(_validate_platform_media_url(chosen.get("url")))
+def _validate_platform_format_urls(chosen: dict, resolved_hosts: set[str] | None = None) -> None:
+    # A fragmented format names one media host in its URL, manifest, base
+    # and every fragment (thousands for a long HLS/DASH rendition). Resolve
+    # each distinct host once per fetch instead of once per URL: the answer
+    # is a public/private verdict on the host, and the connect-time DNS
+    # guard still re-checks every actual resolution yt-dlp makes.
+    seen = resolved_hosts if resolved_hosts is not None else set()
+
+    def resolve_once(media: object) -> None:
+        host = _validate_platform_media_url(media)
+        if host not in seen:
+            resolve_public(host)
+            seen.add(host)
+
+    resolve_once(chosen.get("url"))
     for field in ("manifest_url", "fragment_base_url"):
         value = chosen.get(field)
         if value is not None:
-            resolve_public(_validate_platform_media_url(value))
+            resolve_once(value)
     fragments = chosen.get("fragments")
     if fragments is None:
         return
@@ -283,7 +296,7 @@ def _validate_platform_format_urls(chosen: dict) -> None:
         if not isinstance(fragment, dict):
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
         if fragment.get("url") is not None:
-            resolve_public(_validate_platform_media_url(fragment.get("url")))
+            resolve_once(fragment.get("url"))
         path = fragment.get("path")
         if path is not None:
             if not isinstance(path, str):
@@ -293,9 +306,9 @@ def _validate_platform_format_urls(chosen: dict) -> None:
                     joined = urljoin(base, path)
                 except ValueError as error:
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
-                resolve_public(_validate_platform_media_url(joined))
+                resolve_once(joined)
             else:
-                resolve_public(_validate_platform_media_url(path))
+                resolve_once(path)
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
@@ -351,10 +364,11 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
             raw_formats = info.get("requested_formats")
             if raw_formats is not None and not isinstance(raw_formats, list):
                 raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            resolved_hosts: set[str] = set()
             for chosen in raw_formats or [info]:
                 if not isinstance(chosen, dict):
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-                _validate_platform_format_urls(chosen)
+                _validate_platform_format_urls(chosen, resolved_hosts)
             ydl.process_info(info)
     except PolicyError:
         raise
