@@ -11,11 +11,18 @@ import { fileURLToPath } from 'node:url';
 export function isCliEntry(meta, entryArg = process.argv[1], execArgv = process.execArgv) {
   if (typeof meta.main === 'boolean' && meta.main) return true;
   if (!entryArg || execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  // A --entry-url entry arrives as a file: URL, not a filesystem path.
-  let entryPath = entryArg;
-  if (entryPath.startsWith('file:')) {
-    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  // Preloads and the entry module can share a file but have distinct URL
+  // suffixes. Compare those before fileURLToPath drops the query and fragment.
+  const suffix = href => href.match(/[?#].*$/)?.[0] ?? '';
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = suffix(url.href);
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
+  if (suffix(meta.url) !== entrySuffix) return false;
   const self = fileURLToPath(meta.url), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
