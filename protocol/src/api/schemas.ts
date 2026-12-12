@@ -545,6 +545,42 @@ export const launch = z.object({
     });
   }
   if (
+    value.mint_public_key !== undefined &&
+    value.parameters?.mint_public_key !== undefined &&
+    value.parameters.mint_public_key !== value.mint_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parameters", "mint_public_key"],
+      message:
+        "launch.parameters.mint_public_key must match launch.mint_public_key",
+    });
+  }
+  if (
+    value.verified_mint_address !== null &&
+    value.mint_public_key !== undefined &&
+    value.mint_public_key !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["mint_public_key"],
+      message:
+        "launch.mint_public_key must match launch.verified_mint_address",
+    });
+  }
+  if (
+    value.verified_mint_address !== null &&
+    value.parameters?.mint_public_key !== undefined &&
+    value.parameters.mint_public_key !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parameters", "mint_public_key"],
+      message:
+        "launch.parameters.mint_public_key must match launch.verified_mint_address",
+    });
+  }
+  if (
     value.signing &&
     value.verified_mint_address !== null &&
     !value.signing.required_signer_public_keys.includes(
