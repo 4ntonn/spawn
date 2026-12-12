@@ -112,6 +112,29 @@ export const contentWorkflowSource = z
         {
           message: "Duplicate node_id in workflow source outputs",
         },
+      )
+      // A generated artifact has exactly one producing node (the same
+      // invariant creatorRun enforces for completed nodes): the per-output
+      // refine only rejects a repeat inside one output, so the same
+      // artifact could still be claimed by two different nodes and leave
+      // its producer ambiguous. A shared browser-reported digest stays
+      // allowed — identical bytes are not a shared identity.
+      .refine(
+        (outputs) => {
+          const claimed = new Set<string>();
+          for (const output of outputs) {
+            if (output.kind !== "generated_artifacts") continue;
+            for (const artifactId of output.artifact_ids) {
+              if (claimed.has(artifactId)) return false;
+              claimed.add(artifactId);
+            }
+          }
+          return true;
+        },
+        {
+          message:
+            "Generated artifact claimed by more than one workflow source output",
+        },
       ),
   })
   .strict();
