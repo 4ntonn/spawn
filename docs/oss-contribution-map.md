@@ -45,9 +45,9 @@ Use the existing issue for coordination and cross-link a focused implementation 
 
 ## Run the new local surfaces
 
-Use Node.js 24 or newer. These additions are on separate draft branches, not yet both on `main`. At this review, the runtime draft [#137](https://github.com/Spawn-Backrooms/spawn/pull/137) was `33881dbd800f05e2fc910da3b3bdef42415c4407`, and the catalog draft [#138](https://github.com/Spawn-Backrooms/spawn/pull/138) was `daa43986b1a22c62c036766b68654968d4cf7591`. Check out the appropriate reviewed branch, record the exact commit you test, and inspect any later changes.
+Use Node.js 24 or newer. Both additions have since merged to `main` (runtime [#137](https://github.com/Spawn-Backrooms/spawn/pull/137) and catalog [#138](https://github.com/Spawn-Backrooms/spawn/pull/138), 2026-12-01), so run these checks from a clean checkout of `main` and record the exact commit you test.
 
-From the repository root of the runtime draft:
+From the repository root:
 
 ```sh
 node --test \
@@ -60,9 +60,9 @@ node --test \
   protocol/spawn-backend/tests/private-engineering-coordination.test.mjs
 ```
 
-The draft's [local collaboration guide](https://github.com/Spawn-Backrooms/spawn/blob/33881dbd800f05e2fc910da3b3bdef42415c4407/protocol/docs/local-collaboration.md) explains its SQLite, retained-file and authority ports. It supplies local recovery cases; a long-running worker fleet, complete knowledge-fork activation and a qualified hosted adapter remain separate tasks.
+The [local collaboration guide](../protocol/docs/local-collaboration.md) explains its SQLite, retained-file and authority ports. It supplies local recovery cases; a long-running worker fleet, complete knowledge-fork activation and a qualified hosted adapter remain separate tasks.
 
-From the repository root of the catalog draft:
+Also from the repository root:
 
 ```sh
 node --test connectors/check-catalog.test.mjs connectors/openai/prepare-registered.test.mjs
