@@ -81,6 +81,7 @@ const lookNameKey = (name: string): string =>
     .trim()
     .normalize("NFC")
     .toLowerCase()
+    .replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, "")
     .replaceAll("ß", "ss")
     .replaceAll("ς", "σ")
     .replaceAll("ſ", "s")
