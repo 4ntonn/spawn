@@ -63,6 +63,16 @@ test("clean catalogue still passes", () => {
   assert.match(result.stdout, /6 rooms/);
 });
 
+test("catalogue with no rooms fails", () => {
+  // The catalogue seeds the platform rooms; a truncated templates list
+  // used to pass as a valid catalogue of zero rooms.
+  const result = runChecker((catalogue) => {
+    catalogue.templates = [];
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /templates: must be a list of at least one room/);
+});
+
 test("catalogue with a duplicate key fails", () => {
   const catalogue = readFileSync(join(here, "catalogue", "platform-rooms.v1.json"), "utf8");
   // Duplicate "kind": the first value is bogus, the second valid. JSON.parse
@@ -266,6 +276,22 @@ function videoTemplate(shots) {
   };
 }
 
+test("template_version past the safe-integer range fails", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // JSON 9007199254740993 parses to this value, so accepting it would let
+  // two distinct template versions validate as the same revision.
+  template.template_version = 9007199254740992;
+  assert.ok(checkTemplate(template, "test", "proposed").some((error) => error.includes("template_version")));
+  template.template_version = 2;
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("catalogue_version past the safe-integer range fails", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_version = 9007199254740992; });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_version/);
+});
+
 test("template text must not contain lone surrogates", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\ud800Room";
@@ -285,6 +311,27 @@ test("template text rejects control characters but keeps prose whitespace", () =
   assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 2);
   template.name = "TEST-01";
   template.description = "A test room.\n\tSecond line.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text must contain visible text, not only blank-rendering characters", () => {
+  for (const value of ["\u2800", "\u3164", "\u200d", "\ufe0f", " \u2800\u3164\u200d "]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["\u2800"];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[0]:") && error.includes("visible text")));
+  const shots = videoTemplate([{ shot_id: "\u2800", description: "Open.", duration_seconds: 5 }]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[0].shot_id:") && error.includes("visible text")));
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Room";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
@@ -332,7 +379,7 @@ test("template text rejects zero-width format characters", () => {
   template.name = "TEST-01";
   template.description = "\u200B\u200B";
   assert.deepEqual(checkTemplate(template, "test", "proposed"),
-    ["test.description: must not contain control characters"]);
+    ["test.description: must contain visible text"]);
 });
 
 test("research rooms need at least one question", () => {
@@ -397,6 +444,23 @@ test("a whitespace-only bracket is not a [placeholder]", () => {
   assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
   // A named field with surrounding spaces still counts.
   template.input_brief = "Ask [ question ].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a blank-rendering-only bracket is not a [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // Each of these matches \S, so the old placeholder regex accepted a
+  // bracket that renders as "[]" and names no fillable field.
+  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164"]) {
+    template.input_brief = `Ask [${blank}].`;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));
+  }
+  // A blank bracket beside a real placeholder, and a word-break mark
+  // inside a visible placeholder name, still count.
+  template.input_brief = "Ask [\u200b] about [question].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+  template.input_brief = "Ask [ques\u200btion].";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
@@ -980,6 +1044,38 @@ test("a FIFO proposal is reported instead of being skipped", () => {
   }
 });
 
+test("an oversized proposal or catalogue is refused before it is read whole", () => {
+  // Every sibling checker bounds its input (connectors 64 KiB, check-catalog
+  // 8 MiB, mods manifests bounded too); this one readFile()d the catalogue
+  // and every proposal unbounded, so a whitespace-padded multi-megabyte
+  // file was loaded and duplicate-scanned whole before any field cap ran.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-oversized-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "padded-01";
+    template.name = "Padded Room";
+    template.mapping_status = "proposed";
+    const text = JSON.stringify(template);
+    writeFileSync(
+      join(dir, "proposals", "padded-01.json"),
+      text.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}",
+    );
+    const proposal = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(proposal.status, 1, proposal.stdout);
+    assert.match(proposal.stderr, /proposals\/padded-01\.json: must be at most 8388608 bytes/);
+
+    rmSync(join(dir, "proposals", "padded-01.json"));
+    const cataloguePath = join(dir, "catalogue", "platform-rooms.v1.json");
+    const catalogue = readFileSync(cataloguePath, "utf8").trimEnd();
+    writeFileSync(cataloguePath, catalogue.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}");
+    const padded = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(padded.status, 1, padded.stdout);
+    assert.match(padded.stderr, /catalogue\/platform-rooms\.v1\.json: must be at most 8388608 bytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 // Word-break permission follows prose semantics, including nested room
 // configuration and agent instructions. Names and other identity fields
@@ -1028,7 +1124,7 @@ for (const { path, make, set } of wordBreakProseCases) {
     assert.deepEqual(checkTemplate(room, "test", "proposed"), [], path);
     set(room, " \u200B\t\u200B ");
     assert.ok(checkTemplate(room, "test", "proposed").includes(
-      "test." + path + ": must not contain control characters"), path);
+      "test." + path + ": must contain visible text"), path);
   });
 }
 

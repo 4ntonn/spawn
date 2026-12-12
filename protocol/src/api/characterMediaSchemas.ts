@@ -230,6 +230,51 @@ const characterRequestBase = z.discriminatedUnion("kind", [
           value.frame_images.length
       )
         issue.addIssue({ code: "custom", message: "Duplicate keyframe role" });
+      // The same artifact may legitimately repeat (identity + style, or
+      // first + last frame), but every pin naming that artifact_id must
+      // describe the same artifact: a different owner, project, hash or
+      // mime type is a contradictory pin, not a second reference.
+      // One shared map across both lists: the invariant is per request,
+      // so a pin in frame_images must also agree with any pin for the
+      // same artifact_id in input_references (and vice versa).
+      const pins = new Map<string, string>();
+      const checkPins = (
+        artifacts: readonly {
+          artifact_id: string;
+          owner_id: string;
+          project_id: string;
+          sha256: string;
+          mime_type: string;
+        }[],
+        path: string,
+      ) => {
+        for (const artifact of artifacts) {
+          const pin = [
+            artifact.owner_id,
+            artifact.project_id,
+            artifact.sha256,
+            artifact.mime_type,
+          ].join("\0");
+          const seen = pins.get(artifact.artifact_id);
+          if (seen !== undefined && seen !== pin)
+            issue.addIssue({
+              code: "custom",
+              path: [path],
+              message: "Conflicting pins for the same artifact_id",
+            });
+          pins.set(artifact.artifact_id, pin);
+        }
+      };
+      if (value.input_references)
+        checkPins(
+          value.input_references.map((ref) => ref.artifact),
+          "input_references",
+        );
+      if (value.frame_images)
+        checkPins(
+          value.frame_images.map((frame) => frame.artifact),
+          "frame_images",
+        );
     }),
 ]);
 const nativeRequestRefinement = (
@@ -348,11 +393,43 @@ export const characterRecipe = z
     reason: z.string().nullable(),
   })
   .strict()
-  .refine(
-    (value) =>
-      !value.available ||
-      (value.upper_bound_micro_usd !== null && value.reason === null),
-  );
+  .superRefine((value, ctx) => {
+    if (
+      value.available &&
+      (value.upper_bound_micro_usd === null || value.reason !== null)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [value.reason !== null ? "reason" : "upper_bound_micro_usd"],
+        message:
+          "Available recipe must carry an upper bound and no reason",
+      });
+    }
+    if (!value.available && !value.reason?.trim()) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Unavailable recipe must include a reason",
+      });
+    }
+    // frame_images exist only on the video request shape, and an image
+    // request carries at most 4 input references (video at most 6): a
+    // recipe must not advertise inputs its request kind cannot take.
+    if (value.request.kind === "image" && value.max_frame_images > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_frame_images"],
+        message: "Image recipe must not advertise frame images",
+      });
+    }
+    if (value.request.kind === "image" && value.max_references > 4) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Image recipe must not promise more than 4 references",
+      });
+    }
+  });
 export const characterCapabilities = z
   .object({
     version: z.literal("character-room-capabilities-v1"),
@@ -403,6 +480,10 @@ export const characterCapabilities = z
   .refine((value) => !value.available || value.reason === null, {
     path: ["reason"],
     message: "Available character capabilities must not include a reason",
+  })
+  .refine((value) => value.available || !!value.reason?.trim(), {
+    path: ["reason"],
+    message: "Unavailable character capabilities must include a reason",
   });
 export const characterWorkflow = z
   .object({

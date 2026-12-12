@@ -140,6 +140,12 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
     await assert.rejects(replayBullProof({ ...reopened, request: { ...request, selected_input: { ...request.selected_input, revision: 2 } } }), /BULL_PROOF_ORIGINAL_MISMATCH/);
     assert.throws(() => proofCriterion(request, 'automatic'), /BULL_PROOF_PROFILE_UNSUPPORTED/);
     assert.throws(() => proofCriterion({ ...request, selected_input: { ...request.selected_input, classification: 'private' } }, PROFILE), /BULL_PROOF_INPUT_UNSUPPORTED/);
+    // A selected_input_policy commits the exact input size; above the proof
+    // path's 4096-byte cap no prepare/replay/verify call could ever accept
+    // the input, so the pin must not be minted.
+    const inputPolicy = byte_length => ({ schema: 'bull_peer_selected_input.v1', media_type: 'text/plain', byte_length, max_bytes: 8192 });
+    assert.throws(() => proofCriterion({ ...request, selected_input_policy: inputPolicy(4097) }, PROFILE), /BULL_PROOF_INPUT_UNSUPPORTED/);
+    assert.equal(typeof proofCriterion({ ...request, selected_input_policy: inputPolicy(4096) }, PROFILE), 'string');
   });
   await t.test('rejects unrelated research delivery and wrong commercial statement even with a valid envelope hash', async () => {
     const historical = JSON.parse(readFileSync(new URL('delivery.json', fixture), 'utf8'));
@@ -156,6 +162,20 @@ test('binds actual SQLite Bull originals to the existing Core count-LF receipt c
     assert.notDeepEqual(second.expectedJournal.subarray(0,32), prepared.expectedJournal.subarray(0,32));
     // A properly bound but incorrect computation cannot pass direct replay.
     await assert.rejects(replayBullProof(another), /direct replay disagrees/);
+  });
+  await t.test('accepts a retained delivery whose evidence paths predate portable Git admission', async () => {
+    // #1212: stored v1 originals keep their reserved, nonportable or case-distinct paths.
+    for (const paths of [['CON.txt'], ['notes/a?b.txt'], ['Notes.txt', 'notes.txt']]) {
+      const prior = structuredClone(work.delivery);
+      prior.payload.candidate.supporting_evidence = [{ candidate_sha256: hash('dependency'), source: {
+        kind: 'git', repo_ref: 'repo', base: '1'.repeat(40), commit: '2'.repeat(40), tree: '3'.repeat(40),
+        files: paths.map((path, index) => ({ path, sha256: hash('retained ' + index), size_bytes: 10 })) } }];
+      prior.payload_sha256 = hash(canonicalJson(prior.payload));
+      const retained = await replayBullProof({ ...reopened, delivery: prior });
+      assert.equal(retained.verdict, 'direct_replay_matched');
+      assert.equal(retained.envelope_sha256, hash(canonicalJson(prior)));
+      assert.equal((await prepareBullProof({ ...reopened, delivery: prior })).envelope_sha256, retained.envelope_sha256);
+    }
   });
   await t.test('the workbench review gate requires a real retained independent receipt, not direct replay', async () => {
     const subject = Object.freeze({});

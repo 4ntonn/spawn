@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 
-from spawn_clipper.policy import MAX_CAPTION_WORD_TEXT, MAX_DURATION_MS, PolicyError
+from spawn_clipper.policy import (
+    MAX_CAPTION_WORD_TEXT,
+    MAX_CAPTION_WORDS,
+    MAX_DURATION_MS,
+    PolicyError,
+)
 
 EVIDENCE_VERSION = "spawn.clip-transcript.v2"
 MAX_SEGMENTS = 16_384
@@ -28,6 +34,15 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         if not text:
             empty_segments += 1
             continue
+        # Segment text is reviewed and later burned in as captions: a bidi
+        # override can make it display differently from the evidence, and
+        # other controls corrupt it. Same set policy._caption_text_invalid
+        # refuses; tab/newline/CR are ordinary transcript whitespace.
+        if any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text):
+            raise PolicyError("TRANSCRIPT_TEXT_INVALID")
         start = _milliseconds(segment.get("start"))
         end = _milliseconds(segment.get("end"))
         if not 0 <= start < end <= duration_ms:
@@ -39,10 +54,19 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             raise PolicyError("TRANSCRIPT_TEXT_LIMIT")
         normalized = {"start_ms": start, "end_ms": end, "text": text}
         raw_words = segment.get("words")
-        word_times_valid = isinstance(raw_words, list) and all(
-            isinstance(word, dict) and all(
-                _valid_seconds(word.get(field)) for field in ("start", "end")
-            ) for word in raw_words
+        # The word normalizer retains at most MAX_CAPTION_WORDS words and
+        # returns [] for a longer list, so timing-validating every word of
+        # an oversized list is unbounded work for words that can never be
+        # retained. Bound the list before scanning it, like the segment
+        # and text caps above.
+        word_times_valid = (
+            isinstance(raw_words, list)
+            and len(raw_words) <= MAX_CAPTION_WORDS
+            and all(
+                isinstance(word, dict) and all(
+                    _valid_seconds(word.get(field)) for field in ("start", "end")
+                ) for word in raw_words
+            )
         )
         words = normalize_words(raw_words, start, end) if word_times_valid else []
         if words and all(_text_units(word["text"]) <= MAX_CAPTION_WORD_TEXT for word in words):
@@ -58,7 +82,36 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     # The language is an identifier-like label in the evidence document;
     # refuse control/bidi characters, matching the label guards elsewhere.
-    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in language):
+    # Format characters (category Cf: zero-width space, word joiner, BOM,
+    # soft hyphen, Arabic letter mark, tag characters, ...) render blank,
+    # so a label of only those would pass as non-empty yet display as
+    # nothing, and an embedded one makes distinct labels render the same.
+    # ZWNJ/ZWJ stay allowed: real scripts need them. The line/paragraph
+    # separators split the label like a newline would, and the Hangul
+    # fillers (incl. halfwidth U+FFA0) / braille pattern blank render
+    # blank without being Cf, and the combining grapheme joiner U+034F
+    # is default-ignorable with no use in an identifier-like label.
+    if any(
+        ord(char) < 0x20
+        or 0x7F <= ord(char) <= 0x9F
+        or char in "\u2028\u2029\u115f\u1160\u2800\u3164\uffa0\u034f"
+        or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
+        for char in language
+    ):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # Joiners and variation selectors only modify a visible base
+    # character, so a label of nothing but those still renders blank.
+    # They stay allowed inside a visible label; what is refused is a
+    # label with no visible content once they are ignored.
+    if not any(
+        not char.isspace()
+        and char not in "\u200c\u200d"
+        and not 0xFE00 <= ord(char) <= 0xFE0F
+        and not 0xE0100 <= ord(char) <= 0xE01EF
+        and not 0x180B <= ord(char) <= 0x180D
+        and ord(char) != 0x180F
+        for char in language
+    ):
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     try:
         language_units = _text_units(language)

@@ -4,9 +4,11 @@ import unittest
 from copy import deepcopy
 
 from spawn_clipper.policy import (
+    MAX_CAPTION_TEXT,
     OPENSHORTS_COMMIT,
     PolicyError,
     parse_render_request,
+    validate_captions,
     windows_from_transcript,
 )
 from spawn_clipper.runner import _ass, _captions_between, _transcript
@@ -386,6 +388,88 @@ class RunnerFinalCaptionsTest(unittest.TestCase):
         self.assertEqual(clips[1]["captions"], [{
             "start_ms": 65_000, "end_ms": 90_000, "text": "Second half",
         }])
+
+
+class SuggestionCaptionCapTest(unittest.TestCase):
+    """Suggestion captions must fit the render admission cap.
+
+    validate_captions and the edit manifest cap caption text at
+    MAX_CAPTION_TEXT (240) UTF-16 units. _captions_between emitted a whole
+    transcript segment (up to 500 code points) uncapped, and _window
+    truncated to 240 code points, so astral text overflowed in units:
+    a suggestion could carry captions its own render request rejects.
+    """
+
+    def _units(self, text):
+        return len(text.encode("utf-16-le")) // 2
+
+    def _assert_admissible(self, captions, clip_start, clip_end):
+        rows = [
+            {
+                "from_ms": caption["start_ms"] - clip_start,
+                "to_ms": caption["end_ms"] - clip_start,
+                "text": caption["text"],
+            }
+            for caption in captions
+        ]
+        # Raises PolicyError if any row exceeds the admission cap.
+        validate_captions(rows, clip_end - clip_start)
+        for caption in captions:
+            self.assertLessEqual(self._units(caption["text"]), MAX_CAPTION_TEXT)
+
+    def test_long_segment_inside_a_clip_is_capped(self):
+        for text, expected in (
+            ("x" * 500, "x" * 240),
+            ("\U0001F600" * 200, "\U0001F600" * 120),
+        ):
+            with self.subTest(text=text[:1]):
+                captions = _captions_between(
+                    {"segments": [{"start_ms": 0, "end_ms": 5_000, "text": text}]},
+                    0,
+                    5_000,
+                )
+                self.assertEqual([caption["text"] for caption in captions], [expected])
+                self._assert_admissible(captions, 0, 5_000)
+
+    def test_word_timed_straddling_segment_is_capped_in_units(self):
+        words = [
+            {"start_ms": i * 100, "end_ms": i * 100 + 50, "text": "\U0001F600" * 10}
+            for i in range(100)
+        ]
+        segment = {"start_ms": 0, "end_ms": 90_000, "text": "long", "words": words}
+        captions = _captions_between({"segments": [segment]}, 0, 60_000)
+        self.assertEqual(len(captions), 1)
+        # 11 words (230 units) + a space + 4 emoji = 239 units; the next
+        # emoji would cross 240, so truncation stops before it instead of
+        # splitting its surrogate pair.
+        self.assertEqual(self._units(captions[0]["text"]), 239)
+        self._assert_admissible(captions, 0, 60_000)
+
+    def test_truncation_never_splits_a_surrogate_pair(self):
+        text = "x" * 239 + "\U0001F600" + "y" * 100
+        captions = _captions_between(
+            {"segments": [{"start_ms": 0, "end_ms": 5_000, "text": text}]}, 0, 5_000
+        )
+        self.assertEqual(captions[0]["text"], "x" * 239)
+        self._assert_admissible(captions, 0, 5_000)
+
+    def test_window_caption_is_capped_in_units_not_code_points(self):
+        clips = windows_from_transcript(
+            [{"start_ms": 0, "end_ms": 20_000, "text": "\U0001F600" * 200}],
+            30_000,
+            1,
+        )
+        self.assertEqual(len(clips), 1)
+        self.assertEqual(clips[0]["captions"][0]["text"], "\U0001F600" * 120)
+        self._assert_admissible(clips[0]["captions"], clips[0]["in_ms"], clips[0]["out_ms"])
+
+    def test_short_captions_are_unchanged(self):
+        captions = _captions_between(
+            {"segments": [{"start_ms": 0, "end_ms": 5_000, "text": "Hello world"}]},
+            0,
+            5_000,
+        )
+        self.assertEqual(captions[0]["text"], "Hello world")
 
 
 if __name__ == "__main__":
