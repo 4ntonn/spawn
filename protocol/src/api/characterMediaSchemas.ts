@@ -3,6 +3,17 @@ import { context, role } from "./roomSchemas";
 import { modelRecommendationSchema } from "../features/models/modelCatalogue";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
+// Default-ignorable format characters (U+200B, U+2060, U+FEFF, joiners on
+// their own, variation selectors) and the blank fillers outside that
+// property (U+2800, U+115F/U+1160/U+3164/U+FFA0) survive trim(), so text
+// made only of them passes a trim-based blank check while displaying as
+// nothing. Strip them from a validation copy only, so joiners inside
+// visible text keep working. Same rule affiliateExecutionSchemas and
+// memeLookSchemas apply.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const characterAmount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
 const POSITIVE_AMOUNT_PATTERN = /^[1-9][0-9]{0,17}$/;
@@ -150,10 +161,21 @@ const characterPrompt = z
   .string()
   .min(1)
   .max(4000)
+  .refine(hasVisibleText, "Prompt must not be blank");
+// Retained reviews were accepted under the trim-only rule, so reading one
+// back must not fail on a prompt that was valid when it was stored; only
+// new creation applies the visible-text rule.
+const retainedCharacterPrompt = z
+  .string()
+  .min(1)
+  .max(4000)
   .refine((value) => value.trim().length > 0, "Prompt must not be blank");
-const characterRequestBase = z.discriminatedUnion("kind", [
+const makeCharacterRequestBase = (
+  prompt: typeof characterPrompt | typeof retainedCharacterPrompt,
+) =>
+  z.discriminatedUnion("kind", [
   imageSettings.extend({
-    prompt: characterPrompt,
+    prompt,
     input_references: z
       .array(imageReference)
       .max(4)
@@ -167,7 +189,7 @@ const characterRequestBase = z.discriminatedUnion("kind", [
   }),
   videoSettings
     .extend({
-      prompt: characterPrompt,
+      prompt,
       input_references: z
         .array(
           z.discriminatedUnion("type", [
@@ -231,7 +253,10 @@ const characterRequestBase = z.discriminatedUnion("kind", [
       )
         issue.addIssue({ code: "custom", message: "Duplicate keyframe role" });
     }),
-]);
+  ]);
+const characterRequestBase = makeCharacterRequestBase(characterPrompt);
+const retainedCharacterRequestBase =
+  makeCharacterRequestBase(retainedCharacterPrompt);
 const nativeRequestRefinement = (
   r: z.infer<typeof characterRequestBase>,
   c: z.RefinementCtx,
@@ -299,7 +324,30 @@ const nativeRequestRefinement = (
 export const characterRequest = characterRequestBase.superRefine(
   nativeRequestRefinement,
 );
-export const characterConsent = z
+const retainedCharacterRequest = retainedCharacterRequestBase.superRefine(
+  nativeRequestRefinement,
+);
+const publicWorkTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n\u0000-\u001f]+$/)
+  .refine(hasVisibleText, "Public work title must not be blank")
+  .optional();
+// Same grandfathering as the prompt: a retained title accepted under the
+// trim-only rule stays readable; new creation stays strict.
+const retainedPublicWorkTitle = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .regex(/^[^\r\n\u0000-\u001f]+$/)
+  .optional();
+const makeCharacterConsent = (
+  title: typeof publicWorkTitle | typeof retainedPublicWorkTitle,
+) =>
+  z
   .object({
     mode: z.literal("live"),
     allow_media_calls: z.literal(true),
@@ -307,13 +355,7 @@ export const characterConsent = z
     max_generation_micro_usd: positiveAmount.optional(),
     allow_reference_disclosure: z.boolean(),
     allow_result_access: z.literal(true),
-    public_work_title: z
-      .string()
-      .trim()
-      .min(1)
-      .max(100)
-      .regex(/^[^\r\n\u0000-\u001f]+$/)
-      .optional(),
+    public_work_title: title,
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -331,6 +373,10 @@ export const characterConsent = z
       });
     }
   });
+export const characterConsent = makeCharacterConsent(publicWorkTitle);
+const retainedCharacterConsent = makeCharacterConsent(
+  retainedPublicWorkTitle,
+);
 export const characterRecipe = z
   .object({
     recipe_id: id,
@@ -471,8 +517,8 @@ export const characterStatus = z
 export const characterReview = z
   .object({
     workflow: characterWorkflow,
-    request: characterRequest,
-    consent: characterConsent,
+    request: retainedCharacterRequest,
+    consent: retainedCharacterConsent,
     room_revision: revision,
     role_snapshot: role.strict(),
     context_snapshot: z.array(context.strict()),

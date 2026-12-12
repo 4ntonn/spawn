@@ -77,6 +77,96 @@ describe("characterMediaSchemas validation guards", () => {
     expect(characterRequest.safeParse(validRequest).success).toBe(true);
   });
 
+  it("rejects blank-rendering-only prompts and public work titles", () => {
+    // U+200B/U+2060/U+FEFF and the Hangul/Braille blank fillers survive
+    // trim(), so these passed the trim-based blank checks while
+    // displaying as nothing.
+    for (const blank of ["\u200b", "\u2060\ufeff", "\u2800", "\u3164", " \u200d "]) {
+      expect(
+        characterRequest.safeParse({ ...validRequest, prompt: blank }).success,
+        JSON.stringify(blank),
+      ).toBe(false);
+      expect(
+        characterConsent.safeParse({ ...validConsent, public_work_title: blank })
+          .success,
+        JSON.stringify(blank),
+      ).toBe(false);
+    }
+    expect(
+      characterRequest.safeParse({
+        ...validRequest,
+        prompt: "portrait\u200dteam",
+      }).success,
+    ).toBe(true);
+  });
+
+  it("reads retained reviews accepted under the trim-only rule while creation stays strict", () => {
+    const retainedReview = {
+      workflow: {
+        workflow_id: "wf_1",
+        room_id: "room_1",
+        revision: 1,
+        kind: "image" as const,
+        state: "running" as const,
+        execution_mode: "live" as const,
+        job_id: null,
+        stopped: false,
+        result_access_allowed: true,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+      request: validRequest,
+      consent: validConsent,
+      room_revision: 1,
+      role_snapshot: {
+        role_id: "role_1",
+        role: "artist" as const,
+        agent_id: "agent_1",
+        agent_version: 1,
+        assigned_at: "2026-12-01T00:00:00Z",
+      },
+      context_snapshot: [],
+      input_artifact_ids: ["art_1"],
+    };
+    // U+2800 passed the previous trim-only checks, so a stored review
+    // carrying it in either field must stay readable...
+    expect(
+      characterReview.safeParse({
+        ...retainedReview,
+        request: { ...validRequest, prompt: "\u2800" },
+      }).success,
+    ).toBe(true);
+    expect(
+      characterReview.safeParse({
+        ...retainedReview,
+        consent: { ...validConsent, public_work_title: "\u2800" },
+      }).success,
+    ).toBe(true);
+    // ...while creating the same values is refused.
+    const create = {
+      expected_room_revision: 1,
+      role_id: "role_1",
+      client_key: "client_1",
+      request: validRequest,
+      consent: validConsent,
+      context_ids: [],
+      input_artifact_ids: ["art_1"],
+    };
+    expect(characterCreate.safeParse(create).success).toBe(true);
+    expect(
+      characterCreate.safeParse({
+        ...create,
+        request: { ...validRequest, prompt: "\u2800" },
+      }).success,
+    ).toBe(false);
+    expect(
+      characterCreate.safeParse({
+        ...create,
+        consent: { ...validConsent, public_work_title: "\u2800" },
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects characterConsent when max_generation_micro_usd exceeds max_budget_micro_usd", () => {
     expect(characterConsent.safeParse(validConsent).success).toBe(true);
     expect(
