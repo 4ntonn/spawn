@@ -56,8 +56,12 @@ function readOwn(obj, key, reason) {
 }
 
 function hasControlChars(s) {
-  for (let i = 0; i < s.length; i += 1) {
-    const code = s.charCodeAt(i);
+  // Iterate code points, not UTF-16 units: the tag characters below are
+  // astral (U+E0001, U+E0020-U+E007F), so a charCodeAt loop only ever
+  // sees their surrogate halves. A lone surrogate iterates as itself and
+  // is still refused by the isWellFormed check in assertBoundedString.
+  for (const ch of s) {
+    const code = ch.codePointAt(0);
     // C0/C1 controls plus the bidi embedding, override and isolate controls
     // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
     // rejects in template text — a display name like "Pay\u202Eyal" would
@@ -71,10 +75,19 @@ function hasControlChars(s) {
     // inside visible text the same way — mods/check.mjs and
     // backrooms/check.mjs already refuse them in catalogue names. U+200C
     // and U+200D stay allowed — real scripts and emoji sequences need them.
+    // The rest of that class is the deprecated format controls
+    // U+206A-U+206F (the remainder of the U+2060-U+206F block refused
+    // above), the interlinear annotation anchors U+FFF9-U+FFFB, and the
+    // tag characters U+E0001 and U+E0020-U+E007F: all default-ignorable
+    // with no rendering role in a listing name. mods/check.mjs refuses
+    // the same set in mod names.
     if (
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
       (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
       (code >= 0x2061 && code <= 0x2064) ||
+      (code >= 0x206a && code <= 0x206f) ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      code === 0xe0001 || (code >= 0xe0020 && code <= 0xe007f) ||
       code === 0x200b || code === 0x2060 || code === 0xfeff ||
       code === 0x00ad || code === 0x034f || code === 0x180e
     ) return true;
