@@ -372,7 +372,7 @@ export type StockInstrumentSnapshot = z.infer<
   typeof stockInstrumentSnapshotSchema
 >;
 
-export const instrumentEligibilityScopeSchema = z
+const instrumentEligibilityScopeBase = z
   .object({
     identity: stockInstrumentIdentitySchema,
     principal_id: id,
@@ -389,10 +389,18 @@ export const instrumentEligibilityScopeSchema = z
     evidence_kind: z.enum(["provider_verified", "synthetic_fixture"]),
   })
   .strict();
+export const instrumentEligibilityScopeSchema =
+  instrumentEligibilityScopeBase.refine(
+    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
+    {
+      path: ["beneficiary"],
+      message: "Fee-recipient eligibility requires the exact beneficiary",
+    },
+  );
 export type InstrumentEligibilityScope = z.infer<
   typeof instrumentEligibilityScopeSchema
 >;
-export const instrumentEligibilitySchema = instrumentEligibilityScopeSchema
+export const instrumentEligibilitySchema = instrumentEligibilityScopeBase
   .extend({
     schema_version: z.literal(1),
     decision: z.enum(["allowed", "denied", "unavailable"]),
