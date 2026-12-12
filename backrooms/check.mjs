@@ -356,7 +356,8 @@ async function jsonFiles(dir, errors) {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    errors.push(`${relative(here, dir)}: cannot read directory (${error.message})`);
     return [];
   }
   // A symlink is neither a file nor a directory here, so skipping it would
