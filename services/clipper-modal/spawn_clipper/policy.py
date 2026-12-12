@@ -308,7 +308,7 @@ def parse_import_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict) or set(payload) != {
         "job_id",
@@ -345,7 +345,7 @@ def parse_job_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
@@ -605,7 +605,7 @@ def parse_render_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
