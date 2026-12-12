@@ -197,8 +197,21 @@ test('preloading the module itself does not suppress the intended CLI invocation
   assert.equal(preloaded.status, direct.status);
   assert.equal(preloaded.stdout, direct.stdout);
   assert.equal(preloaded.stderr, direct.stderr);
-  const entryUrl = spawnSync(process.execPath, ['--import', script, '--entry-url', pathToFileURL(script).href], { encoding:'utf8', env });
-  assert.equal(entryUrl.status, direct.status, entryUrl.stderr);
-  assert.equal(entryUrl.stdout, direct.stdout);
-  assert.ok(entryUrl.stderr.includes(direct.stderr), entryUrl.stderr);
+  // A suffixed --entry-url is a distinct module identity from a plain preload:
+  // matching and differing query/fragment suffixes must each report exactly once.
+  const url = pathToFileURL(script).href;
+  for (const [preload, entry] of [
+    [script, url + '?v=2'], [script, url + '#v2'], [url + '?v=1', url + '?v=2'],
+    [url + '?v=2', url + '?v=2'], [url + '#v2', url + '#v2'], [url + '#v1', url + '#v2'],
+    [url + '?v=2#old', url + '?v=2#new'],
+  ]) {
+    const result = spawnSync(process.execPath, ['--import', preload, '--entry-url', entry], { encoding:'utf8', env });
+    assert.equal(result.status, direct.status, entry + ': ' + result.stderr);
+    assert.equal(result.stdout, direct.stdout, entry);
+    assert.equal(result.stderr.split(direct.stderr).length - 1, 1, entry + ': ' + result.stderr);
+  }
+  const plain = spawnSync(process.execPath, ['--import', url + '?v=2', script], { encoding:'utf8', env });
+  assert.equal(plain.status, direct.status, plain.stderr);
+  assert.equal(plain.stdout, direct.stdout);
+  assert.equal(plain.stderr.split(direct.stderr).length - 1, 1, plain.stderr);
 });

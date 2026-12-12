@@ -98,11 +98,18 @@ async function main() {
 function isCliEntry(entryArg) {
   if (import.meta.main === true) return true;
   if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  // A --entry-url entry arrives as a file: URL, not a filesystem path.
-  let entryPath = entryArg;
-  if (entryPath.startsWith('file:')) {
-    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  // Preloads and the entry module can share a file but have distinct URL
+  // suffixes. Compare those before fileURLToPath drops the query and fragment.
+  const suffix = href => href.match(/[?#].*$/)?.[0] ?? '';
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = suffix(url.href);
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
+  if (suffix(import.meta.url) !== entrySuffix) return false;
   const self = fileURLToPath(import.meta.url), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
