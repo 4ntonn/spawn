@@ -310,7 +310,11 @@ export function createClaudeOAuth(config = {}) {
       const claims = await verifyToken(token);
       if (!claims) return unauthorizedResponse({ description: "The SPAWN sign-in has expired" });
       const audiences = [claims.resource, claims.aud].flat().filter((v) => typeof v === "string");
-      if (audiences.length > 0 && !audiences.some((v) => isAcceptedResource(v))) {
+      // Fail closed when the token names no audience at all: a missing,
+      // empty or non-string aud/resource claim is not evidence the token
+      // was issued for this MCP server, so it gets the same 401 as a
+      // foreign audience instead of reaching the handler unchecked.
+      if (!audiences.some((v) => isAcceptedResource(v))) {
         return unauthorizedResponse({ description: "The token was issued for another resource" });
       }
       return handler(request);
