@@ -385,6 +385,17 @@ export const comfyGraphInspection = z
         message: "structurally_valid cannot be true when error issues are present",
       });
     }
+    if (
+      !inspection.structurally_valid &&
+      !inspection.issues.some((entry) => entry.severity === "error")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["structurally_valid"],
+        message:
+          "structurally_valid cannot be false without an error issue",
+      });
+    }
     const seenClasses = new Set<string>();
     let classNodeTotal = 0;
     for (let i = 0; i < inspection.classes.length; i++) {
