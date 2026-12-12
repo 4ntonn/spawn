@@ -508,9 +508,29 @@ def windows_from_transcript(
     return clips[:max_clips]
 
 
+def truncate_caption_text(text: str, limit: int = MAX_CAPTION_TEXT) -> str:
+    """Truncate caption text to ``limit`` UTF-16 code units.
+
+    Render admission (validate_captions and the edit manifest) caps caption
+    text at MAX_CAPTION_TEXT UTF-16 units, matching the shared schema's
+    string length. Slicing by code points instead let astral characters
+    (two units each) overflow that cap, and suggestion captions built from
+    a full transcript segment were not capped at all, so a suggestion could
+    carry caption text its own render request would reject. Stop before
+    the character that would cross the limit, so a surrogate pair is
+    never split.
+    """
+    units = 0
+    for index, char in enumerate(text):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > limit:
+            return text[:index]
+    return text
+
+
 def _window(start: int, end: int, texts: list[str], duration_ms: int) -> dict:
     end = min(end, duration_ms, start + MAX_CLIP_MS)
-    caption = " ".join(texts).strip()[:240]
+    caption = truncate_caption_text(" ".join(texts).strip())
     return {
         "in_ms": start,
         "out_ms": end,
