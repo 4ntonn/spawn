@@ -79,7 +79,8 @@ function readDenseArray(v, reason) {
   return items;
 }
 
-function readStrings(v, reason) {
+function readStrings(v, reason, limit = Infinity) {
+  requireCondition(plainArray(v) && v.length <= limit, reason);
   const items = readDenseArray(v, reason);
   const seen = new Set();
   for (const item of items) {
@@ -139,13 +140,13 @@ function binding(identity) {
   const idValues = {};
   for (const k of ids) {
     const value = readOwnData(identity, k, 'identity_sets_invalid');
-    idValues[k] = readStrings(value, 'identity_sets_invalid').sort();
+    idValues[k] = readStrings(value, 'identity_sets_invalid', k === 'scopes' ? 32 : Infinity).sort();
   }
   const clientId = readOwnData(identity, 'client_id', 'client_id_invalid');
   requireCondition(clientId === undefined || string(clientId), 'client_id_invalid');
   const hostCapabilities = readOwnData(identity, 'host_capabilities', 'host_capabilities_invalid');
   return {
-    host_capabilities: hostCapabilities === undefined ? [] : readStrings(hostCapabilities, 'host_capabilities_invalid').sort(),
+    host_capabilities: hostCapabilities === undefined ? [] : readStrings(hostCapabilities, 'host_capabilities_invalid', 32).sort(),
     ...fieldValues,
     // Identity counters are numeric, not schema literals; preserve their prior zero equivalence.
     grant_epoch: grantEpoch === 0 ? 0 : grantEpoch,
@@ -195,6 +196,10 @@ export function checkCatalog(capture, contract) {
   requireCondition(object(contract) && readOwnData(contract, 'schema_version', 'contract_version') === 'spawn.mcp-contract.v1', 'contract_version');
   const rawContractTools = readOwnData(contract, 'tools', 'contract_version');
   requireCondition(plainArray(rawContractTools), 'contract_version');
+  // The capture side caps tools at MAX_TOOLS; a contract past that bound can
+  // never match a capture and only makes the comparison scan/canonicalize
+  // unbounded schemas. The published contract lists far fewer.
+  requireCondition(rawContractTools.length <= MAX_TOOLS, 'contract_invalid');
   const contractTools = readDenseArray(rawContractTools, 'contract_invalid');
   const before = binding(readOwnData(capture, 'before', 'identity_missing'));
   const after = binding(readOwnData(capture, 'after', 'identity_missing'));
@@ -206,7 +211,7 @@ export function checkCatalog(capture, contract) {
     const rawRequiredScopes = readOwnData(tool, 'required_scopes', 'contract_invalid');
     const inputSchema = readOwnData(tool, 'inputSchema', 'contract_invalid');
     requireCondition(string(name) && object(inputSchema), 'contract_invalid');
-    const requiredScopes = readStrings(rawRequiredScopes, 'contract_invalid');
+    const requiredScopes = readStrings(rawRequiredScopes, 'contract_invalid', 32);
     requireCondition(!expected.has(name), 'contract_duplicate_tool');
     const capability = readOwnData(tool, 'required_host_capability', 'contract_invalid');
     requireCondition(capability === undefined || string(capability), 'contract_invalid');
