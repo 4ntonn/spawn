@@ -245,6 +245,15 @@ test('rejects client_secret, unknown keys, none/loopback mismatch, and unverifie
     () => validateConnectorManifest(makeManifest({ status: 'verified' }), ALLOWED_SCOPES),
     /verified_requires_host_version/,
   );
+  for (const status of ['proposed', 'documented']) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ status, verified_host_version: 'Example Agent 1.0' }),
+        ALLOWED_SCOPES,
+      ),
+      /verified_host_version_requires_verified_status/,
+    );
+  }
 });
 
 test('rejects duplicate keys in connector manifests', async () => {
