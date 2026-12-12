@@ -540,14 +540,16 @@ export function createClaudeOAuth(config = {}) {
     // can still be redirected to the client, instead of letting the host
     // mint an authorization code that is dead on arrival. The shape alone is
     // not enough: 32 bytes leave 2 unused padding bits in the final
-    // character, so the encoding must also be canonical — decoding and
-    // re-encoding must reproduce it exactly (e.g. a final M mutated to N
-    // differs only in those padding bits and can never be a digest).
+    // character, so the encoding must also be canonical — those bits must
+    // be zero (e.g. a final M mutated to N differs only in them and can
+    // never be a digest). That is exactly the final characters whose
+    // base64url index is a multiple of 4. Checking the character directly
+    // keeps this module free of Node's Buffer global, which a Cloudflare
+    // Worker without nodejs_compat (and Deno without Node globals) lacks:
+    // decoding via Buffer threw a ReferenceError on every authorize
+    // request there instead of validating the challenge.
     const codeChallenge = params.get("code_challenge");
-    if (
-      !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge) ||
-      Buffer.from(codeChallenge, "base64url").toString("base64url") !== codeChallenge
-    ) {
+    if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(codeChallenge)) {
       throw fail("invalid_request", "code_challenge must be a base64url SHA-256 digest");
     }
     const resource = params.get("resource");
