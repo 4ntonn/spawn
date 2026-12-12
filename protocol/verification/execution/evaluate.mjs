@@ -32,13 +32,37 @@ function replayDelta(input) {
   return Number(child.stdout.trim());
 }
 
-export async function replayDeliveryBytes(rule, { delivery, stage, input, artifact }) {
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
+function snapshotBytes(value, min, max, message) {
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
+    const length = typedArrayLength.call(value);
+    if (length < min || length > max) throw Error();
+    // %TypedArray%.prototype.set copies via internal slots and rejects both detached
+    // ArrayBuffers and out-of-bounds views backed by resized ArrayBuffers.
+    const out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+    return out;
+  } catch {
+    throw Error(message);
+  }
+}
+
+export async function replayDeliveryBytes(rule, work) {
   if (!profiles.has(rule)) throw Error('unsupported receiver rule');
-  if (!(input instanceof Uint8Array) || input.length > 4096 ||
-      !(artifact instanceof Uint8Array) || artifact.length !== 4) throw Error('invalid execution input');
-  const originalDelivery = structuredClone(delivery);
-  const selected = Buffer.from(input);
-  const claimed = Buffer.from(artifact);
+  let delivery, stage, input, artifact, originalDelivery, selected, claimed;
+  try {
+    if (work === null || typeof work !== 'object') throw Error();
+    ({ delivery, stage, input, artifact } = work);
+    selected = snapshotBytes(input, 0, 4096, 'invalid execution input');
+    claimed = snapshotBytes(artifact, 4, 4, 'invalid execution input');
+    originalDelivery = structuredClone(delivery);
+  } catch {
+    throw Error('invalid execution input');
+  }
   const delta = rule === DELTA_RULE;
   const { original } = await (delta ? prepareDelta : prepare)(originalDelivery, stage, selected, claimed);
   const observed = delta ? replayDelta(selected) : selected.reduce((count, byte) => count + Number(byte === 10), 0);

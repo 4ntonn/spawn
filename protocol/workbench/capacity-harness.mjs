@@ -401,14 +401,48 @@ function checks(w, m) {
 }
 
 function validateManifest(raw) {
-  const m = { ...DEFAULT_MANIFEST, ...(raw ?? {}) };
+  const fail = () => { throw Error('HARNESS_MANIFEST'); };
+  if (raw !== undefined) {
+    let rawIsArr;
+    try { rawIsArr = Array.isArray(raw); } catch { fail(); }
+    if (raw === null || typeof raw !== 'object' || rawIsArr) fail();
+  }
+  const read = (obj, key) => { try { return obj[key]; } catch { fail(); } };
+  const field = key => {
+    if (raw === undefined) return DEFAULT_MANIFEST[key];
+    const v = read(raw, key);
+    return v === undefined ? DEFAULT_MANIFEST[key] : v;
+  };
   const int = (x, lo, hi) => Number.isSafeInteger(x) && x >= lo && x <= hi;
-  const list = (x, hi) => Array.isArray(x) && x.length > 0 && x.every((v, i) => int(v, 0, hi) && (i === 0 || v > x[i - 1]));
-  if (!int(m.samples, 1, 1000) || !int(m.capacity, 1, MAX_CAPACITY) || m.samples > RETENTION / 4) throw Error('HARNESS_MANIFEST');
-  if (!list(m.histories, RETENTION - 100) || !list(m.researchRows, 1_000_000)) throw Error('HARNESS_MANIFEST');
-  const c = m.competing;
-  if (!c || !int(c.a, 1, MAX_CAPACITY) || !int(c.b, 1, MAX_CAPACITY - 1) || !int(c.c, 1, MAX_CAPACITY) || c.a <= c.b || c.c > c.a) throw Error('HARNESS_MANIFEST');
-  return { samples: m.samples, capacity: m.capacity, histories: [...m.histories], researchRows: [...m.researchRows], competing: { a: c.a, b: c.b, c: c.c } };
+  const list = (x, hi) => {
+    let isArr;
+    try { isArr = Array.isArray(x); } catch { fail(); }
+    if (!isArr) fail();
+    const len = read(x, 'length');
+    if (!Number.isSafeInteger(len) || len <= 0) fail();
+    const out = [];
+    for (let i = 0; i < len; i++) {
+      let has;
+      try { has = Object.hasOwn(x, i); } catch { fail(); }
+      if (!has) fail();
+      const v = read(x, i);
+      if (!int(v, 0, hi) || (i > 0 && v <= out[i - 1])) fail();
+      out.push(v);
+    }
+    return out;
+  };
+  const samples = field('samples');
+  const capacity = field('capacity');
+  if (!int(samples, 1, 1000) || !int(capacity, 1, MAX_CAPACITY) || samples > RETENTION / 4) fail();
+  const histories = list(field('histories'), RETENTION - 100);
+  const researchRows = list(field('researchRows'), 1_000_000);
+  const c = field('competing');
+  let cIsArr;
+  try { cIsArr = Array.isArray(c); } catch { fail(); }
+  if (!c || typeof c !== 'object' || cIsArr) fail();
+  const a = read(c, 'a'), b = read(c, 'b'), cc = read(c, 'c');
+  if (!int(a, 1, MAX_CAPACITY) || !int(b, 1, MAX_CAPACITY - 1) || !int(cc, 1, MAX_CAPACITY) || a <= b || cc > a) fail();
+  return { samples, capacity, histories, researchRows, competing: { a, b, c: cc } };
 }
 
 const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v);

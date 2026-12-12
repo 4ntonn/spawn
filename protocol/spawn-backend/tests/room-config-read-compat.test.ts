@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { config, room } from "../../src/api/roomSchemas";
+import { memeLookCatalogue } from "../../src/api/memeLookSchemas";
 
 // `room` and `config` are the shared room-read parser. CONTRIBUTING.md
 // ("Configuration and transport boundaries", #19) keeps empty research and
@@ -68,5 +69,69 @@ describe("room config read compatibility", () => {
       config.safeParse({ ...research(0), questions: ["Why?", " Why? "] }).success,
     ).toBe(false);
     expect(config.safeParse({ ...research(0), questions: ["   "] }).success).toBe(false);
+  });
+
+  it("decodes a retained room whose meme look labels render blank", () => {
+    // A room saved before the visible-text guard (#1154) could carry a look
+    // named "\u2800" or a sample alt of "\u115F": the base schema only
+    // required trim().min(1), so both parsed. The stricter guard must not
+    // strand that room on read — its labels normalize to a visible
+    // fallback — while the strict catalogue schema still rejects the same
+    // labels on write.
+    const retainedLooks = (name: string, alt: string | null) => ({
+      schema: "spawn.meme-looks.v1" as const,
+      looks: [
+        {
+          look_id: "classic",
+          name,
+          prompt: "Make a classic meme.",
+          products: ["meme_pack"] as const,
+          sample:
+            alt === null
+              ? null
+              : {
+                  url: "/meme-looks/classic.png",
+                  alt,
+                  provenance: "curated" as const,
+                },
+        },
+      ],
+      default_look_ids: ["classic"],
+    });
+    const retainedRoom = (name: string, alt: string | null) => ({
+      ...readRoom(video(1)),
+      config: { ...video(1), meme_looks: retainedLooks(name, alt) },
+    });
+    const parsed = room.safeParse(retainedRoom("\u2800", "\u115F"));
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      const looks = (
+        parsed.data.config as {
+          meme_looks?: { looks: { name: string; sample: { alt: string } | null }[] };
+        }
+      ).meme_looks?.looks;
+      expect(looks?.[0].name).toBe("Untitled look");
+      expect(looks?.[0].sample?.alt).toBe("Untitled look");
+    }
+    expect(
+      memeLookCatalogue.safeParse(retainedLooks("\u2800", "\u115F")).success,
+    ).toBe(false);
+    // The same hole the affiliate guard had (#1157): a label of only
+    // U+2800 + U+0085 (NEXT LINE, which trim() does not strip) must also
+    // normalize on read, not survive as a blank label.
+    const nelParsed = room.safeParse(retainedRoom("\u2800\u0085", "\u0085"));
+    expect(nelParsed.success).toBe(true);
+    if (nelParsed.success) {
+      const looks = (
+        nelParsed.data.config as {
+          meme_looks?: { looks: { name: string; sample: { alt: string } | null }[] };
+        }
+      ).meme_looks?.looks;
+      expect(looks?.[0].name).toBe("Untitled look");
+      expect(looks?.[0].sample?.alt).toBe("Untitled look");
+    }
+    expect(
+      memeLookCatalogue.safeParse(retainedLooks("\u2800\u0085", "\u0085")).success,
+    ).toBe(false);
   });
 });

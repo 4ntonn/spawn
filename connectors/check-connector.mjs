@@ -32,6 +32,10 @@ const FORBIDDEN_SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{20,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/,
+  // Same AWS key-ID and api-key assignment shapes mods/check.mjs and
+  // backrooms/check.mjs refuse in public text.
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /api[-_]?key=[A-Za-z0-9-]{16,}/i,
   /client_secret/i,
 ];
 
@@ -142,14 +146,16 @@ function isMappedLoopbackOrUnspecified(host) {
 }
 
 // Private, link-local and CGNAT IPv4 ranges, plus IPv6 unique-local and
-// link-local literals, are not public hosts either.
+// link-local literals, multicast 224.0.0.0/4, reserved 240.0.0.0/4 (including
+// broadcast), and IPv6 multicast ff00::/8 are not public hosts either.
 function isPrivateIpv4(first, second) {
   return (
     first === 10 ||
     (first === 172 && second >= 16 && second <= 31) ||
     (first === 192 && second === 168) ||
     (first === 169 && second === 254) ||
-    (first === 100 && second >= 64 && second <= 127)
+    (first === 100 && second >= 64 && second <= 127) ||
+    first >= 224
   );
 }
 function isPrivateIpv4Host(host) {
@@ -162,11 +168,125 @@ function isMappedPrivateIpv4(host) {
   const high = Number.parseInt(match[1], 16);
   return isPrivateIpv4(high >> 8, high & 0xff);
 }
+// IPv4-compatible IPv6 forms ([::7f00:1] for ::127.0.0.1, [::c0a8:101]
+// for ::192.168.1.1) embed the same IPv4 host without the ffff marker, so
+// the mapped patterns above never see them. Refuse the loopback, 0.0.0.0/8,
+// private and multicast/reserved embeddings; a public embedding stays valid.
+function isCompatibleNonPublicIpv4(host) {
+  const match = /^\[::(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = match[1] ? Number.parseInt(match[1], 16) : 0;
+  const first = high >> 8;
+  return first === 0 || first === 127 || first >= 224 || isPrivateIpv4(first, high & 0xff);
+}
 function isPrivateIpv6Host(host) {
   const match = /^\[([0-9a-f]{1,4}):/.exec(host);
   if (!match) return false;
   const first = Number.parseInt(match[1], 16);
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00;
+}
+
+// Documentation, IETF-assignment and benchmarking IPv4 ranges can never
+// name a public https host: IETF protocol assignments 192.0.0.0/24
+// (RFC 6890), TEST-NET-1 192.0.2.0/24, TEST-NET-2 198.51.100.0/24 and
+// TEST-NET-3 203.0.113.0/24 (RFC 5737), and benchmarking 198.18.0.0/15
+// (RFC 2544). The ::ffff: mapped and :: compatible forms name the same
+// hosts, so they are refused too. Inside 192.0.0.0/24 only two
+// assignments are globally reachable per the IANA registry and stay
+// public: 192.0.0.9 (PCP anycast, RFC 7723) and 192.0.0.10 (TURN
+// anycast, RFC 8155). The service-continuity prefix 192.0.0.0/29
+// (RFC 7335) is itself marked non-global, so it refuses like the rest
+// of the /24. Multicast 224.0.0.0/4, reserved 240.0.0.0/4 and IPv6
+// multicast ff00::/8 are NOT duplicated here: they live in the
+// isPrivateIpv4/isPrivateIpv6Host predicates (see #1190), which need
+// only the first octet or hextet, while these ranges need all four
+// octets — one rule per host, in one branch.
+function isSpecialUseIpv4(first, second, third, fourth) {
+  return (
+    (first === 192 && second === 0 && third === 0 &&
+      fourth !== 9 && fourth !== 10) ||
+    (first === 192 && second === 0 && third === 2) ||
+    (first === 198 && second === 51 && third === 100) ||
+    (first === 203 && second === 0 && third === 113) ||
+    (first === 198 && second >= 18 && second <= 19)
+  );
+}
+function isSpecialUseIpv4Host(host) {
+  const plain = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (plain) {
+    return isSpecialUseIpv4(Number(plain[1]), Number(plain[2]), Number(plain[3]), Number(plain[4]));
+  }
+  const mapped = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (mapped) {
+    const high = Number.parseInt(mapped[1], 16);
+    const low = Number.parseInt(mapped[2], 16);
+    return isSpecialUseIpv4(high >> 8, high & 0xff, low >> 8, low & 0xff);
+  }
+  const compatible = /^\[::([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
+  if (!compatible) return false;
+  const high = Number.parseInt(compatible[1], 16);
+  const low = Number.parseInt(compatible[2], 16);
+  return isSpecialUseIpv4(high >> 8, high & 0xff, low >> 8, low & 0xff);
+}
+
+// Registry source: https://www.iana.org/assignments/iana-ipv6-special-registry/
+// Use the more-specific assignment when a globally reachable entry lies
+// within a non-global block.
+// Expand the compressed form first: the URL parser serialises
+// [2001:db8::1] and [2001:0db8:0:0:0:0:0:1] the same way, so compare
+// full hextets, not string prefixes.
+function isSpecialUseIpv6Host(host) {
+  const match = /^\[([0-9a-f:]+)\]$/.exec(host);
+  if (!match) return false;
+  const [head, tail] = match[1].split('::');
+  const headParts = head === '' ? [] : head.split(':');
+  // No '::' means the address is written out in full (8 hextets).
+  if (tail === undefined) {
+    if (headParts.length !== 8) return false;
+    return isSpecialUseHextets(headParts);
+  }
+  const tailParts = tail === '' ? [] : tail.split(':');
+  const missing = 8 - headParts.length - tailParts.length;
+  if (missing < 1) return false;
+  return isSpecialUseHextets([
+    ...headParts,
+    ...Array(missing).fill('0'),
+    ...tailParts,
+  ]);
+}
+function isSpecialUseHextets(parts) {
+  const n = parts.map((h) => Number.parseInt(h, 16));
+  if (n[0] === 0x2001 && n[1] < 0x0200) {
+    // IETF protocol assignments (2001::/23) default to non-global. These
+    // three /128 anycasts, AMT /32, AS112 /48, and two /28s are global.
+    const serviceAnycast = n[1] === 1 && n.slice(2, 7).every((h) => h === 0)
+      && n[7] >= 1 && n[7] <= 3;
+    const amt = n[1] === 3;
+    const as112 = n[1] === 4 && n[2] === 0x0112;
+    const orchidV2 = (n[1] & 0xfff0) === 0x0020;
+    const droneRemoteId = (n[1] & 0xfff0) === 0x0030;
+    return !(serviceAnycast || amt || as112 || orchidV2 || droneRemoteId);
+  }
+  return (
+    // Documentation 2001:db8::/32 and 3fff::/20 (top 4 bits of the
+    // second hextet clear: the /20 prefix is 0011 1111 1111 1111 0000).
+    (n[0] === 0x2001 && n[1] === 0x0db8) ||
+    (n[0] === 0x3fff && (n[1] & 0xf000) === 0) ||
+    // Discard-only 100::/64 and dummy prefix 100:0:0:1::/64.
+    (n[0] === 0x0100 && n[1] === 0 && n[2] === 0 && n[3] === 0) ||
+    (n[0] === 0x0100 && n[1] === 0 && n[2] === 0 && n[3] === 1) ||
+    // 6to4 2002::/16 and SRv6 SIDs 5f00::/16.
+    n[0] === 0x2002 ||
+    n[0] === 0x5f00 ||
+    // Deprecated site-local fec0::/10 (RFC 3879). It is not in the
+    // special-purpose registry and sits just above link-local fe80::/10,
+    // but it still names a local site, never a public host (the clipper
+    // import DNS guard refuses it for the same reason).
+    (n[0] & 0xffc0) === 0xfec0 ||
+    // Local-use NAT64 64:ff9b:1::/48 (third hextet 1; the well-known
+    // prefix 64:ff9b::/96 has third hextet 0 and stays public).
+    (n[0] === 0x0064 && n[1] === 0xff9b && n[2] === 0x0001)
+  );
 }
 
 // An https URL in a manifest must name a public host. A trailing root dot is
@@ -175,19 +295,67 @@ function isPrivateIpv6Host(host) {
 // and docs_url share this list.
 function isReservedHttpsHost(hostname) {
   const host = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+  // A DNS name that cannot exist cannot be a public https host either:
+  // underscore or empty labels, hyphen-edged labels and labels over 63
+  // octets (or a name over 253) never carry a publicly trusted
+  // certificate. IP literals are judged by the range checks below.
+  const invalidDnsName =
+    !host.startsWith('[') &&
+    !/^\d+\.\d+\.\d+\.\d+$/.test(host) &&
+    (host.length > 253 ||
+      host
+        .split('.')
+        .some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)));
   return (
     !host ||
+    invalidDnsName ||
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
     /^0\.\d+\.\d+\.\d+$/.test(host) ||
     isMappedLoopbackOrUnspecified(host) ||
     isPrivateIpv4Host(host) ||
+    isSpecialUseIpv4Host(host) ||
     isMappedPrivateIpv4(host) ||
+    isCompatibleNonPublicIpv4(host) ||
     isPrivateIpv6Host(host) ||
+    isSpecialUseIpv6Host(host) ||
     host === '[::1]' ||
     host === '[::]' ||
-    host.endsWith('.invalid')
+    host === 'invalid' || host.endsWith('.invalid') ||
+    // Special-use names that can never name a public https host: .local is
+    // mDNS link-local naming, .test and .internal are reserved for private
+    // use, and .home.arpa is reserved for home networks. Like .invalid and
+    // .localhost above, none can carry a publicly trusted certificate.
+    host === 'local' ||
+    host.endsWith('.local') ||
+    host === 'test' ||
+    host.endsWith('.test') ||
+    host === 'internal' ||
+    host.endsWith('.internal') ||
+    host === 'home.arpa' ||
+    host.endsWith('.home.arpa') ||
+    // The rest of the special-use registry, same rationale: .example is
+    // reserved for documentation (RFC 2606 — the TLD only; example.com is a
+    // second-level name and is not refused here), .onion names Tor onion
+    // services rather than public DNS hosts (RFC 7686), .alt is reserved
+    // for alternative naming systems (RFC 9476), and .arpa is DNS
+    // infrastructure (in-addr.arpa, ip6.arpa, home.arpa above), never a
+    // public https host.
+    host === 'example' ||
+    host.endsWith('.example') ||
+    host === 'onion' ||
+    host.endsWith('.onion') ||
+    host === 'alt' ||
+    host.endsWith('.alt') ||
+    host === 'arpa' ||
+    host.endsWith('.arpa') ||
+    // A single-label host (https://intranet/…) is a local/search-domain
+    // name, not a public FQDN, so it cannot carry a publicly trusted
+    // certificate either. Bracketed IPv6 literals are exempt: they contain
+    // no dot when written without an embedded IPv4 part, and the private /
+    // special-use IPv6 checks above already judge them.
+    (!host.includes('.') && !host.startsWith('['))
   );
 }
 
@@ -219,6 +387,16 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     80,
     'display_name_invalid',
   );
+  // U+200C/U+200D stay allowed above, but they and the other
+  // default-ignorable format characters render as nothing on their own, as
+  // do the blank fillers outside that property (U+2800 Braille blank,
+  // U+115F/U+3164/U+FFA0 Hangul fillers): a display name made only of them
+  // passes the length check yet shows blank in the connector listing. Strip
+  // them from a validation copy only, so joiners inside visible text keep
+  // working. Same rule as mods/check.mjs (#1314).
+  if (!displayName.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
+    throw new Error('display_name_invalid');
+  }
   assertNoSecrets(displayName, 'display_name_contains_secret');
 
   const transport = readOwn(manifest, 'transport', 'transport_invalid');
@@ -312,6 +490,10 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   if (status === 'verified') {
     if (clientId === null) throw new Error('verified_requires_client_id');
     if (!verifiedHostVersion) throw new Error('verified_requires_host_version');
+  } else if (verifiedHostVersion) {
+    // The field asserts a host build was verified; a proposed/documented
+    // manifest carrying it claims verification its status denies.
+    throw new Error('verified_host_version_requires_verified_status');
   }
 
   if (Object.prototype.hasOwnProperty.call(manifest, 'setup_command')) {
@@ -433,10 +615,22 @@ async function discoverConnectorFiles(connectorsDir) {
     // link, or a non-file target (device, FIFO, ...) fails the scan.
     if (entry.isSymbolicLink()) {
       const target = await statPath(join(connectorsDir, entry.name)).catch(() => undefined);
-      if (target?.isFile()) continue;
+      if (target?.isFile()) {
+        // A manifest JSON belongs in a host folder; a stray one at the
+        // connectors/ root would otherwise be skipped unchecked by --all.
+        if (entry.name.toLowerCase().endsWith('.json')) {
+          throw new Error(`connector_manifest_misplaced:${entry.name}`);
+        }
+        continue;
+      }
       throw new Error(`connector_entry_symlink:${entry.name}`);
     }
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory()) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        throw new Error(`connector_manifest_misplaced:${entry.name}`);
+      }
+      continue;
+    }
     const candidate =
       entry.name === 'template'
         ? join(connectorsDir, entry.name, 'connector.example.json')

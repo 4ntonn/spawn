@@ -1,12 +1,15 @@
 import type { PublicMetadata } from './types.js';
 export class LaunchError extends Error { constructor(public readonly code: string) { super(code); this.name = 'LaunchError'; } }
 export function requireCondition(condition: unknown, code: string): asserts condition { if (!condition) throw new LaunchError(code); }
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  try { return value !== null && typeof value === 'object' && !Array.isArray(value); } catch { return false; }
+}
 export function cloneStructured<T>(value: T, code: string): T {
   try { return structuredClone(value); } catch { throw new LaunchError(code); }
 }
 // TextEncoder, and so the on-chain borsh string, writes a lone surrogate as U+FFFD.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
-export function validateText(value: unknown, maxBytes: number, code: string, { zeroWidth = 'refuse' }: { zeroWidth?: 'refuse' | 'visible' | 'stored' } = {}): asserts value is string {
+export function validateText(value: unknown, maxBytes: number, code: string, { zeroWidth = 'refuse', allowLoneSurrogate = false }: { zeroWidth?: 'refuse' | 'visible' | 'stored'; allowLoneSurrogate?: boolean } = {}): asserts value is string {
   // Zero-width format characters are invisible, and trim() does not remove
   // U+200B, so a name of only U+200B passes the non-empty check above yet
   // displays blank; U+2060 and U+FEFF likewise let distinct names render as
@@ -22,7 +25,7 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
     zeroWidth === 'stored' ? true
       : zeroWidth === 'visible' ? value.replace(/[\u200b\u2060\ufeff]/gu, '').trim().length > 0
       : !/[\u200b\u2060\ufeff]/u.test(value));
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && !LONE_SURROGATE.test(value) && new TextEncoder().encode(value).length <= maxBytes, code);
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
@@ -43,19 +46,37 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
-    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names.
-    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
+    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names
+    // and the special-use .onion (RFC 7686) / .alt (RFC 9476) names, which never resolve on the public DNS.
+    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid','onion','alt'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
-  requireCondition(value !== null && typeof value === 'object' && !Array.isArray(value), 'INVALID_METADATA');
-  const proto = Object.getPrototypeOf(value);
-  requireCondition(proto === Object.prototype || proto === null, 'INVALID_METADATA');
+  let isObj: boolean;
+  let proto: unknown;
+  let ownKeys: (string | symbol)[];
+  try {
+    isObj = value !== null && typeof value === 'object' && !Array.isArray(value);
+    proto = isObj ? Object.getPrototypeOf(value) : null;
+  } catch {
+    throw new LaunchError('INVALID_METADATA');
+  }
+  requireCondition(isObj && (proto === Object.prototype || proto === null), 'INVALID_METADATA');
   const fields = new Set(['name','symbol','description','image','showName','createdOn','website']);
   const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
-  for (const key of Reflect.ownKeys(value)) {
+  try {
+    ownKeys = Reflect.ownKeys(value as object);
+  } catch {
+    throw new LaunchError('INVALID_METADATA');
+  }
+  for (const key of ownKeys) {
     requireCondition(typeof key === 'string' && fields.has(key), 'PRIVATE_OR_UNKNOWN_METADATA_FIELD');
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    let descriptor: PropertyDescriptor | undefined;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new LaunchError('INVALID_METADATA');
+    }
     requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'INVALID_METADATA');
     snapshot[key] = descriptor.value;
   }
@@ -72,7 +93,14 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   };
   return Object.freeze(normalized) as unknown as PublicMetadata;
 }
-function serializeCanonical(value: unknown, seen: Set<object>): string {
+// A shared-object DAG re-expands at every reference (seen only fences
+// cycles), so a few dozen doubling levels would build a hundreds-of-
+// megabytes string before any hash comparison can refuse the input.
+// Bound the total values visited, as the disclosure snapshot does; every
+// launch/economy value hashed here is orders of magnitude smaller.
+const CANONICAL_NODE_BUDGET = 200_000;
+function serializeCanonical(value: unknown, seen: Set<object>, budget: { remaining: number }): string {
+  requireCondition(--budget.remaining >= 0, 'NON_CANONICAL_VALUE');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number') {
     requireCondition(Number.isSafeInteger(value) && !Object.is(value, -0), 'NON_CANONICAL_NUMBER');
@@ -81,33 +109,64 @@ function serializeCanonical(value: unknown, seen: Set<object>): string {
   requireCondition(typeof value === 'object' && !seen.has(value), 'NON_CANONICAL_VALUE');
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      requireCondition(Reflect.ownKeys(value).length === value.length + 1, 'NON_CANONICAL_VALUE');
+    let isArr: boolean;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new LaunchError('NON_CANONICAL_VALUE');
+    }
+    if (isArr) {
+      let arrayKeys: (string | symbol)[];
+      let arrayLen: number;
+      try {
+        arrayLen = (value as unknown[]).length;
+        arrayKeys = Reflect.ownKeys(value);
+      } catch {
+        throw new LaunchError('NON_CANONICAL_VALUE');
+      }
+      requireCondition(arrayKeys.length === arrayLen + 1, 'NON_CANONICAL_VALUE');
       const items: string[] = [];
-      for (let i = 0; i < value.length; i++) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, i);
+      for (let i = 0; i < arrayLen; i++) {
+        let descriptor: PropertyDescriptor | undefined;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(value, i);
+        } catch {
+          throw new LaunchError('NON_CANONICAL_VALUE');
+        }
         requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-        items.push(serializeCanonical(descriptor.value, seen));
+        items.push(serializeCanonical(descriptor.value, seen, budget));
       }
       return `[${items.join(',')}]`;
     }
-    requireCondition(Object.getPrototypeOf(value) === Object.prototype, 'NON_CANONICAL_VALUE');
-    const ownKeys = Reflect.ownKeys(value);
-    const keys: string[] = [];
+    let proto: unknown;
+    let ownKeys: (string | symbol)[];
+    try {
+      proto = Object.getPrototypeOf(value);
+      ownKeys = proto === Object.prototype ? Reflect.ownKeys(value) : [];
+    } catch {
+      throw new LaunchError('NON_CANONICAL_VALUE');
+    }
+    requireCondition(proto === Object.prototype, 'NON_CANONICAL_VALUE');
+    const entries: [string, unknown][] = [];
     for (const key of ownKeys) {
       requireCondition(typeof key === 'string', 'NON_CANONICAL_VALUE');
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      let descriptor: PropertyDescriptor | undefined;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch {
+        throw new LaunchError('NON_CANONICAL_VALUE');
+      }
       requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-      keys.push(key);
+      entries.push([key, descriptor.value]);
     }
-    keys.sort();
-    return `{${keys.map(key => `${JSON.stringify(key)}:${serializeCanonical(Object.getOwnPropertyDescriptor(value, key)!.value, seen)}`).join(',')}}`;
+    entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen, budget)}`).join(',')}}`;
   } finally {
     seen.delete(value);
   }
 }
 export function canonicalJson(value: unknown): string {
-  return serializeCanonical(value, new Set<object>());
+  return serializeCanonical(value, new Set<object>(), { remaining: CANONICAL_NODE_BUDGET });
 }
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),

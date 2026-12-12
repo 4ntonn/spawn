@@ -171,4 +171,237 @@ describe("creator-media-policy guards", () => {
     });
     expect(bounded.complete()).toBe(false);
   });
+
+  it("rejects fake Uint8Array prototypes and ignores spoofed subclass getters/iterators across header and stream checks", async () => {
+    const fakeProto = Object.create(Uint8Array.prototype) as Uint8Array;
+    expect(() => assertCreatorVideoHeader(fakeProto, "video/mp4")).toThrow(DomainError);
+    try {
+      assertCreatorVideoHeader(fakeProto, "video/mp4");
+    } catch (err) {
+      expect(err).toBeInstanceOf(DomainError);
+      expect((err as DomainError).code).toBe("CREATOR_CLIP_CONTAINER_INVALID");
+      expect((err as DomainError).status).toBe(422);
+    }
+
+    expect(() =>
+      assertCreatorSourceHeader(fakeProto, {
+        sha256: "a".repeat(64),
+        bytes: 64,
+        mime_type: "video/quicktime",
+      }),
+    ).toThrow(DomainError);
+
+    class SpoofedUint8 extends Uint8Array {
+      override get byteLength(): number {
+        return 1;
+      }
+      override get length(): number {
+        return 1;
+      }
+      override [Symbol.iterator](): ArrayIterator<number> {
+        throw new Error("SPOOFED_ITERATOR_CALLED");
+      }
+    }
+
+    // Oversized SpoofedUint8 in readCreatorSourceHeader must fail with DomainError(422), not RangeError.
+    const spoofedOversized = new SpoofedUint8(32);
+    const spoofStorage: CreatorObjectStore = {
+      head: async () => null,
+      putIfAbsent: async () => {},
+      prefix: async () => new Uint8Array(),
+      read: async () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(spoofedOversized);
+            controller.close();
+          },
+        }),
+    };
+    await expect(
+      readCreatorSourceHeader(
+        spoofStorage,
+        "k",
+        { sha256: "a".repeat(64), bytes: 16, mime_type: "video/quicktime", etag: "e1" },
+        0,
+      ),
+    ).rejects.toMatchObject({
+      code: "CREATOR_SOURCE_CONTAINER_INVALID",
+      status: 422,
+    });
+
+    // boundedCreatorStream must use intrinsic byteLength before copying and never invoke subclass [Symbol.iterator].
+    const honest = new SpoofedUint8([1, 2, 3, 4]);
+    const honestDigest = creatorBytesDigest(new Uint8Array([1, 2, 3, 4]));
+    const okStream = boundedCreatorStream(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(honest);
+          controller.close();
+        },
+      }),
+      { bytes: 4, sha256: honestDigest },
+    );
+    const collected = new Uint8Array(await new Response(okStream.stream).arrayBuffer());
+    expect(Array.from(collected)).toEqual([1, 2, 3, 4]);
+    expect(okStream.complete()).toBe(true);
+
+    const tooLarge = new SpoofedUint8(10);
+    const largeStream = boundedCreatorStream(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(tooLarge);
+          controller.close();
+        },
+      }),
+      { bytes: 4, sha256: honestDigest },
+    );
+    await expect(new Response(largeStream.stream).arrayBuffer()).rejects.toMatchObject({
+      code: "CREATOR_UPLOAD_TOO_LARGE",
+      status: 413,
+    });
+  });
+
+  it("snapshots expected bytes and mime_type once in assertCreatorSourceHeader", () => {
+    const qtFtyp = new Uint8Array(16);
+    new DataView(qtFtyp.buffer).setUint32(0, 16);
+    qtFtyp.set([0x66, 0x74, 0x79, 0x70], 4); // ftyp
+    qtFtyp.set([0x71, 0x74, 0x20, 0x20], 8); // "qt  "
+    let bytesReads = 0;
+    let mimeReads = 0;
+    const expected = {
+      sha256: creatorBytesDigest(qtFtyp),
+      get bytes() {
+        bytesReads++;
+        return bytesReads === 1 ? 32 : 0;
+      },
+      get mime_type() {
+        mimeReads++;
+        return (mimeReads === 1 ? "video/quicktime" : "audio/wav") as "video/quicktime";
+      },
+    };
+    expect(assertCreatorSourceHeader(qtFtyp, expected, 0)).toEqual({ state: "verified" });
+    expect(bytesReads).toBe(1);
+    expect(mimeReads).toBe(1);
+  });
+
+  it("does not hang on never-settling reader.cancel and fails closed on null read results", async () => {
+    let headerReleased = 0;
+    const hangingHeaderStorage: CreatorObjectStore = {
+      head: async () => null,
+      putIfAbsent: async () => {},
+      prefix: async () => new Uint8Array(),
+      read: async () =>
+        ({
+          getReader: () => {
+            let calls = 0;
+            return {
+              read: async () => (calls++ === 0 ? { done: false, value: new Uint8Array(8) } : { done: true, value: undefined }),
+              cancel: () => new Promise<void>(() => {}),
+              releaseLock: () => {
+                headerReleased++;
+              },
+            };
+          },
+        }) as unknown as ReadableStream<Uint8Array>,
+    };
+    const out = await readCreatorSourceHeader(
+      hangingHeaderStorage,
+      "k",
+      { sha256: "a".repeat(64), bytes: 8, mime_type: "video/quicktime", etag: "e1" },
+      0,
+    );
+    expect(out.byteLength).toBe(8);
+    expect(headerReleased).toBe(1);
+
+    let nullReadReleased = 0;
+    const nullReadStorage: CreatorObjectStore = {
+      ...hangingHeaderStorage,
+      read: async () =>
+        ({
+          getReader: () => ({
+            read: async () => null as unknown as ReadableStreamReadResult<Uint8Array>,
+            cancel: () => new Promise<void>(() => {}),
+            releaseLock: () => {
+              nullReadReleased++;
+            },
+          }),
+        }) as unknown as ReadableStream<Uint8Array>,
+    };
+    await expect(
+      readCreatorSourceHeader(
+        nullReadStorage,
+        "k",
+        { sha256: "a".repeat(64), bytes: 8, mime_type: "video/quicktime", etag: "e1" },
+        0,
+      ),
+    ).rejects.toMatchObject({
+      code: "CREATOR_SOURCE_CONTAINER_INVALID",
+      status: 422,
+    });
+    expect(nullReadReleased).toBe(1);
+
+    let boundedReleased = 0;
+    const hangingBounded = boundedCreatorStream(
+      {
+        getReader: () => ({
+          read: async () => null as unknown as ReadableStreamReadResult<Uint8Array>,
+          cancel: () => new Promise<void>(() => {}),
+          releaseLock: () => {
+            boundedReleased++;
+          },
+        }),
+      } as unknown as ReadableStream<Uint8Array>,
+      { bytes: 4, sha256: creatorBytesDigest(new Uint8Array([1, 2, 3, 4])) },
+    );
+    await expect(new Response(hangingBounded.stream).arrayBuffer()).rejects.toMatchObject({
+      code: "CREATOR_UPLOAD_INTEGRITY_FAILED",
+      status: 422,
+    });
+    expect(boundedReleased).toBe(1);
+
+    // Real WHATWG ReadableStream: underlying source cancel() is actually invoked before releaseLock().
+    let realHeaderCancelled = false;
+    const realCancelStorage: CreatorObjectStore = {
+      ...hangingHeaderStorage,
+      read: async () =>
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(64));
+          },
+          cancel() {
+            realHeaderCancelled = true;
+          },
+        }),
+    };
+    await expect(
+      readCreatorSourceHeader(
+        realCancelStorage,
+        "k",
+        { sha256: "a".repeat(64), bytes: 8, mime_type: "video/quicktime", etag: "e1" },
+        0,
+      ),
+    ).rejects.toMatchObject({
+      code: "CREATOR_SOURCE_CONTAINER_INVALID",
+      status: 422,
+    });
+    expect(realHeaderCancelled).toBe(true);
+
+    let realBoundedCancelled = false;
+    const realBounded = boundedCreatorStream(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(16));
+        },
+        cancel() {
+          realBoundedCancelled = true;
+        },
+      }),
+      { bytes: 4, sha256: creatorBytesDigest(new Uint8Array([1, 2, 3, 4])) },
+    );
+    await expect(new Response(realBounded.stream).arrayBuffer()).rejects.toMatchObject({
+      code: "CREATOR_UPLOAD_TOO_LARGE",
+      status: 413,
+    });
+    expect(realBoundedCancelled).toBe(true);
+  });
 });

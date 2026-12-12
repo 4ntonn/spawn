@@ -89,6 +89,88 @@ describe("affiliateExecutionSchemas guards", () => {
     }
   });
 
+  it("rejects creative text made only of blank-rendering fillers", () => {
+    // U+2800 (Braille blank), U+115F/U+1160/U+3164/U+FFA0 (Hangul fillers)
+    // are not whitespace, so trim().min(1) accepts them — yet they render
+    // as nothing, so an affiliate creative with such a name, hook, call to
+    // action or disclosure shows up as a blank ad. Same gap fixed for model
+    // labels in #1076/#1078/#1080/#1113, commissioning text in #1153 and
+    // meme look labels in #1154.
+    const blankOnly = [
+      "\u2800",
+      "\u115F",
+      "\u1160",
+      "\u3164",
+      "\uFFA0",
+      " \u2800 ",
+      "\u2800\u115F",
+      // U+0085 (NEXT LINE) is Unicode White_Space but JavaScript trim()
+      // does not strip it, so a filler + NEL disclosure survived the guard
+      // (DasRasyo review on #1157).
+      "\u2800\u0085",
+      "\u0085",
+    ];
+    for (const bad of blankOnly) {
+      expect(
+        affiliateCreativeCommand.safeParse({
+          ...validCommand,
+          creative: { ...validCommand.creative, name: bad },
+        }).success,
+        `name ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        affiliateCreativeCommand.safeParse({
+          ...validCommand,
+          creative: { ...validCommand.creative, hook: bad },
+        }).success,
+        `hook ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        affiliateCreativeCommand.safeParse({
+          ...validCommand,
+          creative: { ...validCommand.creative, call_to_action: bad },
+        }).success,
+        `call_to_action ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        affiliateCreativeCommand.safeParse({
+          ...validCommand,
+          disclosure: bad,
+        }).success,
+        `disclosure ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        affiliateCreativeCommand.safeParse({
+          ...validCommand,
+          creative: {
+            ...validCommand.creative,
+            reference_pattern: { reference_id: "ref_1", summary: bad },
+          },
+        }).success,
+        `reference summary ${JSON.stringify(bad)}`,
+      ).toBe(false);
+    }
+  });
+
+  it("accepts visible text that merely contains a filler, unchanged", () => {
+    const parsed = affiliateCreativeCommand.safeParse({
+      ...validCommand,
+      creative: { ...validCommand.creative, hook: "See \u2800 how it works" },
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.creative.hook).toBe("See \u2800 how it works");
+    // U+11FF is HANGUL JONGSEONG SSANGNIEUN — a real trailing consonant
+    // that renders visibly in isolation, not a filler — so it is accepted
+    // (same lesson as the dd12m54 review on #1153).
+    const consonant = affiliateCreativeCommand.safeParse({
+      ...validCommand,
+      creative: { ...validCommand.creative, name: "\u11FF" },
+    });
+    expect(consonant.success).toBe(true);
+    if (consonant.success) expect(consonant.data.creative.name).toBe("\u11FF");
+  });
+
   it("computes deterministic fingerprint and retirement key for valid inputs", () => {
     const fp1 = affiliateCreativeFingerprint("room.1:alpha", "camp_1", validCommand);
     const fp2 = affiliateCreativeFingerprint("room.1:alpha", "camp_1", validCommand);

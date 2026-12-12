@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -123,9 +123,23 @@ function exactKeys(errors, where, value, required, optional = []) {
     check(errors, where, required.includes(key) || optional.includes(key), `unknown field "${key}"`);
   return true;
 }
+// Default-ignorable format characters and the blank-rendering fillers
+// outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul
+// fillers) survive trim(), so text made only of them passes a non-empty
+// check yet renders blank in the listing — and two different blank room
+// names would defeat the uniqueness rule. Strip them from a validation
+// copy only, so joiners inside visible text keep working. Same rule
+// mods/check.mjs applies to mod display text since #1314.
+function hasVisibleText(value) {
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+}
 function text(errors, where, value, max, { required = true } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
+  // Optional prose may legitimately be empty, but a value that is present
+  // must still render as something.
+  if (required || value.trim().length > 0)
+    check(errors, where, hasVisibleText(value), "must contain visible text");
   check(errors, where, bytes(value) <= max, `must be at most ${max} bytes`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the room would carry a different text
@@ -162,7 +176,9 @@ function checkConfig(errors, where, kind, config) {
         const questionKeys = config.questions.map((question) =>
           typeof question === "string" ? question.trim().normalize("NFC") : question);
         check(errors, where + ".questions", new Set(questionKeys).size === questionKeys.length, "must be a list without duplicates");
-        config.questions.forEach((question, i) => text(errors, `${where}.questions[${i}]`, question, 2048));
+        // Indexed, not forEach: forEach skips sparse holes, so a missing
+      // question would pass unchecked.
+      for (let i = 0; i < config.questions.length; i++) text(errors, `${where}.questions[${i}]`, config.questions[i], 2048);
       }
       check(errors, where + ".citation_policy", config.citation_policy === "provided_sources_only", 'must be "provided_sources_only"');
       break;
@@ -179,9 +195,10 @@ function checkConfig(errors, where, kind, config) {
         check(errors, where + ".workspace_mode", config.workspace_mode === "clips", 'must be "clips"');
       if (!check(errors, where + ".shots", Array.isArray(config.shots) && config.shots.length >= 1 && config.shots.length <= 32, "must be a list of 1-32 shots")) return;
       const ids = new Set();
-      config.shots.forEach((shot, i) => {
+      for (let i = 0; i < config.shots.length; i++) {
+        const shot = config.shots[i];
         const at = `${where}.shots[${i}]`;
-        if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) return;
+        if (!exactKeys(errors, at, shot, ["shot_id", "description", "duration_seconds"])) continue;
         check(errors, at + ".shot_id", typeof shot.shot_id === "string" && Array.from(shot.shot_id.trim()).length >= 1 && Array.from(shot.shot_id).length <= 160, "must be 1-160 non-blank characters");
         if (typeof shot.shot_id === "string") {
           // A shot id is rendered in listings like template text, so the
@@ -190,6 +207,7 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
+          check(errors, at + ".shot_id", hasVisibleText(shot.shot_id), "must contain visible text");
           check(errors, at + ".shot_id", !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
@@ -204,7 +222,7 @@ function checkConfig(errors, where, kind, config) {
         check(errors, at + ".duration_seconds",
           shot.duration_seconds === null || (typeof shot.duration_seconds === "number" && shot.duration_seconds >= 0.1 && shot.duration_seconds <= 600),
           "must be null or between 0.1 and 600");
-      });
+      }
       break;
     }
     case "live_avatar":
@@ -239,27 +257,29 @@ export function checkTemplate(template, where, status) {
   if (check(errors, where + ".roles", Array.isArray(template.roles) && template.roles.length >= 1 && template.roles.length <= roles.length,
     `must list 1-${roles.length} roles from: ${roles.join(", ")}`)) {
     const seen = new Set();
-    template.roles.forEach((role, i) => {
+    for (let i = 0; i < template.roles.length; i++) {
+      const role = template.roles[i];
       const at = `${where}.roles[${i}]`;
-      if (!exactKeys(errors, at, role, ["role", "instructions"])) return;
+      if (!exactKeys(errors, at, role, ["role", "instructions"])) continue;
       check(errors, at + ".role", roles.includes(role.role), `must be one of ${roles.join(", ")} for a ${template.kind} room`);
       check(errors, at + ".role", !seen.has(role.role), "must not repeat");
       seen.add(role.role);
       text(errors, at + ".instructions", role.instructions, 16384);
-    });
+    }
     check(errors, where + ".contact_role", seen.has(template.contact_role), "must be one of the room's roles");
   }
   if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections")) {
     // Headings identify deliverable sections, so duplicates after trimming
     // and NFC normalization (like shot ids) would be ambiguous.
     const seenSections = new Set();
-    template.output_sections.forEach((section, i) => {
+    for (let i = 0; i < template.output_sections.length; i++) {
+      const section = template.output_sections[i];
       text(errors, `${where}.output_sections[${i}]`, section, 200);
-      if (typeof section !== "string") return;
+      if (typeof section !== "string") continue;
       const sectionKey = section.trim().normalize("NFC");
       check(errors, `${where}.output_sections[${i}]`, !seenSections.has(sectionKey), "must not repeat a section heading");
       seenSections.add(sectionKey);
-    });
+    }
   }
   for (const field of ["required_work_capabilities", "optional_work_capabilities"]) {
     const list = template[field];
@@ -276,9 +296,37 @@ export function checkTemplate(template, where, status) {
   return errors;
 }
 
+// Every sibling checker bounds its input before parsing (connector
+// manifests 64 KiB, host catalog captures 8 MiB, mod manifests bounded
+// too); the catalogue and proposal files here were read whole unbounded,
+// so a padded multi-megabyte file was loaded and duplicate-scanned before
+// any field cap ran. 8 MiB matches check-catalog's capture bound and is
+// far above any template the field caps admit (~230 KiB decoded).
+const MAX_JSON_BYTES = 8 * 1024 * 1024;
 async function json(path) {
+  let bytes;
+  let handle;
   try {
-    return parseManifestJson(utf8.decode(await readFile(path)));
+    handle = await open(path, "r");
+    const info = await handle.stat();
+    if (info.size > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    const buf = Buffer.allocUnsafe(MAX_JSON_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    bytes = buf.subarray(0, offset);
+  } catch (error) {
+    if (error.message === `must be at most ${MAX_JSON_BYTES} bytes`) throw error;
+    throw new Error(`not valid JSON (${error.message})`);
+  } finally {
+    await handle?.close();
+  }
+  try {
+    return parseManifestJson(utf8.decode(bytes));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
@@ -332,7 +380,12 @@ async function main() {
   if (
     catalogueParsed &&
     check(errors, catalogueWhere, !!catalogue && typeof catalogue === "object" && !Array.isArray(catalogue), "must be an object") &&
-    check(errors, `${catalogueWhere} templates`, Array.isArray(catalogue.templates), "must be a list")
+    // The catalogue is the seeded platform rooms (six in v1): an emptied
+    // or truncated templates list must fail here, not pass as a valid
+    // catalogue of zero rooms and seed nothing.
+    check(errors, `${catalogueWhere} templates`,
+      Array.isArray(catalogue.templates) && catalogue.templates.length >= 1,
+      "must be a list of at least one room")
   ) {
     check(errors, `${catalogueWhere}.schema_version`, catalogue.schema_version === "spawn.platform-room-seeds.v1",
       'must be "spawn.platform-room-seeds.v1"');
@@ -351,6 +404,7 @@ async function main() {
       // validated. The prose fields get these guards through text(); the
       // catalogue id is checked inline in main(), like shot_id in
       // checkTemplate, so it needs them here.
+      check(errors, `${catalogueWhere}.catalogue_id`, hasVisibleText(catalogue.catalogue_id), "must contain visible text");
       check(errors, `${catalogueWhere}.catalogue_id`, !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");
       check(errors, `${catalogueWhere}.catalogue_id`, !SECRET.some((pattern) => pattern.test(catalogue.catalogue_id)), "looks like it contains a secret");

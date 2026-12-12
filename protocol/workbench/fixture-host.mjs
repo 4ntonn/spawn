@@ -12,15 +12,17 @@ const same=(a,b)=>endpointKey(a)===endpointKey(b);
 // Explicit local fixture identities, no bearer token or real host permission.
 // Each subject is an opaque object; identity is resolved by the host closure.
 export function openFixtureWorkbench(dir,options={}){
-  if(options===null||typeof options!=='object'||Array.isArray(options))throw Error('FIXTURE_OPTIONS');
+  const obj=x=>{if(x===null||typeof x!=='object')return false;try{return !Array.isArray(x);}catch{return false;}};
+  if(!obj(options))throw Error('FIXTURE_OPTIONS');
+  let limit;
+  try{limit=options.capacity??8;}catch{throw Error('FIXTURE_OPTIONS');}
   const subjects=new Map(),identities=new Map();
-  const scopes=[A,B,C],open=new Map();let control,worker;const limit=options.capacity??8;
+  const scopes=[A,B,C],open=new Map();let control,worker;
   for(const [i,scope] of scopes.entries()){
     const who={owner:'owner-'+i,scope,actor:'actor-'+i,user:Object.freeze({}),service:Object.freeze({}),seal:Object.freeze({})};
     for(const kind of ['user','service','seal'])subjects.set(who[kind],{...who,kind});identities.set(endpointKey(scope),who);
   }
-  const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-  const key=scope=>{if(!obj(scope)||typeof scope.project_ref!=='string'||typeof scope.room_ref!=='string')return null;try{return endpointKey(scope);}catch{return null;}};
+  const key=scope=>{if(!obj(scope))return null;try{const project_ref=scope.project_ref,room_ref=scope.room_ref;if(typeof project_ref!=='string'||typeof room_ref!=='string')return null;return endpointKey({project_ref,room_ref});}catch{return null;}};
   const who=scope=>{const k=key(scope);return k===null?undefined:identities.get(k);};
   const ws=s=>{const k=key(s);return k===null?undefined:open.get(k);};
   // The fixture clock is durable and only moves forward. The owner consent
@@ -35,7 +37,7 @@ export function openFixtureWorkbench(dir,options={}){
   const revoked=flags('revoked',key=>identities.get(key)),withdrawn=flags('withdrawn',key=>identities.get(key)),unavailable=flags('unavailable',owner=>[...identities.values()].find(x=>x.owner===owner));
   const authentic=(s,scope,kind)=>{const x=subjects.get(s);return !!x&&x.kind===kind&&same(x.scope,scope)&&!unavailable.has(x.owner);};
   const grant=(source,target)=>hash(['fixture-grant',source,target]);
-  const allowed=r=>r.grant.ref===grant(r.source,r.target)&&r.grant.epoch===1&&!revoked.has(endpointKey(r.source))&&r.expires_at_ms>now();
+  const allowed=r=>obj(r.grant)&&r.grant.ref===grant(r.source,r.target)&&r.grant.epoch===1&&!revoked.has(endpointKey(r.source))&&r.expires_at_ms>now();
   const recipientAllowed=r=>allowed(r)&&!withdrawn.has(endpointKey(r.target));
   // Every direction is an explicitly enrolled synthetic fixture pair. The
   // local store is independent; actual deployment must provide its own grants.

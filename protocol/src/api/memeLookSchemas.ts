@@ -8,12 +8,36 @@ export const memeProduct = z.enum([
 ]);
 export type MemeProduct = z.infer<typeof memeProduct>;
 
+// Chars that render as nothing but are not whitespace, so trim() does not
+// strip them: Default_Ignorable_Code_Point covers the Hangul fillers
+// (U+115F/U+1160/U+3164/U+FFA0) and the joiners (U+200C/U+200D); U+2800
+// (Braille blank) is not in that property and is listed explicitly.
+// \p{White_Space} is also stripped in this validation-only check because
+// JavaScript trim() does not remove U+0085 (NEXT LINE): a look named only
+// U+2800 + U+0085 otherwise survived both the strict guard and the
+// retained-room normalizer below (same hole the DasRasyo review on #1157
+// found in the affiliate creative guard).
+// U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
+// trailing consonant that renders visibly in isolation (see the dd12m54
+// review on #1153).
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const visibleText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine(
+      (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
+
 const lookId = z.string().regex(/^[a-z][a-z0-9_-]{1,47}$(?![\s\S])/);
 export const memeLook = z
   .object({
     look_id: lookId,
-    name: z.string().trim().min(1).max(32),
-    prompt: z.string().trim().min(1).max(600),
+    name: visibleText(32),
+    prompt: visibleText(600),
     products: z
       .array(memeProduct)
       .min(1)
@@ -27,7 +51,7 @@ export const memeLook = z
           .regex(
             /^\/meme-looks\/[a-zA-Z0-9_-]+\.(?:png|jpe?g|webp)$(?![\s\S])/,
           ),
-        alt: z.string().trim().min(1).max(160),
+        alt: visibleText(160),
         provenance: z.enum(["curated", "generated", "owner_provided"]),
       })
       .strict()
@@ -65,6 +89,56 @@ export const memeLookCatalogue = z
     }
   });
 export type MemeLookCatalogue = z.infer<typeof memeLookCatalogue>;
+
+const LEGACY_BLANK_LABEL = "Untitled look";
+
+const rendersBlank = (value: unknown): boolean =>
+  typeof value === "string" &&
+  value.replace(BLANK_RENDERING, "").trim().length === 0;
+
+// A room saved before the visible-text guard (#1154) could carry a look
+// whose name or sample alt renders as nothing: the base schema only
+// required trim().min(1), so both parsed. Rejecting the whole room on read
+// would strand it, so the room-read parser normalizes those legacy labels
+// to a visible fallback before validation. New writes still go through the
+// strict `memeLook` / `memeLookCatalogue` schemas and are rejected (see
+// meme-look-schemas-guards.test.ts). The normalizer never throws: anything
+// it does not recognize is passed through for validation to reject.
+const normalizeLegacyLookLabels = (look: unknown): unknown => {
+  if (typeof look !== "object" || look === null) return look;
+  const out = { ...(look as Record<string, unknown>) };
+  const name = rendersBlank(out.name) ? LEGACY_BLANK_LABEL : out.name;
+  out.name = name;
+  if (typeof out.sample === "object" && out.sample !== null) {
+    const sample = { ...(out.sample as Record<string, unknown>) };
+    if (rendersBlank(sample.alt)) sample.alt = name;
+    out.sample = sample;
+  }
+  return out;
+};
+
+const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
+  if (typeof catalogue !== "object" || catalogue === null) return catalogue;
+  const out = { ...(catalogue as Record<string, unknown>) };
+  if (Array.isArray(out.looks)) {
+    out.looks = out.looks.map(normalizeLegacyLookLabels);
+  }
+  return out;
+};
+
+// Read variant of the catalogue for the shared room-read parser: retained
+// rooms keep decoding, with legacy blank-only labels normalized to a
+// visible fallback. Prompts retain the previous grammar because their text
+// is generation and catalogue-hash input. Writes keep the strict schema.
+export const retainedMemeLookCatalogue = z.preprocess(
+  normalizeLegacyCatalogueLabels,
+  memeLookCatalogue.safeExtend({
+    looks: z
+      .array(memeLook.extend({ prompt: z.string().trim().min(1).max(600) }))
+    .min(1)
+    .max(12),
+  }),
+);
 
 const defaults: MemeLookCatalogue = {
   schema: "spawn.meme-looks.v1",
@@ -133,8 +207,8 @@ export function resolveMemeLookCatalogue(config: unknown): MemeLookCatalogue {
   const input = z
     .object({
       kind: z.literal("video"),
-      meme_looks: memeLookCatalogue.optional(),
+      meme_looks: retainedMemeLookCatalogue.optional(),
     })
     .parse(config);
-  return memeLookCatalogue.parse(input.meme_looks ?? defaults);
+  return retainedMemeLookCatalogue.parse(input.meme_looks ?? defaults);
 }

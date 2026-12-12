@@ -14,28 +14,52 @@ const sameAuthor = (a,b) => plain(a) && plain(b) && ['owner_id','project_id','ro
 /** Exact existing store methods; assignment and artifact stores must share the
  * supplied source SQL authority. Internal selectors come only from host consent. */
 export function existingResearchFiles(sql, assignments, uploads, artifacts, wire, hash) {
-  const eq = (a,b) => wire.canonicalJson(a) === wire.canonicalJson(b);
+  const eq = (a,b) => { try { return wire.canonicalJson(a) === wire.canonicalJson(b); } catch { return false; } };
   function inspect(selection, source, author) {
-    require(plain(source) && source.kind==='file' && plain(selection) && id(selection.job_id) && id(selection.upload_id) && plain(author), 'RESEARCH_FILE_SOURCE');
-    const a=assignments.read(selection.job_id), sub=a?.submission, m=sub?.manifest;
-    require(a?.kind==='owner_assignment' && a.assignment_id===selection.job_id && ['submitted','accepted','rejected'].includes(a.state) &&
-      a.owner_id===author.owner_id && a.project_id===author.project_id && a.room_id===author.room_id &&
-      author.installation_id!==null && a.installation_id===author.installation_id && a.bot_id===author.agent_id &&
-      a.grant_epoch===author.installation_epoch && sub && rawDigest(sub.manifest_hash) &&
-      source.manifest_sha256==='sha256:'+sub.manifest_hash && m?.version===1 && m.provenance_kind==='external_executor' &&
-      m.job_id===a.assignment_id && m.installation_id===a.installation_id && m.grant_epoch===a.grant_epoch &&
-      m.lease_generation===a.lease_generation && denseEvery(m.artifacts, x => plain(x) && id(x.upload_id)) && m.artifacts.length>0 && m.artifacts.length<=10 &&
-      new Set(m.artifacts.map(x=>x.upload_id)).size===m.artifacts.length && hash(wire.canonicalJson(m))===source.manifest_sha256,'RESEARCH_FILE_SOURCE');
-    const item=m.artifacts.find(x=>x.upload_id===selection.upload_id), u=uploads.read(selection.upload_id), d=item?.descriptor;
-    const retention=Array.from(sql.exec('SELECT submission_hash FROM external_artifact_retention WHERE upload_id=?',selection.upload_id));
-    require(d && d.media_type==='text/plain' && rawDigest(d.sha256) && source.sha256==='sha256:'+d.sha256 &&
-      Number.isSafeInteger(d.size_bytes) && d.size_bytes>0 && d.size_bytes<=MAX_BYTES && d.size_bytes===source.size_bytes &&
-      u?.upload_id===selection.upload_id && u.state==='verified' && !u.purged && u.job_id===a.assignment_id &&
+    let jobId, uploadId, sourceManifestSha, sourceSha, sourceSize, authorOwner, authorProject, authorRoom, authorInst, authorAgent, authorEpoch;
+    try {
+      require(plain(source) && source.kind==='file' && plain(selection) && plain(author), 'RESEARCH_FILE_SOURCE');
+      jobId = selection.job_id;
+      uploadId = selection.upload_id;
+      require(id(jobId) && id(uploadId), 'RESEARCH_FILE_SOURCE');
+      sourceManifestSha = source.manifest_sha256;
+      sourceSha = source.sha256;
+      sourceSize = source.size_bytes;
+      authorOwner = author.owner_id;
+      authorProject = author.project_id;
+      authorRoom = author.room_id;
+      authorInst = author.installation_id;
+      authorAgent = author.agent_id;
+      authorEpoch = author.installation_epoch;
+    } catch {
+      require(false, 'RESEARCH_FILE_SOURCE');
+    }
+    const a=assignments.read(jobId), sub=a?.submission, m=sub?.manifest;
+    let manifestDigest;
+    try {
+      require(a?.kind==='owner_assignment' && a.assignment_id===jobId && ['submitted','accepted','rejected'].includes(a.state) &&
+        a.owner_id===authorOwner && a.project_id===authorProject && a.room_id===authorRoom &&
+        authorInst!==null && a.installation_id===authorInst && a.bot_id===authorAgent &&
+        a.grant_epoch===authorEpoch && sub && rawDigest(sub.manifest_hash) &&
+        sourceManifestSha==='sha256:'+sub.manifest_hash && m?.version===1 && m.provenance_kind==='external_executor' &&
+        m.job_id===a.assignment_id && m.installation_id===a.installation_id && m.grant_epoch===a.grant_epoch &&
+        m.lease_generation===a.lease_generation && denseEvery(m.artifacts, x => plain(x) && id(x.upload_id)) && m.artifacts.length>0 && m.artifacts.length<=10 &&
+        new Set(m.artifacts.map(x=>x.upload_id)).size===m.artifacts.length,'RESEARCH_FILE_SOURCE');
+      manifestDigest = hash(wire.canonicalJson(m));
+    } catch {
+      require(false, 'RESEARCH_FILE_SOURCE');
+    }
+    require(manifestDigest===sourceManifestSha,'RESEARCH_FILE_SOURCE');
+    const item=m.artifacts.find(x=>x.upload_id===uploadId), u=uploads.read(uploadId), d=item?.descriptor;
+    const retention=Array.from(sql.exec('SELECT submission_hash FROM external_artifact_retention WHERE upload_id=?',uploadId));
+    require(d && d.media_type==='text/plain' && rawDigest(d.sha256) && sourceSha==='sha256:'+d.sha256 &&
+      Number.isSafeInteger(d.size_bytes) && d.size_bytes>0 && d.size_bytes<=MAX_BYTES && d.size_bytes===sourceSize &&
+      u?.upload_id===uploadId && u.state==='verified' && !u.purged && u.job_id===a.assignment_id &&
       u.installation_id===m.installation_id && u.grant_epoch===m.grant_epoch && u.lease_generation===m.lease_generation &&
       eq(u.descriptor,d) && retention.length===1 && retention[0].submission_hash===sub.manifest_hash,'RESEARCH_FILE_UNAVAILABLE');
     // The original retention marker, not the author's current session or upload expiry,
     // governs storage retention. Reader permission is checked separately.
-    return { job_id:a.assignment_id, upload_id:selection.upload_id, manifest:m, descriptor:d };
+    return { job_id:a.assignment_id, upload_id:uploadId, manifest:m, descriptor:d };
   }
   return {inspect,content(pin,assertCurrent){
     return artifacts.submissionContent(pin.job_id,pin.manifest,pin.upload_id,
@@ -59,11 +83,19 @@ export class ResearchFileHandoff {
   #get(assignment,d){const row=this.#one('SELECT body FROM research_file_candidates_v1 WHERE ns=? AND scope=? AND digest=?',this.#ns,this.#scope(assignment),d);if(!row)return null;const rec=this.#body(row.body);require(rec.candidate_sha256===d && this.#eq(rec.assignment,assignment) && this.#hash(this.#wire.canonicalJson(rec.candidate))===d);return rec;}
   #pin(rec){const p=this.#files.inspect(rec.selection,rec.candidate.source,rec.author);require(this.#eq(p.descriptor,rec.descriptor),'RESEARCH_FILE_CHANGED');return p;}
   register(packet,subject){
-    require(plain(packet),'RESEARCH_FILE_SOURCE');
-    const e=this.#wire.parseEnvelope(packet.envelope),p=e.payload;
+    let rawEnvelope, envelopeSha256, e;
+    try {
+      require(plain(packet),'RESEARCH_FILE_SOURCE');
+      rawEnvelope = packet.envelope;
+      envelopeSha256 = packet.envelope_sha256;
+      e = this.#wire.parseEnvelope(rawEnvelope);
+    } catch {
+      require(false, 'RESEARCH_FILE_SOURCE');
+    }
+    const p=e.payload;
     require((p.kind==='candidate'||p.kind==='correction') && p.candidate.source.kind==='file','RESEARCH_FILE_SOURCE');
     const c=p.candidate,h=this.#hash(this.#wire.canonicalJson(c)),scope=this.#scope(e.assignment);
-    require(this.#hash(this.#wire.canonicalJson(e))===packet.envelope_sha256 && this.#hash(this.#wire.canonicalJson(p))===e.payload_sha256,'RESEARCH_FILE_DIGEST');
+    require(this.#hash(this.#wire.canonicalJson(e))===envelopeSha256 && this.#hash(this.#wire.canonicalJson(p))===e.payload_sha256,'RESEARCH_FILE_DIGEST');
     return this.#atomic(()=>{
       // Must verify actual subject, grant, selected disclosure and source rights.
       // Separate admission from the transport's subsequent candidate lookup.

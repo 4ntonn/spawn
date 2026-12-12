@@ -27,7 +27,24 @@ const opaque = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-
 const hex = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length')!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
 function requireImport(condition: unknown): asserts condition { if (!condition) throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
+function snapshotBytes(value: unknown, expectedLength: number): Uint8Array {
+  let out: Uint8Array;
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(value) as number;
+    if (length !== expectedLength) throw RangeError();
+    out = new Uint8Array(length);
+    typedArraySet.call(out, value as Uint8Array);
+  } catch {
+    throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED');
+  }
+  return out;
+}
 function fields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const actual = Reflect.ownKeys(value);
@@ -58,8 +75,8 @@ function parseWorkflow<T extends TransferableCreator>(deps: DefinitionCodec<T>, 
   try { return deps.parseCreatorDefinition(value); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
 }
 export function decodeRetainedDefinition<T extends TransferableCreator>(deps: DefinitionCodec<T>, object: RetainedDefinition): { kind:'workflow'; definition:T } | { kind:'agent_definition'; definition:PortableAgentDefinition } {
-  requireImport(!!object && typeof object === 'object' && opaque(object.selectionId) && hex(object.sha256) && object.bytes instanceof Uint8Array && object.bytes.length === object.sizeBytes && object.sizeBytes > 0 && object.sizeBytes <= 32768);
-  const bytes = new Uint8Array(object.bytes);
+  requireImport(!!object && typeof object === 'object' && opaque(object.selectionId) && hex(object.sha256) && Number.isSafeInteger(object.sizeBytes) && object.sizeBytes > 0 && object.sizeBytes <= 32768);
+  const bytes = snapshotBytes(object.bytes, object.sizeBytes);
   let text: string;
   try { text = decoder.decode(bytes); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   requireImport(deps.hash(text) === 'sha256:' + object.sha256);

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import vm from "node:vm";
 import { expect, test } from "vitest";
 import {
   coordinateKnowledgeFork,
@@ -301,4 +302,170 @@ test("coordinateKnowledgeFork keeps a null, undefined or reservation-less reserv
     });
     expect(calls).toBe(0);
   }
+});
+
+type Es2024ArrayBuffer = ArrayBuffer & {
+  resize(newByteLength: number): void;
+  transfer(): ArrayBuffer;
+};
+
+test("coordinateKnowledgeFork and verifiedKnowledgeForkPort harden Uint8Array snapshots across detached, OOB resized, revoked Proxy, forged subclass, and cross-realm inputs", async () => {
+  const ab = new ArrayBuffer(OBJ_BYTES.length) as Es2024ArrayBuffer;
+  const detached = new Uint8Array(ab);
+  ab.transfer();
+
+  const rab = new (ArrayBuffer as unknown as new (len: number, opts: { maxByteLength: number }) => Es2024ArrayBuffer)(
+    OBJ_BYTES.length,
+    { maxByteLength: OBJ_BYTES.length + 16 },
+  );
+  const oob = new Uint8Array(rab, 0, OBJ_BYTES.length);
+  rab.resize(1);
+
+  const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array(OBJ_BYTES), {});
+  revoke();
+
+  class ForgedLength extends Uint8Array {
+    override get byteLength() {
+      return OBJ_BYTES.length;
+    }
+  }
+  const forged = new ForgedLength(OBJ_BYTES.length + 8);
+  const crossRealm = vm.runInNewContext(`new Uint8Array(${JSON.stringify([...OBJ_BYTES])})`) as Uint8Array;
+
+  const baseReservation: ForkReservation = {
+    operationId: "op_1",
+    recipient: SCOPE,
+    releaseId: REQUEST.releaseId,
+    manifestSha256: REQUEST.manifestSha256,
+    fence: "fence_1",
+    objects: [{ selectionId: "sel_1", sha256: OBJ_SHA, bytes: OBJ_BYTES.length }],
+  };
+
+  for (const bad of [detached, oob, revoked, forged]) {
+    let refusedInvalid = 0;
+    const port: KnowledgeForkPort = {
+      async reserveOrRead() {
+        return { state: "reserved", reservation: baseReservation };
+      },
+      async readSelected() {
+        return { state: "available", bytes: bad };
+      },
+      async stageSelected() {
+        throw new Error("should not stage invalid bytes");
+      },
+      async commitInactive() {
+        throw new Error("should not commit invalid bytes");
+      },
+      async refuseInvalid() {
+        refusedInvalid++;
+        return { state: "refused", reason: "invalid_selection" };
+      },
+    };
+    await expect(coordinateKnowledgeFork(port, SCOPE, REQUEST)).resolves.toEqual({
+      state: "refused",
+      reason: "invalid_selection",
+    });
+    expect(refusedInvalid).toBe(1);
+  }
+
+  let staged: Uint8Array | null = null;
+  const crossPort: KnowledgeForkPort = {
+    async reserveOrRead() {
+      return { state: "reserved", reservation: baseReservation };
+    },
+    async readSelected() {
+      return { state: "available", bytes: crossRealm };
+    },
+    async stageSelected(_r, _s, bytes) {
+      staged = bytes;
+      return "staged";
+    },
+    async commitInactive() {
+      return { state: "ready", operationId: "op_1", childId: "child_1", active: false };
+    },
+    async refuseInvalid() {
+      throw new Error("should accept cross-realm Uint8Array");
+    },
+  };
+  await expect(coordinateKnowledgeFork(crossPort, SCOPE, REQUEST)).resolves.toEqual({
+    state: "ready",
+    operationId: "op_1",
+    childId: "child_1",
+    active: false,
+  });
+  expect(staged).toEqual(OBJ_BYTES);
+
+  const makeCodec = (verifiedBytes: Uint8Array): QualifiedReleaseCodec => ({
+    decodeCanonicalKnowledgeReleaseSelection() {
+      return {
+        schemaVersion: "backrooms.knowledge.release-selection.v1",
+        authority: "context_only",
+        releaseId: REQUEST.releaseId,
+        recipient: SCOPE,
+        childState: "inactive",
+        issuedAt: "100",
+        expiresAt: "1000",
+        selection: [{ selectionId: "sel_1" }],
+      };
+    },
+    async verifyReleasedObjectBytes() {
+      return {
+        selectionId: "sel_1",
+        sha256: OBJ_SHA,
+        sizeBytes: OBJ_BYTES.length,
+        bytes: verifiedBytes,
+      };
+    },
+  });
+
+  const makeHost = (readBytes: Uint8Array): VerifiedForkHost => ({
+    async readOriginal() {
+      return { state: "absent" };
+    },
+    async readManifest() {
+      return { state: "available", canonical: CANONICAL };
+    },
+    async authorize() {
+      return { state: "current", fence: "fence_1" };
+    },
+    async readObject() {
+      return { state: "available", bytes: readBytes, openings: null };
+    },
+    async reserveVerified(_scope, _req, _canonical, fence) {
+      return { state: "reserved", reservation: { ...baseReservation, fence } };
+    },
+    now: () => "500",
+    async readSelected() {
+      return { state: "refused" };
+    },
+    async stageSelected() {
+      return "refused";
+    },
+    async commitInactive() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+    async refuseInvalid() {
+      return { state: "refused", reason: "invalid_selection" };
+    },
+  });
+
+  for (const bad of [detached, oob, revoked]) {
+    const portBadRead = verifiedKnowledgeForkPort(makeCodec(OBJ_BYTES), makeHost(bad));
+    await expect(portBadRead.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+      state: "refused",
+      reason: "invalid_selection",
+    });
+
+    const portBadVerified = verifiedKnowledgeForkPort(makeCodec(bad), makeHost(OBJ_BYTES));
+    await expect(portBadVerified.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+      state: "refused",
+      reason: "invalid_selection",
+    });
+  }
+
+  const portCross = verifiedKnowledgeForkPort(makeCodec(crossRealm), makeHost(crossRealm));
+  await expect(portCross.reserveOrRead(SCOPE, REQUEST)).resolves.toEqual({
+    state: "reserved",
+    reservation: baseReservation,
+  });
 });

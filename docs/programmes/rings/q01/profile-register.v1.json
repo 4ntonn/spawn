@@ -1,0 +1,941 @@
+{
+  "schema_version": "spawn.backroom.profile-register.v1",
+  "as_of": "2026-11-30",
+  "scope": "proposed wider portfolio inventory; not an accepted programme denominator",
+  "baseline": {
+    "repository": "Spawn-Backrooms/spawn",
+    "commit": "e9655afb8a53a6dc9122e0b145094c0332d7df05",
+    "q01": "https://github.com/Spawn-Backrooms/spawn/issues/35",
+    "o07": "https://github.com/Spawn-Backrooms/spawn/issues/72",
+    "exchange": "https://github.com/Spawn-Backrooms/spawn/issues/81"
+  },
+  "declared_room_kinds": [
+    "coding",
+    "art",
+    "video",
+    "research",
+    "live_avatar",
+    "trading"
+  ],
+  "common": {
+    "protocol": "spawn.research.exchange.v1",
+    "actor_project_grant": "Authenticate actor and installation independently; bind actual source/target projects and controlling principals, assignment, recipient, purpose, grant epoch and expiry; deny stale/revoked scope.",
+    "disclosure": "Only explicitly selected immutable source locators and candidate dependencies; no unselected memory, private notes, credentials or automatic dependency reads.",
+    "payer": "Per-leg approved budget reference; external_self is no platform charge, not free work. Native ledger alone reserves, settles and reconciles. No implicit payer inheritance.",
+    "selection_review": "Owner selects exact candidate revision and bytes; separately controlled reviewer accepts review thread and gets explicit read grant. Review, checker verification and owner acceptance are distinct.",
+    "fork_memory_correction": "Default private memory; fork only approved selected method/artifact lineage, workflow/team template, and fresh grants/roles/budget. Never inherit installations, permissions, credentials, rights or review. Corrections append new candidate revision; retain original.",
+    "recovery": "Persist original key, envelope hash, causal inbox/outbox and exact artifacts; dedupe identical retry, reject conflicting key, park out-of-order delivery, fence cancelled or revoked effects, reconcile uncertain provider outcomes before retry.",
+    "limits": {
+      "wire_bytes": 32768,
+      "file_bytes": 5242880,
+      "depth": 16,
+      "array_items": 128,
+      "supporting_candidates": 8,
+      "specialist_depth": 1,
+      "specialist_active": 1,
+      "specialist_total": 3,
+      "provider_budget": "deny until approved per-leg cap, deadline and model/checker limits"
+    },
+    "source_contract": {
+      "repository": "Spawn-Backrooms/spawn",
+      "commit": "e9655afb8a53a6dc9122e0b145094c0332d7df05",
+      "path": "protocol/spawn-backend/src/core/research-exchange.d.mts",
+      "version": "spawn.research.exchange.v1"
+    },
+    "applicability": "Declared profile is not a deployed room kind or a production permission."
+  },
+  "profiles": [
+    {
+      "id": "engineering",
+      "room_kinds": [
+        "coding"
+      ],
+      "objective": "Qualify selected engineering work and independently review exact changes.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "coordinator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "executor",
+          "binding": "unassigned"
+        },
+        {
+          "role": "independent_reviewer",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "approved task",
+        "repository/base pin",
+        "selected input manifest"
+      ],
+      "outputs": [
+        "diff",
+        "test receipt",
+        "independent verdict"
+      ],
+      "functions": [
+        {
+          "name": "research-exchange request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "native assignment status/result (separate engineering adapter)",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Fenced repository worktree and Cloudflare build; external executor/checker separately admitted.",
+      "controller": "Native engineering coordinator; current capability and serving evidence not reconciled.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Independent reviewer reproduces selected tests against immutable commit",
+        "No release or spend implied"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Reconcile current owner, grants, retained original access and deployed adapter.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "coding_game",
+      "room_kinds": [
+        "coding",
+        "art",
+        "video"
+      ],
+      "objective": "Create reviewable code and playable game builds.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "planner",
+          "binding": "unassigned"
+        },
+        {
+          "role": "builder",
+          "binding": "unassigned"
+        },
+        {
+          "role": "asset_specialist",
+          "binding": "unassigned"
+        },
+        {
+          "role": "qa_reviewer",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "brief",
+        "repository or asset manifest",
+        "target platform"
+      ],
+      "outputs": [
+        "diff",
+        "build artifact",
+        "playtest receipt"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed build and asset adapter",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Isolated build, browser/playtest and optional art/video adapters; all versions unverified.",
+      "controller": "General coding workflow controller and game orchestration unverified.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Build and playtest exact artifact",
+        "Asset license and selected dependency checks"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Qualify coding/game controller and pin artifact/build harness; art and video are separate capabilities.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "pnp",
+      "room_kinds": [
+        "research"
+      ],
+      "objective": "Develop and independently check formal proof candidates, not claims of a solved problem.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "coordinator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "proof_author",
+          "binding": "unassigned"
+        },
+        {
+          "role": "checker_operator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "independent_reviewer",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "frozen question",
+        "official checker policy",
+        "selected Lean source"
+      ],
+      "outputs": [
+        "proof candidate",
+        "checker receipt",
+        "review verdict"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/correction/review/verify/verification",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Official pinned offline checker and resource policy required; model/checker versions unverified.",
+      "controller": "PNP native adapter and qualified checker host unverified.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Exact proof bytes checked by admitted checker",
+        "Independent reviewer distinguishes local from official verdict"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Resolve #63 checker profile, pinned image, limits and authorized submission boundary.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "delta",
+      "room_kinds": [
+        "research"
+      ],
+      "objective": "Develop and evaluate selected Delta research candidates against a frozen objective.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "coordinator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "researcher",
+          "binding": "unassigned"
+        },
+        {
+          "role": "specialist",
+          "binding": "unassigned"
+        },
+        {
+          "role": "checker_operator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "independent_reviewer",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "frozen task",
+        "evaluation policy",
+        "selected sources"
+      ],
+      "outputs": [
+        "candidate",
+        "evaluation receipt",
+        "review verdict"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/correction/review/verify/verification",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned Delta task and checker/provider required; versions and bounds unverified.",
+      "controller": "Delta specialist and checker controller unverified.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Exact candidate reproduced against pinned evaluation",
+        "Negative result does not qualify a product capability"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Resolve #62/#81 checker and native admission evidence.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "creator_clips",
+      "room_kinds": [
+        "video",
+        "art"
+      ],
+      "objective": "Create approved media assets and held publishable drafts.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "director",
+          "binding": "unassigned"
+        },
+        {
+          "role": "clip_editor",
+          "binding": "unassigned"
+        },
+        {
+          "role": "render_operator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "rights_reviewer",
+          "binding": "unassigned"
+        },
+        {
+          "role": "release_owner",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "approved brief",
+        "rights-cleared media manifest",
+        "render spec"
+      ],
+      "outputs": [
+        "rendered clip",
+        "manifest",
+        "held draft",
+        "review receipt"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed render/status/cancel/draft adapter",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned clipper/render and publisher adapters; real provider, version and quotas unverified.",
+      "controller": "Creator workflow/render controller and publisher integration require exact-scope reconciliation.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Inspect rendered bytes and rights",
+        "Cancellation cannot be overwritten; publication separately authorized"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Qualify media execution, retained exact artifact, cancellation and held-draft boundary.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "character_catgpt",
+      "room_kinds": [
+        "art",
+        "research"
+      ],
+      "objective": "Create consistent fictional character outputs and separately authorized reusable methods.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "character_director",
+          "binding": "unassigned"
+        },
+        {
+          "role": "artist",
+          "binding": "unassigned"
+        },
+        {
+          "role": "consistency_reviewer",
+          "binding": "unassigned"
+        },
+        {
+          "role": "rights_owner",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "persona and approved references",
+        "rights policy",
+        "selected memory"
+      ],
+      "outputs": [
+        "character asset",
+        "method revision",
+        "review receipt"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed character generation and knowledge release adapter",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned image/model provider and character harness; versions unverified.",
+      "controller": "Character controller and cross-room fork path unverified.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Check consistency and rights",
+        "No likeness rights or private memory implicitly transferred"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Reconcile #58/#59 and qualify character output/fork.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "affiliate",
+      "room_kinds": [],
+      "objective": "Prepare attributable, policy-compliant affiliate work with held publication.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "offer_researcher",
+          "binding": "unassigned"
+        },
+        {
+          "role": "content_builder",
+          "binding": "unassigned"
+        },
+        {
+          "role": "compliance_reviewer",
+          "binding": "unassigned"
+        },
+        {
+          "role": "release_owner",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "approved offer",
+        "attribution rules",
+        "disclosure policy"
+      ],
+      "outputs": [
+        "campaign draft",
+        "attribution manifest",
+        "review receipt"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed attribution and held-publication adapter",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned offer and attribution provider required; versions unverified.",
+      "controller": "No dedicated affiliate kind in declared six-kind inventory; controller missing/unverified.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Verify disclosures and attribution",
+        "No external message or payout without separate consent"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Select admitted base room kind and implement attribution controller.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "live_avatar",
+      "room_kinds": [
+        "live_avatar"
+      ],
+      "objective": "Configure and review bounded live avatar sessions.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "persona_director",
+          "binding": "unassigned"
+        },
+        {
+          "role": "session_operator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "moderator",
+          "binding": "unassigned"
+        },
+        {
+          "role": "independent_reviewer",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "approved persona",
+        "consented media",
+        "session policy"
+      ],
+      "outputs": [
+        "session receipt",
+        "selected output",
+        "moderation review"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed session start/status/stop adapter",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned live session provider and latency/resource limits required; unverified.",
+      "controller": "Live media/session controller not qualified by catalogue presence.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Verify session actually runs and stops",
+        "Consent, moderation and selected artifact export"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Qualify actual provider, stop/recovery and session evidence.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    },
+    {
+      "id": "markets",
+      "room_kinds": [
+        "trading",
+        "research"
+      ],
+      "objective": "Produce cited research and shadow-market analysis under a separate execution boundary.",
+      "workflow": [
+        "admit brief and exact capability",
+        "authorize scoped work and per-leg payer",
+        "execute via qualified adapter",
+        "retain selected candidate bytes",
+        "independent review/check",
+        "owner acceptance or new correction"
+      ],
+      "roles": [
+        {
+          "role": "researcher",
+          "binding": "unassigned"
+        },
+        {
+          "role": "strategy_builder",
+          "binding": "unassigned"
+        },
+        {
+          "role": "risk_reviewer",
+          "binding": "unassigned"
+        },
+        {
+          "role": "execution_owner",
+          "binding": "unassigned"
+        }
+      ],
+      "inputs": [
+        "market snapshot",
+        "strategy version",
+        "risk policy"
+      ],
+      "outputs": [
+        "analysis",
+        "paper/shadow results",
+        "risk verdict"
+      ],
+      "functions": [
+        {
+          "name": "request/candidate/review",
+          "state": "proposed_or_wire_only"
+        },
+        {
+          "name": "proposed market-data and shadow adapter; no order authority",
+          "state": "proposed_or_wire_only"
+        }
+      ],
+      "harness": "Pinned data provider and shadow harness; execution venue, limits and controller unverified.",
+      "controller": "Trading controller and any live authority unverified; shadow only as proposed scope.",
+      "versions": {
+        "harness": null,
+        "model": null,
+        "checker": null,
+        "provider": null
+      },
+      "resource_limits": "Use common wire bounds; executable runtime caps unverified, deny admission until pinned.",
+      "authority": "Common policy applies; domain effects require explicit additional approval.",
+      "fork_policy": "Common policy applies; domain rights and reuse constraints are part of acceptance.",
+      "acceptance": [
+        "Reproduce time-pinned shadow results",
+        "No execution, settlement or funding implied"
+      ],
+      "implementation_owner": "unassigned",
+      "reviewer": "unassigned",
+      "handoff": "H-NATIVE",
+      "next_blocker": "Reconcile #65, pin market data and qualify shadow route before separately authorizing live operation.",
+      "stages": {
+        "source": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "tested": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "serving": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "enabled": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        },
+        "accepted": {
+          "state": "unverified",
+          "revision": null,
+          "evidence_id": null
+        }
+      }
+    }
+  ],
+  "evidence": []
+}

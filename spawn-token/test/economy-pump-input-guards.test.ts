@@ -104,50 +104,28 @@ describe('economy pump input and snapshot guards', () => {
     );
   });
 
-  it('snapshots policy once in buildUnsignedEconomyPlan so a mutating getter cannot bypass policy checks', async () => {
+  it('rejects accessor properties without reading them in buildUnsignedEconomyPlan', async () => {
     let reads = 0;
-    const mutatingPolicy = { ...basePolicy } as EconomyPolicy;
-    Object.defineProperty(mutatingPolicy, 'platform_share_bps', {
+    const policy = { ...basePolicy };
+    Object.defineProperty(policy, 'platform_share_bps', {
       enumerable: true,
       get() {
         reads += 1;
-        return reads === 1 ? 2000 : 9999;
+        return basePolicy.platform_share_bps;
       },
     });
-
-    const plan = await buildUnsignedEconomyPlan(baseBinding, mutatingPolicy, baseState, {
+    await expect(buildUnsignedEconomyPlan(baseBinding, policy, baseState, {
       plan_id: 'plan_01',
       fee_payer: WALLET,
       action: 'setup_fee_sharing',
-    });
-    expect(plan.recipient_shares).toEqual(validRecipients);
-    expect(reads).toBe(1);
+    })).rejects.toMatchObject({ name: 'LaunchError', code: 'INVALID_ECONOMY_POLICY' });
+    expect(reads).toBe(0);
   });
 
-  it('snapshots policy once in policyRecipients so getters and live recipient objects cannot mutate after validation', () => {
-    let bpsReads = 0;
-    let othersReads = 0;
+  it('detaches recipient data in policyRecipients', () => {
     const liveOther = { address: WALLET, share_bps: 8000 };
-    const mutatingPolicy = { ...basePolicy } as EconomyPolicy;
-    Object.defineProperty(mutatingPolicy, 'platform_share_bps', {
-      enumerable: true,
-      get() {
-        bpsReads += 1;
-        return bpsReads === 1 ? 2000 : 5000;
-      },
-    });
-    Object.defineProperty(mutatingPolicy, 'other_recipients', {
-      enumerable: true,
-      get() {
-        othersReads += 1;
-        return othersReads === 1 ? [liveOther] : [{ address: WALLET, share_bps: 5000 }];
-      },
-    });
-
-    const recipients = policyRecipients(mutatingPolicy);
+    const recipients = policyRecipients({ ...basePolicy, other_recipients: [liveOther] });
     liveOther.address = PLATFORM;
     expect(recipients).toEqual(validRecipients);
-    expect(bpsReads).toBe(1);
-    expect(othersReads).toBe(1);
   });
 });

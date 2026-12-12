@@ -161,6 +161,18 @@ export function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 
+export function nativeConversationError(value: unknown, fallbackCode: string): Error {
+  try {
+    if (value instanceof Error) {
+      const message = value.message;
+      if (typeof message === 'string' && message.startsWith('NATIVE_')) return value;
+    }
+  } catch {
+    // Error inspection can itself throw when the conversation provider supplies the value.
+  }
+  return new Error(fallbackCode);
+}
+
 export function interruptible<T>(
   pending: Promise<T>,
   deadline: number,
@@ -216,8 +228,23 @@ export function interruptible<T>(
 }
 
 export function canonicalJson(input: unknown): string {
+  // Depth alone does not bound expansion: a shared-object DAG (the same child
+  // referenced from both keys, ~20 levels deep) or an array repeating one long
+  // string expands to tens/hundreds of millions of output characters from a
+  // tiny in-memory graph, and callers only size-check the finished string
+  // (wire bytes, selector, tool arguments). Charge every visited node plus
+  // every string/key character against one budget well above the largest
+  // legitimate input (a research binding basis is ~164k characters) and fail
+  // closed before materializing the expansion.
+  let budget = 1_000_000;
+  const charge = (units: number) => {
+    budget -= units;
+    requireCondition(budget >= 0, 'NATIVE_JSON_TOO_LARGE');
+  };
   const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
+    charge(1);
+    if (typeof value === 'string') charge(value.length);
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
@@ -243,7 +270,7 @@ export function canonicalJson(input: unknown): string {
     return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, descriptor]) => `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`)
+      .map(([key, descriptor]) => { charge(key.length); return `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`; })
       .join(',')}}`;
   };
   return encode(input, 0);
@@ -278,27 +305,45 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function isOwnPlainObject(parent: Record<string, unknown>, key: string): boolean {
-  const desc = Object.getOwnPropertyDescriptor(parent, key);
-  return desc !== undefined && desc.enumerable === true && 'value' in desc && isPlainObject(desc.value);
+function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
+  let ownKeys: Array<string | symbol>;
+  try {
+    requireCondition(isPlainObject(value), 'NATIVE_BINDING_INVALID');
+    ownKeys = Reflect.ownKeys(value);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'NATIVE_BINDING_INVALID') throw error;
+    throw new Error('NATIVE_BINDING_INVALID');
+  }
+  const copy: Record<string, unknown> = Object.create(null);
+  for (const key of ownKeys) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new Error('NATIVE_BINDING_INVALID');
+    }
+    // Workers RPC adds a non-enumerable disposer to every object it returns.
+    if (key === Symbol.dispose && desc?.enumerable === false) continue;
+    requireCondition(typeof key === 'string', 'NATIVE_BINDING_INVALID');
+    requireCondition(desc !== undefined && desc.enumerable && 'value' in desc, 'NATIVE_BINDING_INVALID');
+    copy[key] = desc.value;
+  }
+  return copy;
 }
 
 export function parseBinding(raw: unknown, bindingRef?: string): NativeWorkBinding {
-  // valibot reads inherited fields, so a binding and its nested preference pin must be plain objects of their own fields.
-  requireCondition(isPlainObject(raw), 'NATIVE_BINDING_INVALID');
-  const prefDesc = Object.getOwnPropertyDescriptor(raw, 'work_preference');
-  if (prefDesc !== undefined) {
-    requireCondition(prefDesc.enumerable && 'value' in prefDesc, 'NATIVE_BINDING_INVALID');
-    if (prefDesc.value !== undefined) {
-      requireCondition(
-        isPlainObject(prefDesc.value) &&
-          isOwnPlainObject(prefDesc.value, 'source') &&
-          isOwnPlainObject(prefDesc.value, 'recipient'),
-        'NATIVE_BINDING_INVALID',
-      );
-    }
+  // valibot reads inherited fields and getters, so snapshot own enumerable data descriptors
+  // into null-prototype objects before schema validation, matching parseResearchBinding.
+  const ownBinding = snapshotOwnDataObject(raw);
+  if (Object.prototype.hasOwnProperty.call(ownBinding, 'work_preference') && ownBinding.work_preference !== undefined) {
+    const ownPref = snapshotOwnDataObject(ownBinding.work_preference);
+    requireCondition(Object.prototype.hasOwnProperty.call(ownPref, 'source'), 'NATIVE_BINDING_INVALID');
+    requireCondition(Object.prototype.hasOwnProperty.call(ownPref, 'recipient'), 'NATIVE_BINDING_INVALID');
+    ownPref.source = snapshotOwnDataObject(ownPref.source);
+    ownPref.recipient = snapshotOwnDataObject(ownPref.recipient);
+    ownBinding.work_preference = ownPref;
   }
-  const binding = v.parse(bindingSchema, raw);
+  const binding = v.parse(bindingSchema, ownBinding);
   requireCondition(bindingRef === undefined || binding.binding_ref === bindingRef, 'NATIVE_BINDING_MISMATCH');
   return binding;
 }
