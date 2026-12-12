@@ -29,6 +29,7 @@ A merged proposal is accepted as a design. A maintainer then adds it to a new ca
 | `template_version` | `1` for a new room. |
 | `name` | The room's name, at most 100 characters, not already used. The house style is a short name and a number, like `MOTH-07`. |
 | `description` | One or two sentences of character. These rooms are fictional; keep it lore, not a claim about a real person. |
+| `mapping_status` | `"proposed"` for a new proposal. The checker requires this exact value; catalogue rooms carry their own status. |
 | `kind` | `coding`, `research`, `art`, `video` or `live_avatar`. |
 | `purpose` | What the room produces, in one sentence. |
 | `input_brief` | The request template a customer fills in, with `[placeholders]`. |
@@ -47,7 +48,7 @@ Roles per kind, and the capabilities each kind must require:
 | `coding` | `builder`, `reviewer` | `text.generate`, `coding.diff_review` | `language` and `repository_label` (text or `null`) |
 | `research` | `researcher`, `synthesizer` | `text.generate`, `research.cited_findings` | `questions` (up to 16), `citation_policy: "provided_sources_only"` |
 | `art` | `artist` | `art.image_generate` | `style_notes` |
-| `video` | `director`, `editor` | `video.render` | `storyboard`, `shots` (up to 32, each `shot_id`, `description`, `duration_seconds` or `null`); optional `tool` (`clips`, `memes`, `affiliate`) |
+| `video` | `director`, `editor` | `video.render` | `storyboard`, `shots` (up to 32, each `shot_id`, `description`, `duration_seconds` or `null`); optional `tool` (`clips`, `memes`, `affiliate`) and optional `workspace_mode` (`"clips"` only) |
 | `live_avatar` | `presenter` | `avatar.live_session` | `persona`, `scene`, `feed_mode: "text"` |
 
 All capabilities: `text.generate`, `research.cited_findings`, `research.web_search`, `coding.diff_review`, `coding.repository_write`, `art.image_generate`, `art.pixel_grid`, `video.render`, `avatar.live_session`, `avatar.image_generate`, `media.upload`. `art.pixel_grid` is the pixel-grid output (`spawn.pixel-grid.v1`) that `spawn_find_backrooms` can search for; an `art` room still has to require `art.image_generate`.
