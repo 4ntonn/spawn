@@ -268,6 +268,64 @@ test('funded provider cleans up abort listeners and timers immediately when inte
   assert.equal(process.getActiveResourcesInfo().filter(name => name === 'Timeout').length, timersBefore);
 });
 
+test('interruptible re-arms its 60s timer instead of rejecting before a later deadline', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realNow = Date.now;
+  let now = 1_000_000;
+  const arms: { callback: () => void; delay: number }[] = [];
+  globalThis.setTimeout = ((callback: () => void, delay?: number) => {
+    arms.push({ callback, delay: delay ?? 0 });
+    return arms.length;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = (() => {}) as typeof clearTimeout;
+  Date.now = () => now;
+  try {
+    let resolvePending!: (value: string) => void;
+    const pending = new Promise<string>(resolve => { resolvePending = resolve; });
+    const result = interruptible(pending, now + 120_000);
+    void result.catch(() => {});
+    assert.equal(arms.length, 1);
+    assert.equal(arms[0]?.delay, 60_000);
+    now += 60_000;
+    arms[0]?.callback();
+    assert.equal(arms.length, 2);
+    assert.equal(arms[1]?.delay, 60_000);
+    resolvePending('done');
+    assert.equal(await result, 'done');
+
+    const expiring = interruptible(new Promise<string>(() => {}), now + 120_000);
+    void expiring.catch(() => {});
+    now += 60_000;
+    arms[2]?.callback();
+    now += 60_000;
+    arms[3]?.callback();
+    await assert.rejects(expiring, /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
+    Date.now = realNow;
+  }
+});
+
+test('interruptible does not leak its abort listener when the deadline passes before the timer arms', async () => {
+  const realNow = Date.now;
+  const now = 1_000_000;
+  let reads = 0;
+  // The pre-check read sees the deadline in the future; arm()'s re-read sees
+  // it already passed, so finish() runs synchronously before the abort
+  // listener is registered and its cleanup cannot remove that listener.
+  Date.now = () => (++reads === 1 ? now : now + 120_000);
+  try {
+    const controller = new AbortController();
+    const result = interruptible(new Promise<string>(() => {}), now + 60_000, controller.signal);
+    await assert.rejects(result, /NATIVE_MODEL_DEADLINE_EXCEEDED/);
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('canonicalJson sorts array-index keys lexicographically and rejects sparse array holes', () => {
   assert.equal(canonicalJson({ '10': 1, '2': 2 }), '{"10":1,"2":2}');
   assert.equal(canonicalJson({ '!': 1, '0': 2, a: 3 }), '{"!":1,"0":2,"a":3}');
@@ -275,6 +333,12 @@ test('canonicalJson sorts array-index keys lexicographically and rejects sparse 
   const sparse: unknown[] = [];
   sparse[1] = 1;
   assert.throws(() => canonicalJson(sparse), /NATIVE_JSON_OBJECT/);
+});
+
+test('sha256 rejects lone surrogates instead of hashing them as U+FFFD', async () => {
+  await assert.rejects(sha256('\ud800'), /NATIVE_HASH_TEXT_INVALID/);
+  await assert.rejects(sha256('\udc00'), /NATIVE_HASH_TEXT_INVALID/);
+  assert.match(await sha256('\ufffd'), /^sha256:[a-f0-9]{64}$/);
 });
 
 test('prepareModelRequest rejects unknown roles, sparse or malformed message parts, and non-canonical tool parameters', async () => {
@@ -371,6 +435,10 @@ test('receiptSchema rejects impossible calendar dates in acceptedAt and accepts 
     '1900-02-29T00:00:00Z',
     '2026-04-31T12:34:56.789Z',
     '2026-11-31T00:00:00Z',
+    // isoTimestamp admits these offset forms, but Date.parse cannot read
+    // them (NaN), so the receipt instant would be unusable downstream.
+    '2026-12-09T00:00:00+00',
+    '2026-12-09T00:00:00 +00:00',
   ]) {
     assert.throws(() => v.parse(receiptSchema, { ...base, acceptedAt: invalid }));
   }
@@ -382,6 +450,7 @@ test('receiptSchema rejects impossible calendar dates in acceptedAt and accepts 
     '2000-02-29T00:00:00Z',
     '0050-06-15T00:00:00Z',
     '0000-02-29T00:00:00Z',
+    '2026-12-09T00:00:00+00:00',
   ]) {
     assert.equal(v.parse(receiptSchema, { ...base, acceptedAt: valid }).acceptedAt, valid);
   }

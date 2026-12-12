@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error -- untyped ESM helper module
 import { ResearchGitHandoff, purgeResearchGitSnapshots, researchGitConsent, researchGitRevocation } from "../src/core/research-git-handoff.mjs";
@@ -136,6 +137,45 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
     await expect(handoffNullTreeEntry.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_FILES");
   });
 
+  it("accepts a 64-hex (SHA-256 repo) pin in artifactsRepo capture instead of rejecting it as a revision", async () => {
+    const base64 = "1".repeat(64);
+    const head64 = "2".repeat(64);
+    const tree64 = "3".repeat(64);
+    const blob64 = "4".repeat(64);
+    const sel = makeSelection(50_000);
+    sel.source.base = base64;
+    sel.source.commit = head64;
+    sel.source.tree = tree64;
+    const store = new Map<string, unknown>();
+    const handoff = new ResearchGitHandoff({
+      wire,
+      hashCanonical: sha256Hex,
+      hashBytes: sha256Hex,
+      resolveSelection: () => sel,
+      resolveRead: () => null,
+      retained: {
+        get: async (k: string) => store.get(k) ?? null,
+        putIfAbsent: async (k: string, v: unknown) => {
+          if (!store.has(k)) store.set(k, v);
+        },
+      },
+      now: () => 1000,
+      artifactsRepo: {
+        info: async () => ({ id: "repo-1" }),
+        readCommit: async (h: string) => ({
+          hash: h,
+          treeHash: tree64,
+          parents: h === head64 ? [base64] : [],
+        }),
+        readTree: async () => [{ name: "notes.txt", type: "blob", mode: "100644", hash: blob64 }],
+        readBlob: async () => new Blob([FILE_BYTES]),
+      },
+    });
+    await expect(handoff.capture("sel-1", 1, {})).resolves.toMatchObject({
+      candidate_sha256: sel.candidate_sha256,
+    });
+  });
+
   it("rejects negative clocks in capture/consent and null root/revocation inputs with typed errors", async () => {
     const db = new DatabaseSync(":memory:");
     const sql = { exec: (q: string, ...p: unknown[]) => db.prepare(q).all(...(p as never[])) };
@@ -183,6 +223,15 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
       "...",
       "dir./notes.txt",
       "dir /notes.txt",
+      // Reserved device-name stems and characters Windows forbids in names.
+      "CON",
+      "con.txt",
+      "dir/NUL",
+      "COM1",
+      "a<b.txt",
+      "a|b.txt",
+      "a?b.txt",
+      "a*b.txt",
     ];
     for (const badPath of badPaths) {
       const sel = makeSelection(50_000);
@@ -205,7 +254,32 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
       await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
     }
 
-    for (const goodPath of [".gitignore", "..foo", "x.git"]) {
+    // Paths differing only by case are one file to a case-insensitive reader.
+    {
+      const sel = makeSelection(50_000);
+      sel.source.files = [
+        { path: "Notes.txt", sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength },
+        { path: "notes.txt", sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength },
+      ];
+      const handoff = new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: { get: async () => null, putIfAbsent: async () => {} },
+        readRevision: async () => ({
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          blobs: new Map(),
+        }),
+        now: () => 1000,
+      });
+      await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_SOURCE");
+    }
+
+    for (const goodPath of [".gitignore", "..foo", "x.git", "console.txt", "com10.txt"]) {
       const sel = makeSelection(50_000);
       sel.source.files = [{ path: goodPath, sha256: FILE_SHA256, size_bytes: FILE_BYTES.byteLength }];
       const store = new Map<string, unknown>();
@@ -235,5 +309,83 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
         candidate_sha256: sel.candidate_sha256,
       });
     }
+  });
+
+  it("snapshots Uint8Array file bytes fail-closed against detached, out-of-bounds resized, revoked Proxy, and TOCTOU buffers while accepting cross-realm Uint8Array", async () => {
+    type ResizableArrayBuffer = ArrayBuffer & { resize(n: number): void };
+    const ResizableArrayBufferCtor = ArrayBuffer as unknown as new (
+      len: number,
+      opts?: { maxByteLength: number },
+    ) => ResizableArrayBuffer;
+
+    const ab = new ArrayBuffer(FILE_BYTES.byteLength) as ArrayBuffer & { transfer(): ArrayBuffer };
+    const detached = new Uint8Array(ab);
+    ab.transfer();
+
+    const rab = new ResizableArrayBufferCtor(FILE_BYTES.byteLength, { maxByteLength: 64 });
+    const oobResized = new Uint8Array(rab, 0, FILE_BYTES.byteLength);
+    rab.resize(2);
+
+    const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array(FILE_BYTES), {});
+    revoke();
+
+    for (const badBytes of [detached, oobResized, revoked, new Uint16Array([1, 2])]) {
+      const sel = makeSelection(50_000);
+      const handoff = new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: { get: async () => null, putIfAbsent: async () => {} },
+        readRevision: async () => ({
+          repo_ref: "repo-1",
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          ancestor_verified: true,
+          files: [{ path: "notes.txt", mode: "100644", bytes: badBytes }],
+        }),
+        now: () => 1000,
+      });
+      await expect(handoff.capture("sel-1", 1, {})).rejects.toThrow("RESEARCH_GIT_FILES");
+    }
+
+    // Cross-realm Uint8Array must be accepted and snapshotted before hashBytes runs.
+    const sel = makeSelection(50_000);
+    const liveBytes = vm.runInNewContext(`new Uint8Array(${JSON.stringify([...FILE_BYTES])})`);
+    const store = new Map<string, { files: Array<{ path: string; bytes: Uint8Array }> }>();
+    let storedRecord: { files: Array<{ path: string; bytes: Uint8Array }> } | null = null;
+    const handoff = new ResearchGitHandoff({
+      wire,
+      hashCanonical: sha256Hex,
+      hashBytes: (bytes: Uint8Array) => {
+        // Mutating the caller's live buffer during hashing must not alter the retained snapshot.
+        liveBytes[0] ^= 0xff;
+        return sha256Hex(bytes);
+      },
+      resolveSelection: () => sel,
+      resolveRead: () => null,
+      retained: {
+        get: async (k: string) => store.get(k) ?? null,
+        putIfAbsent: async (k: string, v: { files: Array<{ path: string; bytes: Uint8Array }> }) => {
+          if (!store.has(k)) store.set(k, v);
+          storedRecord = v;
+        },
+      },
+      readRevision: async () => ({
+        repo_ref: "repo-1",
+        base: COMMIT_BASE,
+        commit: COMMIT_HEAD,
+        tree: TREE_HASH,
+        ancestor_verified: true,
+        files: [{ path: "notes.txt", mode: "100644", bytes: liveBytes }],
+      }),
+      now: () => 1000,
+    });
+    await expect(handoff.capture("sel-1", 1, {})).resolves.toMatchObject({
+      candidate_sha256: sel.candidate_sha256,
+    });
+    expect(Buffer.from(storedRecord!.files[0].bytes)).toEqual(Buffer.from(FILE_BYTES));
   });
 });

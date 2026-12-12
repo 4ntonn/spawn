@@ -1,27 +1,159 @@
 import { assert, DomainError } from "../common";
+
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  Symbol.toStringTag,
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  "byteLength",
+)?.get;
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  try {
+    return typedArrayTag?.call(value) === "Uint8Array";
+  } catch {
+    return false;
+  }
+}
+
+function cancelReader(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  try {
+    void Promise.resolve(reader.cancel()).catch(() => {});
+  } catch {}
+}
+
+function splitMediaTypeParams(header: string): string[] | null {
+  const parts: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let index = 0; index < header.length; index++) {
+    const character = header[index]!;
+    if (inQuotes && character === "\\") {
+      if (index + 1 >= header.length) return null;
+      current += character + header[++index];
+      continue;
+    }
+    if (character === '"') inQuotes = !inQuotes;
+    if (character === ";" && !inQuotes) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (inQuotes) return null;
+  parts.push(current);
+  return parts;
+}
+
+/** RFC 9110 section 8.3.1: the type and subtype are case-insensitive, and
+ * optional whitespace may surround the ";" that introduces a parameter.
+ * Callers decode strictly as UTF-8, so reject non-UTF-8 or malformed charset params. */
+export function isJsonMediaType(header: string | null): boolean {
+  if (typeof header !== "string" || !header) return false;
+  const split = splitMediaTypeParams(header);
+  if (!split) return false;
+  const [mediaType, ...params] = split;
+  if (mediaType?.trim().toLowerCase() !== "application/json") return false;
+  for (const param of params) {
+    const trimmed = param.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) {
+      if (trimmed.toLowerCase() === "charset") return false;
+      continue;
+    }
+    const key = trimmed.slice(0, eq).trim().toLowerCase();
+    if (key !== "charset") continue;
+    let value = trimmed.slice(eq + 1).trim();
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      value = value.slice(1, -1).replace(/\\(.)/g, "$1");
+    }
+    if (!value) return false;
+    let encoding: string;
+    try {
+      encoding = new TextDecoder(value).encoding;
+    } catch {
+      return false;
+    }
+    if (encoding !== "utf-8") return false;
+  }
+  return true;
+}
 export async function boundedBytes(
   request: Pick<Request, "headers" | "body">,
   max: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
   assert(
+    Number.isSafeInteger(max) && max >= 0,
+    "INVALID_BODY_LIMIT",
+    500,
+  );
+  assert(
     !request.headers.get("content-encoding"),
     "ENCODED_BODY_REJECTED",
     415,
   );
-  const reader = request.body?.getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  try {
+    reader = request.body?.getReader();
+  } catch {
+    throw new DomainError("BODY_REQUIRED", 422);
+  }
   assert(reader, "BODY_REQUIRED", 422);
   const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
       const item = await reader.read();
+      if (!item || typeof item !== "object") {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
       if (item.done) break;
-      size += item.value.byteLength;
-      if (size > max) {
-        await reader.cancel();
+      // The byte cap alone never trips on empty chunks, so a stream of
+      // them would be read without bound. More than max + 1 chunks cannot
+      // carry a body within the cap without empty-chunk padding.
+      if (chunks.length > max) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      const value = item.value;
+      if (!isUint8Array(value)) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      let chunkLength: unknown;
+      try {
+        chunkLength = typedArrayByteLength?.call(value);
+      } catch {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      if (
+        typeof chunkLength !== "number" ||
+        !Number.isSafeInteger(chunkLength) ||
+        chunkLength < 0
+      ) {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      if (size + chunkLength > max) {
+        cancelReader(reader);
         throw new DomainError("EXTERNAL_BODY_TOO_LARGE", 413);
       }
-      chunks.push(item.value);
+      let copy: Uint8Array;
+      try {
+        copy = new Uint8Array(chunkLength);
+        copy.set(value);
+      } catch {
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
+      size += chunkLength;
+      chunks.push(copy);
     }
   } finally {
     reader.releaseLock();
@@ -30,7 +162,7 @@ export async function boundedBytes(
   let offset = 0;
   for (const chunk of chunks) {
     all.set(chunk, offset);
-    offset += chunk.length;
+    offset += chunk.byteLength;
   }
   return all;
 }

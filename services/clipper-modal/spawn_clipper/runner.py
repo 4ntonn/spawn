@@ -32,8 +32,10 @@ from spawn_clipper.policy import (
     PolicyError,
     assert_core_checkout,
     assert_direct_source_url,
+    caption_word_text_units,
     refuse_publish_environment,
     suggestion_document,
+    truncate_caption_text,
     validate_caption_style,
     validate_caption_words,
     windows_from_transcript,
@@ -42,6 +44,22 @@ from spawn_clipper.transcript import normalize_transcript
 
 CORE_ROOT = os.environ.get("OPENSHORTS_ROOT", "/opt/openshorts")
 MAX_SHORTS_SCAN = 64
+MAX_RENDER_BYTES = 64 * 1024 * 1024
+
+
+def _read_render(path: Path) -> bytes:
+    """Read a finished render, refusing an oversized one from its file size.
+
+    The manual encode path sets no maxrate, so a noisy 60-second clip can
+    encode well past the cap; measuring it with read_bytes() first would
+    load the whole oversized file into memory just to reject it.
+    """
+    if path.stat().st_size > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    body = path.read_bytes()
+    if len(body) > MAX_RENDER_BYTES:
+        raise PolicyError("RENDER_TOO_LARGE")
+    return body
 
 
 def run_job(job: dict) -> dict:
@@ -247,6 +265,10 @@ def _transcript(raw: object, duration_ms: int) -> dict:
             if words:
                 normalized["words"] = words
             segments.append(normalized)
+    # Match normalize_transcript (transcript.py): segment order from the
+    # transcriber is not guaranteed chronological, and window/caption
+    # planning downstream assumes it is.
+    segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
     language = str(payload.get("language") or "unknown")[:32]
     return {"language": language, "segments": segments[:512]}
 
@@ -266,7 +288,7 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
         if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
-        if not text or len(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
+        if not text or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
             return []
         words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
         previous_end = word_end
@@ -298,14 +320,17 @@ def _sample_aspect_ratio(source: Path) -> float:
     The frame is measured after its display matrix, so a 90/270-degree source's
     pixels stand on end and the stored ratio inverts.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
-            "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
+                "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        return 1.0
     try:
         stream = json.loads(probe.stdout)["streams"][0]
         num, den = (int(part) for part in stream["sample_aspect_ratio"].split(":"))
@@ -338,7 +363,11 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         if start is None or end is None:
             continue
         end = min(end, start + 60_000, duration)
-        if start < 0 or end <= start:
+        # A render clip must span at least one second (parse_render_request
+        # and windows_from_transcript enforce the same floor); a shorter
+        # suggestion, including one clamped at the source tail, can never
+        # be rendered and only consumes a max_clips slot.
+        if start < 0 or end - start < 1000:
             continue
         title = short.get("title") or short.get("hook")
         clips.append(
@@ -354,18 +383,66 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
     return clips
 
 
+def _words_between(segment: dict, start: int, end: int) -> list[dict]:
+    """Words of one segment whose whole interval lies inside a clip.
+
+    A word straddling the clip boundary is spoken on both sides of the
+    cut, so neither clip can claim it. A segment without a usable words
+    list, or with one malformed word row, yields no words: the caller
+    omits the caption instead of guessing which words belong to the clip.
+    """
+    raw = segment.get("words")
+    if not isinstance(raw, list):
+        return []
+    words = []
+    for word in raw:
+        if not isinstance(word, dict):
+            return []
+        try:
+            word_start = int(word["start_ms"])
+            word_end = int(word["end_ms"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return []
+        text = str(word.get("text") or "").strip()
+        if word_end <= word_start or not text:
+            return []
+        if start <= word_start and word_end <= end:
+            words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
+    return words
+
+
 def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
     captions = []
     for segment in transcript.get("segments") or []:
         if segment["end_ms"] <= start or segment["start_ms"] >= end:
             continue
-        captions.append(
-            {
-                "start_ms": max(segment["start_ms"], start),
-                "end_ms": min(segment["end_ms"], end),
-                "text": segment["text"],
-            }
-        )
+        if segment["start_ms"] >= start and segment["end_ms"] <= end:
+            captions.append(
+                {
+                    "start_ms": segment["start_ms"],
+                    "end_ms": segment["end_ms"],
+                    "text": truncate_caption_text(segment["text"]),
+                }
+            )
+        else:
+            # The segment straddles the clip boundary: its sentence text
+            # is spoken partly outside this clip, and which words fall
+            # inside is unknown without word timing. Use the segment's
+            # verified word timings when it carries them; otherwise omit
+            # the caption rather than display opening speech in the tail
+            # clip (or vice versa). A long segment split into two clips
+            # by _split_long_segments reaches this branch in both.
+            words = _words_between(segment, start, end)
+            if words:
+                captions.append(
+                    {
+                        "start_ms": min(word["start_ms"] for word in words),
+                        "end_ms": max(word["end_ms"] for word in words),
+                        "text": truncate_caption_text(
+                            " ".join(word["text"] for word in words)
+                        ),
+                    }
+                )
         if len(captions) >= 32:
             break
     return captions
@@ -412,11 +489,25 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         capture.release()
 
 
+def _nine_sixteen_window(frame_aspect: float) -> tuple[float, float]:
+    """Width and height share of the largest 9:16 window of a displayed picture.
+
+    A picture wider than 9:16 keeps its full height. A taller one (a 9:19.5
+    or 9:20 phone recording) keeps its full width instead: the manual render
+    scales the crop to 720x1280, so a full-frame crop squeezed it vertically.
+    """
+    if frame_aspect >= 9 / 16:
+        return (9 / 16) / frame_aspect, 1
+    return 1.0, frame_aspect / (9 / 16)
+
+
 def _crop_around(face: dict, frame_aspect: float) -> dict:
-    norm_w = min(1.0, (9 / 16) / frame_aspect)
+    norm_w, norm_h = _nine_sixteen_window(frame_aspect)
     center = face["x"] + face["width"] / 2
     x = min(max(0.0, center - norm_w / 2), 1 - norm_w)
-    return {"x": x, "y": 0, "width": norm_w, "height": 1}
+    middle = face["y"] + face["height"] / 2
+    y = min(max(0.0, middle - norm_h / 2), 1 - norm_h) if norm_h < 1 else 0
+    return {"x": x, "y": y, "width": norm_w, "height": norm_h}
 
 
 def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) -> dict | None:
@@ -424,8 +515,8 @@ def _center_crop(frame: dict | None, aspect: str, sample_aspect: float = 1.0) ->
         return {"x": 0, "y": 0, "width": 1, "height": 1} if aspect == "16:9" else None
     # A 9:16 window of the picture as displayed, not of its stored pixel grid.
     ratio = frame["width"] * sample_aspect / frame["height"]
-    width = min(1.0, (9 / 16) / ratio)
-    return {"x": (1 - width) / 2, "y": 0, "width": width, "height": 1}
+    width, height = _nine_sixteen_window(ratio)
+    return {"x": (1 - width) / 2, "y": (1 - height) / 2 if height < 1 else 0, "width": width, "height": height}
 
 
 def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
@@ -452,22 +543,31 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
                 "file,pipe",
                 "-i",
                 str(source),
+                # Like every other encode here: pin the first video and the
+                # first audio stream, and 8-bit 4:2:0. Without `-map`, ffmpeg
+                # picks its own audio stream — a default-flagged or
+                # most-channelled second track — instead of the source's first.
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
                 "-c:v",
                 "libx264",
                 "-preset",
                 "veryfast",
+                "-pix_fmt",
+                "yuv420p",
                 "-c:a",
                 "aac",
                 str(cut),
             ],
             check=True,
             capture_output=True,
+            timeout=180,
         )
         aspect = 9 / 16 if job["aspect"] == "9:16" else 16 / 9
         main.process_video_to_vertical(str(cut), str(rendered), aspect_ratio=aspect, watermark=False)
-        body = rendered.read_bytes()
-        if len(body) > 64 * 1024 * 1024:
-            raise PolicyError("RENDER_TOO_LARGE")
+        body = _read_render(rendered)
         _put(urls[index], body, "video/mp4")
         clip["rendered_object"] = {"bytes": len(body), "sha256": hashlib.sha256(body).hexdigest()}
 
@@ -494,9 +594,7 @@ def render_chosen(job: dict, on_clip=None) -> dict:
         for index, clip in enumerate(job["clips"]):
             output = Path(work) / f"clip-{index}.mp4"
             _encode_vertical(source, output, clip, width, height)
-            body = output.read_bytes()
-            if len(body) > 64 * 1024 * 1024:
-                raise PolicyError("RENDER_TOO_LARGE")
+            body = _read_render(output)
             _put(clip["put_url"], body, "video/mp4")
             record = {
                 "index": index,
@@ -532,14 +630,17 @@ def _probe_size(source: Path) -> tuple[int, int]:
     name in 5.x, and the render image installs 4.4, which rejects the whole
     ``-show_entries`` value and fails every render.
     """
-    probe = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "stream=width,height:stream_side_data_list",
-            "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
-        ],
-        capture_output=True, text=True, check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height:stream_side_data_list",
+                "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
+            ],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise PolicyError("RENDER_FAILED") from error
     if probe.returncode != 0:
         raise PolicyError("RENDER_FAILED")
     try:
@@ -617,9 +718,12 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-map", "0:v:0", "-map", "0:a:0?",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            # Like the auto/contain deliverable: moov up front, so playback
+            # can start before the whole clip has downloaded.
+            "-movflags", "+faststart", str(output),
         ],
-        check=True, capture_output=True,
+        check=True, capture_output=True, timeout=180,
     )
 
 
@@ -643,8 +747,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     if not style["enabled"]:
         return "\n".join(lines) + "\n"
     if caption_words and _words_match_captions(captions, caption_words, duration_ms):
-        lines.extend(_karaoke_events(caption_words, style))
+        lines.extend(_karaoke_events(caption_words, style, duration_ms=duration_ms))
         return "\n".join(lines) + "\n"
+    sentence_captions = []
     for caption in captions[:32]:
         if not isinstance(caption, dict):
             continue
@@ -659,9 +764,29 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
         end = min(duration_ms, raw_end)
         if end <= start:
             continue
+        sentence_captions.append((text, start, end))
+    # Adjacent sentence captions can overlap after centisecond
+    # rounding/clamping just like karaoke intervals, so resolve
+    # non-overlapping captions together. Captions that overlap in ms
+    # (validate_captions allows them) keep their independent intervals,
+    # as do more captions than centiseconds in the clip. Dense captions
+    # are not coalesced either (coalesce=False), since merging sentence
+    # captions would drop caption text.
+    order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])
+    sorted_intervals = [(sentence_captions[index][1], sentence_captions[index][2]) for index in order]
+    if len(sorted_intervals) <= max(1, duration_ms // 10) and all(
+        sorted_intervals[index][1] <= sorted_intervals[index + 1][0]
+        for index in range(len(sorted_intervals) - 1)
+    ):
+        intervals = [None] * len(sentence_captions)
+        for index, interval in zip(order, _ass_intervals(sorted_intervals, duration_ms, coalesce=False)):
+            intervals[index] = interval
+    else:
+        intervals = [_ass_interval(start, end, duration_ms) for _, start, end in sentence_captions]
+    for (text, start, end), (start_text, end_text) in zip(sentence_captions, intervals):
         if caption_style is None:
             # Historical, sentence-only requests retain their original appearance.
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Default,,0,0,0,,{{\\q0}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Default,,0,0,0,,{{\\q0}}{text}")
         else:
             # Style sentence captions honestly; never invent word timing.
             group = [{"text": word} for word in text.split()]
@@ -670,12 +795,15 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
             texts = [_display_word(word["text"], style) for word in group]
             text = " ".join(texts) if line_break is None else " ".join(texts[:line_break]) + r"\N" + " ".join(texts[line_break:])
             tags = _entrance_tags(style, x, y, 0)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{{\\an5\\q2\\fs{font_size}{tags}}}{text}")
     return "\n".join(lines) + "\n"
 
 
 def _ass_literal(text: str) -> str:
     text = " ".join(text.split())
+    # Non-whitespace controls (NUL, BEL, DEL, ...) survive split() and would
+    # be written raw into the .ass file, where a NUL can truncate parsing.
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cc")
     return text.translate(str.maketrans({"\\": "＼", "{": "｛", "}": "｝"}))
 
 
@@ -684,7 +812,15 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
         validate_caption_words(words, duration_ms)
     except PolicyError:
         return False
-    normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).lower().split())
+    # _ass skips non-dict caption rows on the sentence path; a malformed
+    # row's text is unknown, so word timing cannot be verified against
+    # the captions. Refuse the karaoke match instead of crashing on
+    # caption.get(...) and let the sentence path skip the row.
+    if not isinstance(captions, list) or any(not isinstance(caption, dict) for caption in captions):
+        return False
+    # casefold, like read_edit_manifest: a v2 manifest admitted there with
+    # "STRASSE" captions over "straße" words must still render its karaoke.
+    normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
     caption_text = " ".join(str(caption.get("text") or "") for caption in captions)
     return normalize(caption_text) == normalize(" ".join(word["text"] for word in words))
 
@@ -767,20 +903,36 @@ def _entrance_tags(style: dict, x: float, y: float, elapsed: int) -> str:
     return f"\\move({x:g},{y + offset:g},{x:g},{y:g},0,{remaining})"
 
 
-def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> list[str]:
+def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE, *, duration_ms: int) -> list[str]:
     groups: list[list[dict]] = []
     for word in words:
         if not groups or len(groups[-1]) == style["words_per_group"] or word["from_ms"] - groups[-1][-1]["to_ms"] > 350:
             groups.append([])
         groups[-1].append(word)
+    boundaries_by_group = [
+        sorted({word[key] for word in group for key in ("from_ms", "to_ms")}) for group in groups
+    ]
+    # Resolve every boundary interval together, across groups too:
+    # formatting adjacent intervals independently can make them overlap
+    # after centisecond rounding/clamping (987-996 ms and 996-1000 ms in
+    # a 1 s clip both became 0.99-1.00), so clamp/shift neighbours apart.
+    intervals = iter(_ass_intervals(
+        [(start, end) for boundaries in boundaries_by_group
+         for start, end in zip(boundaries, boundaries[1:])],
+        duration_ms,
+    ))
     lines = []
-    for group in groups:
+    for group, boundaries in zip(groups, boundaries_by_group):
         font_size, line_break = _group_layout(group, style)
         x, y = _group_position(group, style, font_size, line_break)
-        boundaries = sorted({word[key] for word in group for key in ("from_ms", "to_ms")})
         for start, end in zip(boundaries, boundaries[1:]):
-            if _ass_time(start) == _ass_time(end):
+            interval = next(intervals)
+            if interval is None:
+                # More boundary intervals than centiseconds in the clip:
+                # this state was merged into the previous event, as ASS
+                # cannot represent it separately without overlapping.
                 continue
+            start_text, end_text = interval
             elapsed = start - group[0]["from_ms"]
             entrance = _entrance_tags(style, x, y, elapsed)
             text = f"{{\\an5\\q2\\fs{font_size}{entrance}}}"
@@ -789,13 +941,178 @@ def _karaoke_events(words: list[dict], style: dict = DEFAULT_CAPTION_STYLE) -> l
                     text += r"\N" if index == line_break else " "
                 color = _ass_color(style["highlight_color"] if word["from_ms"] <= start < word["to_ms"] else style["text_color"])
                 text += f"{{\\c&H{color}&}}" + _display_word(word["text"], style)
-            lines.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{text}")
+            lines.append(f"Dialogue: 0,{start_text},{end_text},Karaoke,,0,0,0,,{text}")
     return lines
 
 
 def _ass_time(ms: object) -> str:
     value = max(0, int(ms or 0))
-    seconds, millis = divmod(value, 1000)
+    # ASS timestamps carry centiseconds. Round to the nearest one instead of
+    # truncating, so a caption shorter than 10 ms does not collapse to a
+    # zero-length Dialogue event.
+    return _format_ass_centiseconds((value + 5) // 10)
+
+
+def _ass_interval(start_ms: int, end_ms: int, duration_ms: int) -> tuple[str, str]:
+    start, end = _ass_interval_centiseconds(start_ms, end_ms, duration_ms)
+    return _format_ass_centiseconds(start), _format_ass_centiseconds(end)
+
+
+def _ass_interval_centiseconds(start_ms: int, end_ms: int, duration_ms: int) -> tuple[int, int]:
+    # Rounding each endpoint independently can still collapse a
+    # positive-duration caption (e.g. 1-4 ms or 6-14 ms) to equal
+    # centiseconds, so extend the end by one centisecond in that case.
+    # Constrain both ends to the clip boundary too: a caption starting
+    # in the final 5 ms would otherwise round to an interval entirely
+    # past the clip end (996-1000 ms in a 1 s clip -> 1.00-1.01).
+    limit = max(1, duration_ms // 10)
+    start = min((max(0, start_ms) + 5) // 10, limit - 1)
+    end = min(max((max(0, end_ms) + 5) // 10, start + 1), limit)
+    return start, end
+
+
+def _ass_intervals(
+    intervals_ms: list[tuple[int, int]], duration_ms: int, *, coalesce: bool = True
+) -> list[tuple[str, str] | None]:
+    """Format sorted, non-overlapping ms intervals as ASS intervals.
+
+    Intervals that are representable on their own -- at least 10 ms, or
+    already disjoint from their neighbours after centisecond rounding --
+    are anchored at their _ass_interval centiseconds and never moved by
+    neighbouring states, unless another long interval's centiseconds
+    overlap theirs (possible at the clip tail, across a short separator),
+    in which case neither is anchored. The remaining intervals are
+    resolved in the segments between anchored intervals: a consecutive
+    subset that has
+    more states than centiseconds in its local time window
+    [floor(start / 10), ceil(end / 10)) is coalesced by merging its
+    shortest adjacent states (merged entries return None), so a dense
+    cluster cannot repack its way into a following anchored cue. Each
+    segment is then clamped/shifted apart within its bounds (forward
+    pass, then backward from the segment end), so 987-996 ms and
+    996-1000 ms in a 1 s clip become 0.98-0.99 and 0.99-1.00 instead of
+    both 0.99-1.00. With coalesce=False (sentence captions, where merging
+    would drop text) a segment that would need coalescing keeps its
+    independent _ass_interval centiseconds instead.
+    """
+    limit = max(1, duration_ms // 10)
+    desired = [_ass_interval_centiseconds(start, end, duration_ms) for start, end in intervals_ms]
+    anchored = []
+    for index, (start, end) in enumerate(intervals_ms):
+        neighbours = [other for other in (index - 1, index + 1) if 0 <= other < len(intervals_ms)]
+        disjoint = all(
+            desired[index][1] <= desired[other][0] or desired[other][1] <= desired[index][0]
+            for other in neighbours
+        )
+        # Two long intervals can still overlap after rounding when both
+        # are clamped at the clip end, even when a short interval
+        # separates them in ms (1985-2005 and 2008-2018 ms in a 2018 ms
+        # clip both reach 2.01 s); neither is anchored then, so the
+        # segment resolver shrinks/shifts them apart instead. Check
+        # every other long interval, not only the immediate neighbours,
+        # so retained anchors are pairwise disjoint.
+        long_overlap = any(
+            intervals_ms[other][1] - intervals_ms[other][0] >= 10
+            and desired[index][0] < desired[other][1]
+            and desired[other][0] < desired[index][1]
+            for other in range(len(intervals_ms))
+            if other != index
+        )
+        anchored.append(disjoint or (end - start >= 10 and not long_overlap))
+    resolved: list[tuple[int, int] | None] = [
+        desired[index] if anchored[index] else None for index in range(len(intervals_ms))
+    ]
+    index = 0
+    while index < len(intervals_ms):
+        if anchored[index]:
+            index += 1
+            continue
+        segment_end = index
+        while segment_end < len(intervals_ms) and not anchored[segment_end]:
+            segment_end += 1
+        lower = desired[index - 1][1] if index else 0
+        upper = min(
+            desired[segment_end][0] if segment_end < len(intervals_ms) else limit,
+            -(-intervals_ms[segment_end - 1][1] // 10),
+            limit,
+        )
+        spans = [[start, end] for start, end in intervals_ms[index:segment_end]]
+        kept = list(range(index, segment_end))
+        fallback = False
+        while spans:
+            subset = _dense_subset(spans, lower, upper)
+            if subset is None:
+                break
+            if not coalesce:
+                # Keep every caption's text: fall back to independent
+                # intervals for this segment rather than merging.
+                fallback = True
+                break
+            first, last = subset
+            if first == last:
+                # No centisecond slot for this state between its
+                # anchored neighbours; coalesce it into them.
+                del kept[first], spans[first]
+                continue
+            merge = min(range(first, last), key=lambda i: spans[i + 1][1] - spans[i][0])
+            spans[merge][1] = spans[merge + 1][1]
+            del kept[merge + 1], spans[merge + 1]
+        if fallback:
+            for kept_index in range(index, segment_end):
+                resolved[kept_index] = desired[kept_index]
+            index = segment_end
+            continue
+        segment = [list(_ass_interval_centiseconds(start, end, duration_ms)) for start, end in spans]
+        for position in range(1, len(segment)):
+            if segment[position][0] < segment[position - 1][1]:
+                segment[position][0] = segment[position - 1][1]
+                segment[position][1] = max(segment[position][1], segment[position][0] + 1)
+        if segment and segment[-1][1] > upper:
+            segment[-1][1] = upper
+            segment[-1][0] = min(segment[-1][0], upper - 1)
+            for position in range(len(segment) - 2, -1, -1):
+                segment[position][1] = min(segment[position][1], segment[position + 1][0])
+                segment[position][0] = min(segment[position][0], segment[position][1] - 1)
+        for kept_index, (start, end) in zip(kept, segment):
+            resolved[kept_index] = (start, end)
+        index = segment_end
+    return [
+        None
+        if interval is None
+        else (_format_ass_centiseconds(interval[0]), _format_ass_centiseconds(interval[1]))
+        for interval in resolved
+    ]
+
+
+def _dense_subset(spans: list[list[int]], lower: int, upper: int) -> tuple[int, int] | None:
+    """First consecutive subset with more states than local centiseconds.
+
+    Subset i..j fits its local window when j - i + 1 <= window_end -
+    window_start, where the window is [floor(start_i / 10),
+    ceil(end_j / 10)), capped by the segment bounds at the segment
+    edges. Rearranged, an interior subset is dense when
+    floor(start_i / 10) - i > window_end - j - 1, so a prefix maximum
+    finds one in linear time.
+    """
+    best_index = None
+    best_value = None
+    for last, (_, end) in enumerate(spans):
+        if last:
+            value = spans[last][0] // 10 - last
+            if best_value is None or value > best_value:
+                best_index, best_value = last, value
+        window_end = -(-end // 10)
+        if last == len(spans) - 1:
+            window_end = min(window_end, upper)
+        if last + 1 > window_end - max(spans[0][0] // 10, lower):
+            return 0, last
+        if best_value is not None and best_value > window_end - last - 1:
+            return best_index, last
+    return None
+
+
+def _format_ass_centiseconds(centiseconds: int) -> str:
+    seconds, centis = divmod(centiseconds, 100)
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}.{millis // 10:02d}"
+    return f"{hours}:{minutes:02d}:{seconds:02d}.{centis:02d}"

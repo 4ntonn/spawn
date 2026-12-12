@@ -1,4 +1,4 @@
-import { describe,expect,it } from 'vitest';
+import { describe,expect,it,vi } from 'vitest';
 import { Keypair, Transaction } from '@solana/web3.js';
 import { prepareLaunch } from '../src/launch.js';
 import { LaunchError } from '../src/metadata.js';
@@ -25,6 +25,33 @@ describe('browser human wallet boundary with synthetic fixture-only signatures',
   expect(result.status).toBe('submitted');expect(events).toEqual(['mint_signature','wallet_signature','record','submit']);
   const tx=Transaction.from(Buffer.from(result.submission.signed_transaction_base64,'base64'));
   expect(tx.verifySignatures()).toBe(true);expect(tx.serializeMessage().toString('base64')).toBe(execution.launch.unsigned_message_base64);
+ });
+ it('verifies and delivers a private wire snapshot of a same-realm wallet result',async()=>{
+  let walletBytes: Buffer | undefined;
+  let walletVerificationCalls=0;
+  const f=await setup({signTransaction:async tx=>{
+   tx.partialSign(fixtureWallet);
+   const serialize=tx.serialize.bind(tx);
+   tx.serialize=options=>{
+    const bytes=serialize(options);
+    walletBytes=Buffer.from(bytes);
+    return bytes;
+   };
+   const verify=tx.verifySignatures.bind(tx);
+   tx.verifySignatures=requireAll=>{
+    walletVerificationCalls++;
+    return verify(requireAll);
+   };
+   return tx;
+  }});
+  const recordSigned=vi.fn(f.execution.recordSigned);
+  const submitSigned=vi.fn(f.execution.submitSigned);
+  const result=await f.bridge.executeReviewedLaunch({...f.execution,recordSigned,submitSigned});
+  expect(result.status).toBe('submitted');
+  expect(walletVerificationCalls).toBe(0);
+  expect(result.submission.signed_transaction_base64).toBe(walletBytes?.toString('base64'));
+  expect(recordSigned).toHaveBeenCalledExactlyOnceWith(result.submission);
+  expect(submitSigned).toHaveBeenCalledExactlyOnceWith(result.submission);
  });
  it('rejects absence of a human approval before invoking any signer',async()=>{
   const {bridge,execution,events}=await setup();

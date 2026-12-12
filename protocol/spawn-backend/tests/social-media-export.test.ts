@@ -282,6 +282,20 @@ describe("MP4 edit-list measurement", () => {
     refusal(mp4({ edit: { mediaTime: 0 }, ctts: [[SAMPLES, 100]] }), "SOCIAL_MEDIA_INVALID", 422);
   });
 
+  it("refuses a track without an edit list whose ctts moves the first presentation away from 0", () => {
+    // Without an edit list the media presents from time 0 unchanged (ISO/IEC
+    // 14496-12 8.6.6), which is the zero-delay edit above: an offset of 100
+    // shows nothing for the first 100 ticks and runs the last frame past the
+    // measured 2 s; an offset on one sample leaves a gap and an overlap.
+    refusal(mp4({ ctts: [[SAMPLES, 100]] }), "SOCIAL_MEDIA_INVALID", 422);
+    refusal(mp4({ ctts: [[1, 0], [1, 500], [SAMPLES - 2, 0]] }), "SOCIAL_MEDIA_INVALID", 422);
+  });
+
+  it("still measures a track without an edit list whose ctts offsets are all zero", () => {
+    expect(inspectGeneratedMediaBytes(mp4({ ctts: [[SAMPLES, 0]] }))).toEqual(MEASURED);
+    expect(inspectGeneratedMediaBytes(mp4({ ctts: [[1, 0], [SAMPLES - 1, 0]] }))).toEqual(MEASURED);
+  });
+
   it("refuses a composition-delay edit without a ctts box", () => {
     refusal(mp4({ edit: { mediaTime: 100 } }), "SOCIAL_MEDIA_INVALID", 422);
   });
@@ -437,6 +451,25 @@ describe("MP4 audio edit-list measurement", () => {
     expect(
       inspectGeneratedMediaBytes(
         mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[88, 0]] }),
+      ),
+    ).toEqual(MEASURED);
+  });
+
+  it("refuses a trimmed AAC track whose ctts counts do not cover every sample", () => {
+    // The audio branch only checked that every offset is zero, so a ctts
+    // table claiming 1 of 88 samples, none of them, or 200 of them still
+    // measured — unlike the video branch, which requires the counts to tile
+    // exactly every sample.
+    for (const audioCtts of [[[1, 0]], [[0, 0]], [[200, 0]]] as [number, number][][])
+      refusal(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts }),
+        "SOCIAL_MEDIA_INVALID",
+        422,
+      );
+    // A multi-entry table that covers every sample still measures.
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[87, 0], [1, 0]] }),
       ),
     ).toEqual(MEASURED);
   });

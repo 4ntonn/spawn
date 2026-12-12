@@ -15,6 +15,10 @@ test("room names compare case-insensitively after trimming", () => {
   assert.equal(roomNameKey("VESPER-04"), roomNameKey("VESPER-04  "));
 });
 
+test("canonically equivalent room names share a key", () => {
+  assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
@@ -59,6 +63,30 @@ test("clean catalogue still passes", () => {
   assert.match(result.stdout, /6 rooms/);
 });
 
+test("catalogue with no rooms fails", () => {
+  // The catalogue seeds the platform rooms; a truncated templates list
+  // used to pass as a valid catalogue of zero rooms.
+  const result = runChecker((catalogue) => {
+    catalogue.templates = [];
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /templates: must be a list of at least one room/);
+});
+
+test("catalogue with a duplicate key fails", () => {
+  const catalogue = readFileSync(join(here, "catalogue", "platform-rooms.v1.json"), "utf8");
+  // Duplicate "kind": the first value is bogus, the second valid. JSON.parse
+  // keeps only the last, so without the guard this catalogue passes while a
+  // first-wins reader sees a different room.
+  const text = catalogue.replace(
+    '"seed_id": "vesper-04",',
+    '"seed_id": "vesper-04",\n      "kind": "bogus",',
+  );
+  const result = runCheckerWithCatalogueText(text);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /duplicate key "kind"/);
+});
+
 test("catalogue with a duplicate seed_id fails", () => {
   const result = runChecker((catalogue) => {
     const copy = { ...catalogue.templates[0], name: "VESPER-99" };
@@ -86,6 +114,36 @@ test("catalogue with a same name in different case fails", () => {
   assert.match(result.stderr, /the name "vesper-04" is already used/);
 });
 
+test("catalogue with a case-folded duplicate name fails", () => {
+  const result = runChecker((catalogue) => {
+    catalogue.templates[0].name = "STRASSE-04";
+    const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "straße-04" };
+    catalogue.templates.push(copy);
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /the name "straße-04" is already used/);
+});
+
+test("catalogue with a ligature duplicate name fails", () => {
+  const result = runChecker((catalogue) => {
+    catalogue.templates[0].name = "FFI-04";
+    const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "ﬃ-04" };
+    catalogue.templates.push(copy);
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /the name "ﬃ-04" is already used/);
+});
+
+test("catalogue with a final-sigma duplicate name fails", () => {
+  const result = runChecker((catalogue) => {
+    catalogue.templates[0].name = "ΟΣ-04";
+    const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "οσ-04" };
+    catalogue.templates.push(copy);
+  });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /the name "οσ-04" is already used/);
+});
+
 test("catalogue with a duplicate name padded with whitespace fails", () => {
   const result = runChecker((catalogue) => {
     const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "  vesper-04  " };
@@ -95,6 +153,19 @@ test("catalogue with a duplicate name padded with whitespace fails", () => {
   assert.match(result.stderr, /the name "  vesper-04  " is already used/);
 });
 
+test("catalogue with a malformed source pin fails", () => {
+  for (const mutate of [
+    (catalogue) => { catalogue.source = null; },
+    (catalogue) => { catalogue.source.commit = "not-a-commit"; },
+    (catalogue) => { catalogue.source.sha256 = "abc123"; },
+    (catalogue) => { delete catalogue.source.path; },
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json\.source/);
+  }
+});
+
 test("catalogue with a distinct new room passes", () => {
   const result = runChecker((catalogue) => {
     const copy = { ...catalogue.templates[0], seed_id: "vesper-99", name: "VESPER-99" };
@@ -102,6 +173,67 @@ test("catalogue with a distinct new room passes", () => {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /7 rooms/);
+});
+
+test("a proposal copying an example verbatim fails as already used", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dup-example-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    cpSync(join(dir, "examples", "spool-21.json"), join(dir, "proposals", "spool-21.json"));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /"spool-21" is already used/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a proposal reusing an example room name fails as already used", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dup-example-name-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "spool-22";
+    writeFileSync(join(dir, "proposals", "spool-22.json"), JSON.stringify(template, null, 2));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /the name "SPOOL-21" is already used/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("catalogue with a wrong or missing schema_version fails", () => {
+  for (const mutate of [
+    (catalogue) => { catalogue.schema_version = "spawn.platform-room-seeds.v2"; },
+    (catalogue) => { delete catalogue.schema_version; },
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json\.schema_version: must be "spawn\.platform-room-seeds\.v1"/);
+  }
+});
+
+test("catalogue_id rejects control characters and lone surrogates", () => {
+  for (const [mutate, message] of [
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u0000rooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u001b[31mrooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u202Erooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\u2066rooms"; }, /must not contain control characters/],
+    [(catalogue) => { catalogue.catalogue_id = "spawn-demo\ud800rooms"; }, /must not contain lone surrogates/],
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, message);
+  }
+  const clean = runChecker((catalogue) => { catalogue.catalogue_id = "spawn-demo-platform-rooms"; });
+  assert.equal(clean.status, 0, clean.stderr);
+});
+
+test("catalogue_id rejects secret-shaped text", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_id = "ghp_" + "A".repeat(36); });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_id: looks like it contains a secret/);
 });
 
 function researchTemplate(questions) {
@@ -144,10 +276,149 @@ function videoTemplate(shots) {
   };
 }
 
+test("template_version past the safe-integer range fails", () => {
+  const template = researchTemplate(["Only one question?"]);
+  // JSON 9007199254740993 parses to this value, so accepting it would let
+  // two distinct template versions validate as the same revision.
+  template.template_version = 9007199254740992;
+  assert.ok(checkTemplate(template, "test", "proposed").some((error) => error.includes("template_version")));
+  template.template_version = 2;
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("catalogue_version past the safe-integer range fails", () => {
+  const result = runChecker((catalogue) => { catalogue.catalogue_version = 9007199254740992; });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /catalogue_version/);
+});
+
+test("template text must not contain lone surrogates", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Neon\ud800Room";
+  template.description = "Neon\udc00Room";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("lone surrogates")).length, 2);
+  template.name = "Neon Room";
+  template.description = "A test room.";
+    assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text rejects control characters but keeps prose whitespace", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "TEST\u0000-01";
+  template.description = "A test\u001b[31m room.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 2);
+  template.name = "TEST-01";
+  template.description = "A test room.\n\tSecond line.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text must contain visible text, not only blank-rendering characters", () => {
+  for (const value of ["\u2800", "\u3164", "\u200d", "\ufe0f", " \u2800\u3164\u200d "]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["\u2800"];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[0]:") && error.includes("visible text")));
+  const shots = videoTemplate([{ shot_id: "\u2800", description: "Open.", duration_seconds: 5 }]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[0].shot_id:") && error.includes("visible text")));
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text rejects bidi embedding, override and isolate controls", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Neon\u202ERoom";
+  template.description = "Neon\u202ARoom";
+  template.purpose = "Neon\u2066Room";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain control characters")).length, 3);
+  template.name = "Neon Room";
+  template.description = "A test room.";
+  template.purpose = "Answer questions.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("1-16")));
   assert.deepEqual(checkTemplate(researchTemplate(["Only one question?"]), "test", "proposed"), []);
+});
+
+test("output section headings must not repeat after trimming or NFC normalization", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.output_sections = ["Findings", " Findings ", "Café", "Café"];
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not repeat a section heading")).length, 2);
+  template.output_sections = ["Findings", "Appendix"];
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("research questions must not repeat", () => {
+  const errors = checkTemplate(researchTemplate(["Same question?", "Same question?"]), "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("without duplicates")));
+  // Distinct questions still pass.
+  assert.deepEqual(checkTemplate(researchTemplate(["First question?", "Second question?"]), "test", "proposed"), []);
+});
+
+test("research questions must not repeat after trimming", () => {
+  const errors = checkTemplate(researchTemplate(["What is X?", " What is X? "]), "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length, 1);
+  assert.deepEqual(checkTemplate(researchTemplate(["What is X?", "What is Y?"]), "test", "proposed"), []);
+});
+
+test("research questions must not repeat after NFC normalization", () => {
+  const errors = checkTemplate(researchTemplate(["Café?", "Café?"]), "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length, 1);
+});
+
+test("sparse template lists are reported, not skipped", () => {
+  const questions = researchTemplate(["Only one question?", ,]);
+  assert.ok(checkTemplate(questions, "test", "proposed").some((error) => error.includes(".config.questions[1]")), "sparse question");
+  const roles = researchTemplate(["Only one question?"]);
+  roles.roles = [{ role: "researcher", instructions: "Research." }, ,];
+  assert.ok(checkTemplate(roles, "test", "proposed").some((error) => error.includes(".roles[1]")), "sparse role");
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["Findings", ,];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[1]")), "sparse section");
+  const shots = videoTemplate([{ shot_id: "intro", description: "Open.", duration_seconds: 5 }, ,]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[1]")), "sparse shot");
+});
+
+test("input_brief must contain at least one [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = "Ask the question.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
+  template.input_brief = "Ask [question].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a whitespace-only bracket is not a [placeholder]", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = "Ask [ ].";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")));
+  // A named field with surrounding spaces still counts.
+  template.input_brief = "Ask [ question ].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("a non-string input_brief reports only the type error", () => {
+  const template = researchTemplate(["Only one question?"]);
+  template.input_brief = 42;
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must be a string")));
+  assert.ok(!errors.some((error) => error.includes("must contain at least one [placeholder]")));
 });
 
 test("video rooms need at least one shot", () => {
@@ -304,6 +575,144 @@ test("video shot_id rejects whitespace-only strings", () => {
   assert.ok(errors.some((error) => error.includes(".config.shots[0].shot_id")));
 });
 
+test("video shot_id counts characters, not UTF-16 code units", () => {
+  // 100 emoji are 100 characters but 200 UTF-16 code units; the limit is
+  // 160 characters, so this shot_id must pass.
+  const shot_id = "\u{1F3AC}".repeat(100);
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([{ shot_id, description: "Emoji shot.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  // 161 emoji are 161 characters and must still fail.
+  assert.ok(
+    checkTemplate(
+      videoTemplate([{ shot_id: "\u{1F3AC}".repeat(161), description: "Too long.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes(".config.shots[0].shot_id")),
+  );
+});
+
+test("video shot_id counts whitespace padding toward the 160-character limit", () => {
+  // 200 spaces + "s1" is 202 characters, so it must fail even though the
+  // trimmed value is only 2 characters: main counts the raw string.
+  const shot_id = " ".repeat(200) + "s1";
+  assert.ok(
+    checkTemplate(
+      videoTemplate([{ shot_id, description: "Padded shot id.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes(".config.shots[0].shot_id")),
+  );
+  // Short padding stays inside the limit and must still pass.
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([{ shot_id: " ".repeat(10) + "s1", description: "Short padded shot id.", duration_seconds: null }]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+});
+
+test("video shot_id rejects control characters and lone surrogates", () => {
+  // The prose fields reject these through text(); a shot id is checked
+  // inline, so it needs the same guards here.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["s1\u0000x", "s1\u001b[31mx", "s1\u007fx", "s1\ud800x", "s1\udc00x"]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[0].shot_id")),
+      `expected shot_id error for ${JSON.stringify(bad)}: ${JSON.stringify(errors)}`,
+    );
+  }
+  // A plain id still passes.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
+test("video shot_id rejects bidi embedding, override and isolate controls", () => {
+  // text() and catalogue_id reject these since #960/#961: a shot id is
+  // rendered in listings like template text, so the same controls would
+  // spoof it here — but the inline shot_id check only rejects C0/C1.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["s1\u202ax", "s1\u202bx", "s1\u202ex", "s1\u2066x", "s1\u2069x"]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[0].shot_id")),
+      `expected shot_id error for ${JSON.stringify(bad)}: ${JSON.stringify(errors)}`,
+    );
+  }
+  // A plain id still passes.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
+test("video shot_id rejects secret-shaped text", () => {
+  // text() rejects secrets in prose fields; a shot id is checked inline,
+  // so it needs the same guard here.
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const bad of ["ghp_" + "A".repeat(36), "sk_live_" + "A".repeat(24), "AKIA" + "A".repeat(16)]) {
+    const errors = checkTemplate(videoTemplate([shot(bad)]), "test", "proposed");
+    assert.ok(
+      errors.includes("test.config.shots[0].shot_id: looks like it contains a secret"),
+      `expected secret error for ${bad}: ${JSON.stringify(errors)}`,
+    );
+  }
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot("s1")]), "test", "proposed"),
+    [],
+  );
+});
+
+test("video shot_id duplicates compare after trimming and NFC normalization", () => {
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  for (const pair of [["intro", " intro "], ["Caf\u00e9", "Cafe\u0301"]]) {
+    const errors = checkTemplate(videoTemplate(pair.map(shot)), "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".config.shots[1].shot_id") && error.includes("unique")),
+      `expected duplicate shot_id error for ${JSON.stringify(pair)}`,
+    );
+  }
+  // A single padded id and distinct ids still pass.
+  assert.deepEqual(
+    checkTemplate(videoTemplate([shot(" intro "), shot("outro")]), "test", "proposed"),
+    [],
+  );
+});
+
+test("template name counts the 100-character limit on the untrimmed value", () => {
+  // Same defect class as the video shot_id fix: the check counted the trimmed
+  // name, so a whitespace-padded name over 100 characters passed a check that
+  // promises "at most 100 characters" (the separate text() bound is 400 bytes,
+  // so it does not enforce the 100-character promise).
+  const padded = checkTemplate(
+    { ...researchTemplate(["Only one question?"]), name: " ".repeat(200) + "TEST-01" },
+    "test",
+    "proposed",
+  );
+  assert.ok(padded.some((error) => error.includes(".name") && error.includes("at most 100 characters")));
+  // 100 emoji are 100 characters and still pass; 101 are rejected.
+  assert.deepEqual(
+    checkTemplate({ ...researchTemplate(["Only one question?"]), name: "😀".repeat(100) }, "test", "proposed"),
+    [],
+  );
+  const tooLong = checkTemplate(
+    { ...researchTemplate(["Only one question?"]), name: "😀".repeat(101) },
+    "test",
+    "proposed",
+  );
+  assert.ok(tooLong.some((error) => error.includes(".name") && error.includes("at most 100 characters")));
+});
+
 test("a non-object catalogue entry or non-array catalogue.templates reports a validation error without TypeError", () => {
   const nullEntry = runChecker((catalogue) => {
     catalogue.templates.push(null);
@@ -354,14 +763,15 @@ test("the checker runs through a symlinked script", () => {
   }
 });
 
-test("a directory ending in .json inside proposals/ is ignored instead of throwing EISDIR", () => {
+test("a directory ending in .json inside proposals/ is reported instead of throwing EISDIR", () => {
   const dir = mkdtempSync(join(tmpdir(), "backrooms-check-dir-"));
   try {
     cpSync(here, dir, { recursive: true });
     mkdirSync(join(dir, "proposals", "nested.json"));
     const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /proposal file\(s\) are valid/);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/nested\.json: subdirectories are not checked/);
+    assert.doesNotMatch(result.stderr, /EISDIR/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -381,6 +791,44 @@ test("a symlinked proposal or example is reported instead of being skipped", () 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("a non-JSON file in proposals or examples is reported instead of being skipped", () => {
+  for (const folder of ["proposals", "examples"]) {
+    const dir = mkdtempSync(join(tmpdir(), "backrooms-check-nonjson-"));
+    try {
+      cpSync(here, dir, { recursive: true });
+      // A valid template under the wrong extension: the checker must not
+      // silently pass without reading it, like it already refuses to do
+      // for symlinks and subdirectories.
+      writeFileSync(join(dir, folder, "room.txt"), JSON.stringify(researchTemplate(["Q?"])));
+      writeFileSync(join(dir, folder, "ROOM.JSON"), JSON.stringify(researchTemplate(["Q?"])));
+      const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, new RegExp(`${folder}/room\\.txt: only \\.json proposal files belong in ${folder}/`));
+      assert.match(result.stderr, new RegExp(`${folder}/ROOM\\.JSON: only \\.json proposal files belong in ${folder}/`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("an explicitly named symlinked proposal is rejected like a scanned one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-explicit-link-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const target = join(dir, "outside.json");
+    writeFileSync(target, JSON.stringify(researchTemplate(["Q?"])));
+    const link = join(dir, "proposals", "test-room.json");
+    symlinkSync(target, link);
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs"), link], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/test-room\.json: symlinks are not allowed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -447,6 +895,7 @@ test("the checker runs through a symlinked directory alias", () => {
 test("fine-grained GitHub tokens and Bearer credentials are rejected like in mods/check.mjs", () => {
   for (const secret of [
     `github_pat_${"a".repeat(22)}_${"b".repeat(30)}`,
+    `${"ASIA"}${"ABCDEFGH23456789"}`,
     "Authorization: Bearer 0123456789abcdef",
     "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload1234567890",
   ]) {
@@ -461,5 +910,118 @@ test("fine-grained GitHub tokens and Bearer credentials are rejected like in mod
     const template = artTemplate(["art.image_generate"]);
     template.description = prose;
     assert.deepEqual(checkTemplate(template, "test", "proposed"), [], prose);
+  }
+});
+
+test("catalogue with a flipped safety policy fails", () => {
+  for (const mutate of [
+    (catalogue) => { catalogue.policy.automatic_provider_calls = true; },
+    (catalogue) => { catalogue.policy.initial_visibility = "public"; },
+    (catalogue) => { delete catalogue.policy; },
+    (catalogue) => { catalogue.catalogue_version = 0; },
+  ]) {
+    const result = runChecker(mutate);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json\.(policy|catalogue_version)/);
+  }
+});
+
+test("an explicit proposal in an unrelated examples directory still gets proposal checks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-external-examples-"));
+  try {
+    mkdirSync(join(dir, "examples"));
+    const sample = join(dir, "examples", "sample.json");
+    writeFileSync(sample, readFileSync(join(here, "examples", "spool-21.json"), "utf8"));
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), sample], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /file name must be "spool-21\.json"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a proposal nested in a subdirectory is reported instead of skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-nested-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    mkdirSync(join(dir, "proposals", "nested"));
+    writeFileSync(join(dir, "proposals", "nested", "room.json"), "{}");
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/nested: subdirectories are not checked/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a symlinked directory is reported instead of being skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-linkdir-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    mkdirSync(join(dir, "hidden"));
+    writeFileSync(join(dir, "hidden", "room.json"), "{}");
+    symlinkSync(join(dir, "hidden"), join(dir, "proposals", "linked-dir"), "dir");
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /proposals\/linked-dir: symlinks are not allowed/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("a FIFO proposal is reported instead of being skipped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-fifo-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const fifo = join(dir, "proposals", "fifo-room.json");
+    // mkfifo is POSIX-only; where it is unavailable there is nothing to pin.
+    if (spawnSync("mkfifo", [fifo]).status !== 0) return;
+    const scanned = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(scanned.status, 1, scanned.stdout);
+    assert.match(scanned.stderr, /proposals\/fifo-room\.json: only regular \.json proposal files/);
+    const explicit = spawnSync(process.execPath, [join(dir, "check.mjs"), fifo], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    assert.equal(explicit.status, 1, explicit.stdout);
+    assert.match(explicit.stderr, /proposal must be a regular file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an oversized proposal or catalogue is refused before it is read whole", () => {
+  // Every sibling checker bounds its input (connectors 64 KiB, check-catalog
+  // 8 MiB, mods manifests bounded too); this one readFile()d the catalogue
+  // and every proposal unbounded, so a whitespace-padded multi-megabyte
+  // file was loaded and duplicate-scanned whole before any field cap ran.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-oversized-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "padded-01";
+    template.name = "Padded Room";
+    template.mapping_status = "proposed";
+    const text = JSON.stringify(template);
+    writeFileSync(
+      join(dir, "proposals", "padded-01.json"),
+      text.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}",
+    );
+    const proposal = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(proposal.status, 1, proposal.stdout);
+    assert.match(proposal.stderr, /proposals\/padded-01\.json: must be at most 8388608 bytes/);
+
+    rmSync(join(dir, "proposals", "padded-01.json"));
+    const cataloguePath = join(dir, "catalogue", "platform-rooms.v1.json");
+    const catalogue = readFileSync(cataloguePath, "utf8").trimEnd();
+    writeFileSync(cataloguePath, catalogue.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}");
+    const padded = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(padded.status, 1, padded.stdout);
+    assert.match(padded.stderr, /catalogue\/platform-rooms\.v1\.json: must be at most 8388608 bytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

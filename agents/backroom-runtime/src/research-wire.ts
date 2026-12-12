@@ -35,6 +35,84 @@ function isValidCalendarDateLabel(value: string): boolean {
     WEEKDAYS[date.getUTCDay()] === weekday;
 }
 
+function readOwnData(obj: object, key: string, code: string): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    throw new Error(code);
+  }
+  requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, code);
+  return desc.value;
+}
+
+// The only accepted system prompt is the exact prefix plus a date label
+// (at most 17 characters), so retained system text can be charged against
+// that bound as it is read. Repeated references to one long string would
+// otherwise expand far beyond the in-memory graph when the parts/sections
+// are joined, before the exact prefix check below could refuse them.
+// Charges stay at or below each piece's contribution to the rendered
+// prompt, so no prompt the prefix check would accept is refused.
+class SystemBudget {
+  used = 0;
+  limit: number;
+  constructor(limit: number) { this.limit = limit; }
+  charge(length: number): void {
+    this.used += length;
+    requireCondition(this.used <= this.limit, 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
+}
+
+function readResearchSystemContent(content: unknown, budget: SystemBudget): string {
+  if (typeof content === 'string') {
+    budget.charge(content.length);
+    return content;
+  }
+  requireCondition(Array.isArray(content), 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const texts: string[] = [];
+  for (let i = 0; i < content.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(content, String(i));
+    requireCondition(desc !== undefined && 'value' in desc && desc.enumerable, 'NATIVE_RESEARCH_SYSTEM_CHANGED');
+    const part = desc.value;
+    requireCondition(
+      part !== null && typeof part === 'object' && !Array.isArray(part) &&
+      Object.keys(part).sort().join(',') === 'text,type',
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    const typeDesc = Object.getOwnPropertyDescriptor(part, 'type');
+    const textDesc = Object.getOwnPropertyDescriptor(part, 'text');
+    requireCondition(
+      typeDesc !== undefined && 'value' in typeDesc && typeDesc.value === 'text' &&
+      textDesc !== undefined && 'value' in textDesc && typeof textDesc.value === 'string',
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    budget.charge(textDesc.value.length + (texts.length > 0 ? 1 : 0));
+    texts.push(textDesc.value);
+  }
+  return texts.join('\n');
+}
+
+function readResearchSystemSections(rawSections: unknown, budget: SystemBudget): Record<string, string | null> | undefined {
+  if (rawSections === undefined) return undefined;
+  requireCondition(rawSections !== null && typeof rawSections === 'object' && !Array.isArray(rawSections),
+    'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const sections: Record<string, string | null> = Object.create(null);
+  // Reflect.ownKeys, not Object.keys: the latter reads every descriptor up
+  // front, before any section can be charged against the budget.
+  for (const key of Reflect.ownKeys(rawSections)) {
+    if (typeof key !== 'string') continue;
+    const desc = Object.getOwnPropertyDescriptor(rawSections, key);
+    if (desc !== undefined && !desc.enumerable) continue;
+    requireCondition(
+      desc !== undefined && 'value' in desc && (desc.value === null || typeof desc.value === 'string'),
+      'NATIVE_RESEARCH_SYSTEM_CHANGED',
+    );
+    if (desc.value !== null) budget.charge(desc.value.length);
+    sections[key] = desc.value;
+  }
+  return sections;
+}
+
 /** Closed Flue 2.3.0 normalization. The native side already retains the entire
  * route-specific wire; this only verifies that Flue asked for that exact input. */
 export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
@@ -66,48 +144,112 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     opts?.maxRetryDelayMs === undefined &&
     (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context) &&
-    Array.isArray(context.messages),
+  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
     'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
-  for (let i = 0; i < context.messages.length; i++) {
-    const entry = context.messages[i] as unknown;
-    requireCondition(Object.hasOwn(context.messages, i) &&
-      entry !== null && typeof entry === 'object' && !Array.isArray(entry),
-      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  let rawMessages: unknown;
+  try {
+    rawMessages = context.messages;
+  } catch {
+    throw new Error('NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  }
+  const snapshotMessages: TranscriptContext['messages'] = [];
+  const roles: unknown[] = [];
+  try {
+    requireCondition(Array.isArray(rawMessages), 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+    for (let i = 0; i < rawMessages.length; i++) {
+      const desc = Object.getOwnPropertyDescriptor(rawMessages, String(i));
+      requireCondition(
+        desc !== undefined && 'value' in desc && desc.enumerable &&
+        desc.value !== null && typeof desc.value === 'object' && !Array.isArray(desc.value),
+        'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED',
+      );
+      const entry = desc.value as object;
+      roles.push(readOwnData(entry, 'role', 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED'));
+      snapshotMessages.push(entry as TranscriptContext['messages'][number]);
+    }
+  } catch (error) {
+    if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+    throw new Error('NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
   }
   let tools: ReturnType<typeof getCurrentTools>;
   try {
-    tools = getCurrentTools(context.messages);
+    tools = getCurrentTools(snapshotMessages);
   } catch {
     throw new Error('NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   }
   requireCondition(tools.length === 1 && Object.hasOwn(tools, 0) &&
     tools[0] !== null && typeof tools[0] === 'object' && !Array.isArray(tools[0]) &&
-    Object.keys(tools[0]).sort().join(',') === 'description,name,parameters' &&
-    await sha256(canonicalJson(tools[0])) === NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH,
+    Object.keys(tools[0]).sort().join(',') === 'description,name,parameters',
+    'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
+  let canonicalTool: string;
+  try {
+    canonicalTool = canonicalJson(tools[0]);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
+  }
+  requireCondition(await sha256(canonicalTool) === NATIVE_RESEARCH_FRAMEWORK_TOOL_HASH,
     'NATIVE_RESEARCH_TOOL_NOT_QUALIFIED');
   // Only this recognized framework suffix may change its date. User text and
   // system instructions, including any dates inside them, stay byte-exact.
-  const systemMessages = context.messages.filter(message => message.role === 'system');
-  const system = getCurrentSystemPrompt(context.messages);
+  const systemIndices: number[] = [];
+  const nonSystemIndices: number[] = [];
+  for (let i = 0; i < roles.length; i++) {
+    if (roles[i] === 'system') systemIndices.push(i);
+    else nonSystemIndices.push(i);
+  }
+  requireCondition(systemIndices.length === 1 && roles[0] === 'system',
+    'NATIVE_RESEARCH_SYSTEM_CHANGED');
+  const sysMsg = snapshotMessages[systemIndices[0]] as { content?: unknown; sections?: unknown; timestamp?: unknown };
   const prefix = binding.system_instructions + '\n\n' + NATIVE_RESEARCH_EMPTY_ROSTER + '\n\nDate: ';
-  requireCondition(systemMessages.length === 1 && context.messages[0]?.role === 'system' &&
-    typeof system === 'string' && system.startsWith(prefix) &&
+  const budget = new SystemBudget(prefix.length + 17);
+  let sysText: string;
+  let sysSections: Record<string, string | null> | undefined;
+  let sysTimestamp: unknown;
+  try {
+    sysText = readResearchSystemContent(sysMsg.content, budget);
+    sysSections = readResearchSystemSections(sysMsg.sections, budget);
+    sysTimestamp = sysMsg.timestamp;
+  } catch (error) {
+    if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+    throw new Error('NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
+  const researchSystemMessages: TranscriptContext['messages'] = [{
+    role: 'system',
+    content: sysText,
+    ...(sysSections !== undefined ? { sections: sysSections } : {}),
+    timestamp: typeof sysTimestamp === 'number' ? sysTimestamp : 0,
+  }];
+  let system: string;
+  try {
+    system = getCurrentSystemPrompt(researchSystemMessages);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_SYSTEM_CHANGED');
+  }
+  requireCondition(typeof system === 'string' && system.startsWith(prefix) &&
     isValidCalendarDateLabel(system.slice(prefix.length)),
     'NATIVE_RESEARCH_SYSTEM_CHANGED');
-  const user = context.messages.filter(message => message.role !== 'system');
-  requireCondition(user.length === 1 && user[0].role === 'user', 'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
-  const content = user[0].content;
+  requireCondition(nonSystemIndices.length === 1 && roles[nonSystemIndices[0]] === 'user',
+    'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+  const userMsg = snapshotMessages[nonSystemIndices[0]] as object;
   let text: unknown;
-  if (typeof content === 'string') {
-    text = content;
-  } else if (Array.isArray(content) && content.length === 1 && Object.hasOwn(content, 0)) {
-    const part = content[0] as unknown;
-    if (part !== null && typeof part === 'object' && !Array.isArray(part) &&
-      Object.keys(part).sort().join(',') === 'text,type' &&
-      (part as { type?: unknown }).type === 'text') {
-      text = (part as { text?: unknown }).text;
+  try {
+    const content = readOwnData(userMsg, 'content', 'NATIVE_RESEARCH_INPUT_CHANGED');
+    if (typeof content === 'string') {
+      text = content;
+    } else if (Array.isArray(content) && content.length === 1) {
+      const partDesc = Object.getOwnPropertyDescriptor(content, '0');
+      if (partDesc !== undefined && 'value' in partDesc && partDesc.enumerable) {
+        const part = partDesc.value as unknown;
+        if (part !== null && typeof part === 'object' && !Array.isArray(part) &&
+          Object.keys(part).sort().join(',') === 'text,type' &&
+          readOwnData(part, 'type', 'NATIVE_RESEARCH_INPUT_CHANGED') === 'text') {
+          text = readOwnData(part, 'text', 'NATIVE_RESEARCH_INPUT_CHANGED');
+        }
+      }
     }
+  } catch (error) {
+    if (error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)) throw error;
+    throw new Error('NATIVE_RESEARCH_INPUT_CHANGED');
   }
   requireCondition(text === binding.message, 'NATIVE_RESEARCH_INPUT_CHANGED');
   requireCondition(nativeResearchSystem(binding.system_instructions, binding.date_label) ===

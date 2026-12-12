@@ -11,11 +11,47 @@ import {
 import { nativeExecutionContext } from './execution-context.ts';
 import { assistantFromResponse, prepareModelRequest } from './wire.ts';
 
+// As in nativeResearchProvider: an abort settles the turn even while the
+// authority has not answered resolveConversation yet.
+function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error('NATIVE_MODEL_ABORTED'));
+  }
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      complete();
+    };
+    const onAbort = () => finish(() => reject(new Error('NATIVE_MODEL_ABORTED')));
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
+  });
+}
+
+function safeModelId(model: unknown): string {
+  try {
+    if (model === null || typeof model !== 'object') return '';
+    const id = (model as { id?: unknown }).id;
+    return typeof id === 'string' ? id : '';
+  } catch {
+    return '';
+  }
+}
+
 export function nativeFundedProvider(authority: () => NativeAuthority): Provider {
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream();
     const execution = nativeExecutionContext();
     void (async () => {
+      const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
       requireCondition(typeof authority === 'function', 'NATIVE_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
@@ -49,16 +85,17 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       );
       const instanceId = eventId ?? runtimeInstanceId;
       requireCondition(instanceId, 'NATIVE_INSTANCE_CONTEXT_REQUIRED');
-      const binding = parseBinding(await native.resolveConversation(instanceId));
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      const binding = parseBinding(await abortable(Promise.resolve(native.resolveConversation(instanceId)), signal));
       const identity = await bindingIdentity(binding);
       requireCondition(identity.conversation_id === instanceId, 'NATIVE_CONVERSATION_MISMATCH');
       const request = await prepareModelRequest(binding, identity.binding_hash, execution.callSite, model, context, options);
-      requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       const pin = binding.work_preference;
       if (pin) requireCondition(typeof native.executePreferenceModel === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
       const pending = pin ? native.executePreferenceModel!(request, pin) : native.executeModel(request);
-      const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, options?.signal));
+      const result = v.parse(modelResultSchema, await interruptible(pending, binding.deadline_ms, signal));
       requireCondition(result.request_key === request.request_key && result.wire_sha256 === request.wire_sha256,
         'NATIVE_ORIGINAL_MISMATCH');
       requireCondition(result.state === 'recorded', 'NATIVE_EFFECT_OUTCOME_UNKNOWN');
@@ -69,7 +106,7 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       // present, and every completion, must match the recorded provider request.
       requireCondition(message.responseId === result.provider_request_id ||
         (message.stopReason === 'error' && message.responseId === undefined), 'NATIVE_PROVIDER_RECEIPT_MISMATCH');
-      requireCondition(!options?.signal?.aborted, 'NATIVE_MODEL_ABORTED');
+      requireCondition(!signal?.aborted, 'NATIVE_MODEL_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
       message.usage.cost.total = Number(result.cost_micro_usd) / 1_000_000;
       if (message.stopReason === 'error') {
@@ -95,7 +132,7 @@ export function nativeFundedProvider(authority: () => NativeAuthority): Provider
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)
         ? error.message : 'NATIVE_PROVIDER_FAILED';
       const reason = code === 'NATIVE_MODEL_ABORTED' ? 'aborted' : 'error';
-      const modelId = model !== null && typeof model === 'object' && typeof model.id === 'string' ? model.id : '';
+      const modelId = safeModelId(model);
       const message: AssistantMessage = {
         role: 'assistant', content: [], api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,

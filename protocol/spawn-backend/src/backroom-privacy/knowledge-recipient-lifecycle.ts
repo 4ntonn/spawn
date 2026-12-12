@@ -18,6 +18,8 @@ export type RecipientState = Readonly<{
   blocked: readonly SourcePin[];
   pending: Review | null;
   accepted: Accepted | null;
+  /** Candidates built from a genesis that a pre-acceptance correction amended. Absent until then. */
+  retiredCandidates?: readonly string[];
 }>;
 export type RecipientCommand =
   | { kind: "review"; id: string; review: Review }
@@ -69,15 +71,40 @@ function samePins(a: readonly SourcePin[], b: readonly SourcePin[]): boolean {
   return a.length === b.length && a.every((pin, i) => pinKey(pin) === pinKey(b[i]!));
 }
 const validEpoch = (x: number) => Number.isSafeInteger(x) && x >= 0;
+function safeClone<T>(value: T): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: structuredClone(value) };
+  } catch {
+    return { ok: false };
+  }
+}
 export function initialRecipientState(candidate: string, sources: readonly SourcePin[]): RecipientState {
-  if (!hex(candidate) || !validSources(sources) || sources.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
-  return structuredClone({ initialCandidate: candidate, initialSources: sources, epoch: 0, known: sources, blocked: [], pending: null, accepted: null });
+  const clonedSources = safeClone(sources);
+  if (!hex(candidate) || !clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
+  const normalized = clonedSources.value.map(pin => ({ releaseDigest: pin.releaseDigest, revisionDigest: pin.revisionDigest }));
+  return { initialCandidate: candidate, initialSources: normalized, epoch: 0, known: normalized.map(pin => ({ ...pin })), blocked: [], pending: null, accepted: null };
 }
 /** This is only the local correction gate. The canonical host must additionally
  * authorize each retrieval against current grants and rights in the same fence. */
 export function recipientLocalReuse(state: RecipientState): string | null {
-  return state.accepted && !intersects(state.accepted.sources, state.blocked) ? state.accepted.revision : null;
+  if (!state || typeof state !== "object" || Array.isArray(state)) return null;
+  const accepted = state.accepted;
+  if (!accepted || typeof accepted !== "object" || Array.isArray(accepted)) return null;
+  const verdict = accepted.verdict;
+  const revision = accepted.revision;
+  if (verdict !== "supports" || !hex(revision)) return null;
+  const clonedSources = safeClone(accepted.sources);
+  if (!clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) return null;
+  const clonedBlocked = safeClone(state.blocked);
+  if (!clonedBlocked.ok || !Array.isArray(clonedBlocked.value)) return null;
+  const blocked = clonedBlocked.value;
+  for (let i = 0; i < blocked.length; i++) {
+    if (!Object.hasOwn(blocked, i) || !validPin(blocked[i]!)) return null;
+  }
+  return !intersects(clonedSources.value, blocked) ? revision : null;
 }
+const retired = (state: RecipientState): readonly string[] =>
+  Array.isArray(state.retiredCandidates) ? state.retiredCandidates : [];
 function refusal(state: RecipientState, reason: Extract<RecipientReply,{state:"refused"}>["reason"]): RecipientTransition {
   return { next: state, reply: { state: "refused", reason } };
 }
@@ -95,8 +122,8 @@ function validCommand(c: RecipientCommand): boolean {
     const r = c.review;
     return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && r.sources.length > 0 && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
   }
-  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt;
-  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) &&
+  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt && c.acceptanceReceipt !== c.authorityReceipt && c.reviewReceipt !== c.authorityReceipt;
+  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) && c.noticeReceipt !== c.authorityReceipt &&
     (c.correction === "retracted" ? c.replacement === null : c.correction === "superseded" && c.replacement !== null && validPin(c.replacement) && pinKey(c.target) !== pinKey(c.replacement));
 }
 function transition(state: RecipientState, c: RecipientCommand): RecipientTransition {
@@ -104,13 +131,24 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   if (c.kind === "review") {
     const r = c.review;
     if (r.predecessor !== predecessor || r.epoch !== state.epoch) return refusal(state,"stale");
-    if (!state.accepted && state.epoch === 0 && (r.candidate !== state.initialCandidate || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
+    // The genesis check binds the first review to the recipient's genesis, as amended by
+    // authorized corrections. The source pins stay bound until the first acceptance: a
+    // correction bumps the epoch, so gating them on epoch === 0 let a correction retire
+    // the guard and smuggle in any source pins. The candidate is bound only while the
+    // genesis is unamended (epoch 0): a pre-acceptance correction changes the genesis
+    // sources, so the candidate built from them (for example the exact bytes of a
+    // superseded source) must be rebuilt, or a supersede bricks the recipient.
+    // A candidate built from the genesis before such a correction (the original one, or
+    // a reviewed one the correction fenced) is stale and stays refused.
+    if (!state.accepted && ((state.epoch === 0 && r.candidate !== state.initialCandidate) ||
+      retired(state).includes(r.candidate) || !samePins(r.sources,state.initialSources))) return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     return { next: { ...state, pending: r, known: union(state.known,r.sources) }, reply: { state: "reviewed", candidate: r.candidate } };
   }
   if (c.kind === "accept") {
     const r = state.pending;
     if (!r || c.predecessor !== predecessor || c.predecessor !== r.predecessor || c.epoch !== state.epoch || c.epoch !== r.epoch || c.candidate !== r.candidate || c.reviewReceipt !== r.reviewReceipt || c.revision === predecessor) return refusal(state,"stale");
+    if (r.verdict !== "supports") return refusal(state,"invalid");
     if (intersects(r.sources,state.blocked)) return refusal(state,"quarantined");
     const accepted = { ...r, revision: c.revision, acceptanceReceipt: c.acceptanceReceipt, authorityReceipt: c.authorityReceipt };
     return { next: { ...state, accepted, pending: null }, reply: { state: "accepted", revision: c.revision } };
@@ -120,15 +158,43 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   const active = state.accepted?.sources ?? state.initialSources;
   const newlyAffected = !intersects(state.blocked,[c.target]) && (intersects(active,[c.target]) || !!state.pending && intersects(state.pending.sources,[c.target]));
   if (newlyAffected && state.epoch === Number.MAX_SAFE_INTEGER) throw Error("RECIPIENT_EPOCH_EXHAUSTED");
-  const next = { ...state, blocked, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending };
+  // A pre-acceptance correction amends the genesis the guard above enforces: a superseded
+  // genesis source is replaced by its authorized replacement, a retracted one is dropped.
+  // Without this, the amended genesis could never be reviewed (the guard would demand the
+  // original pins, one of which is now blocked), so a legitimate supersede would brick the
+  // recipient. Post-acceptance the genesis guard is off and initialSources is never read
+  // (active comes from the accepted sources), so no update is needed there.
+  let initialSources = state.initialSources;
+  let known = state.known;
+  if (!state.accepted && intersects(state.initialSources,[c.target])) {
+    if (c.correction === "superseded" && c.replacement) {
+      initialSources = union(state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target)), [c.replacement]);
+      // The replacement is now part of the amended genesis, so it must also be
+      // known: otherwise a later correction retracting it is refused as
+      // unrelated, the pin is never blocked, and a review with it passes the
+      // genesis guard and can be accepted with a retracted pin.
+      known = union(state.known, [c.replacement]);
+    } else {
+      initialSources = state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target));
+    }
+  }
+  // Before acceptance, a correction that affects the genesis or the pending review makes
+  // the candidates built from those sources stale: the rebuilt candidate must differ.
+  const retiredCandidates = !state.accepted && newlyAffected
+    ? [...new Set([...retired(state), state.initialCandidate, ...(state.pending ? [state.pending.candidate] : [])])].sort()
+    : state.retiredCandidates;
+  const next = { ...state, blocked, initialSources, known, epoch: state.epoch + (newlyAffected ? 1 : 0), pending: newlyAffected ? null : state.pending,
+    ...(retiredCandidates ? { retiredCandidates } : {}) };
   return { next, reply: { state: "correction_recorded", quarantined: recipientLocalReuse(next) === null } };
 }
 /** The durable port owns the original, not this process. Lost acknowledgements
  * propagate; retry with the same scope and exact command. A historical accepted
  * reply does not establish current usability. */
 export async function applyRecipientCommand(port: KnowledgeRecipientPort, scope: RecipientScope, input: RecipientCommand): Promise<RecipientReply> {
-  const s = structuredClone(scope), c = structuredClone(input);
+  const clonedScope = safeClone(scope), clonedInput = safeClone(input);
+  if (!clonedScope.ok || !clonedInput.ok) return { state: "refused", reason: "invalid" };
+  const s = clonedScope.value, c = clonedInput.value;
   if (!s || typeof s !== "object" || Array.isArray(s) || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
   const [key,fingerprint] = commandIdentity(c);
-  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,c));
+  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,structuredClone(c)));
 }

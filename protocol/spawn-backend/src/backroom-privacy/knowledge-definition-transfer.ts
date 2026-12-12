@@ -27,7 +27,24 @@ const opaque = (x: unknown): x is string => typeof x === 'string' && /^[A-Za-z0-
 const hex = (x: unknown): x is string => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length')!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
 function requireImport(condition: unknown): asserts condition { if (!condition) throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
+function snapshotBytes(value: unknown, expectedLength: number): Uint8Array {
+  let out: Uint8Array;
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw TypeError();
+    const length = typedArrayLength.call(value) as number;
+    if (length !== expectedLength) throw RangeError();
+    out = new Uint8Array(length);
+    typedArraySet.call(out, value as Uint8Array);
+  } catch {
+    throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED');
+  }
+  return out;
+}
 function fields(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;
   const actual = Reflect.ownKeys(value);
@@ -54,9 +71,12 @@ function checkWorkflow(definition: TransferableCreator): void {
   // Same restricted Creator subset as native import: never rewrite donor refs.
   requireImport(!!definition && typeof definition === 'object' && definition.preset_id === null && Array.isArray(definition.sources) && definition.sources.length === 0 && Array.isArray(definition.nodes) && definition.nodes.every(node=>!!node && typeof node === 'object' && (node.kind === 'generate_video' ? node.role_id === null && node.recipe_id === null && node.reference_artifact_id === null && (node.input_mode === undefined || node.input_mode === 'text') : node.kind === 'render_clip' && !!node.source && typeof node.source === 'object' && node.source.kind === 'node')));
 }
+function parseWorkflow<T extends TransferableCreator>(deps: DefinitionCodec<T>, value: unknown): T {
+  try { return deps.parseCreatorDefinition(value); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
+}
 export function decodeRetainedDefinition<T extends TransferableCreator>(deps: DefinitionCodec<T>, object: RetainedDefinition): { kind:'workflow'; definition:T } | { kind:'agent_definition'; definition:PortableAgentDefinition } {
-  requireImport(!!object && typeof object === 'object' && opaque(object.selectionId) && hex(object.sha256) && object.bytes instanceof Uint8Array && object.bytes.length === object.sizeBytes && object.sizeBytes > 0 && object.sizeBytes <= 32768);
-  const bytes = new Uint8Array(object.bytes);
+  requireImport(!!object && typeof object === 'object' && opaque(object.selectionId) && hex(object.sha256) && Number.isSafeInteger(object.sizeBytes) && object.sizeBytes > 0 && object.sizeBytes <= 32768);
+  const bytes = snapshotBytes(object.bytes, object.sizeBytes);
   let text: string;
   try { text = decoder.decode(bytes); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   requireImport(deps.hash(text) === 'sha256:' + object.sha256);
@@ -68,7 +88,7 @@ export function decodeRetainedDefinition<T extends TransferableCreator>(deps: De
     return {kind:'agent_definition',definition};
   }
   requireImport(object.kind === 'workflow');
-  const definition = deps.parseCreatorDefinition(value);
+  const definition = parseWorkflow(deps, value);
   checkWorkflow(definition);
   requireImport(deps.canonical(definition) === text && cleanText(definition,deps.noSecrets));
   return {kind:'workflow',definition};
@@ -77,13 +97,14 @@ export function decodeRetainedDefinition<T extends TransferableCreator>(deps: De
  * current rights again and retain these exact bytes. Only definition bytes
  * leave, never the library entry or its run, review, output or payer metadata. */
 export async function captureWorkflowDefinition<T extends TransferableCreator>(readers: WorkflowSourceReaders<T>, deps: DefinitionCodec<T>, input: WorkflowSelection): Promise<{mediaType:'application/json';bytes:Uint8Array;sha256:string}> {
-  const s = structuredClone(input);
+  let s: WorkflowSelection;
+  try { s = structuredClone(input); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   requireImport(!!s && typeof s === 'object' && !!s.room && typeof s.room === 'object' && opaque(s.room.owner_id) && opaque(s.room.project_id) && opaque(s.room.room_id) && opaque(s.libraryId) && /^sha256:[a-f0-9]{64}$/.test(s.definitionHash));
   await readers.assertReleaseCurrent(structuredClone(s));
   const load = () => {
     const entry = readers.workflowsForRoom(structuredClone(s.room)).get(s.room.room_id,s.libraryId);
     requireImport(!!entry && typeof entry === 'object' && entry.record_version === 1 && entry.room_id === s.room.room_id && entry.workflow_id === s.libraryId && entry.definition_hash === s.definitionHash);
-    const definition = deps.parseCreatorDefinition(entry.definition);
+    const definition = parseWorkflow(deps, entry.definition);
     checkWorkflow(definition);
     requireImport(cleanText(definition,deps.noSecrets));
     const text = deps.canonical(definition);

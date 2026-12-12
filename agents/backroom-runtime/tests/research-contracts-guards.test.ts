@@ -79,6 +79,8 @@ test('researchAdmissionSchema rejects impossible calendar dates in acceptedAt', 
     uid: 'uid_0099',
   };
   assert.equal(v.safeParse(researchAdmissionSchema, year0099Valid).success, true);
+  assert.equal(v.safeParse(researchAdmissionSchema,
+    { ...valid, acceptedAt: '2026-12-09T00:00:00+00:00' }).success, true);
 
   for (const badTimestamp of [
     '2026-02-29T00:00:00Z',
@@ -86,6 +88,10 @@ test('researchAdmissionSchema rejects impossible calendar dates in acceptedAt', 
     '2026-04-31T00:00:00.000Z',
     '2026-11-31T08:00:00Z',
     '0099-02-29T00:00:00Z',
+    // isoTimestamp admits these offset forms, but Date.parse cannot read
+    // them (NaN), so the admission instant would be unusable downstream.
+    '2026-12-09T00:00:00+00',
+    '2026-12-09T00:00:00 +00:00',
   ]) {
     const parsed = v.safeParse(researchAdmissionSchema, { ...valid, acceptedAt: badTimestamp });
     assert.equal(parsed.success, false, `expected ${badTimestamp} to be rejected`);

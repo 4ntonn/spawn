@@ -31,23 +31,30 @@ const check = (ok, code = 'CONVERSATION_INVALID') => { if (!ok) fail(code); };
 const plain = x => x !== null && typeof x === 'object' && !Array.isArray(x) && [Object.prototype, null].includes(Object.getPrototypeOf(x));
 const REF = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_DEPTH = 16;
+const MAX_NODES = 10_000;
 
 /** Fresh plain-JSON copy of own data only: no accessors, inherited fields,
  * holes, cycles, non-finite numbers or lone surrogates. */
-function jsonCopy(v, code, depth = 0) {
-  check(depth <= MAX_DEPTH, code);
+function jsonCopy(v, code, depth = 0, budget = { nodes: 0 }) {
+  // Depth alone does not bound the copy: a shared-object DAG within the
+  // depth limit expands exponentially (13 objects at fan-out 3 already copy
+  // to megabytes), so count every copied node against one budget. Real
+  // descriptors, options and schema-valid arguments are far below it.
+  check(depth <= MAX_DEPTH && ++budget.nodes <= MAX_NODES, code);
   if (v === null || typeof v === 'boolean') return v;
   if (typeof v === 'string') { check(v.isWellFormed(), code); return v; }
   if (typeof v === 'number') { check(Number.isFinite(v), code); return v; }
   check(typeof v === 'object', code);
   const own = k => { const d = Object.getOwnPropertyDescriptor(v, k); check(d && 'value' in d && d.enumerable, code); return d.value; };
   if (Array.isArray(v)) {
-    check(Object.getPrototypeOf(v) === Array.prototype && Reflect.ownKeys(v).length === v.length + 1, code);
-    return Array.from({length: v.length}, (_, i) => jsonCopy(own(String(i)), code, depth + 1));
+    check(Object.getPrototypeOf(v) === Array.prototype && Reflect.ownKeys(v).length === v.length + 1 && v.length <= MAX_NODES - budget.nodes, code);
+    return Array.from({length: v.length}, (_, i) => jsonCopy(own(String(i)), code, depth + 1, budget));
   }
   check(plain(v) && Reflect.ownKeys(v).every(k => typeof k === 'string'), code);
+  const keys = Object.keys(v);
+  check(keys.length <= MAX_NODES - budget.nodes, code);
   const out = {};
-  for (const k of Object.keys(v).sort()) Object.defineProperty(out, k, {value: jsonCopy(own(k), code, depth + 1), enumerable: true, writable: true, configurable: true});
+  for (const k of keys.sort()) Object.defineProperty(out, k, {value: jsonCopy(own(k), code, depth + 1, budget), enumerable: true, writable: true, configurable: true});
   return out;
 }
 
@@ -138,7 +145,7 @@ export class ConversationTools {
     check(contract.sha256 === CONVERSATION_CONTRACT_SHA256, 'CONVERSATION_CONTRACT_CHANGED');
     for (const t of contract.tools) check(Array.isArray(t.required_scopes) && t.required_scopes.length === 1 && t.required_scopes[0] === CONVERSATION_TOOL_SCOPES[t.name], 'CONVERSATION_CONTRACT_CHANGED');
     this.terms = opts.terms ?? {purpose: 'Ordinary Backroom conversation. Grants no execution, funding or publication authority.'};
-    check(plain(this.terms) && Object.keys(this.terms).join() === 'purpose' && typeof this.terms.purpose === 'string' && this.terms.purpose.length > 0 && codePoints(this.terms.purpose) <= 1000);
+    check(plain(this.terms) && Object.keys(this.terms).join() === 'purpose' && typeof this.terms.purpose === 'string' && this.terms.purpose.replace(/[\u200C\u200D]/g, '').trim().length > 0 && !/(?![\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(this.terms.purpose) && codePoints(this.terms.purpose) <= 1000);
     const aliases = schemas.get('spawn_open_conversation').properties.target.oneOf.find(s => s.properties.kind.const === 'backroom').properties.alias.enum;
     const backrooms = opts.backrooms ?? {};
     check(plain(backrooms) && Object.entries(backrooms).every(([alias, ref]) => aliases.includes(alias) && typeof ref === 'string' && REF.test(ref)));
@@ -207,11 +214,15 @@ export class ConversationTools {
       // the target or adds, drops or edits the message conflicts.
       const who = n.gate('open', subject), ref = this.resolve(a.target);
       const o = n.original('spawn_open_conversation', who, a.idempotency_key, {target_ref: ref, message: a.message ?? null});
+      if (o.prior) {
+        n.participant(o.prior.conversation_id, who, ['invited', 'joined']);
+        return o.prior;
+      }
       const opened = n.open({idempotency_key: a.idempotency_key, target_ref: ref, terms: this.terms}, subject);
       n.join(opened.conversation_id, termsDigest(opened.conversation_id, this.terms), subject);
       const message = a.message === undefined ? null : n.send({conversation_id: opened.conversation_id, idempotency_key: a.idempotency_key, body: a.message}, subject, 'open_message');
       const response = {conversation_id: opened.conversation_id, terms_sha256: opened.terms_sha256, message};
-      return o.prior ?? n.remember(o, response);
+      return n.remember(o, response);
     });
   }
   /** The newest page of a conversation the caller has joined. The generated

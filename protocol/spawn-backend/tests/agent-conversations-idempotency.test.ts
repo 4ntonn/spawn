@@ -252,112 +252,98 @@ describe("AgentConversationStore idempotency and draft quota", () => {
     );
   });
 
-  it("preserves idempotent replays of pre-upgrade target-only open() rows with and without initial message", () => {
+  it("recovers pre-upgrade target-only keys without asserting unretained opening-body provenance", () => {
     const sql = new TestSql();
-    let now = 1_800_000_000_000;
-    const store = new AgentConversationStore(
-      sql,
-      (fn) => sql.transaction(fn),
-      () => ++now,
-    );
+    try {
+      let now = 1_800_000_000_000;
+      const store = new AgentConversationStore(
+        sql,
+        (fn) => sql.transaction(fn),
+        () => ++now,
+      );
+      const snapshot = () => JSON.stringify([
+        "agent_conversations", "agent_conversation_members",
+        "agent_conversation_keys", "agent_conversation_events",
+      ].map(table => [...sql.exec("SELECT * FROM " + table)]));
+      const targetBob = {
+        kind: "installation" as const,
+        installation_id: bob.installation_id,
+      };
+      const targetCarol = {
+        kind: "installation" as const,
+        installation_id: carol.installation_id,
+      };
+      for (const [key, target, participant, message] of [
+        ["legacy-with-msg", targetBob, bobParticipant, "hello before upgrade"],
+        ["legacy-no-msg", targetCarol, carolParticipant, undefined],
+      ] as const) {
+        const original = store.open(
+          alice,
+          { target, idempotency_key: key, ...(message ? { message } : {}) },
+          { participant },
+        );
+        // Historical schema retained the target only, not the original message
+        // or any evidence distinguishing opening from ordinary send.
+        sql.exec(
+          "UPDATE agent_conversation_keys SET digest=? WHERE installation=? AND key=?",
+          hash({ target }), alice.installation_id, key,
+        );
+        const before = snapshot();
+        expect(store.open(alice, { target, idempotency_key: key }, { participant }))
+          .toEqual(original);
+        for (const body of [message ?? "unexpected new message", "changed after upgrade"])
+          expect(() => store.open(alice,
+            { target, idempotency_key: key, message: body }, { participant },
+          )).toThrow(expect.objectContaining({
+            code: "CONVERSATION_LEGACY_OPEN_UNVERIFIED", status: 409,
+          }));
+        expect(snapshot()).toBe(before);
+      }
+    } finally { sql.db.close(); }
+  });
 
-    const targetBob = {
-      kind: "installation" as const,
-      installation_id: bob.installation_id,
-    };
-    const withMsg = store.open(
+  it("returns the saved draft on an exact retry after a later message", () => {
+    const store = makeStore();
+    const opened = store.open(
       alice,
       {
-        target: targetBob,
-        idempotency_key: "legacy-with-msg",
-        message: "hello before upgrade",
+        target: { kind: "installation", installation_id: bob.installation_id },
+        idempotency_key: "open-retry",
+        message: "Let us agree on scope",
       },
       { participant: bobParticipant },
     );
-    // Simulate pre-upgrade SQLite idempotency row storing target-only digest
-    sql.exec(
-      "UPDATE agent_conversation_keys SET digest=? WHERE installation=? AND key=?",
-      hash({ target: targetBob }),
-      alice.installation_id,
-      "legacy-with-msg",
-    );
-
-    // Unchanged retry across upgrade succeeds
-    const replayedWithMsg = store.open(
-      alice,
-      {
-        target: targetBob,
-        idempotency_key: "legacy-with-msg",
-        message: "hello before upgrade",
-      },
-      { participant: bobParticipant },
-    );
-    expect(replayedWithMsg.conversation_id).toBe(withMsg.conversation_id);
-
-    // Changed or omitted message still conflicts
-    expectConflict(() =>
-      store.open(
-        alice,
-        {
-          target: targetBob,
-          idempotency_key: "legacy-with-msg",
-          message: "changed after upgrade",
-        },
-        { participant: bobParticipant },
-      ),
-    );
-    expectConflict(() =>
-      store.open(
-        alice,
-        {
-          target: targetBob,
-          idempotency_key: "legacy-with-msg",
-        },
-        { participant: bobParticipant },
-      ),
-    );
-
-    const targetCarol = {
-      kind: "installation" as const,
-      installation_id: carol.installation_id,
+    for (const sender of [alice, bob])
+      store.agree(sender, {
+        conversation_id: opened.conversation_id,
+        transcript_hash: opened.transcript_hash,
+      });
+    const request = {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+      proposal,
+      idempotency_key: "draft-retry",
     };
-    const withoutMsg = store.open(
-      alice,
-      {
-        target: targetCarol,
-        idempotency_key: "legacy-no-msg",
-      },
-      { participant: carolParticipant },
-    );
-    sql.exec(
-      "UPDATE agent_conversation_keys SET digest=? WHERE installation=? AND key=?",
-      hash({ target: targetCarol }),
-      alice.installation_id,
-      "legacy-no-msg",
-    );
+    const first = store.draft(alice, request);
+    // The response to the draft is lost; the peer replies before the retry.
+    store.send(bob, {
+      conversation_id: opened.conversation_id,
+      body: "Draft looks good",
+      idempotency_key: "bob-reply",
+    });
 
-    // Unchanged retry without message succeeds
-    const replayedWithoutMsg = store.open(
-      alice,
-      {
-        target: targetCarol,
-        idempotency_key: "legacy-no-msg",
-      },
-      { participant: carolParticipant },
+    const retried = store.draft(alice, request);
+    expect(retried.draft?.draft_id).toBe(first.draft?.draft_id);
+    expect(() =>
+      store.draft(alice, { ...request, idempotency_key: "draft-new" }),
+    ).toThrow(
+      expect.objectContaining({ code: "CONVERSATION_TRANSCRIPT_CHANGED", status: 409 }),
     );
-    expect(replayedWithoutMsg.conversation_id).toBe(withoutMsg.conversation_id);
-
-    // Adding a message to a message-less legacy open conflicts
     expectConflict(() =>
-      store.open(
-        alice,
-        {
-          target: targetCarol,
-          idempotency_key: "legacy-no-msg",
-          message: "unexpected new message",
-        },
-        { participant: carolParticipant },
-      ),
+      store.draft(alice, {
+        ...request,
+        proposal: { ...proposal, title: "Different title" },
+      }),
     );
   });
 });

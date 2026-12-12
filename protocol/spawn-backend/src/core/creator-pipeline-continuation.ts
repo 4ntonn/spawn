@@ -8,6 +8,10 @@ export type CreatorContinuation = {
   room_id: string;
   session: CoreSessionBinding;
   next_at: number;
+  // The retry count when this continuation was selected. put() removes the
+  // schedule row when a run is saved with no next attempt, so a failure
+  // recorded after that save falls back to this count.
+  attempts?: number;
 };
 
 // A clock read outside the ECMAScript Date range cannot become updated_at.
@@ -86,9 +90,9 @@ export function creatorContinuations(
     "CREATOR_CONTINUATION_LIMIT",
     500,
   );
-  return rows<{ body: string; body_hash: string; due_at: number }>(
+  return rows<{ body: string; body_hash: string; due_at: number; attempts: number }>(
     sql,
-    "SELECT r.body,r.body_hash,c.due_at FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
+    "SELECT r.body,r.body_hash,c.due_at,c.attempts FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
     scope.owner_id,
     scope.project_id,
     now,
@@ -96,7 +100,14 @@ export function creatorContinuations(
     limit,
   ).map((row) => {
     const stored = parseStoredRunRecord(row.body, row.body_hash);
-    const session = sessionBinding(stored.continuation_session);
+    // A stored continuation session that no longer parses is storage corruption,
+    // not caller input (matching WorkspaceSessionFence.storedValue).
+    let session: CoreSessionBinding;
+    try {
+      session = sessionBinding(stored.continuation_session);
+    } catch {
+      assert(false, "CREATOR_RECORD_CORRUPT", 500);
+    }
     assert(
       session.scope.owner_id === scope.owner_id &&
         session.scope.project_id === scope.project_id,
@@ -108,6 +119,7 @@ export function creatorContinuations(
       room_id: stored.run.room_id,
       session,
       next_at: row.due_at,
+      attempts: row.attempts,
     };
   });
 }
@@ -134,6 +146,35 @@ export function recordCreatorContinuationFailure(
   )[0];
   if (!row) return;
   const stored = parseStoredRunRecord(row.body, row.body_hash);
+  // A terminal run never gets a next attempt: the schema gives a finished
+  // run no next_attempt_at, so a failure recorded after the run settled
+  // must not resurrect it — even when a node is still marked created or
+  // running. The clause below only skips a non-running run when no node is
+  // live, so without this a completed/failed/cancelled run with one live
+  // node would be rescheduled and re-delivered as due work.
+  // Exception: a run whose cancellation is still pending is NOT settled —
+  // the cancellation itself is outstanding work, and this handler's backoff
+  // is the retry that lets it complete. A transient failure during a pending
+  // cancellation must keep the 30-second recovery retry (review 6252580839;
+  // the same guard without this exception was closed as #898).
+  if (
+    (stored.run.state === "completed" ||
+      stored.run.state === "failed" ||
+      stored.run.state === "cancelled") &&
+    !stored.run.cancellation_pending
+  ) {
+    // A schedule row can still exist for a settled run: the handler before
+    // this guard rescheduled it. Returning without a change would leave that
+    // row due at the same time forever, so the run would be delivered again
+    // after every failure. Remove it.
+    sql.exec(
+      "DELETE FROM creator_run_continuations WHERE run_id=? AND owner=? AND project=?",
+      original.run_id,
+      scope.owner_id,
+      scope.project_id,
+    );
+    return;
+  }
   if (
     hash(stored.continuation_session ?? null) !== hash(original.session) ||
     (stored.run.progression !== "automatic" &&
@@ -192,7 +233,9 @@ export function recordCreatorContinuationFailure(
       original.run_id,
       scope.owner_id,
       scope.project_id,
-    )[0]?.attempts ?? 0;
+    )[0]?.attempts ??
+    original.attempts ??
+    0;
   assert(
     typeof rawAttempts === "number" &&
       Number.isSafeInteger(rawAttempts) &&
@@ -237,12 +280,14 @@ export function recordCreatorContinuationFailure(
       scope.project_id,
     );
   else
+    // The run body now says "ready" at next_attempt_at, so the schedule row
+    // must exist even if put() removed it during the attempt.
     sql.exec(
-      "UPDATE creator_run_continuations SET due_at=?,lease_until=0,attempts=? WHERE run_id=? AND owner=? AND project=?",
-      next,
-      attempts,
+      "INSERT INTO creator_run_continuations(run_id,owner,project,due_at,lease_until,attempts) VALUES(?,?,?,?,0,?) ON CONFLICT(run_id) DO UPDATE SET due_at=excluded.due_at,lease_until=0,attempts=excluded.attempts WHERE creator_run_continuations.owner=excluded.owner AND creator_run_continuations.project=excluded.project",
       original.run_id,
       scope.owner_id,
       scope.project_id,
+      next,
+      attempts,
     );
 }

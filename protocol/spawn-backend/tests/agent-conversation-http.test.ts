@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { routeAgentConversations } from "../src/external-work/agent-conversation-http";
 import { AgentConversationStore } from "../src/external-work/agent-conversations";
 import type { ExternalPrincipal } from "../src/external-work/contracts";
-import { DomainError } from "../src/common";
+import { DomainError, hash } from "../src/common";
 import { TestSql } from "./sql";
 const principal = {
   owner_id: "owner",
@@ -150,6 +150,24 @@ describe("conversation HTTP mutation authority", () => {
       ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
       expect(f.snapshot()).toBe(before);
     });
+  it("rechecks authority after installation lookup before listing", async () => {
+    const f = fixture();
+    f.store.open(actor, {
+      idempotency_key: "seed",
+      target: { kind: "backroom", alias: "al1c3" },
+    });
+    f.ports.installation = async () => {
+      await Promise.resolve();
+      f.revoke();
+      return { installation_id: "sender", bot_name: "Sender" };
+    };
+    await expect(
+      routeAgentConversations(
+        new Request("https://spawn.test/api/v1/external-work/conversations"),
+        f.ports,
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_TOKEN" });
+  });
   it("rejects a changed authority snapshot before persisting open", async () => {
     const f = fixture();
     const before = f.snapshot();
@@ -247,4 +265,43 @@ describe("conversation HTTP mutation authority", () => {
       routeAgentConversations(new Request(url), f.ports),
     ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
   });
+  it("recovers a legacy message-less open even after an ordinary send uses its suffix", () => {
+    const f = fixture();
+    const target = { kind: "backroom", alias: "al1c3" };
+    const input = { target, idempotency_key: "legacy" };
+    const original = f.store.open(actor, input);
+    f.sql.exec("UPDATE agent_conversation_keys SET digest=? WHERE installation=? AND key=?",
+      hash({ target }), actor.installation_id, input.idempotency_key);
+    const later = f.store.send(actor, {
+      conversation_id: original.conversation_id, idempotency_key: "legacy:open", body: "Ordinary send",
+    });
+    const before = f.snapshot();
+    const reopened = new AgentConversationStore(f.sql, (fn) => f.sql.transaction(fn), () => 1800000000100);
+    expect(reopened.open(actor, input)).toEqual(later);
+    expect(() => reopened.open(actor, { ...input, message: "Ordinary send" })).toThrow(
+      expect.objectContaining({ code: "CONVERSATION_LEGACY_OPEN_UNVERIFIED", status: 409 }),
+    );
+    expect(f.snapshot()).toBe(before);
+  });
+
+  it.each(["Original", "Different"])("rejects fresh opening collisions with ordinary message keys, body=%s", (message) => {
+    const f = fixture();
+    const target = { kind: "backroom", alias: "al1c3" };
+    const original = f.store.open(actor, { target, idempotency_key: "first" });
+    f.store.send(actor, {
+      conversation_id: original.conversation_id, idempotency_key: "next:open", body: "Original",
+    });
+    const before = f.snapshot();
+    expect(() => f.store.open(actor, { target, idempotency_key: "next", message })).toThrow(
+      expect.objectContaining({ code: "CONVERSATION_IDEMPOTENCY_CONFLICT", status: 409 }),
+    );
+    expect(f.snapshot()).toBe(before);
+    const empty = f.store.open(actor, { target, idempotency_key: "next" });
+    expect(empty.messages).toHaveLength(1);
+    expect(f.store.open(actor, { target, idempotency_key: "next" })).toEqual(empty);
+    expect(() => f.store.open(actor, { target, idempotency_key: "next", message: "Original" })).toThrow(
+      expect.objectContaining({ code: "CONVERSATION_IDEMPOTENCY_CONFLICT", status: 409 }),
+    );
+  });
+
 });

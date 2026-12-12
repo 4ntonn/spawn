@@ -9,7 +9,11 @@ import vm from 'node:vm'
 // provider, credential, challenge and local wallet dependencies with fixtures.
 const archive = readFileSync(process.argv[2])
 const hash = createHash('sha512').update(archive).digest('base64')
-assert.equal(hash, 'lwd1z59uk4K7i8wKFt1iOvIkxHbwzZyeAErgs+HjBlYLI9vCXRE5pEmsgtRuKHmG7nUv8djWgh8gwh0y6xBl9Q==')
+const version = new Map([
+  ['lwd1z59uk4K7i8wKFt1iOvIkxHbwzZyeAErgs+HjBlYLI9vCXRE5pEmsgtRuKHmG7nUv8djWgh8gwh0y6xBl9Q==', '1.4.0'],
+  ['c8HIk/P9HRb0lscwKndapioJHgPh6IU5YxN+mTWHEwQLQchAKRsIMHaDtr6NiBkZkoXIIZeJnNodo5QjvV0mkA==', '1.5.0'],
+]).get(hash)
+assert.ok(version, 'Archive does not match a pinned Circle CLI release')
 const map = JSON.parse(execFileSync('tar', ['-xOzf', '-', 'package/dist/index.js.map'], {
   input: archive, maxBuffer: 48 * 1024 * 1024,
 }))
@@ -88,4 +92,4 @@ for (const suffix of ['1', '2']) {
   assert.equal(filters.length, 2)
   assert.deepEqual(JSON.parse(stdout), output)
 }
-console.log('Verified 1.4.0: two distinct synthetic provider records yield identical create and list JSON.')
+console.log(`Verified ${version}: two distinct synthetic provider records yield identical create and list JSON.`)

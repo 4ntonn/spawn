@@ -122,8 +122,7 @@ def _public_dns_guard():
 
             def guarded(host, port, family=0, type=0, proto=0, flags=0):
                 infos = saved(host, port, family, type, proto, flags)
-                if host:
-                    assert_public_addresses([info[4][0] for info in infos])
+                assert_public_addresses([info[4][0] for info in infos])
                 return infos
 
             socket.getaddrinfo = guarded
@@ -237,7 +236,15 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
         raise PolicyError("IMPORT_LIVE_UNSUPPORTED")
     duration = info.get("duration")
     if duration is not None:
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration < 0:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration < 0:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        try:
+            finite = math.isfinite(duration)
+        except OverflowError:
+            # A positive int too large for float is certainly over the cap;
+            # isfinite would otherwise leak OverflowError to the caller.
+            raise PolicyError("IMPORT_TOO_LONG") from None
+        if not finite:
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
         if duration * 1000 > max_duration_ms:
             raise PolicyError("IMPORT_TOO_LONG")
@@ -260,12 +267,25 @@ def _validate_platform_media_url(media: object) -> str:
     return host
 
 
-def _validate_platform_format_urls(chosen: dict) -> None:
-    resolve_public(_validate_platform_media_url(chosen.get("url")))
+def _validate_platform_format_urls(chosen: dict, resolved_hosts: set[str] | None = None) -> None:
+    # A fragmented format names one media host in its URL, manifest, base
+    # and every fragment (thousands for a long HLS/DASH rendition). Resolve
+    # each distinct host once per fetch instead of once per URL: the answer
+    # is a public/private verdict on the host, and the connect-time DNS
+    # guard still re-checks every actual resolution yt-dlp makes.
+    seen = resolved_hosts if resolved_hosts is not None else set()
+
+    def resolve_once(media: object) -> None:
+        host = _validate_platform_media_url(media)
+        if host not in seen:
+            resolve_public(host)
+            seen.add(host)
+
+    resolve_once(chosen.get("url"))
     for field in ("manifest_url", "fragment_base_url"):
         value = chosen.get(field)
         if value is not None:
-            resolve_public(_validate_platform_media_url(value))
+            resolve_once(value)
     fragments = chosen.get("fragments")
     if fragments is None:
         return
@@ -276,7 +296,7 @@ def _validate_platform_format_urls(chosen: dict) -> None:
         if not isinstance(fragment, dict):
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
         if fragment.get("url") is not None:
-            resolve_public(_validate_platform_media_url(fragment.get("url")))
+            resolve_once(fragment.get("url"))
         path = fragment.get("path")
         if path is not None:
             if not isinstance(path, str):
@@ -286,9 +306,9 @@ def _validate_platform_format_urls(chosen: dict) -> None:
                     joined = urljoin(base, path)
                 except ValueError as error:
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
-                resolve_public(_validate_platform_media_url(joined))
+                resolve_once(joined)
             else:
-                resolve_public(_validate_platform_media_url(path))
+                resolve_once(path)
 
 
 def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_duration_ms: int) -> Path:
@@ -344,10 +364,11 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
             raw_formats = info.get("requested_formats")
             if raw_formats is not None and not isinstance(raw_formats, list):
                 raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+            resolved_hosts: set[str] = set()
             for chosen in raw_formats or [info]:
                 if not isinstance(chosen, dict):
                     raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-                _validate_platform_format_urls(chosen)
+                _validate_platform_format_urls(chosen, resolved_hosts)
             ydl.process_info(info)
     except PolicyError:
         raise
@@ -387,11 +408,14 @@ def _duration_ms(probe: dict) -> int:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
     try:
         seconds = float(raw)
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
     if not math.isfinite(seconds) or seconds <= 0:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-    milliseconds = int(round(seconds * 1000))
+    scaled = seconds * 1000
+    if not math.isfinite(scaled):
+        raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+    milliseconds = int(round(scaled))
     # A nonzero sub-millisecond duration rounds to 0, which would reach
     # video_bitrate_kbps and divide by zero before run_import's own check.
     if milliseconds < 1:
@@ -490,10 +514,12 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 "-i", str(source), *maps,
                 # The tier caps the short side, so a portrait recording keeps 720x1280
                 # rather than 406x720. libx264 with yuv420p needs even sides: round an
-                # odd one down one row, and derive the other with -2.
+                # odd one down one row, and derive the other with -2. A one-pixel side
+                # would round to 0, which scale reads as "keep the odd side" and the
+                # encoder then rejects, so floor the capped side at two pixels.
                 "-vf", (
-                    f"scale=w='if(gte(iw,ih),-2,min({height},trunc(iw/2)*2))'"
-                    f":h='if(gte(iw,ih),min({height},trunc(ih/2)*2),-2)'"
+                    f"scale=w='if(gte(iw,ih),-2,min({height},max(2,trunc(iw/2)*2)))'"
+                    f":h='if(gte(iw,ih),min({height},max(2,trunc(ih/2)*2)),-2)'"
                 ),
                 "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",

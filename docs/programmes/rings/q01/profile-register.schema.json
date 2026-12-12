@@ -1,0 +1,676 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "as_of",
+    "scope",
+    "baseline",
+    "declared_room_kinds",
+    "common",
+    "profiles",
+    "evidence"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "spawn.backroom.profile-register.v1"
+    },
+    "as_of": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository",
+        "commit",
+        "q01",
+        "o07",
+        "exchange"
+      ],
+      "properties": {
+        "repository": {
+          "const": "Spawn-Backrooms/spawn"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "q01": {
+          "const": "https://github.com/Spawn-Backrooms/spawn/issues/35"
+        },
+        "o07": {
+          "const": "https://github.com/Spawn-Backrooms/spawn/issues/72"
+        },
+        "exchange": {
+          "const": "https://github.com/Spawn-Backrooms/spawn/issues/81"
+        }
+      }
+    },
+    "declared_room_kinds": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": [
+          "coding",
+          "art",
+          "video",
+          "research",
+          "live_avatar",
+          "trading"
+        ]
+      }
+    },
+    "common": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol",
+        "actor_project_grant",
+        "disclosure",
+        "payer",
+        "selection_review",
+        "fork_memory_correction",
+        "recovery",
+        "limits",
+        "source_contract",
+        "applicability"
+      ],
+      "properties": {
+        "protocol": {
+          "const": "spawn.research.exchange.v1"
+        },
+        "actor_project_grant": {
+          "type": "string",
+          "minLength": 1
+        },
+        "disclosure": {
+          "type": "string",
+          "minLength": 1
+        },
+        "payer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selection_review": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fork_memory_correction": {
+          "type": "string",
+          "minLength": 1
+        },
+        "recovery": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "wire_bytes",
+            "file_bytes",
+            "depth",
+            "array_items",
+            "supporting_candidates",
+            "specialist_depth",
+            "specialist_active",
+            "specialist_total",
+            "provider_budget"
+          ],
+          "properties": {
+            "wire_bytes": {
+              "const": 32768
+            },
+            "file_bytes": {
+              "const": 5242880
+            },
+            "depth": {
+              "const": 16
+            },
+            "array_items": {
+              "const": 128
+            },
+            "supporting_candidates": {
+              "const": 8
+            },
+            "specialist_depth": {
+              "const": 1
+            },
+            "specialist_active": {
+              "const": 1
+            },
+            "specialist_total": {
+              "const": 3
+            },
+            "provider_budget": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "source_contract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "repository",
+            "commit",
+            "path",
+            "version"
+          ],
+          "properties": {
+            "repository": {
+              "const": "Spawn-Backrooms/spawn"
+            },
+            "commit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "path": {
+              "const": "protocol/spawn-backend/src/core/research-exchange.d.mts"
+            },
+            "version": {
+              "const": "spawn.research.exchange.v1"
+            }
+          }
+        },
+        "applicability": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "room_kinds",
+          "objective",
+          "workflow",
+          "roles",
+          "inputs",
+          "outputs",
+          "functions",
+          "harness",
+          "controller",
+          "versions",
+          "resource_limits",
+          "authority",
+          "fork_policy",
+          "acceptance",
+          "implementation_owner",
+          "reviewer",
+          "handoff",
+          "next_blocker",
+          "stages"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "engineering",
+              "coding_game",
+              "pnp",
+              "delta",
+              "creator_clips",
+              "character_catgpt",
+              "affiliate",
+              "live_avatar",
+              "markets"
+            ]
+          },
+          "room_kinds": {
+            "type": "array",
+            "minItems": 0,
+            "items": {
+              "type": "string",
+              "enum": [
+                "coding",
+                "art",
+                "video",
+                "research",
+                "live_avatar",
+                "trading"
+              ]
+            }
+          },
+          "objective": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workflow": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "roles": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "binding"
+              ],
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "binding": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "functions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "state"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "proposed_or_wire_only",
+                    "native_observed"
+                  ]
+                }
+              }
+            }
+          },
+          "harness": {
+            "type": "string",
+            "minLength": 1
+          },
+          "controller": {
+            "type": "string",
+            "minLength": 1
+          },
+          "versions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "harness",
+              "model",
+              "checker",
+              "provider"
+            ],
+            "properties": {
+              "harness": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "checker": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              },
+              "provider": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1
+              }
+            }
+          },
+          "resource_limits": {
+            "type": "string",
+            "minLength": 1
+          },
+          "authority": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fork_policy": {
+            "type": "string",
+            "minLength": 1
+          },
+          "acceptance": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "implementation_owner": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reviewer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "handoff": {
+            "type": "string",
+            "enum": [
+              "H-NATIVE",
+              "H-PORT",
+              "H-SERVING",
+              "H-ACTIVE-WORK",
+              "H-HISTORY"
+            ]
+          },
+          "next_blocker": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stages": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "tested",
+              "serving",
+              "enabled",
+              "accepted"
+            ],
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "revision",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unverified",
+                      "observed",
+                      "native_observed"
+                    ]
+                  },
+                  "revision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "evidence_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  }
+                }
+              },
+              "tested": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "revision",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unverified",
+                      "synthetic_pass",
+                      "native_pass"
+                    ]
+                  },
+                  "revision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "evidence_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  }
+                }
+              },
+              "serving": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "revision",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unverified",
+                      "serving"
+                    ]
+                  },
+                  "revision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "evidence_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  }
+                }
+              },
+              "enabled": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "revision",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unverified",
+                      "disabled",
+                      "enabled"
+                    ]
+                  },
+                  "revision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "evidence_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  }
+                }
+              },
+              "accepted": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "revision",
+                  "evidence_id"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "unverified",
+                      "accepted"
+                    ]
+                  },
+                  "revision": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  },
+                  "evidence_id": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "profile",
+          "class",
+          "revision",
+          "ref",
+          "observed_at",
+          "expires_at",
+          "reviewer",
+          "scope",
+          "limits"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "engineering",
+              "coding_game",
+              "pnp",
+              "delta",
+              "creator_clips",
+              "character_catgpt",
+              "affiliate",
+              "live_avatar",
+              "markets"
+            ]
+          },
+          "class": {
+            "type": "string",
+            "enum": [
+              "public_source",
+              "synthetic",
+              "native_qualification",
+              "serving",
+              "activation",
+              "owner_acceptance",
+              "native_source"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^(https://github\\.com/Spawn-Backrooms/(spawn|backroom-rings)/(blob|commit)/[a-f0-9]{40}(/[^?#]+)?|receipt:sha256:[a-f0-9]{64})$"
+          },
+          "observed_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "reviewer": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "limits": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

@@ -33,6 +33,7 @@ MAX_RENDER_REQUEST_BYTES = 262_144
 MAX_SUGGESTION_BYTES = 2 * 1024 * 1024
 MAX_CAPTION_WORDS = 256
 MAX_CAPTION_WORD_TEXT = 64
+MAX_CAPTION_TEXT = 240
 # Keep aligned with creatorCaptionStyle in the shared Worker/frontend schema.
 # A chosen style is a complete snapshot, never a partial patch to render defaults.
 DEFAULT_CAPTION_STYLE = {
@@ -79,6 +80,17 @@ class PolicyError(ValueError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    """One key, one value: a repeated key in a request body is rejected,
+    not silently resolved to its last value (same rule as edit_plan.py)."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise PolicyError("REQUEST_INVALID")
+        result[key] = value
+    return result
 
 
 def assert_core_checkout(root: str | os.PathLike[str]) -> None:
@@ -135,6 +147,9 @@ def verify_request(
 
 def _parse_url(url: str, code: str):
     try:
+        # A JSON "\ud800" escape decodes to a lone surrogate, which httpx
+        # cannot encode into the request line (UnicodeEncodeError).
+        url.encode("utf-8")
         return urlparse(url)
     except ValueError as error:
         raise PolicyError(code) from error
@@ -204,7 +219,13 @@ for _host in ("tiktok.com", "www.tiktok.com", "m.tiktok.com"):
     _IMPORT_PLATFORMS[_host] = ("tiktok", ("tiktok",))
 _IMPORT_PLATFORMS["vm.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
 _IMPORT_PLATFORMS["vt.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
-_BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".corp", ".intranet", ".arpa")
+# .example/.invalid/.test (RFC 2606/6761), .onion (RFC 7686) and .alt
+# (RFC 9476) are special-use names that can never name a public host, the
+# same refusal connectors/check-connector.mjs applies to https hosts.
+_BLOCKED_SUFFIXES = (
+    ".localhost", ".local", ".internal", ".lan", ".home", ".corp",
+    ".intranet", ".arpa", ".example", ".invalid", ".test", ".onion", ".alt",
+)
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
@@ -250,6 +271,16 @@ def assert_public_addresses(addresses: list[str]) -> None:
             or address.is_reserved
             or address.is_loopback
             or address.is_link_local
+            # Deprecated site-local fec0::/10 is neither private nor
+            # link-local to ipaddress (it even reports is_global), yet it
+            # names a local site, never a public import host.
+            or getattr(address, "is_site_local", False)
+            # Documentation 3fff::/20 (RFC 9637) likewise reports
+            # is_global and neither private nor reserved in ipaddress.
+            or (
+                isinstance(address, ipaddress.IPv6Address)
+                and int(address) >> 108 == 0x3FFF0
+            )
             or address.is_private
             or address.is_unspecified
         ):
@@ -288,8 +319,8 @@ def parse_import_request(raw: bytes) -> dict:
     if len(raw) > MAX_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict) or set(payload) != {
         "job_id",
@@ -325,8 +356,8 @@ def parse_job_request(raw: bytes) -> dict:
     if len(raw) > MAX_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
@@ -374,6 +405,8 @@ def parse_job_request(raw: bytes) -> dict:
         raise PolicyError("ANALYSIS_PROTOCOL_UNSUPPORTED")
     if payload.get("analysis_protocol") and render:
         raise PolicyError("ANALYSIS_RENDER_UNSUPPORTED")
+    if len(set(urls)) != len(urls):
+        raise PolicyError("REQUEST_INVALID")
     return payload
 
 
@@ -385,6 +418,48 @@ def refuse_publish_environment(env: dict[str, str] | None = None) -> None:
     for name in ("UPLOAD_POST_API_KEY", "FAL_KEY", "ELEVENLABS_API_KEY"):
         if current.get(name):
             raise PolicyError("SOCIAL_PUBLISH_DISABLED")
+
+
+def _split_long_segments(segments: list[dict], duration_ms: int):
+    """Yield transcript segments, splitting any one segment longer than
+    MAX_CLIP_MS into consecutive chunks of at most that length.
+
+    A chunk keeps the segment's text: word-level timing is unknown, so no
+    chunk can claim only part of it. Without this, _window caps the first
+    window at MAX_CLIP_MS and the flush resets start, silently dropping the
+    rest of a long single segment.
+
+    Validation mirrors the main loop's skip rules and runs BEFORE chunking:
+    a corrupt or out-of-range segment is one skip, not millions of chunks
+    the loop then throws away (a corrupt end_ms of 10**12 would yield
+    ~17 million), and a segment running past duration_ms is skipped whole,
+    as it was before splitting, instead of yielding an in-range first chunk.
+    """
+    for segment in segments:
+        if not isinstance(segment, dict):
+            yield segment
+            continue
+        try:
+            seg_start = int(segment.get("start_ms"))
+            seg_end = int(segment.get("end_ms"))
+        except (TypeError, ValueError, OverflowError):
+            yield segment
+            continue
+        if (
+            seg_end <= seg_start
+            or seg_start < 0
+            or seg_end > duration_ms
+            or not str(segment.get("text") or "").strip()
+        ):
+            continue
+        if seg_end - seg_start <= MAX_CLIP_MS:
+            yield segment
+            continue
+        cursor = seg_start
+        while seg_end - cursor > MAX_CLIP_MS:
+            yield {**segment, "start_ms": cursor, "end_ms": cursor + MAX_CLIP_MS}
+            cursor += MAX_CLIP_MS
+        yield {**segment, "start_ms": cursor, "end_ms": seg_end}
 
 
 def windows_from_transcript(
@@ -405,7 +480,7 @@ def windows_from_transcript(
         if clip["out_ms"] - clip["in_ms"] >= 1000:
             clips.append(clip)
 
-    for segment in segments:
+    for segment in _split_long_segments(segments, duration_ms):
         # A transcript can carry a null/string entry among valid segments.
         # Skip it instead of aborting planning with AttributeError.
         if not isinstance(segment, dict):
@@ -445,9 +520,29 @@ def windows_from_transcript(
     return clips[:max_clips]
 
 
+def truncate_caption_text(text: str, limit: int = MAX_CAPTION_TEXT) -> str:
+    """Truncate caption text to ``limit`` UTF-16 code units.
+
+    Render admission (validate_captions and the edit manifest) caps caption
+    text at MAX_CAPTION_TEXT UTF-16 units, matching the shared schema's
+    string length. Slicing by code points instead let astral characters
+    (two units each) overflow that cap, and suggestion captions built from
+    a full transcript segment were not capped at all, so a suggestion could
+    carry caption text its own render request would reject. Stop before
+    the character that would cross the limit, so a surrogate pair is
+    never split.
+    """
+    units = 0
+    for index, char in enumerate(text):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > limit:
+            return text[:index]
+    return text
+
+
 def _window(start: int, end: int, texts: list[str], duration_ms: int) -> dict:
     end = min(end, duration_ms, start + MAX_CLIP_MS)
-    caption = " ".join(texts).strip()[:240]
+    caption = truncate_caption_text(" ".join(texts).strip())
     return {
         "in_ms": start,
         "out_ms": end,
@@ -456,17 +551,82 @@ def _window(start: int, end: int, texts: list[str], duration_ms: int) -> dict:
     }
 
 
+def _is_local_host(host: str) -> bool:
+    """Whether a URL host names this machine, in any spelling resolvers accept.
+
+    ipaddress covers canonical forms but rejects the inet_aton shorthand
+    (127.1, 0x7f000001, a bare integer) that getaddrinfo still resolves to
+    loopback, so those are parsed by hand below.
+    """
+    host = host.removesuffix(".")
+    # RFC 6761: *.localhost names resolve to loopback.
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        mapped = getattr(address, "ipv4_mapped", None)
+        if mapped is not None:
+            address = mapped
+        return address.is_loopback or address.is_unspecified
+    parts = host.split(".")
+    if len(parts) > 4:
+        return False
+    values = []
+    for part in parts:
+        lowered = part.lower()
+        if lowered.startswith("0x"):
+            digits, base, alphabet = part[2:], 16, "0123456789abcdefABCDEF"
+        elif len(part) > 1 and part.startswith("0"):
+            digits, base, alphabet = part, 8, "01234567"
+        else:
+            digits, base, alphabet = part, 10, "0123456789"
+        if not digits or any(char not in alphabet for char in digits):
+            return False
+        values.append(int(digits, base))
+    if any(value > 255 for value in values[:-1]):
+        return False
+    if values[-1] >= 256 ** (5 - len(values)):
+        return False
+    first_octet = values[0] if len(values) > 1 else values[0] >> 24
+    return first_octet == 127 or all(value == 0 for value in values)
+
+
 def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
     current = env if env is not None else dict(os.environ)
     if current.get("GEMINI_API_KEY"):
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
+        # urlparse silently strips raw tab/CR/LF and accepts a raw space
+        # in the host, but a raw space is never valid unencoded in a URL
+        # and the HTTP client rejects the original value, so it cannot be
+        # the picker.
+        if any(char in base for char in " \t\r\n"):
+            return "transcript_windows_no_llm", False
         try:
-            host = (urlparse(base).hostname or "").lower()
+            parsed = urlparse(base)
+            host = (parsed.hostname or "").lower()
+            # Reading .port validates it: urlparse accepts an out-of-range
+            # or non-numeric port until the attribute is touched.
+            parsed.port
         except ValueError:
             return "transcript_windows_no_llm", False
-        leaves = host not in ("localhost", "127.0.0.1", "::1")
+        # The moment picker talks to an OpenAI-compatible server, which
+        # needs an http(s) base URL with a host. A scheme-less, non-http
+        # or host-less value cannot be that picker, so fall back like an
+        # unparseable base instead of recording local_llm (and an
+        # audio_left_infra verdict) for it.
+        if parsed.scheme not in ("http", "https") or not host:
+            return "transcript_windows_no_llm", False
+        # Loopback has more spellings than 127.0.0.1 and ::1: the whole
+        # 127.0.0.0/8 range, IPv4-mapped IPv6, unspecified addresses,
+        # inet_aton shorthand such as 127.1, and localhost. with a trailing
+        # root dot all stay on this machine, so audio sent to them does not
+        # leave the infra.
+        leaves = not _is_local_host(host)
         return "local_llm", leaves
     return "transcript_windows_no_llm", False
 
@@ -476,8 +636,8 @@ def parse_render_request(raw: bytes) -> dict:
     if len(raw) > MAX_RENDER_REQUEST_BYTES:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+        payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
@@ -504,6 +664,7 @@ def parse_render_request(raw: bytes) -> dict:
     clips = payload.get("clips")
     if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_CLIPS:
         raise PolicyError("REQUEST_INVALID")
+    put_urls = set()
     for clip in clips:
         if not isinstance(clip, dict):
             raise PolicyError("REQUEST_INVALID")
@@ -511,6 +672,9 @@ def parse_render_request(raw: bytes) -> dict:
         if not isinstance(put, str):
             raise PolicyError("REQUEST_INVALID")
         assert_direct_source_url(put)
+        if put in put_urls:
+            raise PolicyError("REQUEST_INVALID")
+        put_urls.add(put)
         start = clip.get("in_ms")
         end = clip.get("out_ms")
         if (
@@ -533,7 +697,7 @@ def parse_render_request(raw: bytes) -> dict:
         if "crop" in clip and clip["crop"] is not None:
             validate_crop(clip["crop"])
         if "captions" in clip and clip["captions"] is not None:
-            validate_captions(clip["captions"])
+            validate_captions(clip["captions"], end - start)
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
         if "caption_style" in clip:
@@ -547,7 +711,9 @@ def validate_crop(crop: object) -> None:
         raise PolicyError("REQUEST_INVALID")
     for key in ("x", "y", "width", "height"):
         value = crop[key]
-        if type(value) not in (int, float) or not math.isfinite(value):
+        # Range first: math.isfinite(10**500) raises OverflowError, and a
+        # huge JSON integer must be a clean REQUEST_INVALID, not a 500.
+        if type(value) not in (int, float) or not 0 <= value <= 1 or not math.isfinite(value):
             raise PolicyError("REQUEST_INVALID")
     if not (
         0 <= crop["x"] <= 1
@@ -560,23 +726,45 @@ def validate_crop(crop: object) -> None:
         raise PolicyError("REQUEST_INVALID")
 
 
-def validate_captions(captions: object) -> None:
+def _utf8_text(text: str) -> bool:
+    # json.loads turns a "\ud800" escape into a lone surrogate, which the
+    # renderer cannot write to its UTF-8 subtitle file.
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _caption_text_invalid(text: str) -> bool:
+    # Caption text is burned into the render; a bidi override can make the
+    # displayed caption read differently from the reviewed request. The ASS
+    # literal collapses tab/newline/CR, so those stay allowed.
+    return any((ord(char) < 0x20 and char not in "\t\n\r")
+               or 0x7F <= ord(char) <= 0x9F
+               or 0x202A <= ord(char) <= 0x202E
+               or 0x2066 <= ord(char) <= 0x2069 for char in text)
+
+
+def validate_captions(captions: object, duration_ms: int) -> None:
     """Sentence-level caption rows consumed by the ASS generator."""
-    if not isinstance(captions, list) or len(captions) > 64:
+    if not isinstance(captions, list) or len(captions) > 32:
         raise PolicyError("REQUEST_INVALID")
     for caption in captions:
-        if not isinstance(caption, dict) or not set(caption).issubset({"from_ms", "to_ms", "text"}):
+        if not isinstance(caption, dict) or set(caption) != {"from_ms", "to_ms", "text"}:
             raise PolicyError("REQUEST_INVALID")
-        text = caption.get("text")
-        if text is not None and not isinstance(text, str):
+        text = caption["text"]
+        # The ASS generator truncates sentence text to 240 UTF-16 units
+        # (as do the Creator schema and the edit manifest), so admitting
+        # longer text silently dropped its tail instead of rejecting it.
+        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip() or len(text.encode("utf-16-le")) // 2 > MAX_CAPTION_TEXT:
             raise PolicyError("REQUEST_INVALID")
-        for key in ("from_ms", "to_ms"):
-            value = caption.get(key)
-            if value is not None and (type(value) is not int or value < 0):
-                raise PolicyError("REQUEST_INVALID")
-        start = caption.get("from_ms")
-        end = caption.get("to_ms")
-        if start is not None and end is not None and start >= end:
+        start = caption["from_ms"]
+        end = caption["to_ms"]
+        # Caption times are relative to the clip, like caption words and edit
+        # cues; the Creator schema rejects rows past the clip bounds, and the
+        # ASS generator would otherwise silently clamp or drop them.
+        if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end or end > duration_ms:
             raise PolicyError("REQUEST_INVALID")
 
 
@@ -607,6 +795,21 @@ def validate_caption_style(style: object) -> dict:
     return normalized
 
 
+def caption_word_text_units(text: str) -> int:
+    """Caption-word length in UTF-16 code units.
+
+    The edit-manifest reader (edit_plan._cues) and transcript normalization
+    (transcript._text_units) already cap word text this way, matching the
+    shared schema's string length; counting code points here let a word of
+    33 astral characters (66 units) pass legacy admission while the manifest
+    path rejected the same word.
+    """
+    try:
+        return len(text.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        return MAX_CAPTION_WORD_TEXT + 1
+
+
 def validate_caption_words(words: object, duration_ms: int) -> None:
     """Word intervals are relative to the selected clip and cannot overlap."""
     if not isinstance(words, list) or not 1 <= len(words) <= MAX_CAPTION_WORDS:
@@ -621,8 +824,10 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or type(end) is not int
             or not previous_end <= start < end <= duration_ms
             or not isinstance(text, str)
+            or not _utf8_text(text)
+            or _caption_text_invalid(text)
             or not text.strip()
-            or len(text) > MAX_CAPTION_WORD_TEXT
+            or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT
         ):
             raise PolicyError("REQUEST_INVALID")
         previous_end = end

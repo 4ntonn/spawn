@@ -64,3 +64,32 @@ describe("deliverCorrection with a malformed claimed packet", () => {
     expect(calls).toEqual(["claim", "hold"]);
   });
 });
+
+/** A retained row carrying a value structuredClone cannot copy (here a
+ * function on an otherwise valid claim) is malformed retained state: it
+ * must be held for operator recovery, without a dispatch, instead of
+ * throwing DataCloneError on every reclaim of the same lease. */
+describe("deliverCorrection with a non-cloneable retained claim", () => {
+  const packet = {
+    deliveryId: "del-1",
+    recipient: { ownerId: "owner-1", projectId: "proj-1", childId: "child-1" },
+    noticeDigest: "a".repeat(64),
+    noticeBytes: new Uint8Array([1, 2, 3]),
+  };
+
+  it("holds a valid claim that carries a function instead of throwing", async () => {
+    const { port: p, calls } = port({ fence: "fence-1", packet, extra: () => {} });
+    await expect(deliverCorrection(p)).resolves.toBe("held");
+    expect(calls).toEqual(["claim", "hold"]);
+  });
+
+  it("reports unknown when holding the non-cloneable claim throws", async () => {
+    const { port: p, calls } = port({ fence: "fence-1", packet, extra: () => {} });
+    p.hold = async () => {
+      calls.push("hold");
+      throw new Error("lease gone");
+    };
+    await expect(deliverCorrection(p)).resolves.toBe("unknown");
+    expect(calls).toEqual(["claim", "hold"]);
+  });
+});

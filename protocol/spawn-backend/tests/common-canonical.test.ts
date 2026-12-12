@@ -94,6 +94,23 @@ describe("canonical digests ignore undefined optional fields", () => {
 });
 
 describe("remoteDomainError field normalization", () => {
+  it("falls back to the code when the remote message is whitespace-only", () => {
+    for (const message of ["   ", "\t\n"]) {
+      const err = remoteDomainError(
+        502,
+        { code: "UPSTREAM_ERROR", message },
+        "FALLBACK_CODE",
+      );
+      expect(err.message).toBe("UPSTREAM_ERROR");
+    }
+    const padded = remoteDomainError(
+      502,
+      { code: "UPSTREAM_ERROR", message: " boom " },
+      "FALLBACK_CODE",
+    );
+    expect(padded.message).toBe(" boom ");
+  });
+
   it("falls back when code is blank or non-string and sanitizes non-string message and non-boolean retryable", () => {
     const err = remoteDomainError(
       502,

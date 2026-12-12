@@ -6,14 +6,32 @@
 // release. GHSA-3gc7-fjrx-p6mg is in the native toBigIntLE binding, which this
 // package does not build or load.
 
-function bytes(value) {
-  if (Buffer.isBuffer(value)) return value;
-  if (value instanceof Uint8Array) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-  throw new TypeError('Expected a Buffer or Uint8Array');
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag).get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer').get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteOffset').get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength').get;
+
+function copyBytes(value) {
+  if (value === null || typeof value !== 'object') {
+    throw new TypeError('Expected a Buffer or Uint8Array');
+  }
+  let tag;
+  try {
+    tag = typedArrayTag.call(value);
+  } catch {
+    throw new TypeError('Expected a Buffer or Uint8Array');
+  }
+  if (tag !== 'Uint8Array') {
+    throw new TypeError('Expected a Buffer or Uint8Array');
+  }
+  const buf = typedArrayBuffer.call(value);
+  const view = new Uint8Array(buf, typedArrayByteOffset.call(value), typedArrayByteLength.call(value));
+  return Buffer.from(view);
 }
 
 function toBigIntLE(buf) {
-  const reversed = Buffer.from(bytes(buf));
+  const reversed = copyBytes(buf);
   reversed.reverse();
   const hex = reversed.toString('hex');
   if (hex.length === 0) return 0n;
@@ -21,7 +39,7 @@ function toBigIntLE(buf) {
 }
 
 function toBigIntBE(buf) {
-  const hex = bytes(buf).toString('hex');
+  const hex = copyBytes(buf).toString('hex');
   if (hex.length === 0) return 0n;
   return BigInt(`0x${hex}`);
 }

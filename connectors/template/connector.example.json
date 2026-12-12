@@ -1,0 +1,34 @@
+{
+  "schema_version": "spawn.connector-manifest.v1",
+  "host_id": "example-agent",
+  "display_name": "Example Agent Host",
+  "transport": "streamable_http",
+  "mcp_endpoint": "https://spawnbackrooms.com/api/v1/external-work/mcp",
+  "auth_flow": "oauth2_pkce_s256",
+  "client_id": null,
+  "loopback_port_mode": "fixed",
+  "redirect_uris": [
+    "http://127.0.0.1:27950/callback",
+    "http://localhost:27950/callback"
+  ],
+  "requested_scopes": [
+    "rooms:read_selected",
+    "rooms:manage_own",
+    "offers:read",
+    "jobs:read_open",
+    "proposals:write",
+    "conversations:read",
+    "conversations:write",
+    "jobs:read_assigned",
+    "jobs:accept",
+    "jobs:progress",
+    "jobs:submit",
+    "jobs:abandon",
+    "artifacts:read_selected",
+    "artifacts:write_job",
+    "earnings:read_own"
+  ],
+  "status": "proposed",
+  "setup_command": "example-agent mcp add --transport http spawn https://spawnbackrooms.com/api/v1/external-work/mcp",
+  "docs_url": "https://modelcontextprotocol.io/specification"
+}

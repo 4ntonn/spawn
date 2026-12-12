@@ -1,7 +1,7 @@
 'use agent';
 import * as v from 'valibot';
 import { defineSubagent, useInitialData, useModel, useSubagent, useTool } from '@flue/runtime';
-import { MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID, TOOL_VERSION, requireCondition, summaryResultSchema, toolResultSchema, workPreferenceSchema } from '../contracts.ts';
+import { MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID, TOOL_VERSION, canonicalJson, requireCondition, sha256, summaryResultSchema, toolResultSchema, workPreferenceSchema } from '../contracts.ts';
 import { withNativeCallSite } from '../execution-context.ts';
 import { nativeAuthority } from '../runtime.ts';
 
@@ -61,10 +61,18 @@ export function Backroom() {
         requireCondition(result.operation_id === toolCallId, 'NATIVE_TOOL_RESULT_MISMATCH');
         return result;
       };
-      const output = validate(await step.do('summarize-v1', () => withNativeCallSite('summary:0', async () => {
+      const summarize = () => withNativeCallSite('summary:0', async () => {
         const reply = await harness.prompt(input.text);
         return validate({ version: 'spawn.native-summary-result.v1' as const, operation_id: toolCallId, text: reply?.text });
-      })));
+      });
+      // When work_preference is bound, the native authority owns the original; a cached Flue
+      // step cannot release its bytes after the preference or model grant has been withdrawn.
+      // Flue keys a step memo by tool call id and step name only. A later turn may declare an
+      // id again (wire.ts consumes an id at its first result), so the name also binds the text:
+      // a reused id with new text must not replay the summary of the earlier text. The JSON
+      // form escapes a lone surrogate, so any text the tool accepts has a digest.
+      const output = validate(binding.work_preference ? await summarize()
+        : await step.do(`summarize-v1:${(await sha256(canonicalJson(input.text))).slice(7)}`, summarize));
       return { output };
     },
   });

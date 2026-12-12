@@ -32,8 +32,7 @@ function canonicalHttpsOrigin(origin: unknown): string | null {
       parsed.password ||
       parsed.pathname !== "/" ||
       parsed.search ||
-      parsed.hash ||
-      parsed.origin !== origin
+      parsed.hash
     )
       return null;
     return parsed.origin;
@@ -285,7 +284,19 @@ export class SocialExportLedger {
 
 function validReview(review: SocialReview, scope: SocialScope): boolean {
   const media = review?.body?.media;
+  // A preview that carries a hash or lease expiry must describe this same
+  // export, as the journal's referenceState already requires; a mismatch is
+  // malformed stored data and confers no deletion authority. Legacy previews
+  // carrying neither field keep their existing cleanup path.
+  const previewSha = review?.preview?.content_sha256;
+  const previewExpires = review?.preview?.expires_at;
   return (
+    (previewSha === undefined ||
+      (HASH.test(hex(previewSha)) &&
+        hex(previewSha) === hex(review.artifact?.content_sha256))) &&
+    (previewExpires === undefined ||
+      (typeof previewExpires === "string" &&
+        Date.parse(previewExpires) === review.export_expires_at_ms)) &&
     review?.scope?.owner_id === scope.owner_id &&
     review.scope.project_id === scope.project_id &&
     typeof review.approved === "boolean" &&
@@ -305,10 +316,14 @@ function validReview(review: SocialReview, scope: SocialScope): boolean {
   );
 }
 
-function published(review: SocialReview, post: PublisherPost): boolean {
+/** The publisher will never fetch the export again: every target published,
+ * or the whole post cancelled (the publisher moves no target out of
+ * "cancelled"). A failed target can still be retried, so it is not finished. */
+function finished(review: SocialReview, post: PublisherPost): boolean {
+  const cancelled = post?.status === "cancelled";
   if (
     post?.id !== review.post_id ||
-    post.status !== "published" ||
+    (post.status !== "published" && !cancelled) ||
     !Array.isArray(post.targets) ||
     !Array.isArray(review.targets) ||
     review.targets.length < 1 ||
@@ -325,9 +340,11 @@ function published(review: SocialReview, post: PublisherPost): boolean {
     post.targets.every(
       (target) =>
         accounts.includes(target.account_id) &&
-        target.status === "published" &&
-        typeof target.remote_id === "string" &&
-        target.remote_id.trim().length > 0,
+        (cancelled
+          ? target.status === "cancelled"
+          : target.status === "published" &&
+            typeof target.remote_id === "string" &&
+            target.remote_id.trim().length > 0),
     )
   );
 }
@@ -420,7 +437,7 @@ export class SocialExportCleanup {
               { timeoutMs: 5000 },
             )
           ).data;
-          if (!published(review, post)) continue;
+          if (!finished(review, post)) continue;
         } else if (review && review.expires_at_ms > this.currentTime()) continue;
         const object = await bucket.head(receipt.key);
         // Recheck the synchronous journal after remote reads. No new approval or attachment can be swept.

@@ -67,6 +67,19 @@ export type SessionRevocationAck = z.infer<typeof revocationAckSchema>;
 /** Copy bounded plain JSON data without invoking getters, toJSON or iterators.
  * This is structural validation only, never an authority check. */
 export function sessionData(value: unknown, depth = 0): unknown {
+  // Depth (8) and keys-per-object (16) alone do not bound the copy: a
+  // shared-object DAG inside both caps expands to 16^7 leaves before the
+  // schema ever runs. Charge every visited node against one budget far
+  // above any legitimate binding/intent (a dozen nodes) and fail closed.
+  return copySessionData(value, depth, { remaining: 128 });
+}
+function copySessionData(
+  value: unknown,
+  depth: number,
+  budget: { remaining: number },
+): unknown {
+  budget.remaining -= 1;
+  assert(budget.remaining >= 0, "INVALID_SESSION_INPUT", 422);
   assert(depth <= 8, "INVALID_SESSION_INPUT", 422);
   if (value === null || typeof value === "boolean") return value;
   if (typeof value === "string") {
@@ -100,7 +113,7 @@ export function sessionData(value: unknown, depth = 0): unknown {
       422,
     );
     Object.defineProperty(copy, key, {
-      value: sessionData(descriptor.value, depth + 1),
+      value: copySessionData(descriptor.value, depth + 1, budget),
       enumerable: true,
     });
   }
@@ -112,6 +125,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 export const sessionBinding = (v: unknown) => parse(bindingSchema, v);
+const sessionScope = (v: unknown) => parse(scopeSchema, v);
 export const enrollmentIntent = (v: unknown) => parse(enrollmentSchema, v);
 export const enrollmentAck = (v: unknown) => parse(enrollmentAckSchema, v);
 export const revocationIntent = (v: unknown) => parse(revocationSchema, v);
@@ -238,7 +252,7 @@ export class WorkspaceSessionFence {
     if (raw.state === "active") {
       assert(
         raw.epoch === binding.session_epoch &&
-          typeof raw.activation_id === "string" &&
+          identifier.safeParse(raw.activation_id).success &&
           raw.revocation === null,
         "SESSION_FENCE_CORRUPT",
         500,
@@ -247,7 +261,9 @@ export class WorkspaceSessionFence {
       const intent = storedValue(() => revocationIntent(raw.revocation));
       assert(
         hash(intent.binding) === hash(binding) &&
-          raw.epoch === intent.successor_epoch,
+          raw.epoch === intent.successor_epoch &&
+          (raw.activation_id === null ||
+            identifier.safeParse(raw.activation_id).success),
         "SESSION_FENCE_CORRUPT",
         500,
       );
@@ -262,10 +278,12 @@ export class WorkspaceSessionFence {
     );
   }
   install(
-    intent: SessionEnrollmentIntent,
-    scope: CoreSessionBinding["scope"],
+    rawIntent: SessionEnrollmentIntent,
+    rawScope: CoreSessionBinding["scope"],
     now: number,
   ): SessionEnrollmentAck {
+    const intent = enrollmentIntent(rawIntent);
+    const scope = sessionScope(rawScope);
     assert(
       hash(intent.binding.scope) === hash(scope),
       "SESSION_SCOPE_MISMATCH",
@@ -317,9 +335,11 @@ export class WorkspaceSessionFence {
     return ack;
   }
   revoke(
-    intent: SessionRevocationIntent,
-    scope: CoreSessionBinding["scope"],
+    rawIntent: SessionRevocationIntent,
+    rawScope: CoreSessionBinding["scope"],
   ): SessionRevocationAck {
+    const intent = revocationIntent(rawIntent);
+    const scope = sessionScope(rawScope);
     assert(
       hash(intent.binding.scope) === hash(scope),
       "SESSION_SCOPE_MISMATCH",
@@ -369,10 +389,12 @@ export class WorkspaceSessionFence {
     return ack;
   }
   assertCurrent(
-    binding: CoreSessionBinding,
-    scope: CoreSessionBinding["scope"],
+    rawBinding: CoreSessionBinding,
+    rawScope: CoreSessionBinding["scope"],
     now: number,
   ): void {
+    const binding = sessionBinding(rawBinding);
+    const scope = sessionScope(rawScope);
     assert(hash(binding.scope) === hash(scope), "SESSION_SCOPE_MISMATCH", 403);
     assert(
       Number.isSafeInteger(now) && now >= 0,
@@ -384,9 +406,11 @@ export class WorkspaceSessionFence {
   }
   /** Publicity-only durable grant check. Does not restore login or execution. */
   assertUnrevoked(
-    binding: CoreSessionBinding,
-    scope: CoreSessionBinding["scope"],
+    rawBinding: CoreSessionBinding,
+    rawScope: CoreSessionBinding["scope"],
   ): void {
+    const binding = sessionBinding(rawBinding);
+    const scope = sessionScope(rawScope);
     assert(hash(binding.scope) === hash(scope), "SESSION_SCOPE_MISMATCH", 403);
     const current = this.read(binding.session_ref);
     assert(current, "SESSION_FENCE_REQUIRED", 401);

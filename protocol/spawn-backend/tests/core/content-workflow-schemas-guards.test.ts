@@ -3,6 +3,8 @@ import {
   comfyGraphInspection,
   contentWorkflowEntry,
   contentWorkflowEvaluation,
+  contentWorkflowSaveCommand,
+  storedContentWorkflowEntry,
 } from "../../../src/api/contentWorkflowSchemas";
 
 const digest = `sha256:${"a".repeat(64)}`;
@@ -214,5 +216,103 @@ describe("contentWorkflowSchemas entry, inspection, and reviewer guards", () => 
         reviewer: { kind: "owner", owner_id: "   \t\n  " },
       }).success,
     ).toBe(false);
+  });
+
+  it("rejects duplicate tags in contentWorkflowEntry and contentWorkflowSaveCommand", () => {
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", "launch"],
+      }).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", "promo"],
+      }).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", " promo "],
+      }).success,
+    ).toBe(false);
+
+    const baseSave = {
+      source_run_id: "run_1",
+      expected_run_revision: 1,
+      expected_room_revision: 1,
+      name: "Launch flow",
+      summary: "Short promo flow",
+      tags: ["promo", "launch"],
+    };
+    expect(contentWorkflowSaveCommand.safeParse(baseSave).success).toBe(true);
+    expect(
+      contentWorkflowSaveCommand.safeParse({
+        ...baseSave,
+        tags: ["promo", "promo"],
+      }).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse({
+        ...baseSave,
+        tags: ["promo", " promo "],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects blank-rendering-only workflow names and tags, but keeps stored entries readable", () => {
+    const blanks = ["\u2800", "\u115f\u1160", "\u3164", "\uffa0", "\u200d", "\u0085\u2800"];
+    const baseSave = {
+      source_run_id: "run_1",
+      expected_run_revision: 1,
+      expected_room_revision: 1,
+      name: "Launch flow",
+      summary: "Short promo flow",
+      tags: ["promo"],
+    };
+    for (const blank of blanks) {
+      expect(
+        contentWorkflowEntry.safeParse({ ...baseEntry, name: blank }).success,
+      ).toBe(false);
+      expect(
+        contentWorkflowEntry.safeParse({ ...baseEntry, tags: [blank] }).success,
+      ).toBe(false);
+      expect(
+        contentWorkflowSaveCommand.safeParse({ ...baseSave, name: blank })
+          .success,
+      ).toBe(false);
+      expect(
+        contentWorkflowSaveCommand.safeParse({ ...baseSave, tags: [blank] })
+          .success,
+      ).toBe(false);
+      const stored = storedContentWorkflowEntry.safeParse({
+        ...baseEntry,
+        name: blank,
+        tags: [blank],
+      });
+      expect(stored.success).toBe(true);
+      if (stored.success) {
+        expect(stored.data.name).toBe(blank);
+        expect(stored.data.tags).toEqual([blank]);
+      }
+    }
+    expect(
+      contentWorkflowEntry.safeParse({ ...baseEntry, name: "\u11ff" }).success,
+    ).toBe(true);
+    const mixed = contentWorkflowEntry.safeParse({
+      ...baseEntry,
+      name: "Launch \u2800flow",
+      tags: ["pro\u200dmo"],
+    });
+    expect(mixed.success).toBe(true);
+    if (mixed.success) {
+      expect(mixed.data.name).toBe("Launch \u2800flow");
+      expect(mixed.data.tags).toEqual(["pro\u200dmo"]);
+    }
+    const padded = storedContentWorkflowEntry.safeParse({ ...baseEntry, name: " \u2800 " });
+    expect(padded.success).toBe(true);
+    if (padded.success) expect(padded.data.name).toBe(" \u2800 ");
+    expect(contentWorkflowEntry.safeParse({ ...baseEntry, name: " \u2800 " }).success).toBe(false);
   });
 });

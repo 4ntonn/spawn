@@ -37,6 +37,19 @@ class ImportFitEvenHeightTest(unittest.TestCase):
                 self.assertEqual(stream["width"] % 2, 0)
                 self.assertEqual(stream["height"], height - 1)
 
+    def test_one_pixel_short_side_is_reencoded_to_an_even_frame(self):
+        # trunc(1/2)*2 is 0, which scale reads as "keep the one-pixel side";
+        # libx264 with yuv420p then rejects the odd frame outright.
+        for (width, height), expected in (((1, 16), (2, 32)), ((16, 1), (32, 2))):
+            with self.subTest(size=f"{width}x{height}"), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "download.mp4"
+                odd_source(source, width, height)
+                output = _fit(source, root, 8 * 1024 * 1024, 60_000)
+                self.assertEqual(output.name, "encoded.mp4")
+                stream = video_stream(output)
+                self.assertEqual((stream["width"], stream["height"]), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

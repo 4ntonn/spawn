@@ -20,6 +20,38 @@ const endpoint = z
 // not a new financial or publication mandate.
 const maxSelectedInputBytes = 16 * 1024 * 1024;
 const maxSelectedInputChunks = 65536;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (
+  this: Uint8Array,
+  array: ArrayLike<number>,
+  targetOffset?: number,
+) => void;
+
+function snapshotBytes(value: unknown): Uint8Array<ArrayBuffer> {
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    const length = typedArrayLength.call(value) as number;
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    throw new DomainError("BULL_PEER_ARTIFACT_MISMATCH", 409);
+  }
+}
+
+function copyChunk(target: Uint8Array, offset: number, value: unknown): number {
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    const length = typedArrayLength.call(value) as number;
+    if (length <= 0 || length > target.byteLength - offset) throw RangeError();
+    typedArraySet.call(target, value as Uint8Array, offset);
+    return length;
+  } catch {
+    throw new DomainError("BULL_PEER_ARTIFACT_MISMATCH", 409);
+  }
+}
 const inputByteCount = z.number().int().positive().max(maxSelectedInputBytes);
 export const bullPeerSelectedInputPolicy = z
   .object({
@@ -98,15 +130,8 @@ async function boundedPeerArtifact(
         if (Date.now() >= deadline) throw timeout();
         check();
         if (part.done) break;
-        assert(
-          ++chunks <= maxSelectedInputChunks &&
-            part.value instanceof Uint8Array &&
-            part.value.byteLength > 0 &&
-            part.value.byteLength <= bytes.byteLength - offset,
-          "BULL_PEER_ARTIFACT_MISMATCH", 409,
-        );
-        bytes.set(part.value, offset);
-        offset += part.value.byteLength;
+        assert(++chunks <= maxSelectedInputChunks, "BULL_PEER_ARTIFACT_MISMATCH", 409);
+        offset += copyChunk(bytes, offset, part.value);
       }
       assert(offset === bytes.byteLength, "BULL_PEER_ARTIFACT_MISMATCH", 409);
       complete = true;
@@ -262,7 +287,9 @@ export class BullPeerCommissions {
   }
 
   bind(rawRequest: PeerCommissionRequest, terms: BullFundedTerms) {
-    const request = peerCommissionRequest.parse(rawRequest);
+    const parsed = peerCommissionRequest.safeParse(rawRequest);
+    assert(parsed.success, "BULL_PEER_COMMISSION_INVALID", 422);
+    const request = parsed.data;
     assert(
       (request.buyer.project_id !== request.provider.project_id ||
         request.buyer.room_id !== request.provider.room_id) &&
@@ -417,8 +444,7 @@ export class BullPeerCommissions {
     await checkJob();
     const input = Object.freeze({ ...request.selected_input });
     const file = await readFile(input);
-    assert(file instanceof Uint8Array, "BULL_PEER_ARTIFACT_MISMATCH", 409);
-    const bytes = new Uint8Array(file);
+    const bytes = snapshotBytes(file);
     assert(
       "sha256:" + bytesToHex(sha256(bytes)) === input.content_hash,
       "BULL_PEER_ARTIFACT_MISMATCH",
@@ -602,6 +628,7 @@ export class BullPeerCommissions {
       "BULL_PEER_RETURN_PENDING",
       409,
     );
+    const originalObservation = hash(order);
     const result: PeerReturn = {
       outcome: "returned",
       child_order_id: childOrderId,
@@ -630,23 +657,21 @@ export class BullPeerCommissions {
     } else {
       assert(read.legacy, "BULL_PEER_OUTPUT_POLICY_REQUIRED", 409);
       const selected = await read.legacy(structuredClone(request), structuredClone(result));
-      assert(selected instanceof Uint8Array, "BULL_PEER_ARTIFACT_MISMATCH", 409);
-      bytes = new Uint8Array(selected);
+      bytes = snapshotBytes(selected);
     }
     assert(
       "sha256:" + bytesToHex(sha256(bytes)) === result.artifact_hash,
       "BULL_PEER_ARTIFACT_MISMATCH",
       409,
     );
-    if (policy) {
-      result.artifact_media = videoEvidence(bytes);
-      // A second observation must still select exactly the reviewed paid revision.
-      const current = await readChild(childOrderId);
-      assert(
-        current && hash(current) === hash(order),
-        "BULL_PEER_ORIGINAL_REQUIRED", 409,
-      );
-    }
+    if (policy) result.artifact_media = videoEvidence(bytes);
+    // Compare to the pre-read observation for every artifact, even when a
+    // host reuses a mutable snapshot rather than returning a fresh object.
+    const current = await readChild(childOrderId);
+    assert(
+      current && hash(current) === originalObservation,
+      "BULL_PEER_ORIGINAL_REQUIRED", 409,
+    );
     return this.commitOutcome(link, result, () =>
       this.parent.apply(request, result, bytes),
     );

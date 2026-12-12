@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { Interface } from "ethers/abi";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import { bullHireChains } from "./bull-hire";
+import { matchBaseBullIndirectTrace } from "./bull-base-indirect-trace";
 
 /** An operator-selected Base execution node. Returns JSON-RPC result, throws on RPC error. */
 export type BullBaseRpc = (
@@ -87,6 +89,44 @@ function requireMatch(ok: unknown): asserts ok {
   assert(ok, "BULL_BASE_FUNDING_EVIDENCE_MISMATCH", 409);
 }
 
+/** Remote data that does not have the expected shape is evidence that does
+ * not match, reported with the same typed code. */
+function parseCheck<Schema extends z.ZodType>(
+  schema: Schema,
+  value: unknown,
+): z.output<Schema> {
+  const parsed = schema.safeParse(value);
+  requireMatch(parsed.success);
+  return parsed.data;
+}
+
+/** A node that returns null for a transaction, header or log page has not
+ * served that evidence yet. A later read can serve it, as with a missing
+ * receipt, so this is never a mismatch. */
+const unavailableCode = "BULL_BASE_EVIDENCE_UNAVAILABLE";
+function unavailable() {
+  return new DomainError(unavailableCode, 503, true);
+}
+function nodeReply<Schema extends z.ZodType>(
+  schema: Schema,
+  value: unknown,
+): z.output<Schema> {
+  if (value === null) throw unavailable();
+  return parseCheck(schema, value);
+}
+
+/** The exported observers keep their existing not-yet result: unavailable
+ * evidence returns null, the same as a missing receipt, so no caller clears
+ * or fails its recorded original. */
+async function notYet<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof DomainError && error.code === unavailableCode) return null;
+    throw error;
+  }
+}
+
 function checkedTerms(expected: BaseBullFundingTerms) {
   const terms = termsSchema.parse(expected);
   const parties = [terms.payer, terms.payee, terms.arbiter];
@@ -104,20 +144,27 @@ export {
   blockAt as baseBullBlockAt, finalizedReceipt as finalizedBaseBullReceipt,
   readOriginalLock as readOriginalBaseBullLock, positionedLog as baseBullPositionedLog,
   claimTransaction as baseBullTransaction, quantity as baseBullQuantity,
+  unavailable as baseBullEvidenceUnavailable, notYet as baseBullNotYet,
 };
 
 async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
-  requireMatch(quantity.parse(await rpc("eth_chainId", [])) === 8453n);
+  return finalizedReceiptAt(tx, rpc, agreement);
+}
+// Only the opt-in traced observer can select a non-Bull outer destination.
+async function finalizedReceiptAt(tx: string, rpc: BullBaseRpc, target: string) {
+  requireMatch(nodeReply(quantity, await rpc("eth_chainId", [])) === 8453n);
   const rawReceipt = await rpc("eth_getTransactionReceipt", [tx]);
   if (rawReceipt === null) return null;
-  const receipt = receiptSchema.parse(rawReceipt);
+  const receipt = nodeReply(receiptSchema, rawReceipt);
   requireMatch(receipt.transactionHash === tx);
-  const finalized = headerSchema.parse(
+  const finalized = nodeReply(
+    headerSchema,
     await rpc("eth_getBlockByNumber", ["finalized", false]),
   );
   if (receipt.blockNumber > finalized.number) return null;
 
-  const block = canonicalSchema.parse(
+  const block = nodeReply(
+    canonicalSchema,
     await rpc("eth_getBlockByNumber", [
       "0x" + receipt.blockNumber.toString(16),
       false,
@@ -130,7 +177,7 @@ async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
       receipt.transactionIndex < BigInt(block.transactions.length) &&
       block.transactions[Number(receipt.transactionIndex)] === tx &&
       receipt.status === "0x1" &&
-      receipt.to === agreement,
+      receipt.to === target,
   );
   requireMatch(
     receipt.logs.every(
@@ -244,6 +291,11 @@ async function readOriginalLock(
 
 /** The normal admission path continues to reject pre-attested open agreements. */
 export async function verifyBaseBullFunding(
+  ...args: Parameters<typeof verifyFunding>
+) {
+  return notYet(verifyFunding(...args));
+}
+async function verifyFunding(
   expected: BaseBullFundingTerms,
   transactionHash: string,
   rpc: BullBaseRpc,
@@ -259,7 +311,8 @@ export async function verifyBaseBullFunding(
     await verifyAgreementState(terms, id, "expired_open", finalized.hash, rpc);
   } else {
     requireMatch(mode === "admit");
-    const head = headerSchema.parse(
+    const head = nodeReply(
+      headerSchema,
       await rpc("eth_getBlockByNumber", ["latest", false]),
     );
     requireMatch(
@@ -279,6 +332,11 @@ export async function verifyBaseBullFunding(
  * admit new work, or authorize release. Never substitute it for admission.
  */
 export async function observeBaseBullAttestedOpen(
+  ...args: Parameters<typeof observeAttestedOpen>
+) {
+  return notYet(observeAttestedOpen(...args));
+}
+async function observeAttestedOpen(
   expected: BaseBullFundingTerms,
   transactionHash: string,
   rpc: BullBaseRpc,
@@ -309,6 +367,11 @@ const owed =
 
 /** Reads the original v5 disposition. A credit has no transferred principal yet. */
 export async function observeBaseBullSettlement(
+  ...args: Parameters<typeof observeSettlement>
+) {
+  return notYet(observeSettlement(...args));
+}
+async function observeSettlement(
   expected: BaseBullFundingTerms,
   agreementId: string,
   kind: "release" | "refund",
@@ -323,7 +386,29 @@ export async function observeBaseBullSettlement(
   requireMatch(kind === "release" || kind === "refund");
   const proof = await finalizedReceipt(tx, rpc);
   if (!proof) return null;
-  const { receipt, block, finalized } = proof;
+  return observeSettlementFromProof(terms, agreementId, kind, tx, proof, rpc);
+}
+type FinalizedBullReceipt = NonNullable<Awaited<ReturnType<typeof finalizedReceipt>>>;
+function sameTerminalReceipt(a: FinalizedBullReceipt["receipt"], b: FinalizedBullReceipt["receipt"]) {
+  const logs = (receipt: FinalizedBullReceipt["receipt"]) => receipt.logs.map(l => ({
+    address: l.address, topics: l.topics, data: l.data,
+    transactionHash: l.transactionHash, blockHash: l.blockHash,
+  }));
+  return a.transactionHash === b.transactionHash && a.blockHash === b.blockHash &&
+    a.blockNumber === b.blockNumber && a.transactionIndex === b.transactionIndex &&
+    a.from === b.from && a.to === b.to && a.status === b.status &&
+    JSON.stringify(logs(a)) === JSON.stringify(logs(b));
+}
+/** Pure event matching shared by the Attest and Unless readers. This does
+ * not establish canonicality, contract state, chronology or any authority.
+ * Call only with the result of an independently checked canonical receipt. */
+export function matchBaseBullTerminalReceiptEvents(
+  expected: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
+  receipt: FinalizedBullReceipt["receipt"],
+) {
+  const terms = checkedTerms(expected);
+  requireMatch(/^[1-9]\d{0,77}$/.test(agreementId) && BigInt(agreementId) < 1n << 256n);
+  requireMatch(kind === "release" || kind === "refund");
   const recipient = kind === "release" ? terms.payee : terms.payer;
   const terminalTopic = kind === "release" ? released : refunded;
   const recipientTopic = "0x" + word(recipient);
@@ -366,6 +451,15 @@ export async function observeBaseBullSettlement(
         payments[0].data === amountData,
     );
   }
+  return { recipient, disposition: credits.length ? "credit" as const : "paid" as const };
+}
+
+async function observeSettlementFromProof(
+  terms: BaseBullFundingTerms, agreementId: string, kind: "release" | "refund",
+  tx: string, proof: FinalizedBullReceipt, rpc: BullBaseRpc,
+) {
+  const { receipt, block, finalized } = proof;
+  const { recipient, disposition } = matchBaseBullTerminalReceiptEvents(terms, agreementId, kind, receipt);
   await verifyAgreementState(
     terms,
     word(agreementId),
@@ -384,7 +478,7 @@ export async function observeBaseBullSettlement(
     token: terms.token,
     contract: terms.contract,
   };
-  return credits.length
+  return disposition === "credit"
     ? {
         type: "credit" as const,
         receipt: evidence,
@@ -431,6 +525,31 @@ export async function verifyBaseBullCreditClaim(
   expectedDestination: string,
   rpc: BullBaseRpc,
 ) {
+  return notYet(verifyBaseBullCreditClaimEvidence(original, claimHash, expectedDestination, rpc,
+    () => observeSettlement(terms, original.receipt.agreement_id,
+      original.receipt.kind, original.receipt.transaction_hash, rpc), false));
+}
+
+/** Host-only observation adapter: the caller must independently reconstruct
+ * the original deferred disposition using its own verified condition semantics.
+ * This shares the existing exact direct claim matcher, adds exclusive historical
+ * pool evidence, and grants no signing, serving or settlement authority. */
+export async function verifyBaseBullExclusiveCreditClaim(
+  original: BaseBullCredit, claimHash: string, expectedDestination: string,
+  rpc: BullBaseRpc, reobserve: () => Promise<BaseBullCredit | null>,
+) {
+  return notYet(verifyBaseBullCreditClaimEvidence(original, claimHash, expectedDestination,
+    rpc, reobserve, true));
+}
+
+/** A null re-observation is the original not observed yet (a lagging
+ * finalized view), so the claim is not yet either. Only a non-null
+ * re-observation can contradict the original. */
+async function verifyBaseBullCreditClaimEvidence(
+  original: BaseBullCredit, claimHash: string, expectedDestination: string,
+  rpc: BullBaseRpc, reobserve: () => Promise<Awaited<ReturnType<typeof observeSettlement>>>,
+  exclusive: boolean,
+) {
   const credit = original.receipt;
   const tx = digest.parse(claimHash);
   const destination = address.parse(expectedDestination);
@@ -440,15 +559,10 @@ export async function verifyBaseBullCreditClaim(
   const proof = await finalizedReceipt(tx, rpc);
   if (!proof) return null;
   const { receipt, block } = proof;
-  const refreshed = await observeBaseBullSettlement(
-    terms,
-    credit.agreement_id,
-    credit.kind,
-    credit.transaction_hash,
-    rpc,
-  );
+  const refreshed = await reobserve();
+  if (!refreshed) return null;
   requireMatch(
-    refreshed?.type === "credit" &&
+    refreshed.type === "credit" &&
       refreshed.receipt.block_hash === credit.block_hash &&
       refreshed.receipt.block_number === credit.block_number &&
       refreshed.transaction_index === original.transaction_index &&
@@ -457,6 +571,7 @@ export async function verifyBaseBullCreditClaim(
       refreshed.receipt.token === credit.token &&
       refreshed.receipt.contract === credit.contract,
   );
+  if (exclusive) requireMatch(hash(refreshed) === hash(original));
   const firstBlock = BigInt(credit.block_number),
     firstIndex = BigInt(original.transaction_index);
   requireMatch(
@@ -464,9 +579,18 @@ export async function verifyBaseBullCreditClaim(
       (block.number === firstBlock && receipt.transactionIndex > firstIndex),
   );
   const owner = credit.recipient;
-  const input = claimTransaction.parse(
-    await rpc("eth_getTransactionByHash", [tx]),
-  );
+  const rawInput = await rpc("eth_getTransactionByHash", [tx]);
+  const input = nodeReply(claimTransaction, rawInput);
+  let poolAnchors: Awaited<ReturnType<typeof hasExclusiveClaimPool>> = null;
+  if (exclusive) {
+    const positioned = nodeReply(claimTransaction.extend({ blockNumber: quantity, transactionIndex: quantity }), rawInput);
+    requireMatch(positioned.blockNumber === block.number && positioned.transactionIndex === receipt.transactionIndex);
+    // Check the actual pool before interpreting an aggregate claim as one
+    // original's transfer. A competing credit is a hold, not an error that
+    // permits a replacement or an allocation by equal amounts.
+    poolAnchors = await hasExclusiveClaimPool(original, proof, rpc);
+    if (!poolAnchors) return null;
+  }
   const asset = word(credit.token);
   requireMatch(
     receipt.from === owner &&
@@ -498,16 +622,13 @@ export async function verifyBaseBullCreditClaim(
       transfers[0].topics[2] === to &&
       transfers[0].data === amount,
   );
-  const history = z.array(positionedLog).parse(
-    await rpc("eth_getLogs", [
-      {
-        address: agreement,
-        topics: [claimed, "0x" + asset],
-        fromBlock: "0x" + firstBlock.toString(16),
-        toBlock: "0x" + block.number.toString(16),
-      },
-    ]),
-  );
+  const history = exclusive
+    ? await boundedClaimHistory([claimed, "0x" + asset], firstBlock, block.number, rpc)
+    : nodeReply(z.array(positionedLog), await rpc("eth_getLogs", [{
+      address: agreement, topics: [claimed, "0x" + asset],
+      fromBlock: "0x" + firstBlock.toString(16), toBlock: "0x" + block.number.toString(16),
+    }]));
+  if (!history) return null;
   const interval = history.filter((log) => {
     requireMatch(
       log.address === agreement &&
@@ -533,20 +654,96 @@ export async function verifyBaseBullCreditClaim(
       last.topics[2] === to &&
       last.data === amount,
   );
+  if (exclusive) {
+    // Revalidate the original condition-specific proof and the canonical
+    // claim/finality anchors after the historical queries. No stale result
+    // may be used as a new financial instruction.
+    const again = await reobserve();
+    if (!again) return null;
+    requireMatch(hash(again) === hash(original));
+    const current = nodeReply(headerSchema, await rpc("eth_getBlockByNumber", ["finalized", false]));
+    if (current.number < proof.finalized.number) return null;
+    requireMatch(poolAnchors && current.number <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      proof.finalized.number <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      current.timestamp >= proof.finalized.timestamp &&
+      (current.number !== proof.finalized.number ||
+        (current.hash === proof.finalized.hash && current.timestamp === proof.finalized.timestamp)) &&
+      (await blockAt(poolAnchors.preceding.number, rpc)).hash === poolAnchors.preceding.hash &&
+      (await blockAt(poolAnchors.originalBlock.number, rpc)).hash === poolAnchors.originalBlock.hash &&
+      (await blockAt(proof.finalized.number, rpc)).hash === proof.finalized.hash &&
+      (await blockAt(block.number, rpc)).hash === block.hash);
+  }
   return {
     ...credit,
     recipient: destination,
     transaction_hash: tx,
     block_hash: block.hash,
     block_number: Number(block.number),
+    ...(exclusive ? {
+      transaction_index: Number(receipt.transactionIndex),
+      finalized_block_number: Number(proof.finalized.number),
+      finalized_block_hash: proof.finalized.hash,
+    } : {}),
   };
+}
+
+const owedGetter = new Interface(["function owed(address asset,address owner) view returns(uint256)"]);
+
+/** Bounded post-disposition history. Unlike the existing pre-claim scan
+ * from the pinned deployment, this requires a canonical zero pool at the
+ * preceding block. Same-block claim and overlong/ambiguous histories hold.
+ * No caller-provided deployment origin or mutable qualification override. */
+async function boundedClaimHistory(topics: string[], first: bigint, last: bigint, rpc: BullBaseRpc) {
+  if (first < 0n || last < first || last - first + 1n > creditHistoryMaxBlocks) return null;
+  const logs: z.infer<typeof positionedLog>[] = [];
+  const parse = z.array(positionedLog).max(creditHistoryMaxLogs);
+  for (let from = first; from <= last; from += creditHistoryChunk) {
+    const to = from + creditHistoryChunk - 1n < last ? from + creditHistoryChunk - 1n : last;
+    const page = nodeReply(parse, await rpc("eth_getLogs", [{
+      address: agreement, topics, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
+    }]));
+    if (logs.length + page.length > creditHistoryMaxLogs) return null;
+    requireMatch(page.every(log => log.address === agreement && log.blockNumber >= from &&
+      log.blockNumber <= to && topics.every((topic, i) => log.topics[i] === topic)));
+    logs.push(...page);
+  }
+  return logs;
+}
+
+async function hasExclusiveClaimPool(original: BaseBullCredit, proof: FinalizedBullReceipt, rpc: BullBaseRpc) {
+  const credit = original.receipt, first = BigInt(credit.block_number), last = proof.block.number;
+  if (first <= 0n || last <= first || last - first + 1n > creditHistoryMaxBlocks) return null;
+  const preceding = await blockAt(first - 1n, rpc), originalBlock = await blockAt(first, rpc);
+  requireMatch(originalBlock.hash === credit.block_hash && preceding.timestamp <= originalBlock.timestamp &&
+    originalBlock.timestamp <= proof.block.timestamp);
+  const data = owedGetter.encodeFunctionData("owed", [credit.token, credit.recipient]);
+  const read = async (b: Awaited<ReturnType<typeof blockAt>>) => {
+    const raw = await rpc("eth_call", [{to: agreement, data}, {blockHash:b.hash, requireCanonical:true}]);
+    requireMatch(typeof raw === "string" && /^0x[0-9a-fA-F]{64}$/.test(raw));
+    return BigInt(raw);
+  };
+  if (await read(preceding) !== 0n || await read(originalBlock) !== BigInt(credit.amount_micro) ||
+    await read(proof.block) !== 0n) return null;
+  const asset = "0x" + word(credit.token), owner = "0x" + word(credit.recipient);
+  const credits = await boundedClaimHistory([owed, asset, owner], first, last, rpc);
+  if (!credits || credits.length !== 1) return null;
+  const [event] = credits;
+  requireMatch(event.topics.length === 3 && event.transactionHash === credit.transaction_hash &&
+    event.blockHash === credit.block_hash && event.blockNumber === first &&
+    event.transactionIndex === BigInt(original.transaction_index) &&
+    event.data === "0x" + word(credit.amount_micro));
+  requireMatch((await blockAt(preceding.number, rpc)).hash === preceding.hash &&
+    (await blockAt(originalBlock.number, rpc)).hash === originalBlock.hash &&
+    (await blockAt(last, rpc)).hash === proof.block.hash);
+  return { preceding, originalBlock };
 }
 
 /** Capture the latest block only after the exact accepted revision is durable.
  * Reconciliation verifies this block is still canonical before crediting the workflow. */
 export async function baseBullReviewCheckpoint(rpc: BullBaseRpc) {
-  requireMatch(quantity.parse(await rpc("eth_chainId", [])) === 8453n);
-  const block = headerSchema.parse(
+  requireMatch(nodeReply(quantity, await rpc("eth_chainId", [])) === 8453n);
+  const block = nodeReply(
+    headerSchema,
     await rpc("eth_getBlockByNumber", ["latest", false]),
   );
   requireMatch(block.number <= BigInt(Number.MAX_SAFE_INTEGER));
@@ -555,20 +752,68 @@ export async function baseBullReviewCheckpoint(rpc: BullBaseRpc) {
 
 type ReviewCheckpoint = Awaited<ReturnType<typeof baseBullReviewCheckpoint>>;
 async function blockAt(number: bigint, rpc: BullBaseRpc) {
-  const block = headerSchema.parse(
+  const block = nodeReply(
+    headerSchema,
     await rpc("eth_getBlockByNumber", ["0x" + number.toString(16), false]),
   );
   requireMatch(block.number === number);
   return block;
 }
 
+/** Locate a candidate transition block in monotonic verified agreement state.
+ * 0=open, 1=released, 2=refunded. This is search only, not settlement proof.
+ * Callers still verify the canonical block, condition and exact receipt. */
+export async function findBaseBullTerminalBlock(
+  first: bigint, last: bigint, status: number,
+  statusAt: (block: Awaited<ReturnType<typeof blockAt>>) => Promise<number>,
+  rpc: BullBaseRpc,
+) {
+  requireMatch(first >= 0n && first <= last && last <= BigInt(Number.MAX_SAFE_INTEGER) &&
+    (status === 1 || status === 2));
+  let start = first, end = last;
+  while (start < end) {
+    const middle = (start + end) / 2n;
+    const state = await statusAt(await blockAt(middle, rpc));
+    requireMatch(state === 0 || state === status);
+    if (state === 0) start = middle + 1n;
+    else end = middle;
+  }
+  return blockAt(start, rpc);
+}
+
 /** Search monotonic v5 state by block, then query logs for exactly one block.
  * The execution node needs historical state for the original funding interval. */
 export async function discoverBaseBullSettlement(
-  expected: BaseBullFundingTerms,
-  fundingTx: string,
-  rpc: BullBaseRpc,
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
   checkpoint?: ReviewCheckpoint | null,
+) {
+  const found = await notYet(discoverSettlement(expected, fundingTx, rpc, checkpoint));
+  if (!found) return null;
+  const { trace_provenance: _trace, ...direct } = found;
+  return direct;
+}
+/** Opt-in archival observation only, not mounted into the existing journal or
+ * credit claim verifier. The host selects an independent trusted replay RPC;
+ * a distinct function reference alone does not prove node independence. */
+export async function discoverBaseBullIndirectSettlement(
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
+  traceRpc: BullBaseRpc, checkpoint?: ReviewCheckpoint | null,
+) {
+  requireMatch(rpc !== traceRpc);
+  const archival: BullBaseRpc = async (method, params) => {
+    try { return await traceRpc(method, params); }
+    catch { throw new DomainError("BULL_BASE_TRACE_UNAVAILABLE", 503, true); }
+  };
+  const found = await notYet(discoverSettlement(expected, fundingTx, rpc, checkpoint, archival));
+  if (!found) return null;
+  requireMatch(found.trace_provenance);
+  return { ...found, trace_provenance: found.trace_provenance,
+    observation_only: true as const, credit_claim_qualified: false as const,
+    authorized_to_spend: false as const };
+}
+async function discoverSettlement(
+  expected: BaseBullFundingTerms, fundingTx: string, rpc: BullBaseRpc,
+  checkpoint?: ReviewCheckpoint | null, traceRpc?: BullBaseRpc,
 ) {
   const original = await readOriginalLock(expected, fundingTx, rpc);
   if (!original) return null;
@@ -598,16 +843,9 @@ export async function discoverBaseBullSettlement(
   };
   const status = await statusAt(finalized.hash);
   if (!status) return null;
-  let start = original.block.number,
-    end = finalized.number;
-  while (start < end) {
-    const middle = (start + end) / 2n;
-    const state = await statusAt((await blockAt(middle, rpc)).hash);
-    requireMatch(state === 0 || state === status);
-    if (state === 0) start = middle + 1n;
-    else end = middle;
-  }
-  const block = await blockAt(start, rpc);
+  const block = await findBaseBullTerminalBlock(original.block.number, finalized.number,
+    status, b => statusAt(b.hash), rpc);
+  const start = block.number;
   const kind = status === 1 ? "release" : "refund";
   requireMatch(
     kind === "release"
@@ -615,18 +853,16 @@ export async function discoverBaseBullSettlement(
       : block.timestamp > BigInt(terms.expires_at_seconds),
   );
   const eventTopic = kind === "release" ? released : refunded;
-  const logs = z
-    .array(positionedLog)
-    .length(1)
-    .parse(
-      await rpc("eth_getLogs", [
-        {
-          address: agreement,
-          blockHash: block.hash,
-          topics: [eventTopic, "0x" + id],
-        },
-      ]),
-    );
+  const logs = nodeReply(
+    z.array(positionedLog).length(1),
+    await rpc("eth_getLogs", [
+      {
+        address: agreement,
+        blockHash: block.hash,
+        topics: [eventTopic, "0x" + id],
+      },
+    ]),
+  );
   const [event] = logs;
   const beneficiary = kind === "release" ? terms.payee : terms.payer;
   requireMatch(
@@ -642,18 +878,19 @@ export async function discoverBaseBullSettlement(
         event.transactionIndex > original.fundingIndex),
   );
   const tx = event.transactionHash;
-  const observed = await observeBaseBullSettlement(
-    terms,
-    lock.agreement_id,
-    kind,
-    tx,
-    rpc,
+  let observed = traceRpc ? null : await observeSettlement(
+    terms, lock.agreement_id, kind, tx, rpc,
   );
-  if (!observed) return null;
-  const raw = claimTransaction
-    .extend({ blockNumber: quantity, transactionIndex: quantity })
-    .parse(await rpc("eth_getTransactionByHash", [tx]));
-  const verifiedReceipt = receiptSchema.parse(
+  if (!traceRpc && !observed) return null;
+  const raw = nodeReply(
+    claimTransaction.extend({
+      blockNumber: quantity,
+      transactionIndex: quantity,
+    }),
+    await rpc("eth_getTransactionByHash", [tx]),
+  );
+  const verifiedReceipt = nodeReply(
+    receiptSchema,
     await rpc("eth_getTransactionReceipt", [tx]),
   );
   requireMatch(
@@ -661,17 +898,51 @@ export async function discoverBaseBullSettlement(
       raw.blockHash === block.hash &&
       raw.blockNumber === start &&
       raw.from === verifiedReceipt.from &&
-      raw.to === agreement &&
       raw.value === 0n &&
-      raw.input === (kind === "release" ? "0x37bdc99b" : "0x278ecde1") + id &&
       raw.transactionIndex === event.transactionIndex &&
       verifiedReceipt.transactionIndex === event.transactionIndex &&
       verifiedReceipt.blockHash === block.hash &&
       verifiedReceipt.transactionHash === tx &&
-      observed.receipt.block_hash === block.hash &&
-      observed.receipt.block_number === Number(start) &&
       block.timestamp <= BigInt(Number.MAX_SAFE_INTEGER),
   );
+  const expectedInput = (kind === "release" ? "0x37bdc99b" : "0x278ecde1") + id;
+  let trace_provenance: ReturnType<typeof matchBaseBullIndirectTrace> | undefined;
+  if (traceRpc) {
+    if (raw.to === agreement) return null;
+    requireMatch(raw.to === verifiedReceipt.to && raw.blockNumber === verifiedReceipt.blockNumber);
+    const canonical = await finalizedReceiptAt(tx, rpc, raw.to);
+    const replay = await finalizedReceiptAt(tx, traceRpc, raw.to);
+    if (!canonical || !replay) return null;
+    requireMatch(sameTerminalReceipt(canonical.receipt, verifiedReceipt) &&
+      sameTerminalReceipt(canonical.receipt, replay.receipt) &&
+      canonical.block.hash === block.hash &&
+      canonical.block.timestamp === block.timestamp &&
+      replay.block.timestamp === block.timestamp);
+    const trace = await traceRpc("debug_traceTransaction", [tx, {
+      tracer: "callTracer", timeout: "5s",
+      tracerConfig: { onlyTopCall: false, withLog: true },
+    }]);
+    if (trace === null) return null;
+    trace_provenance = matchBaseBullIndirectTrace(trace, {
+      transaction_hash: tx, block_hash: block.hash,
+      outer_from: raw.from, outer_to: raw.to, outer_input: raw.input,
+      agreement, token: terms.token, expected_input: expectedInput,
+      terminal_topic: eventTopic, credit_topic: owed, transfer_topic: transfer,
+      logs: canonical.receipt.logs,
+    });
+    const after = await finalizedReceiptAt(tx, rpc, raw.to);
+    const replayAfter = await finalizedReceiptAt(tx, traceRpc, raw.to);
+    if (!after || !replayAfter) return null;
+    requireMatch(sameTerminalReceipt(canonical.receipt, after.receipt) &&
+      sameTerminalReceipt(canonical.receipt, replayAfter.receipt) &&
+      after.block.timestamp === block.timestamp &&
+      replayAfter.block.timestamp === block.timestamp);
+    observed = await observeSettlementFromProof(terms, lock.agreement_id, kind, tx, after, rpc);
+  } else {
+    requireMatch(raw.to === agreement && raw.input === expectedInput);
+  }
+  requireMatch(observed && observed.receipt.block_hash === block.hash &&
+    observed.receipt.block_number === Number(start));
   // A reorged or absent review checkpoint cannot unlock the delivered bytes.
   let priorReview = false;
   if (
@@ -687,9 +958,10 @@ export async function discoverBaseBullSettlement(
     lock,
     observed,
     priorReview,
-    caller: raw.from,
+    caller: trace_provenance?.internal_caller ?? raw.from,
     transaction_index: Number(raw.transactionIndex),
     block_timestamp_seconds: Number(block.timestamp),
+    ...(trace_provenance ? { trace_provenance } : {}),
   };
 }
 
@@ -708,13 +980,18 @@ const creditHistoryChunk = 2048n;
 const creditHistoryMaxBlocks = 131072n;
 const creditHistoryMaxLogs = 2048;
 export async function observeBaseBullExclusiveCreditHistory(
+  ...args: Parameters<typeof exclusiveCreditHistory>
+) {
+  return notYet(exclusiveCreditHistory(...args));
+}
+async function exclusiveCreditHistory(
   terms: BaseBullFundingTerms,
   original: BaseBullCredit,
   rpc: BullBaseRpc,
   checkpoints?: SqlLike,
 ) {
   const credit = original.receipt;
-  const refreshed = await observeBaseBullSettlement(
+  const refreshed = await observeSettlement(
     terms, credit.agreement_id, credit.kind, credit.transaction_hash, rpc,
   );
   if (!refreshed || refreshed.type !== "credit") return null;
@@ -730,7 +1007,7 @@ export async function observeBaseBullExclusiveCreditHistory(
     refreshed.receipt.contract === credit.contract &&
     refreshed.transaction_index === original.transaction_index,
   );
-  const finalized = headerSchema.parse(await rpc("eth_getBlockByNumber", ["finalized", false]));
+  const finalized = nodeReply(headerSchema, await rpc("eth_getBlockByNumber", ["finalized", false]));
   const first = BigInt(credit.block_number);
   const index = BigInt(original.transaction_index);
   if (first < baseV5DeploymentBlock || first > finalized.number ||
@@ -769,7 +1046,7 @@ export async function observeBaseBullExclusiveCreditHistory(
     const to = from + creditHistoryChunk - 1n < endBlock
       ? from + creditHistoryChunk - 1n : endBlock;
     const scan = async (topics: string[], start: bigint) => {
-      const logs = positioned.parse(await rpc("eth_getLogs", [{
+      const logs = nodeReply(positioned, await rpc("eth_getLogs", [{
         address: agreement, topics, fromBlock: blockHex(start), toBlock: blockHex(to),
       }]));
       scannedLogs += logs.length;

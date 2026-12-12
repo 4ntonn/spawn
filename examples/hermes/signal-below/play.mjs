@@ -1,12 +1,12 @@
 import {start,step,active,powered,maps,spikes,plate,keyAt,exit,W,H,PLAYING} from "./game.mjs";
   const $=selector=>document.querySelector(selector),canvas=$('canvas'),ctx=canvas.getContext('2d'),T=32;
-  const status=$('#status'),inventory=$('#inventory');
+  const status=$('#status'),inventory=$('#inventory'),startButton=$('#start');
   const art=window.SIGNAL_ART,frames=Object.fromEntries(art.frames.map(f=>[f.id,f]));
   let state=null,last=performance.now(),held=null;
-  function sprite(id,x,y){const f=frames[id];x*=T;y*=T;f.pixels.forEach((v,i)=>{ctx.fillStyle=art.palette[v];ctx.fillRect(x+(i%f.width)*T/f.width,y+Math.floor(i/f.width)*T/f.height,T/f.width,T/f.height);});}
+  function sprite(id,x,y){const f=frames[id],w=T/f.width,h=T/f.height;x*=T;y*=T;f.pixels.forEach((v,i)=>{ctx.fillStyle=art.palette[v];ctx.fillRect(x+i%f.width*w,y+(i/f.width|0)*h,w,h);});}
   function draw(){
     if(!state)return;
-    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.clearRect(0,0,W*T,H*T);
     for(let y=0;y<H;y++)for(let x=0;x<W;x++)sprite(maps[state.room][y][x]==='#'?'wall':'floor',x,y);
     if(state.room===1)for(const [x,y] of spikes){sprite(active(state.time)?'spike':'floor',x,y);if(!active(state.time)){ctx.fillStyle='#c29564';ctx.fillRect(x*T+4,y*T+24,24,3);}}
     if(state.room===2){
@@ -21,13 +21,16 @@ import {start,step,active,powered,maps,spikes,plate,keyAt,exit,W,H,PLAYING} from
     inventory.textContent=state.hasKey?'KEY ✓':'KEY —';
   }
   function act(action){if(state)state=step(state,action,0);draw();}
-  function restart(){held=null;state=start();last=performance.now();$('#start').textContent='Retry';canvas.focus();draw();}
-  $('#start').onclick=restart;
-  for(const b of document.querySelectorAll('[data-move]')){b.onpointerdown=()=>{held=b.dataset.move;act(held);};b.onclick=()=>act(b.dataset.move);}
+  function restart(){held=null;state=start();last=performance.now();startButton.textContent='Retry';canvas.focus();draw();}
+  startButton.onclick=restart;
+  for(const b of document.querySelectorAll('[data-move]')){const move=b.dataset.move;b.onpointerdown=()=>act(held=move);b.onclick=()=>act(move);}
   const dirs={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right'};
-  document.onkeydown=e=>{const k=e.key.toLowerCase();if(k==='enter'&&(!state||state.phase!==PLAYING)){e.preventDefault();restart();}else if(dirs[k]){e.preventDefault();held=dirs[k];act(held);}else if(k===' '){e.preventDefault();held=null;}};
+  document.onkeydown=e=>{const k=e.altKey||e.ctrlKey||e.metaKey?'':e.key.toLowerCase(),move=dirs[k];
+    if(!move&&k!==' '&&!(k==='enter'&&state?.phase!==PLAYING))return;
+    e.preventDefault();
+    if(move)act(held=move);else if(k===' ')held=null;else restart();};
   document.onkeyup=e=>{if(dirs[e.key.toLowerCase()]===held)held=null;};
   window.onpointerup=window.onpointercancel=window.onblur=()=>held=null;
   document.onvisibilitychange=()=>{held=null;last=performance.now();};
-  function tick(now){const dt=now>last?Math.min((now-last)/1000,.1):0;last=now;if(state&&state.phase===PLAYING&&!document.hidden){state=step(state,'wait',dt);if(held)state=step(state,held,0);draw();}requestAnimationFrame(tick);}
+  function tick(now){const dt=now>last?Math.min((now-last)/1000,.1):0;last=now;if(state?.phase===PLAYING&&!document.hidden){state=step(state,'wait',dt);if(held)state=step(state,held,0);draw();}requestAnimationFrame(tick);}
   requestAnimationFrame(tick);

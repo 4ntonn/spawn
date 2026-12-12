@@ -13,6 +13,18 @@ type Mandate = { allows(request: Readonly<BullBaseAttestationRequest>): boolean 
 type Row = { order_id: string; sender: string; nonce: number; body: string;
   signed: string | null; tx_hash: string | null; receipt: string | null };
 function check(ok: unknown, code: string): asserts ok { assert(ok, code, 409); }
+function parseUint256(value: unknown): bigint {
+  if (typeof value !== "string" || !/^(0|[1-9][0-9]{0,77})$/.test(value)) throw Error();
+  const n = BigInt(value);
+  if (n >= 1n << 256n) throw Error();
+  return n;
+}
+function hasMandate(mandate: unknown): mandate is Mandate {
+  return mandate !== null && typeof mandate === "object" && typeof (mandate as Mandate).allows === "function";
+}
+function requireMandate(mandate: Mandate, request: BullBaseAttestationRequest) {
+  check(hasMandate(mandate) && mandate.allows(Object.freeze({ ...request })) === true, "BULL_WALLET_MANDATE_REQUIRED");
+}
 
 function saved(sql: SqlLike, id: string) {
   const row = rows<Row>(sql, "SELECT * FROM bull_attestation_wallet_requests WHERE order_id=?", id)[0];
@@ -21,11 +33,19 @@ function saved(sql: SqlLike, id: string) {
     const request = JSON.parse(row.body) as BullBaseAttestationRequest;
     const { request_id, ...body } = request;
     const tx = Transaction.from(request.unsigned_transaction);
-    if (hash(body) !== request_id || request.order_id !== row.order_id || request.sender !== row.sender ||
+    const additional = parseUint256(request.additional_fee_bound_wei);
+    const prior = parseUint256(request.prior_gas_bound_wei);
+    const bound = parseUint256(request.attestation_gas_bound_wei);
+    const aggregate = parseUint256(request.aggregate_gas_bound_wei);
+    const maxGas = parseUint256(request.max_gas_cost_wei);
+    if (request.schema !== "spawn.bull-base-attestation-wallet-request.v1" ||
+      hash(body) !== request_id || request.order_id !== row.order_id || request.sender !== row.sender ||
+      !Number.isSafeInteger(request.anchor_block_number) || request.anchor_block_number < 0 ||
       tx.nonce !== row.nonce || tx.isSigned() || tx.unsignedSerialized !== request.unsigned_transaction ||
       tx.type !== 2 || tx.chainId !== 8453n || tx.to?.toLowerCase() !== request.to ||
       tx.value !== 0n || tx.data !== request.data || tx.maxFeePerGas === null ||
-      tx.gasLimit * tx.maxFeePerGas + BigInt(request.additional_fee_bound_wei) !== BigInt(request.attestation_gas_bound_wei) ||
+      tx.gasLimit * tx.maxFeePerGas + additional !== bound ||
+      prior + bound !== aggregate || aggregate > maxGas ||
       (row.signed === null) !== (row.tx_hash === null)) throw Error();
     if (row.signed !== null) {
       const signed = Transaction.from(row.signed);
@@ -75,6 +95,7 @@ export class BullBaseAttestationWalletJournal {
     return order;
   }
   async prepare(id: string, gas: BullBaseGas, additional: string, mandate: Mandate, rpc: BullBaseRpc) {
+    check(hasMandate(mandate), "BULL_WALLET_MANDATE_REQUIRED");
     const order = this.order(id);
     this.buyer.requireAttestationFeeCoverage(order);
     const old = this.read(id);
@@ -85,7 +106,7 @@ export class BullBaseAttestationWalletJournal {
       this.buyer.requireAttestationFeeCoverage(latest);
       const request = prepareBaseBullAttestationRequest(latest, current?.request ?? observed, gas,
         additional, this.buyer, Math.floor(this.now() / 1000));
-      check(mandate.allows(Object.freeze({...request})) === true, "BULL_WALLET_MANDATE_REQUIRED");
+      requireMandate(mandate, request);
       if (current) {
         check(request.request_id === current.request.request_id, "BULL_ORIGINAL_ATTESTATION_REQUIRED");
         return current.request;
@@ -105,7 +126,7 @@ export class BullBaseAttestationWalletJournal {
       const row = this.read(id);
       check(row, "BULL_ORIGINAL_ATTESTATION_REQUIRED");
       const { request } = row;
-      check(mandate.allows(Object.freeze({...request})) === true, "BULL_WALLET_MANDATE_REQUIRED");
+      requireMandate(mandate, request);
       check(typeof raw === "string" && raw.length <= 4098 && /^0x02(?:[0-9a-fA-F]{2})+$/.test(raw),
         "BULL_ATTESTATION_SIGNATURE_MISMATCH");
       let signed: Transaction;

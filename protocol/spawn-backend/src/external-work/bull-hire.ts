@@ -4,6 +4,7 @@ import bs58 from "bs58";
 import { z } from "zod";
 import { assert, DomainError, hash } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
+import { BullProviderRateLimited } from "./bull-provider-rate";
 import type { AgentConversationStore } from "./agent-conversations";
 import { idSchema } from "./contracts";
 import { boundedBytes } from "./request-body";
@@ -128,6 +129,15 @@ export function prepareBullHire(
     );
     return address.toLowerCase();
   });
+  // The pinned stablecoin and agreement deployment are not wallets. The Base
+  // signer already refuses them; an escrow naming one could never be settled.
+  assert(
+    parties.every(
+      (address) => address !== config.token && address !== config.agreement,
+    ),
+    "BULL_HIRE_INVALID_WALLET",
+    422,
+  );
   assert(
     new Set(parties).size === 3,
     "BULL_HIRE_DISTINCT_WALLETS_REQUIRED",
@@ -187,11 +197,11 @@ const quoteSchema = z.object({
     .max(2),
 });
 
-export async function readBullHireQuote(plan: Plan) {
+export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) {
   const { request, micro } = plan;
   let response: Response, raw: unknown;
   try {
-    response = await fetch(
+    response = await read(
       "https://www.bull.family/api/v1/templates",
       workerOutboundInit({
         method: "POST",
@@ -200,10 +210,18 @@ export async function readBullHireQuote(plan: Plan) {
         signal: AbortSignal.timeout(10_000),
       }),
     );
-    if (!response.ok) throw new Error("Bull planner unavailable");
+    if (!response.ok) {
+      // Release the refused reply's connection; its body is never read.
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Bull planner unavailable");
+    }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
     raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
+  } catch (error) {
+    if (error instanceof BullProviderRateLimited)
+      throw new DomainError("BULL_PROVIDER_RATE_LIMITED", 429, true, "Bull provider rate limited", {
+        retryable: true, details: { retry_at_ms: error.retryAtMs, ...(error.reason ? { reason: error.reason } : {}) },
+      });
     throw new DomainError("BULL_HIRE_PLANNER_UNAVAILABLE", 502, true);
   }
   const parsed = quoteSchema.safeParse(raw);

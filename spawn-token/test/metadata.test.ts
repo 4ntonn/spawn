@@ -13,11 +13,13 @@ describe('public metadata',()=>{
   it(`rejects ${field} rather than silently publishing it`,()=>expect(()=>api.validatePublicMetadata({...publicValue,[field]:'private'})).toThrow(/FIELD/));
  }
  it.each(['http://assets.example.org/a','https://user:secret@assets.example.org/a','https://@assets.example.org/a','https://:@assets.example.org/a','https:@assets.example.org/a','https:/@assets.example.org/a','https:///@assets.example.org/a','https:\\\\@assets.example.org/a','https://127.0.0.1/a','https://localhost/a','https://[::1]/a','https://10.0.0.1/a','https://localhost./a','https://sub.localhost./a','https://foo.local./a','https://foo.internal./a','https://foo.test./a','https://foo.invalid./a','https://127.0.0.1./a','https://10.0.0.1./a'])('rejects non-public HTTPS image %s',(image)=>expect(()=>api.validatePublicMetadata({...publicValue,image})).toThrow(/URL/));
-  it('allows @ inside the URL path when authority has no userinfo',()=>expect(api.validatePublicMetadata({...publicValue,image:'https://assets.example.org/a@b'}).image).toBe('https://assets.example.org/a@b'));
+  it.each(['https://assets.example.org/image .png','https://assets.example.org/a<b>.png','https://assets.example.org/%zz.png','https://assets.example.org/%2.png','https://assets.example.org/café.png','https://assets.example.org/🦄.png'])('rejects raw URL characters WHATWG parsing would rewrite %s',(image)=>expect(()=>api.validatePublicMetadata({...publicValue,image})).toThrow(/INVALID_PUBLIC_URL/));
+it('allows @ inside the URL path when authority has no userinfo',()=>expect(api.validatePublicMetadata({...publicValue,image:'https://assets.example.org/a@b'}).image).toBe('https://assets.example.org/a@b'));
  it('enforces UTF8 byte lengths instead of string code-unit lengths',()=>expect(()=>api.validatePublicMetadata({...publicValue,name:'🦄'.repeat(9)})).toThrow(/NAME/));
  it('rejects symbol over 13 bytes',()=>expect(()=>api.validatePublicMetadata({...publicValue,symbol:'S'.repeat(14)})).toThrow(/SYMBOL/));
  it('does not coerce showName',()=>expect(()=>api.validatePublicMetadata({...publicValue,showName:'true'})).toThrow(/METADATA/));
  it('requires bounded description',()=>expect(()=>api.validatePublicMetadata({...publicValue,description:'x'.repeat(2049)})).toThrow(/DESCRIPTION/));
+ it.each(['SPWN\u202eNWPS','A\u0085B','A\u2066B'])('rejects C1 and bidi controls in token name %s',(name)=>expect(()=>api.validatePublicMetadata({...publicValue,name})).toThrow(/NAME/));
  it('canonicalizes object ordering for intent hashes',()=>expect(api.canonicalJson({b:1,a:{d:3,c:2}})).toBe('{"a":{"c":2,"d":3},"b":1}'));
  it('omits explicit undefined website so validated metadata stays canonicalizable',()=>{
   const { website: _omitted, ...withoutWebsite } = publicValue;

@@ -28,6 +28,14 @@ function isRealCalendarTimestamp(value: string): boolean {
   );
 }
 
+// valibot's isoTimestamp also admits offsets such as `+00` or ` +00:00` that
+// Date.parse cannot read (NaN), so an acceptedAt in that form would pass the
+// schema yet be unusable by any consumer comparing it as an instant (the
+// monid contracts already refuse the same forms). Require a finite parse.
+export function isReadableTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+
 const preferenceHash = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 export const workPreferenceSchema = v.strictObject({
   version: v.literal('spawn.accepted-work-preference.v1'), selectionId: identifier, releaseId: identifier, operationId: identifier,
@@ -71,7 +79,8 @@ export interface NativeDispatchIntent {
 }
 export const receiptSchema = v.strictObject({
   submissionId: identifier,
-  acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_RECEIPT_TIMESTAMP')),
+  acceptedAt: v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_RECEIPT_TIMESTAMP'),
+    v.check(isReadableTimestamp, 'INVALID_RECEIPT_TIMESTAMP')),
   uid: identifier,
   deduplicated: v.optional(v.boolean()),
 });
@@ -161,6 +170,18 @@ export function requireCondition(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
 }
 
+export function nativeConversationError(value: unknown, fallbackCode: string): Error {
+  try {
+    if (value instanceof Error) {
+      const message = value.message;
+      if (typeof message === 'string' && message.startsWith('NATIVE_')) return value;
+    }
+  } catch {
+    // Error inspection can itself throw when the conversation provider supplies the value.
+  }
+  return new Error(fallbackCode);
+}
+
 export function interruptible<T>(
   pending: Promise<T>,
   deadline: number,
@@ -180,6 +201,7 @@ export function interruptible<T>(
   }
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (complete: () => void) => {
       if (settled) return;
       settled = true;
@@ -188,11 +210,25 @@ export function interruptible<T>(
       complete();
     };
     const abort = () => finish(() => reject(new Error(codes.aborted)));
-    const timer = setTimeout(
-      () => finish(() => reject(new Error(codes.deadlineExceeded))),
-      Math.min(60_000, Math.max(0, deadline - Date.now())),
-    );
+    // Deadlines can be minutes out, so cap each timer arm at 60s and re-arm
+    // instead of rejecting when the first arm fires before the deadline.
+    const arm = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        finish(() => reject(new Error(codes.deadlineExceeded)));
+        return;
+      }
+      timer = setTimeout(arm, Math.min(60_000, remaining));
+    };
+    arm();
     signal?.addEventListener('abort', abort, { once: true });
+    // arm() can settle synchronously when the deadline passes between the
+    // deadline pre-check and its own clock read; finish() then ran before this
+    // listener existed, so its cleanup missed it. Remove it here instead.
+    if (settled) {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
     pending.then(
       value => finish(() => resolve(value)),
       error => finish(() => reject(error)),
@@ -201,8 +237,23 @@ export function interruptible<T>(
 }
 
 export function canonicalJson(input: unknown): string {
+  // Depth alone does not bound expansion: a shared-object DAG (the same child
+  // referenced from both keys, ~20 levels deep) or an array repeating one long
+  // string expands to tens/hundreds of millions of output characters from a
+  // tiny in-memory graph, and callers only size-check the finished string
+  // (wire bytes, selector, tool arguments). Charge every visited node plus
+  // every string/key character against one budget well above the largest
+  // legitimate input (a research binding basis is ~164k characters) and fail
+  // closed before materializing the expansion.
+  let budget = 1_000_000;
+  const charge = (units: number) => {
+    budget -= units;
+    requireCondition(budget >= 0, 'NATIVE_JSON_TOO_LARGE');
+  };
   const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
+    charge(1);
+    if (typeof value === 'string') charge(value.length);
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
@@ -228,13 +279,16 @@ export function canonicalJson(input: unknown): string {
     return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, descriptor]) => `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`)
+      .map(([key, descriptor]) => { charge(key.length); return `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`; })
       .join(',')}}`;
   };
   return encode(input, 0);
 }
 
 export async function sha256(text: string): Promise<string> {
+  // TextEncoder replaces lone surrogates with U+FFFD, so distinct strings
+  // would hash alike; refuse text that has no UTF-8 encoding.
+  requireCondition(typeof text === 'string' && text.isWellFormed(), 'NATIVE_HASH_TEXT_INVALID');
   const bytes = new TextEncoder().encode(text);
   return 'sha256:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     byte => byte.toString(16).padStart(2, '0')).join('');
@@ -260,10 +314,45 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
+  let ownKeys: Array<string | symbol>;
+  try {
+    requireCondition(isPlainObject(value), 'NATIVE_BINDING_INVALID');
+    ownKeys = Reflect.ownKeys(value);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'NATIVE_BINDING_INVALID') throw error;
+    throw new Error('NATIVE_BINDING_INVALID');
+  }
+  const copy: Record<string, unknown> = Object.create(null);
+  for (const key of ownKeys) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new Error('NATIVE_BINDING_INVALID');
+    }
+    // Workers RPC adds a non-enumerable disposer to every object it returns.
+    if (key === Symbol.dispose && desc?.enumerable === false) continue;
+    requireCondition(typeof key === 'string', 'NATIVE_BINDING_INVALID');
+    requireCondition(desc !== undefined && desc.enumerable && 'value' in desc, 'NATIVE_BINDING_INVALID');
+    copy[key] = desc.value;
+  }
+  return copy;
+}
+
 export function parseBinding(raw: unknown, bindingRef?: string): NativeWorkBinding {
-  // valibot reads inherited fields, so a binding must be a plain object of its own fields.
-  requireCondition(isPlainObject(raw), 'NATIVE_BINDING_INVALID');
-  const binding = v.parse(bindingSchema, raw);
+  // valibot reads inherited fields and getters, so snapshot own enumerable data descriptors
+  // into null-prototype objects before schema validation, matching parseResearchBinding.
+  const ownBinding = snapshotOwnDataObject(raw);
+  if (Object.prototype.hasOwnProperty.call(ownBinding, 'work_preference') && ownBinding.work_preference !== undefined) {
+    const ownPref = snapshotOwnDataObject(ownBinding.work_preference);
+    requireCondition(Object.prototype.hasOwnProperty.call(ownPref, 'source'), 'NATIVE_BINDING_INVALID');
+    requireCondition(Object.prototype.hasOwnProperty.call(ownPref, 'recipient'), 'NATIVE_BINDING_INVALID');
+    ownPref.source = snapshotOwnDataObject(ownPref.source);
+    ownPref.recipient = snapshotOwnDataObject(ownPref.recipient);
+    ownBinding.work_preference = ownPref;
+  }
+  const binding = v.parse(bindingSchema, ownBinding);
   requireCondition(bindingRef === undefined || binding.binding_ref === bindingRef, 'NATIVE_BINDING_MISMATCH');
   return binding;
 }

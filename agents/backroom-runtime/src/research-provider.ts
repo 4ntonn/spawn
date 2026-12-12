@@ -8,10 +8,44 @@ import { nativeExecutionContext } from './execution-context.ts';
 import { parseResearchBinding, researchReplySchema } from './research-contracts.ts';
 import { selectResearchOriginal } from './research-wire.ts';
 
+function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    void pending.catch(() => {});
+    return Promise.reject(new Error('NATIVE_RESEARCH_ABORTED'));
+  }
+  if (!signal) return pending;
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      complete();
+    };
+    const onAbort = () => finish(() => reject(new Error('NATIVE_RESEARCH_ABORTED')));
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      value => finish(() => resolve(value)),
+      error => finish(() => reject(error)),
+    );
+  });
+}
+
+function safeModelId(model: unknown): string {
+  try {
+    if (model === null || typeof model !== 'object') return '';
+    const id = (model as { id?: unknown }).id;
+    return typeof id === 'string' ? id : '';
+  } catch {
+    return '';
+  }
+}
+
 export function nativeResearchProvider(authority: () => NativeResearchAuthority): Provider {
   const stream: ProviderStreams['stream'] = (model, context, options) => {
     const output = createAssistantMessageEventStream(), execution = nativeExecutionContext();
     void (async () => {
+      const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
       requireCondition(typeof authority === 'function', 'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE');
       const native = authority();
       requireCondition(
@@ -45,24 +79,32 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
       );
       const instance = eventId ?? runtimeInstanceId;
       requireCondition(instance, 'NATIVE_RESEARCH_CONTEXT_REQUIRED');
-      const binding = await parseResearchBinding(await native.resolveConversation(instance));
+      requireCondition(!signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
+      const rawBinding = await abortable(Promise.resolve(native.resolveConversation(instance)), signal);
+      requireCondition(!signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
+      const binding = await parseResearchBinding(rawBinding);
       requireCondition(binding.conversation_id === instance, 'NATIVE_RESEARCH_CONTEXT_CHANGED');
+      requireCondition(!signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
+      requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
       const original = await selectResearchOriginal(binding, execution.callSite, model, context, options);
-      requireCondition(!options?.signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
+      requireCondition(!signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
       const result = v.parse(researchReplySchema, await interruptible(
         native.executeModel(original),
         binding.deadline_ms,
-        options?.signal,
+        signal,
         { aborted: 'NATIVE_RESEARCH_ABORTED', deadlineExceeded: 'NATIVE_RESEARCH_DEADLINE_EXCEEDED' },
       ));
       requireCondition(result.binding_hash === binding.binding_hash && result.wire_sha256 === binding.wire_sha256 &&
-        result.output_hash === await sha256(result.output), 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
-      requireCondition(!options?.signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
+        result.output_hash === await sha256(result.output) &&
+        // The binding caps this single funded call; a reply reporting more
+        // output tokens than the cap cannot describe the authorized call.
+        result.output_tokens <= binding.max_output_tokens, 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
+      requireCondition(!signal?.aborted, 'NATIVE_RESEARCH_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
       const message: AssistantMessage = {
         role: 'assistant', content: [{ type: 'text', text: result.output }],
-        api: NATIVE_RESEARCH_PROTOCOL, provider: NATIVE_RESEARCH_PROVIDER, model: model.id,
+        api: NATIVE_RESEARCH_PROTOCOL, provider: NATIVE_RESEARCH_PROVIDER, model: NATIVE_RESEARCH_MODEL,
         responseId: result.operation_id, stopReason: 'stop', timestamp: 0,
         usage: { input: result.input_tokens, output: result.output_tokens,
           cacheRead: 0, cacheWrite: 0, totalTokens: result.input_tokens + result.output_tokens,
@@ -77,7 +119,7 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
       const code = error instanceof Error && /^NATIVE_[A-Z_]+$/.test(error.message)
         ? error.message : 'NATIVE_RESEARCH_PROVIDER_FAILED';
       const reason = code === 'NATIVE_RESEARCH_ABORTED' ? 'aborted' : 'error';
-      const modelId = model !== null && typeof model === 'object' && typeof model.id === 'string' ? model.id : '';
+      const modelId = safeModelId(model);
       const message: AssistantMessage = {
         role: 'assistant', content: [], api: NATIVE_RESEARCH_PROTOCOL,
         provider: NATIVE_RESEARCH_PROVIDER, model: modelId,

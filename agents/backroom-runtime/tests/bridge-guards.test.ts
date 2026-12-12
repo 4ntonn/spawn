@@ -71,6 +71,26 @@ test('NativeRuntimeBridge forwards verified binding.binding_ref on valid read an
   ]);
 });
 
+test('NativeRuntimeBridge validates the conversation handle before prepare on send, but still stops the run on abort', async () => {
+  const binding = await fixtureBinding('bridge_bad_conv_handle');
+  const calls: string[] = [];
+  const brokenBridge = new NativeRuntimeBridge(
+    spyAuthority(calls, binding),
+    () => null as unknown as RuntimeConversation,
+  );
+  await assert.rejects(brokenBridge.send(binding.binding_ref), /NATIVE_CONVERSATION_UNAVAILABLE/);
+  await assert.rejects(brokenBridge.abort(binding.binding_ref), /NATIVE_CONVERSATION_UNAVAILABLE/);
+  // A failed send must not leave a prepared intent with no dispatch. A failed
+  // abort still stops the native run — stopping is the one effect that still
+  // works when the conversation handle is broken, and the refusal still
+  // surfaces because the conversation itself cannot be aborted.
+  assert.deepEqual(calls, [
+    `resolveWork:dispatch:${binding.binding_ref}`,
+    `resolveWork:abort:${binding.binding_ref}`,
+    `stop:${binding.binding_ref}`,
+  ]);
+});
+
 test('NativeRuntimeBridge fails closed with explicit error when authority or conversation factory is unavailable', async () => {
   const calls: string[] = [];
   assert.throws(
