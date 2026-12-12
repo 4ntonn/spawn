@@ -1,3 +1,4 @@
+import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -114,7 +115,7 @@ async function cli([operation, ...paths]) {
   return verifyDelivery(capture, draft, received);
 }
 
-if (import.meta.main) {
+if (isCliEntry(import.meta)) {
   try {
     const result = await cli(process.argv.slice(2));
     process.stdout.write(Buffer.isBuffer(result) ? result : JSON.stringify(result, null, 2) + '\n');

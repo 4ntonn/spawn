@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkCatalog } from './check-catalog.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('./check-catalog.mjs', import.meta.url));
@@ -137,6 +137,29 @@ test('rejects changes to each authority field, extra identity fields, and revoke
   assert.throws(() => run(extraAfter), /identity_extra_fields/);
 });
 
+test('rejects extra fields in the capture envelope, pages and tools', () => {
+  // qualification.md constructs the capture from exactly schema_version,
+  // before, after and pages, with pages carrying cursor/tools/nextCursor and
+  // tools only name and inputSchema, and says to strip everything else.
+  // Identity extra fields are already refused; an extra envelope, page or
+  // tool field (a pasted token, a drifted annotations block) must not pass
+  // silently either.
+  const envelope = fixture();
+  envelope.capture.access_token = 'secret_token';
+  assert.throws(() => run(envelope), /capture_extra_fields/);
+
+  const page = fixture();
+  page.capture.pages[0].extra = 'x';
+  assert.throws(() => run(page), /page_extra_fields/);
+
+  const tool = fixture();
+  tool.capture.pages[0].tools[0].annotations = { readOnlyHint: false };
+  assert.throws(() => run(tool), /tool_extra_fields/);
+
+  // The unmodified fixture still compares clean.
+  assert.equal(run(fixture()).overallMatch, true);
+});
+
 test('rejects incomplete, duplicated, reordered, cyclic, mismatched, and excessive pagination', () => {
   const cases = [
     [p => p.pop(), /incomplete_catalog/],
@@ -238,6 +261,24 @@ test('schema equality is key-order insensitive for JSON values', () => {
   const r = run(f);
   assert.equal(r.all_in_scope.matches, true);
   assert.equal(r.overallMatch, true);
+});
+
+test('bounds canonical expansion of shared-object schemas instead of expanding exponentially', () => {
+  // A shared-object DAG is not a cycle: the same sub-object referenced twice
+  // per level doubles the canonical form each level, so depth 30 (inside the
+  // depth cap) would expand to billions of nodes and hang the comparison.
+  let dag = { type: 'string' };
+  for (let i = 0; i < 30; i++) dag = { a: dag, b: dag };
+  const f = fixture();
+  f.capture.pages[0].tools[0].inputSchema = dag;
+  assert.throws(() => run(f), /schema_value_invalid/);
+
+  // Modest sharing is still a legitimate schema and compares by value.
+  const shared = { type: 'string' };
+  const g = fixture();
+  g.contract.tools[0].inputSchema = { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } } };
+  g.capture.pages[0].tools[0].inputSchema = { type: 'object', properties: { a: shared, b: shared } };
+  assert.equal(run(g).all_in_scope.matches, true);
 });
 
 test('rejects non-JSON schema values instead of treating them as equal', () => {
@@ -484,6 +525,49 @@ test('CLI still compares when it is reached through a symlinked directory', () =
   });
 });
 
+test('CLI does not run when imported by an inline caller', () => {
+  // The inline caller's first argument lands in process.argv[1]; comparing it
+  // to this file alone mistook the import for a CLI run, printing
+  // comparison_refused and setting the caller's exit code to 2.
+  withTempDir(dir => {
+    const aliasDir = join(dir, 'linked-connectors');
+    symlinkSync(dirname(CLI_PATH), aliasDir, process.platform === 'win32' ? 'junction' : 'dir');
+    for (const entry of [CLI_PATH, join(aliasDir, 'check-catalog.mjs')]) {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          'import { pathToFileURL } from \'node:url\'; await import(pathToFileURL(process.argv[1]).href);',
+          entry,
+        ],
+        { encoding: 'utf8' },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(result.stderr, '');
+    }
+  });
+});
+
+test('CLI still runs for a file: URL entry, including when preloaded', () => {
+  // --entry-url hands argv[1] over as a file: URL; resolving it as a path
+  // never matched this file, so the comparison silently exited 0, which
+  // qualification.md defines as "everything matched". A preloaded module
+  // also reports import.meta.main === false, so the fallback must convert
+  // the URL before comparing real paths.
+  const entryUrl = pathToFileURL(CLI_PATH).href;
+  for (const args of [
+    ['--entry-url', entryUrl],
+    ['--import', CLI_PATH, '--entry-url', entryUrl],
+    ['--import', CLI_PATH, CLI_PATH],
+  ]) {
+    const result = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /"reason":"usage_error"/);
+  }
+});
+
 test('CLI exit codes 0, 1, 2 with sanitized stderr and bounded file reads', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
 
@@ -688,4 +772,22 @@ test('rejects sparse arrays, non-plain/inherited objects, accessor properties, a
   infSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
   infSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.POSITIVE_INFINITY };
   assert.throws(() => run(infSchema), /schema_value_invalid/);
+});
+
+test('contract tool and scope lists are bounded like the capture side', () => {
+  const { contract, capture } = fixture();
+  const manyTools = {
+    ...contract,
+    tools: Array.from({ length: 257 }, (_, i) => ({
+      name: 'tool_' + i, required_scopes: [], inputSchema: { type: 'object' },
+    })),
+  };
+  assert.throws(() => checkCatalog(capture, manyTools), /contract_invalid/);
+  const manyScopes = structuredClone(contract);
+  manyScopes.tools[0].required_scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  assert.throws(() => checkCatalog(capture, manyScopes), /contract_invalid/);
+  const wideIdentity = structuredClone(capture);
+  wideIdentity.before.scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  wideIdentity.after = structuredClone(wideIdentity.before);
+  assert.throws(() => checkCatalog(wideIdentity, contract), /identity_sets_invalid/);
 });

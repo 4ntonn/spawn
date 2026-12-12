@@ -415,6 +415,14 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
   await assert.rejects(data.inspect(), /invalid_json/);
 });
 
+test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
+  const data = await fixture(t);
+  for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
+  }
+});
+
 test('a pilot manifest with duplicate JSON keys is refused', async t => {
   const data = await fixture(t);
   const raw = encoded(data.manifest).toString().replace(
