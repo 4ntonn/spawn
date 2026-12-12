@@ -59,7 +59,7 @@ export interface ReceiptRpc {
   getGenesisHash(): Promise<string>;
   getSignatureStatus(signature: string): Promise<SignatureObservation | null>;
   getTransaction(signature: string): Promise<ChainTransaction | null>;
-  getAccount(address: string, minimum_slot: number): Promise<AccountInfo<Buffer> | null>;
+  getAccount(address: string, minimum_slot: number): Promise<AccountInfo<Uint8Array> | null>;
 }
 export interface VerifiedReceipt {
   intent_id: string; parameters_hash: string; message_hash: string; transaction_signature: string;

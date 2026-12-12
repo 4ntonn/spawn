@@ -4,6 +4,7 @@ import {
   contentWorkflowEntry,
   contentWorkflowEvaluation,
   storedContentWorkflowEntry,
+  storedContentWorkflowEvaluation,
   type ContentWorkflowEntry,
   type ContentWorkflowEvaluation,
 } from "../../../src/api/contentWorkflowSchemas";
@@ -18,6 +19,11 @@ type RecordRow = {
   body: string;
   body_hash: string;
 };
+type RecordSnapshot = {
+  body: string;
+  bodyHash: string;
+  parsed: Record<string, unknown>;
+};
 /** One set of checks serves both paths: a stored row that fails is corrupt
  * (500), a caller's record that fails is invalid (422) and is never stored. */
 type Refusal = readonly [code: string, status: number];
@@ -27,10 +33,16 @@ const INVALID: Refusal = ["CONTENT_WORKFLOW_RECORD_INVALID", 422];
 /** Immutable, bounded procedural knowledge. The caller owns the same-SQL
  * session transaction; this store never schedules work or admits inference. */
 export class ContentWorkflowRecords {
+  private readonly scope: Scope;
+
   constructor(
     private readonly sql: SqlLike,
-    private readonly scope: Scope,
+    scope: Scope,
   ) {
+    this.scope = {
+      owner_id: scope.owner_id,
+      project_id: scope.project_id,
+    };
     sql.exec(
       "CREATE TABLE IF NOT EXISTS content_workflow_records(kind TEXT NOT NULL,id TEXT NOT NULL,owner TEXT NOT NULL,project TEXT NOT NULL,room TEXT NOT NULL,workflow TEXT NOT NULL,body TEXT NOT NULL,body_hash TEXT NOT NULL,PRIMARY KEY(owner,project,room,kind,id))",
     );
@@ -40,6 +52,11 @@ export class ContentWorkflowRecords {
   }
 
   private decode<T>(schema: z.ZodType<T>, row: RecordRow, [code, status]: Refusal): T {
+    assert(
+      typeof row.body === "string" && typeof row.body_hash === "string",
+      code,
+      status,
+    );
     assert(
       bytes(row.body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
       code,
@@ -81,7 +98,11 @@ export class ContentWorkflowRecords {
     definition: CreatorDefinition,
     refusal: Refusal = CORRUPT,
   ): ContentWorkflowEvaluation {
-    const value = this.decode(contentWorkflowEvaluation, row, refusal);
+    // A new evaluation meets the current rubric rule. A stored evaluation
+    // may predate the manual_pass rule; it stays readable so it cannot
+    // block its workflow's evaluations.
+    const schema = refusal === INVALID ? contentWorkflowEvaluation : storedContentWorkflowEvaluation;
+    const value = this.decode(schema, row, refusal);
     // The schema alone decides result against scores: manual_pass needs every
     // dimension at 3 or more, while needs_revision is valid at any score.
     // The schema cannot see the workflow definition, so the store also checks
@@ -164,6 +185,47 @@ export class ContentWorkflowRecords {
     )[0].n;
   }
 
+  /** Snapshot caller input in a single JSON pass so mutating getters cannot
+   * diverge across replay, limit, validation, and insert steps, and malformed
+   * or unserializable inputs fail closed with typed 422 errors. */
+  private snapshot(value: unknown): RecordSnapshot {
+    assert(value !== null && typeof value === "object", ...INVALID);
+    let isArray = false;
+    let body: string | undefined;
+    try {
+      isArray = Array.isArray(value);
+      if (!isArray) body = JSON.stringify(value);
+    } catch {
+      assert(false, ...INVALID);
+    }
+    assert(!isArray && typeof body === "string", ...INVALID);
+    assert(
+      bytes(body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
+      "CONTENT_WORKFLOW_RECORD_TOO_LARGE",
+      422,
+    );
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      assert(false, ...INVALID);
+    }
+    assert(
+      parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+      ...INVALID,
+    );
+    return {
+      body,
+      bodyHash: hash(parsed),
+      parsed: parsed as Record<string, unknown>,
+    };
+  }
+
+  private requireId(value: unknown): string {
+    assert(typeof value === "string" && value.length > 0, ...INVALID);
+    return value;
+  }
+
   /** A record ID is written once. Re-sending the stored record (same canonical
    * hash) is an idempotent replay; other content under that ID is a conflict. */
   private replayed(
@@ -171,7 +233,7 @@ export class ContentWorkflowRecords {
     id: string,
     room: string,
     workflow: string,
-    value: unknown,
+    bodyHash: string,
   ): boolean {
     const stored = rows<RecordRow>(
       this.sql,
@@ -184,7 +246,7 @@ export class ContentWorkflowRecords {
     )[0];
     if (!stored) return false;
     assert(
-      stored.workflow === workflow && stored.body_hash === hash(value),
+      stored.workflow === workflow && stored.body_hash === bodyHash,
       "CONTENT_WORKFLOW_RECORD_CONFLICT",
       409,
     );
@@ -196,19 +258,18 @@ export class ContentWorkflowRecords {
     id: string,
     room: string,
     workflow: string,
-    value: unknown,
+    snap: RecordSnapshot,
     definition?: CreatorDefinition,
   ) {
-    const body = JSON.stringify(value);
-    assert(
-      bytes(body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
-      "CONTENT_WORKFLOW_RECORD_TOO_LARGE",
-      422,
-    );
-    const body_hash = hash(value);
     // The reader's checks run on the row before it is stored, so nothing the
     // store would later report as corrupt is ever written.
-    const record: RecordRow = { id, room, workflow, body, body_hash };
+    const record: RecordRow = {
+      id,
+      room,
+      workflow,
+      body: snap.body,
+      body_hash: snap.bodyHash,
+    };
     if (kind === "workflow") this.entry(record, INVALID);
     else this.evaluation(record, definition!, INVALID);
     // No UPDATE or replacement path: source evidence and reviews remain exact.
@@ -220,64 +281,64 @@ export class ContentWorkflowRecords {
       this.scope.project_id,
       room,
       workflow,
-      body,
-      body_hash,
+      snap.body,
+      snap.bodyHash,
     );
   }
 
   add(entry: ContentWorkflowEntry): void {
+    const snap = this.snapshot(entry);
+    const workflowId = this.requireId(snap.parsed.workflow_id);
+    const roomId = this.requireId(snap.parsed.room_id);
     if (
       this.replayed(
         "workflow",
-        entry.workflow_id,
-        entry.room_id,
-        entry.workflow_id,
-        entry,
+        workflowId,
+        roomId,
+        workflowId,
+        snap.bodyHash,
       )
     )
       return;
     assert(
-      this.count(entry.room_id, "workflow") <
+      this.count(roomId, "workflow") <
         CONTENT_WORKFLOW_LIMITS.workflowsPerRoom,
       "CONTENT_WORKFLOW_LIBRARY_FULL",
       409,
     );
-    this.insert(
-      "workflow",
-      entry.workflow_id,
-      entry.room_id,
-      entry.workflow_id,
-      entry,
-    );
+    this.insert("workflow", workflowId, roomId, workflowId, snap);
   }
 
   addEvaluation(evaluation: ContentWorkflowEvaluation): void {
-    const room = evaluation.room_id;
-    const workflow = this.get(room, evaluation.workflow_id);
+    const snap = this.snapshot(evaluation);
+    const room = this.requireId(snap.parsed.room_id);
+    const workflowId = this.requireId(snap.parsed.workflow_id);
+    const evaluationId = this.requireId(snap.parsed.evaluation_id);
+    const workflow = this.get(room, workflowId);
     if (
       this.replayed(
         "evaluation",
-        evaluation.evaluation_id,
+        evaluationId,
         room,
-        evaluation.workflow_id,
-        evaluation,
+        workflowId,
+        snap.bodyHash,
       )
     )
       return;
     assert(
       this.count(room, "evaluation") <
         CONTENT_WORKFLOW_LIMITS.evaluationsPerRoom &&
-        this.count(room, "evaluation", evaluation.workflow_id) <
+        this.count(room, "evaluation", workflowId) <
           CONTENT_WORKFLOW_LIMITS.evaluationsPerWorkflow,
       "CONTENT_WORKFLOW_EVALUATION_LIMIT",
       409,
     );
     this.insert(
       "evaluation",
-      evaluation.evaluation_id,
+      evaluationId,
       room,
-      evaluation.workflow_id,
-      evaluation,
+      workflowId,
+      snap,
       workflow.definition,
     );
   }

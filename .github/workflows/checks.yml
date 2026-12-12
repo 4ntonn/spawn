@@ -95,10 +95,12 @@ jobs:
       - run: npm run check
       - run: npx tsc --noEmit --ignoreConfig --strict --module nodenext --moduleResolution nodenext --target es2022 workbench/typecheck.mts
       - run: npm run test:knowledge
-      - run: node --experimental-transform-types --test ../examples/bull-commission/*.test.mjs
+      - run: node --test ../examples/bull-commission/*.test.mjs
       - run: node --test verification/execution/cli-entry.test.mjs verification/execution/evaluate.test.mjs
       - run: node workbench/check.mjs --all
       - run: node --test spawn-backend/tests/workbench-bundle-guards.test.mjs
+      - run: node --test workbench/capacity-harness-manifest.test.mjs workbench/capacity-perf-cli.test.mjs workbench/check-cli.test.mjs workbench/demo-cli.test.mjs workbench/fixture-host-guards.test.mjs
+      - run: node --test verification/execution/byte-inputs.test.mjs verification/execution/delta/byte-inputs.test.mjs
       - run: node spawn-backend/tests/fixtures/host-exchange/export-vectors.mjs > "$RUNNER_TEMP/exchange-vectors.json"
       - run: python3 spawn-backend/tests/fixtures/host-exchange/peer.py "$RUNNER_TEMP/exchange-vectors.json"
 
@@ -148,6 +150,7 @@ jobs:
           node-version: 24
       - run: node docs/programmes/rings/q01/validate.mjs
       - run: node --test docs/programmes/rings/q01/validate.test.mjs
+      - run: node docs/programmes/rings/q01/profile-register.test.mjs
 
   spawn-token:
     runs-on: ubuntu-latest
@@ -183,7 +186,7 @@ jobs:
       - name: connector manifests and catalog tests
         run: |
           node connectors/check-connector.mjs --all
-          node --test connectors/check-connector.test.mjs connectors/openai/prepare-registered.test.mjs connectors/openai/prepare-registered-symlink-guards.test.mjs connectors/check-catalog.test.mjs connectors/check-catalog-boundaries.test.mjs connectors/readme-tool-args.test.mjs
+          node --test connectors/check-connector.test.mjs connectors/openai/prepare-registered.test.mjs connectors/openai/prepare-registered-symlink-guards.test.mjs connectors/check-catalog.test.mjs connectors/check-catalog-boundaries.test.mjs connectors/readme-tool-args.test.mjs connectors/check-annotations.test.mjs connectors/claude/server/claude-oauth.test.mjs
 
   knowledge-release-preview:
     runs-on: ubuntu-latest

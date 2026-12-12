@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  CLAUDE_HOSTED_CALLBACK,
+  CLAUDE_SCOPES,
+  OAuthError,
+  createClaudeOAuth,
+  redirectUriMatches,
+} from "./claude-oauth.mjs";
+
+const ISSUER = "https://spawnbackrooms.com";
+const MCP_URL = `${ISSUER}/api/v1/external-work/mcp`;
+const HOSTED_ID = "https://claude.ai/oauth/mcp-oauth-client-metadata";
+const CODE_ID = "https://claude.ai/oauth/claude-code-client-metadata";
+const FORBIDDEN_SCOPES = ["commissions:request", "markets:read", "markets:propose", "bull:read"];
+
+function hostedDoc(overrides = {}) {
+  return {
+    client_id: HOSTED_ID,
+    client_name: "Claude",
+    redirect_uris: [CLAUDE_HOSTED_CALLBACK],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+    ...overrides,
+  };
+}
+
+function fakeFetch(docs, calls = []) {
+  return async (url, init) => {
+    calls.push({ url, init });
+    if (!(url in docs)) return new Response("not found", { status: 404 });
+    const entry = docs[url];
+    if (entry instanceof Response) return entry;
+    return new Response(JSON.stringify(entry), {
+      headers: { "content-type": "application/json", "cache-control": "max-age=600" },
+    });
+  };
+}
+
+function authorizeParams(overrides = {}) {
+  return new URLSearchParams({
+    client_id: HOSTED_ID,
+    redirect_uri: CLAUDE_HOSTED_CALLBACK,
+    response_type: "code",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+    scope: CLAUDE_SCOPES.join(" "),
+    resource: MCP_URL,
+    state: "xyz",
+    ...overrides,
+  });
+}
+
+async function rejects(promise, code) {
+  await assert.rejects(promise, (err) => err instanceof OAuthError && err.code === code);
+}
+
+test("CLAUDE_SCOPES are the 15 connector scopes with no markets, Bull or commission scope", () => {
+  assert.equal(CLAUDE_SCOPES.length, 15);
+  assert.equal(new Set(CLAUDE_SCOPES).size, 15);
+  for (const scope of FORBIDDEN_SCOPES) assert.ok(!CLAUDE_SCOPES.includes(scope), scope);
+});
+
+test("protected resource metadata is JSON at both well-known paths, naming the MCP URL", async () => {
+  const oauth = createClaudeOAuth();
+  for (const path of [
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/api/v1/external-work/mcp",
+  ]) {
+    const res = oauth.handleWellKnown(new Request(`${ISSUER}${path}`));
+    assert.ok(res, path);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /^application\/json/);
+    const body = await res.json();
+    assert.equal(body.resource, MCP_URL);
+    assert.deepEqual(body.authorization_servers, [ISSUER]);
+    assert.deepEqual(body.scopes_supported, [...CLAUDE_SCOPES]);
+    assert.deepEqual(body.bearer_methods_supported, ["header"]);
+  }
+});
+
+test("other paths fall through to the host router", () => {
+  const oauth = createClaudeOAuth();
+  assert.equal(oauth.handleWellKnown(new Request(`${ISSUER}/.well-known/oauth-authorization-server`)), null);
+  assert.equal(oauth.handleWellKnown(new Request(`${ISSUER}/rooms`)), null);
+  assert.equal(oauth.handleWellKnown(new Request(`${ISSUER}/.well-known/oauth-protected-resource/other`)), null);
+});
+
+test("well-known rejects writes and answers HEAD and OPTIONS", async () => {
+  const oauth = createClaudeOAuth();
+  const url = `${ISSUER}/.well-known/oauth-protected-resource`;
+  assert.equal(oauth.handleWellKnown(new Request(url, { method: "POST" })).status, 405);
+  assert.equal(oauth.handleWellKnown(new Request(url, { method: "OPTIONS" })).status, 204);
+  const head = oauth.handleWellKnown(new Request(url, { method: "HEAD" }));
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+});
+
+test("401 challenge points at the path-suffixed metadata and names the 15 scopes", async () => {
+  const oauth = createClaudeOAuth();
+  const res = oauth.unauthorizedResponse();
+  assert.equal(res.status, 401);
+  const header = res.headers.get("www-authenticate");
+  assert.match(header, /^Bearer /);
+  assert.ok(
+    header.includes(`resource_metadata="${ISSUER}/.well-known/oauth-protected-resource/api/v1/external-work/mcp"`),
+  );
+  assert.ok(header.includes(`scope="${CLAUDE_SCOPES.join(" ")}"`));
+  assert.ok(header.includes('error="invalid_token"'));
+  assert.equal((await res.json()).error, "invalid_token");
+});
+
+test("authorization server metadata keeps host fields and turns on CIMD", () => {
+  const oauth = createClaudeOAuth();
+  const existing = {
+    issuer: ISSUER,
+    authorization_endpoint: `${ISSUER}/connect/authorize`,
+    token_endpoint: `${ISSUER}/connect/token`,
+    token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_post", "none"],
+    code_challenge_methods_supported: ["S256"],
+    protected_resources: [`${ISSUER}/api/v1/external-work`],
+    client_id_metadata_document_supported: false,
+  };
+  const meta = oauth.authorizationServerMetadata(existing);
+  assert.equal(meta.authorization_endpoint, existing.authorization_endpoint);
+  assert.equal(meta.token_endpoint, existing.token_endpoint);
+  assert.equal(meta.client_id_metadata_document_supported, true);
+  assert.ok(meta.token_endpoint_auth_methods_supported.includes("none"));
+  assert.ok(meta.token_endpoint_auth_methods_supported.includes("client_secret_basic"));
+  assert.deepEqual(meta.code_challenge_methods_supported, ["S256"]);
+  assert.ok(meta.protected_resources.includes(MCP_URL));
+  assert.ok(meta.protected_resources.includes(`${ISSUER}/api/v1/external-work`));
+  assert.equal(meta.registration_endpoint, undefined);
+  // "none" is added even when the host forgot it.
+  assert.deepEqual(oauth.authorizationServerMetadata({}).token_endpoint_auth_methods_supported, ["none"]);
+});
+
+test("both resource identifiers are accepted, others are not", () => {
+  const oauth = createClaudeOAuth();
+  assert.ok(oauth.isAcceptedResource(MCP_URL));
+  assert.ok(oauth.isAcceptedResource(`${MCP_URL}/`));
+  assert.ok(oauth.isAcceptedResource(`${ISSUER}/api/v1/external-work`));
+  assert.ok(!oauth.isAcceptedResource(`${ISSUER}/api/v1/markets`));
+  assert.ok(!oauth.isAcceptedResource("https://evil.example/api/v1/external-work/mcp"));
+  assert.ok(!oauth.isAcceptedResource(""));
+});
+
+test("withBearerChallenge sends 401 for no token, a bad token or a foreign audience", async () => {
+  const oauth = createClaudeOAuth();
+  const ok = async () => new Response("ok");
+  const verify = async (token) =>
+    token === "good" ? { aud: MCP_URL } : token === "legacy" ? { resource: `${ISSUER}/api/v1/external-work` } : token === "other" ? { aud: "https://elsewhere.example" } : null;
+  const handler = oauth.withBearerChallenge(ok, verify);
+  const post = (auth) =>
+    handler(new Request(MCP_URL, { method: "POST", headers: auth ? { authorization: auth } : {}, body: "{}" }));
+  assert.equal((await post()).status, 401);
+  assert.equal((await post("Bearer nope")).status, 401);
+  assert.equal((await post("Bearer other")).status, 401);
+  assert.equal((await post("Basic abc")).status, 401);
+  assert.equal((await post("Bearer good")).status, 200);
+  assert.equal((await post("Bearer legacy")).status, 200);
+  const challenged = await post();
+  assert.ok(challenged.headers.get("www-authenticate").includes("resource_metadata="));
+});
+
+test("withBearerChallenge sends 401 when the token carries no audience", async () => {
+  const oauth = createClaudeOAuth();
+  let handled = 0;
+  const ok = async () => {
+    handled += 1;
+    return new Response("ok");
+  };
+  // A token verifyToken accepts but that names no resource at all (missing,
+  // empty or non-string aud/resource claims) is not a token issued for this
+  // MCP server, so it must get the same 401 as a foreign audience instead
+  // of reaching the handler unchecked.
+  for (const claims of [{}, { aud: [] }, { aud: 123 }, { resource: null }]) {
+    const handler = oauth.withBearerChallenge(ok, async () => claims);
+    const response = await handler(
+      new Request(MCP_URL, { method: "POST", headers: { authorization: "Bearer token" }, body: "{}" }),
+    );
+    assert.equal(response.status, 401, JSON.stringify(claims));
+  }
+  assert.equal(handled, 0);
+});
+
+test("a valid Claude hosted-app authorize request resolves through CIMD", async () => {
+  const calls = [];
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }, calls) });
+  const result = await oauth.validateAuthorizeRequest(authorizeParams());
+  assert.equal(result.client.clientId, HOSTED_ID);
+  assert.equal(result.client.displayName, "claude.ai");
+  assert.equal(result.redirectUri, CLAUDE_HOSTED_CALLBACK);
+  assert.deepEqual(result.scopes, [...CLAUDE_SCOPES]);
+  assert.equal(result.resource, MCP_URL);
+  assert.equal(result.state, "xyz");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.redirect, "manual");
+  // Second request is served from cache.
+  await oauth.validateAuthorizeRequest(authorizeParams());
+  assert.equal(calls.length, 1);
+});
+
+test("the pre-registered claude client is left to the host", async () => {
+  const calls = [];
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({}, calls) });
+  assert.equal(await oauth.validateAuthorizeRequest(authorizeParams({ client_id: "claude" })), null);
+  assert.equal(await oauth.validateTokenClient({ client_id: "claude", grant_type: "authorization_code" }), null);
+  assert.equal(calls.length, 0);
+});
+
+test("missing scope defaults to the 15; markets, Bull and commission scopes are refused", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  const params = authorizeParams();
+  params.delete("scope");
+  assert.deepEqual((await oauth.validateAuthorizeRequest(params)).scopes, [...CLAUDE_SCOPES]);
+  for (const scope of FORBIDDEN_SCOPES) {
+    const err = await oauth.validateAuthorizeRequest(authorizeParams({ scope: `jobs:read_open ${scope}` })).catch((e) => e);
+    assert.equal(err.code, "invalid_scope", scope);
+    assert.equal(err.redirectable, true);
+  }
+  const narrow = await oauth.validateAuthorizeRequest(authorizeParams({ scope: "jobs:read_open offers:read" }));
+  assert.deepEqual(narrow.scopes, ["jobs:read_open", "offers:read"]);
+});
+
+test("a client document that declares wider scopes is capped to the 15", async () => {
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({ [HOSTED_ID]: hostedDoc({ scope: `jobs:read_open markets:read bull:read` }) }),
+  });
+  const client = await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.deepEqual(client.scopes, ["jobs:read_open"]);
+  await rejects(oauth.validateAuthorizeRequest(authorizeParams({ scope: "offers:read" })), "invalid_scope");
+});
+
+test("redirect_uri must be Claude's callback; errors before that are not redirectable", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  const err = await oauth
+    .validateAuthorizeRequest(authorizeParams({ redirect_uri: "https://evil.example/cb" }))
+    .catch((e) => e);
+  assert.equal(err.code, "invalid_request");
+  assert.equal(err.redirectable, false);
+  const noRedirect = authorizeParams();
+  noRedirect.delete("redirect_uri");
+  await rejects(oauth.validateAuthorizeRequest(noRedirect), "invalid_request");
+});
+
+test("a document whose only callback is not Claude's is refused", async () => {
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({ [HOSTED_ID]: hostedDoc({ redirect_uris: ["https://evil.example/cb"] }) }),
+  });
+  await rejects(oauth.validateAuthorizeRequest(authorizeParams({ redirect_uri: "https://evil.example/cb" })), "invalid_client");
+});
+
+test("foreign redirect_uris listed beside Claude's are dropped", async () => {
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({ [HOSTED_ID]: hostedDoc({ redirect_uris: [CLAUDE_HOSTED_CALLBACK, "https://evil.example/cb"] }) }),
+  });
+  const client = await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.deepEqual(client.redirectUris, [CLAUDE_HOSTED_CALLBACK]);
+});
+
+test("PKCE S256, response_type code and a matching resource are required", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  await rejects(oauth.validateAuthorizeRequest(authorizeParams({ code_challenge_method: "plain" })), "invalid_request");
+  const noChallenge = authorizeParams();
+  noChallenge.delete("code_challenge");
+  await rejects(oauth.validateAuthorizeRequest(noChallenge), "invalid_request");
+  await rejects(oauth.validateAuthorizeRequest(authorizeParams({ response_type: "token" })), "unsupported_response_type");
+  await rejects(
+    oauth.validateAuthorizeRequest(authorizeParams({ resource: `${ISSUER}/api/v1/markets` })),
+    "invalid_target",
+  );
+  const legacy = await oauth.validateAuthorizeRequest(authorizeParams({ resource: `${ISSUER}/api/v1/external-work` }));
+  assert.equal(legacy.resource, MCP_URL);
+});
+
+test("client_id URLs off claude.ai, or malformed, are refused without fetching", async () => {
+  const calls = [];
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({}, calls) });
+  for (const id of [
+    "https://claude.ai/oauth/unrelated-client",
+    HOSTED_ID + "?variant=1",
+    "https://evil.example/oauth/client",
+    "https://claude.ai.evil.example/x",
+    "https://claude.ai/",
+    "https://claude.ai:8443/x",
+    "https://user@claude.ai/x",
+    "https://claude.ai/x#frag",
+    "https://claude.ai/a/../b",
+  ]) {
+    await rejects(oauth.resolveMetadataClient(id), "invalid_client");
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("documents with a mismatched id, a secret, a confidential auth method or odd grants are refused", async () => {
+  const cases = [
+    hostedDoc({ client_id: "https://claude.ai/other" }),
+    hostedDoc({ client_secret: "s" }),
+    hostedDoc({ token_endpoint_auth_method: "client_secret_basic" }),
+    hostedDoc({ grant_types: ["client_credentials"] }),
+    hostedDoc({ grant_types: ["authorization_code", "password"] }),
+    hostedDoc({ response_types: ["token"] }),
+    // An empty list declares no usable flow; it must not pass vacuously
+    // the way grant_types: [] and redirect_uris: [] already fail.
+    hostedDoc({ response_types: [] }),
+    // A declared scope with no overlap with the ceiling leaves the client
+    // with no scopes at all, and a non-string scope is not client metadata.
+    hostedDoc({ scope: FORBIDDEN_SCOPES.join(" ") }),
+    hostedDoc({ scope: ["rooms:read_selected"] }),
+    hostedDoc({ redirect_uris: [] }),
+    [],
+  ];
+  for (const doc of cases) {
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: doc }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+});
+
+test("fetch failures, non-JSON, oversize and HTTP errors are refused", async () => {
+  const big = JSON.stringify(hostedDoc({ client_name: "x".repeat(6000) }));
+  const responses = [
+    new Response("<html></html>", { headers: { "content-type": "text/html" } }),
+    new Response(big, { headers: { "content-type": "application/json" } }),
+    new Response("{not json", { headers: { "content-type": "application/json" } }),
+    new Response("", { status: 500 }),
+    new Response(JSON.stringify(hostedDoc()), {
+      status: 302,
+      headers: { "content-type": "application/json", location: "https://claude.ai/elsewhere" },
+    }),
+  ];
+  for (const res of responses) {
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+  const throwing = createClaudeOAuth({
+    fetch: async () => {
+      throw new TypeError("redirect");
+    },
+  });
+  await rejects(throwing.resolveMetadataClient(HOSTED_ID), "invalid_client");
+});
+
+test("the cache honours max-age within bounds and no-store", async () => {
+  let clock = 0;
+  const calls = [];
+  const doc = hostedDoc();
+  const fetch = async (url, init) => {
+    calls.push(url);
+    return new Response(JSON.stringify(doc), {
+      headers: { "content-type": "application/json", "cache-control": calls.length === 1 ? "max-age=120" : "no-store" },
+    });
+  };
+  const oauth = createClaudeOAuth({ fetch, now: () => clock });
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  clock = 100_000;
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.equal(calls.length, 1);
+  clock = 121_000;
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  await oauth.resolveMetadataClient(HOSTED_ID);
+  assert.equal(calls.length, 3);
+});
+
+test("Claude Code loopback callbacks match on any port", async () => {
+  const doc = {
+    client_id: CODE_ID,
+    client_name: "Claude Code",
+    redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [CODE_ID]: doc }) });
+  for (const redirect of ["http://localhost:27902/callback", "http://127.0.0.1:51234/callback"]) {
+    const result = await oauth.validateAuthorizeRequest(authorizeParams({ client_id: CODE_ID, redirect_uri: redirect }));
+    assert.equal(result.redirectUri, redirect);
+  }
+  await rejects(
+    oauth.validateAuthorizeRequest(authorizeParams({ client_id: CODE_ID, redirect_uri: "http://localhost:1/other" })),
+    "invalid_request",
+  );
+  const noLoopback = createClaudeOAuth({ allowLoopback: false, fetch: fakeFetch({ [CODE_ID]: doc }) });
+  await rejects(noLoopback.resolveMetadataClient(CODE_ID), "invalid_client");
+});
+
+test("redirectUriMatches only relaxes the port for loopback hosts", () => {
+  assert.ok(redirectUriMatches("http://127.0.0.1/cb", "http://127.0.0.1:9/cb"));
+  assert.ok(redirectUriMatches("http://[::1]/cb", "http://[::1]:9/cb"));
+  assert.ok(!redirectUriMatches("http://127.0.0.1/cb", "http://localhost:9/cb"));
+  assert.ok(!redirectUriMatches("https://claude.ai/api/mcp/auth_callback", "https://claude.ai:444/api/mcp/auth_callback"));
+  assert.ok(!redirectUriMatches("http://example.com/cb", "http://example.com:9/cb"));
+  assert.ok(!redirectUriMatches("http://127.0.0.1/cb", "http://127.0.0.1:9/cb?x=1"));
+  assert.ok(!redirectUriMatches("not a url", "http://127.0.0.1/cb"));
+});
+
+test("token endpoint: CIMD clients are public, need a verifier and a matching resource", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  const base = { client_id: HOSTED_ID, grant_type: "authorization_code", code: "c", code_verifier: "v", redirect_uri: CLAUDE_HOSTED_CALLBACK };
+  assert.equal((await oauth.validateTokenClient(base)).clientId, HOSTED_ID);
+  assert.equal(
+    (await oauth.validateTokenClient({ client_id: HOSTED_ID, grant_type: "refresh_token", refresh_token: "r" })).clientId,
+    HOSTED_ID,
+  );
+  await rejects(oauth.validateTokenClient({ ...base, client_secret: "s" }), "invalid_client");
+  await rejects(oauth.validateTokenClient(base, new Headers({ authorization: "Basic eDp5" })), "invalid_client");
+  await rejects(oauth.validateTokenClient({ ...base, code_verifier: "" }), "invalid_grant");
+  await rejects(oauth.validateTokenClient({ ...base, grant_type: "client_credentials" }), "unauthorized_client");
+  await rejects(oauth.validateTokenClient({ ...base, resource: "https://elsewhere.example" }), "invalid_target");
+});
+
+test("a CIMD client without refresh_token can't refresh", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc({ grant_types: ["authorization_code"] }) }) });
+  await rejects(oauth.validateTokenClient({ client_id: HOSTED_ID, grant_type: "refresh_token" }), "unauthorized_client");
+});
+
+test("published Claude metadata allows PKCE and refresh without enabling JWT bearer", async () => {
+  const jwtBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({
+      [HOSTED_ID]: hostedDoc({
+        grant_types: ["authorization_code", "refresh_token", jwtBearer],
+        redirect_uris: [CLAUDE_HOSTED_CALLBACK, "http://localhost/callback"],
+      }),
+    }),
+  });
+  const { client } = await oauth.validateAuthorizeRequest(authorizeParams());
+  assert.deepEqual(client.redirectUris, [CLAUDE_HOSTED_CALLBACK]);
+  assert.deepEqual(client.grantTypes, ["authorization_code", "refresh_token"]);
+  await rejects(oauth.validateTokenClient({ client_id: HOSTED_ID, grant_type: jwtBearer }), "unauthorized_client");
+});
+
+test("authorize: duplicated parameters are rejected in either order (RFC 6749 §3.1)", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+
+  // A second redirect_uri must not ride along behind the registered one
+  // (params.get is first-wins here; a last-wins host would redirect to it),
+  // and a registered one must not rescue a request that leads with another.
+  const goodFirst = authorizeParams();
+  goodFirst.append("redirect_uri", "https://evil.example/cb");
+  await rejects(oauth.validateAuthorizeRequest(goodFirst), "invalid_request");
+  const evilFirst = authorizeParams({ redirect_uri: "https://evil.example/cb" });
+  evilFirst.append("redirect_uri", CLAUDE_HOSTED_CALLBACK);
+  await rejects(oauth.validateAuthorizeRequest(evilFirst), "invalid_request");
+
+  // Duplicated client_id: neither the CIMD id nor the pre-registered
+  // `claude` id may hide behind the other (the latter would otherwise
+  // return null and hand the request to the host's pre-registered path).
+  const cimdFirst = authorizeParams();
+  cimdFirst.append("client_id", "claude");
+  await rejects(oauth.validateAuthorizeRequest(cimdFirst), "invalid_request");
+  const preregisteredFirst = authorizeParams({ client_id: "claude" });
+  preregisteredFirst.append("client_id", HOSTED_ID);
+  await assert.rejects(
+    oauth.validateAuthorizeRequest(preregisteredFirst),
+    (err) =>
+      err instanceof OAuthError &&
+      err.code === "invalid_request" &&
+      /duplicate parameter: client_id/.test(err.message) &&
+      err.redirectable === false,
+  );
+
+  const dupChallenge = authorizeParams();
+  dupChallenge.append("code_challenge", "attacker-controlled-challenge");
+  await rejects(oauth.validateAuthorizeRequest(dupChallenge), "invalid_request");
+});
+
+test("token: duplicated parameters are rejected in either order (RFC 6749 §3.1)", async () => {
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+
+  // grant_type=refresh_token first skips the code_verifier check in
+  // validateTokenClient (which returns only the client), while a host
+  // re-reading grant_type last-wins would redeem an authorization code.
+  const refreshFirst = new URLSearchParams({
+    client_id: HOSTED_ID,
+    grant_type: "refresh_token",
+    refresh_token: "r",
+  });
+  refreshFirst.append("grant_type", "authorization_code");
+  await rejects(oauth.validateTokenClient(refreshFirst), "invalid_request");
+
+  const codeFirst = new URLSearchParams({
+    client_id: HOSTED_ID,
+    grant_type: "authorization_code",
+    code: "c",
+    code_verifier: "v",
+  });
+  codeFirst.append("grant_type", "refresh_token");
+  await rejects(oauth.validateTokenClient(codeFirst), "invalid_request");
+
+  const dupClient = new URLSearchParams({
+    client_id: "claude",
+    grant_type: "authorization_code",
+    code: "c",
+    code_verifier: "v",
+  });
+  dupClient.append("client_id", HOSTED_ID);
+  await rejects(oauth.validateTokenClient(dupClient), "invalid_request");
+});

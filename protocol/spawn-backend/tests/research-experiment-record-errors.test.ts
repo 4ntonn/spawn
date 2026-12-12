@@ -19,6 +19,13 @@ function expectDomainError(fn: () => unknown, code: string, status: number) {
 }
 
 describe("research-experiment-record DomainError normalization", () => {
+  it("reports top-level functions and symbols as non-JSON in both validators", () => {
+    for (const value of [() => {}, Symbol("record")]) {
+      expectDomainError(() => validateResearchPreregistration(value), "RESEARCH_RECORD_NOT_JSON", 422);
+      expectDomainError(() => validateResearchExperimentRecord(value), "RESEARCH_RECORD_NOT_JSON", 422);
+    }
+  });
+
   it("raises 422 RESEARCH_PREREGISTRATION_INVALID instead of ZodError on invalid preregistrations", () => {
     for (const invalid of [null, {}, { version: 1 }, "not-an-object"]) {
       expectDomainError(

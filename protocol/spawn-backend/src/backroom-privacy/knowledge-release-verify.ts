@@ -1,7 +1,8 @@
 import { createPublicKey, verify } from 'node:crypto';
 import type { VerifiedForkHost } from './knowledge-fork-coordinator.ts';
 import {
-  DUAL_RELEASE_PROFILE, dualReleaseSigningBytes, hasOnlyDataFields, isReleaseKeyBinding,
+  copyUint8Array, DUAL_RELEASE_PROFILE, dualReleaseSigningBytes, hasOnlyDataFields,
+  readOwnEnumerableData, snapshotDataFields, snapshotReleaseKeyBinding,
   type ReleaseKeyBinding, type TrustedReleaseKeys,
 } from './knowledge-release-profile.ts';
 
@@ -12,12 +13,14 @@ type Verification =
   | { ok: true }
   | { ok: false; reason: 'unsupported_profile' | 'untrusted_binding' | 'invalid_evidence' | 'invalid_public_key' | 'invalid_signature' };
 
-function publicKey(der: Uint8Array, type: 'ed25519' | 'ml-dsa-65') {
-  if (!(der instanceof Uint8Array) || der.byteLength !== (type === 'ed25519' ? 44 : 1974)) {
+function publicKey(der: unknown, type: 'ed25519' | 'ml-dsa-65') {
+  const bytes = copyUint8Array(der, type === 'ed25519' ? 44 : 1974);
+  if (!bytes) {
     throw new TypeError('INVALID_RELEASE_KEY');
   }
-  const key = createPublicKey({ key: Buffer.from(der), format: 'der', type: 'spki' });
-  if (key.asymmetricKeyType !== type || !key.export({ format: 'der', type: 'spki' }).equals(der)) {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const key = createPublicKey({ key: buf, format: 'der', type: 'spki' });
+  if (key.asymmetricKeyType !== type || !key.export({ format: 'der', type: 'spki' }).equals(buf)) {
     throw new TypeError('INVALID_RELEASE_KEY');
   }
   return key;
@@ -34,26 +37,36 @@ function sameBinding(a: ReleaseKeyBinding, b: ReleaseKeyBinding): boolean {
 export function verifyDualRelease(input: {
   payload: Uint8Array; evidence: unknown; trustedBinding: TrustedReleaseKeys;
 }): Verification {
-  if (!input || typeof input !== 'object') return { ok: false, reason: 'invalid_evidence' };
-  const { payload, evidence, trustedBinding } = input;
-  if (!hasOnlyDataFields(evidence, ['profile', 'binding', 'ed25519', 'mlDsa65'])) return { ok: false, reason: 'invalid_evidence' };
-  const e = evidence;
+  const payloadField = readOwnEnumerableData(input, 'payload');
+  const evidenceField = readOwnEnumerableData(input, 'evidence');
+  const trustedField = readOwnEnumerableData(input, 'trustedBinding');
+  if (!payloadField.ok || !evidenceField.ok || !trustedField.ok) return { ok: false, reason: 'invalid_evidence' };
+  const e = snapshotDataFields(evidenceField.value, ['profile', 'binding', 'ed25519', 'mlDsa65']);
+  if (!e) return { ok: false, reason: 'invalid_evidence' };
   if (e.profile !== DUAL_RELEASE_PROFILE) return { ok: false, reason: 'unsupported_profile' };
-  if (!isReleaseKeyBinding(e.binding) || !isReleaseKeyBinding(trustedBinding?.binding) ||
-      !sameBinding(e.binding, trustedBinding.binding)) return { ok: false, reason: 'untrusted_binding' };
-  if (!(payload instanceof Uint8Array) || !payload.length ||
-      !(e.ed25519 instanceof Uint8Array) || e.ed25519.byteLength !== 64 ||
-      !(e.mlDsa65 instanceof Uint8Array) || e.mlDsa65.byteLength !== 3309) return { ok: false, reason: 'invalid_evidence' };
+  const evidenceBinding = snapshotReleaseKeyBinding(e.binding);
+  const trustedBindingField = readOwnEnumerableData(trustedField.value, 'binding');
+  const trustedKeyBinding = trustedBindingField.ok ? snapshotReleaseKeyBinding(trustedBindingField.value) : null;
+  if (!evidenceBinding || !trustedKeyBinding || !sameBinding(evidenceBinding, trustedKeyBinding)) {
+    return { ok: false, reason: 'untrusted_binding' };
+  }
+  const payloadBytes = copyUint8Array(payloadField.value);
+  const edSig = copyUint8Array(e.ed25519, 64);
+  const pqSig = copyUint8Array(e.mlDsa65, 3309);
+  if (!payloadBytes || !edSig || !pqSig) return { ok: false, reason: 'invalid_evidence' };
+  const edKeyField = readOwnEnumerableData(trustedField.value, 'ed25519PublicKey');
+  const pqKeyField = readOwnEnumerableData(trustedField.value, 'mlDsa65PublicKey');
+  if (!edKeyField.ok || !pqKeyField.ok) return { ok: false, reason: 'invalid_public_key' };
   let edKey, pqKey;
   try {
-    edKey = publicKey(trustedBinding.ed25519PublicKey, 'ed25519');
-    pqKey = publicKey(trustedBinding.mlDsa65PublicKey, 'ml-dsa-65');
+    edKey = publicKey(edKeyField.value, 'ed25519');
+    pqKey = publicKey(pqKeyField.value, 'ml-dsa-65');
   } catch {
     return { ok: false, reason: 'invalid_public_key' };
   }
-  const bytes = dualReleaseSigningBytes(payload, trustedBinding.binding);
+  const bytes = dualReleaseSigningBytes(payloadBytes, trustedKeyBinding);
   try {
-    if (verify(null, bytes, edKey, e.ed25519) && verify(null, bytes, pqKey, e.mlDsa65)) return { ok: true };
+    if (verify(null, bytes, edKey, edSig) && verify(null, bytes, pqKey, pqSig)) return { ok: true };
   } catch {
     // Malformed signature or unavailable native implementation also refuses.
   }

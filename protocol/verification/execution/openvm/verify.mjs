@@ -13,12 +13,38 @@ export async function verifyOpenVmDelivery(delivery, stage, input, artifact, pro
   return verifyOpenVmReceipt(prepared, receipt, localVerifier);
 }
 
+const TypedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
+const getTypedArrayTag = Object.getOwnPropertyDescriptor(TypedArrayProto, Symbol.toStringTag).get;
+const getTypedArrayLength = Object.getOwnPropertyDescriptor(TypedArrayProto, 'length').get;
+const typedArraySet = TypedArrayProto.set;
+
+// Same 8 MiB ceiling the file entry point (boundedFile) and the RISC Zero
+// receipt path enforce; without it this byte entry point copies an unbounded
+// receipt and hex-encodes an unbounded journal into the verifier argv.
+const MAX_BYTES = 8 * 1024 * 1024;
+
+function snapshotBytes(value, label) {
+  let out;
+  try {
+    if (getTypedArrayTag.call(value) !== 'Uint8Array') throw TypeError('not Uint8Array');
+    const length = getTypedArrayLength.call(value);
+    if (length > MAX_BYTES) throw RangeError('too large');
+    out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+  } catch {
+    throw Error(`invalid ${label}: expected non-detached Uint8Array`);
+  }
+  return out;
+}
+
 export function verifyOpenVmReceipt({ original, expectedJournal }, receipt, localVerifier) {
+  const journalBytes = snapshotBytes(expectedJournal, 'expectedJournal');
+  const receiptBytes = snapshotBytes(receipt, 'receipt');
   runPinnedVerifier(localVerifier, policy.verifierSha256, [
-    verifyingKey, policy.verifyingKeySha256, policy.exeCommit, expectedJournal.toString('hex'),
-  ], receipt, 'OpenVM application proof');
+    verifyingKey, policy.verifyingKeySha256, policy.exeCommit, journalBytes.toString('hex'),
+  ], receiptBytes, 'OpenVM application proof');
   return { ...original, profile: policy.profile, exe_commit: policy.exeCommit,
-    receipt_sha256: 'sha256:' + createHash('sha256').update(receipt).digest('hex'), verdict: 'execution_verified' };
+    receipt_sha256: 'sha256:' + createHash('sha256').update(receiptBytes).digest('hex'), verdict: 'execution_verified' };
 }
 
 // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file

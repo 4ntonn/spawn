@@ -207,3 +207,25 @@ class CompleteTrajectoryTest(unittest.TestCase):
         complete = _smooth_analysis(lambda *args: [None] * 10)
         self.assertEqual(complete("source", [(0, 10)], ["GENERAL"], 30, 640, 360, camera, None), [None] * 10)
 
+
+class WholeFrameFilterTest(unittest.TestCase):
+    def test_whole_frame_preserves_display_aspect_when_sar_width_is_below_two(self):
+        from spawn_clipper.framing import _whole_frame
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            source = p / "narrow_sar.mp4"
+            out = p / "out.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=white:s=64x64:d=0.2:r=10,setsar=1/64",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+            ], check=True)
+            _whole_frame(source, out)
+            raw = subprocess.check_output([
+                "ffmpeg", "-v", "error", "-i", str(out),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-",
+            ])
+            row = raw[960 * 1080 : 961 * 1080]
+            lit_cols = sum(1 for px in row if px > 200)
+            self.assertEqual(lit_cols, 30)
+

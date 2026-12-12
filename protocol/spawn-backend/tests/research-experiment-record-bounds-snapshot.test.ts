@@ -65,7 +65,7 @@ function makeSchemaValidOversizedRecord(): ResearchExperimentRecord {
 describe("research-experiment-record byte-bound and options snapshot guards", () => {
   it("rejects schema-valid oversized records even when toJSON() shrinks the serialized representation", () => {
     const oversized = makeSchemaValidOversizedRecord();
-    // Non-enumerable toJSON makes bounded()'s JSON.stringify see "{}" while Zod parses the >1 MiB record.
+    // The caller's serialization hook must not hide the fields that are validated and retained.
     Object.defineProperty(oversized, "toJSON", {
       value: () => ({}),
       enumerable: false,
@@ -83,35 +83,31 @@ describe("research-experiment-record byte-bound and options snapshot guards", ()
     expect((caught as DomainError).status).toBe(413);
   });
 
-  it("rejects oversized records when an alternating getter expands between bounded() and safeParse()", () => {
+  it("sizes and validates the first read of an alternating field", () => {
     const small = fixture();
     const oversized = makeSchemaValidOversizedRecord();
     let reads = 0;
-    const alternating = { ...oversized };
-    delete (alternating as Record<string, unknown>).analyses;
-    Object.defineProperty(alternating, "analyses", {
-      enumerable: true,
-      get() {
+    const accepted = {
+      ...small,
+      get analyses() {
         reads += 1;
         return reads === 1 ? small.analyses : oversized.analyses;
       },
-    });
-    // Ensure first JSON.stringify pass is under the limit while the second pass (Zod) exceeds it.
-    expect(
-      new TextEncoder().encode(
-        JSON.stringify({ ...oversized, analyses: small.analyses }),
-      ).length,
-    ).toBeLessThanOrEqual(RESEARCH_EXPERIMENT_LIMITS.recordBytes);
+    };
+    expect(validateResearchExperimentRecord(accepted)).toEqual(small);
+    expect(reads).toBe(1);
 
-    let caught: unknown;
-    try {
-      validateResearchExperimentRecord(alternating);
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught).toBeInstanceOf(DomainError);
-    expect((caught as DomainError).code).toBe("RESEARCH_RECORD_TOO_LARGE");
-    expect((caught as DomainError).status).toBe(413);
+    reads = 0;
+    const rejected = {
+      ...oversized,
+      get analyses() {
+        reads += 1;
+        return reads === 1 ? oversized.analyses : small.analyses;
+      },
+    };
+    expect(() => validateResearchExperimentRecord(rejected))
+      .toThrow(expect.objectContaining({ code: "RESEARCH_RECORD_TOO_LARGE", status: 413 }));
+    expect(reads).toBe(1);
   });
 
   it("captures expectedPreregistrationHash once so summarizeResearchExperiment cannot report matched_expected without checking", () => {

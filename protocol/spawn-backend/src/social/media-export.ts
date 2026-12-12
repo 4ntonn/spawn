@@ -77,6 +77,37 @@ export interface SocialMediaBucket {
 // Two owned byte buffers plus hashing/storage overhead must fit a Worker isolate.
 // Larger exports require an external service that measures and streams media.
 const INLINE_MAX_BYTES = 32 * 1024 * 1024;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "length")!.get!;
+const typedArraySet = typedArrayPrototype.set as (this: Uint8Array, array: ArrayLike<number>) => void;
+
+function snapshotBytes(value: unknown, expectedSize: number, maxBytes: number): Uint8Array<ArrayBuffer> {
+  let length: number;
+  try {
+    if (typedArrayTag.call(value) !== "Uint8Array") throw TypeError();
+    length = typedArrayLength.call(value) as number;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+  requireValue(
+    Number.isSafeInteger(expectedSize) && expectedSize > 0 && expectedSize === length,
+    "SOCIAL_MEDIA_INTEGRITY_FAILED",
+    409,
+  );
+  requireValue(
+    expectedSize <= maxBytes,
+    "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
+    413,
+  );
+  try {
+    const out = new Uint8Array(new ArrayBuffer(length));
+    typedArraySet.call(out, value as Uint8Array);
+    return out;
+  } catch {
+    throw new SocialMediaError("SOCIAL_MEDIA_INTEGRITY_FAILED", 409);
+  }
+}
 const SCHEMA = "spawn-social-export-v1";
 const FETCH_PREFIX = "/_social/media/";
 const STORAGE_PREFIX = "social-exports/v1/";
@@ -204,9 +235,11 @@ function jpeg(bytes: Uint8Array): Measurement {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let offset = 2;
   let frames = 0;
+  let frameMarker = 0;
   let scans = 0;
   let components = 0;
   let componentIds: number[] = [];
+  let componentBlocks: number[] = [];
   let width = 0;
   let height = 0;
   let markers = 0;
@@ -235,6 +268,7 @@ function jpeg(bytes: Uint8Array): Measurement {
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
       requireValue([0xc0, 0xc1, 0xc2].includes(marker));
+      frameMarker = marker;
       requireValue(++frames === 1 && length >= 11 && bytes[payload] === 8);
       height = view.getUint16(payload + 1);
       width = view.getUint16(payload + 3);
@@ -258,18 +292,36 @@ function jpeg(bytes: Uint8Array): Measurement {
       // Annex B.2.2): a scan selector names its component by id, so a
       // repeated id leaves the scan ambiguous.
       requireValue(new Set(componentIds).size === components);
+      // Data units per MCU of each component: its sampling factors H x V.
+      componentBlocks = Array.from({ length: components }, (_, i) => {
+        const sampling = bytes[payload + 7 + 3 * i];
+        return (sampling >> 4) * (sampling & 0x0f);
+      });
       imageDimensions(width, height);
     }
     if (marker === 0xdb) {
       // A DQT segment carries one or more quantization tables, each a
       // precision/identifier byte (precision 0 or 1, identifier 0 to 3)
-      // followed by 64 entries of that precision.
+      // followed by 64 entries of that precision. Every entry Qk runs
+      // 1 to 255 (8-bit) or 1 to 65535 (16-bit) (ITU-T T.81 Annex
+      // B.2.4.1); a zero entry leaves dequantization with no divisor
+      // step, so no decoder could use the table.
       let at = payload;
       requireValue(length > 2);
       while (at < offset + length) {
         const precision = bytes[at] >> 4;
         requireValue(precision <= 1 && (bytes[at] & 0x0f) <= 3);
-        at += 1 + 64 * (precision + 1);
+        const entryBytes = precision + 1;
+        requireValue(at + 1 + 64 * entryBytes <= offset + length);
+        for (let i = 0; i < 64; i++) {
+          const entry = at + 1 + i * entryBytes;
+          requireValue(
+            entryBytes === 1
+              ? bytes[entry] > 0
+              : bytes[entry] > 0 || bytes[entry + 1] > 0,
+          );
+        }
+        at += 1 + 64 * entryBytes;
       }
       requireValue(at === offset + length);
     }
@@ -285,9 +337,28 @@ function jpeg(bytes: Uint8Array): Measurement {
         requireValue((table >> 4) <= 1 && (table & 0x0f) <= 3);
         requireValue(at + 17 <= offset + length);
         let symbols = 0;
-        for (let i = 0; i < 16; i++) symbols += bytes[at + 1 + i];
+        // The counts must describe a code a decoder could use: at
+        // least one symbol, at most the 256 byte values, and never
+        // more codes of a length than the code space left by the
+        // shorter lengths (the Kraft bound). A slot must also stay
+        // unused at every length: filling one exactly assigns the
+        // all-ones codeword JPEG reserves (ITU-T T.81 Annex C). Each
+        // symbol byte may appear once, or it would hold two codewords
+        // while another byte value holds none.
+        let slots = 1;
+        for (let i = 0; i < 16; i++) {
+          const count = bytes[at + 1 + i];
+          symbols += count;
+          slots = slots * 2 - count;
+          requireValue(slots > 0);
+        }
+        requireValue(symbols >= 1 && symbols <= 256);
+        requireValue(at + 17 + symbols <= offset + length);
+        requireValue(
+          new Set(bytes.subarray(at + 17, at + 17 + symbols)).size ===
+            symbols,
+        );
         at += 17 + symbols;
-        requireValue(at <= offset + length);
         tables++;
       }
       requireValue(tables > 0 && at === offset + length);
@@ -325,6 +396,48 @@ function jpeg(bytes: Uint8Array): Measurement {
         new Set(selectors).size === count &&
           selectors.every((id) => componentIds.includes(id)),
       );
+      // An interleaved scan (more than one component) codes each MCU as
+      // the components' H x V data units together, at most 10 in all
+      // (ITU-T T.81 Annex B.2.3). libjpeg-turbo stops on a larger MCU
+      // ("Sampling factors too large for interleaved scan").
+      requireValue(
+        count === 1 ||
+          selectors.reduce(
+            (sum, id) => sum + componentBlocks[componentIds.indexOf(id)],
+            0,
+          ) <= 10,
+      );
+      // Each selector's second byte packs the DC and AC Huffman table
+      // identifiers (Td/Ta, ITU-T T.81 Annex B.2.3), each 0 to 3 like
+      // the DHT identifiers above; a larger nibble names a table no
+      // DHT segment could define. A baseline (SOF0) scan is narrower
+      // still: Table B.3 limits each of Td/Ta to 0 or 1 there.
+      const tableLimit = frameMarker === 0xc0 ? 1 : 3;
+      for (let i = 0; i < count; i++) {
+        const tables = bytes[payload + 2 + 2 * i];
+        requireValue(
+          (tables >> 4) <= tableLimit && (tables & 0x0f) <= tableLimit,
+        );
+      }
+      // The last three header bytes hold the spectral selection Ss/Se and
+      // the successive-approximation bits Ah/Al (ITU-T T.81 Annex B.2.3,
+      // G.1.1.1). A progressive (SOF2) scan codes either the DC band alone
+      // (Ss = Se = 0) or one AC band of a single component
+      // (1 <= Ss <= Se <= 63); a refinement scan adds exactly one bit
+      // (Al = Ah - 1), and Al runs 0 to 13. libjpeg-turbo stops on any
+      // other combination ("Invalid progressive parameters"). Sequential
+      // decoders only warn about these bytes, so they stay unchecked there.
+      if (frameMarker === 0xc2) {
+        const ss = bytes[payload + 1 + 2 * count];
+        const se = bytes[payload + 2 + 2 * count];
+        const ah = bytes[payload + 3 + 2 * count] >> 4;
+        const al = bytes[payload + 3 + 2 * count] & 0x0f;
+        requireValue(
+          (ss === 0 ? se === 0 : ss <= se && se <= 63 && count === 1) &&
+            (ah === 0 || al === ah - 1) &&
+            al <= 13,
+        );
+      }
       scans++;
       let entropy = 0;
       // Stuffed bytes and restart markers belong to the scan. Every other marker
@@ -772,8 +885,18 @@ class Mp4Inspection {
         const ctts = cttsBoxes[0];
         const entries = this.table(ctts, 8);
         requireValue(this.u32(ctts.data) === 0 && entries > 0);
-        for (let i = 0; i < entries; i++)
-          requireValue(this.u32(ctts.data + 12 + i * 8) === 0);
+        // Like the video branch above, the counts must tile exactly every
+        // sample: a table claiming 1 of 88 samples, none of them, or 200 of
+        // them is not a composition table for this track. Offsets alone say
+        // nothing about coverage.
+        let covered = 0;
+        for (let i = 0; i < entries; i++) {
+          const count = this.u32(ctts.data + 8 + i * 8);
+          requireValue(count > 0 && this.u32(ctts.data + 12 + i * 8) === 0);
+          covered += count;
+          requireValue(covered <= samples);
+        }
+        requireValue(covered === samples);
       }
     }
     const offsets = stbl.filter((box) => ["stco", "co64"].includes(box.type));
@@ -1208,19 +1331,7 @@ export class ImmutableMediaExporter {
       "SOCIAL_MEDIA_INTEGRITY_FAILED",
       409,
     );
-    requireValue(
-      source.bytes instanceof Uint8Array &&
-        Number.isSafeInteger(source.size_bytes) &&
-        source.size_bytes > 0 &&
-        source.size_bytes === source.bytes.byteLength,
-      "SOCIAL_MEDIA_INTEGRITY_FAILED",
-      409,
-    );
-    requireValue(
-      source.size_bytes <= this.maxBytes,
-      "SOCIAL_MEDIA_MEASURED_STREAMING_EXPORTER_REQUIRED",
-      413,
-    );
+    const bytes = snapshotBytes(source.bytes, source.size_bytes, this.maxBytes);
     requireValue(
       MIMES.has(source.mime_type),
       "SOCIAL_MEDIA_FORMAT_UNSUPPORTED",
@@ -1233,8 +1344,6 @@ export class ImmutableMediaExporter {
     const isAigc = source.is_aigc;
     const declaredMime = source.mime_type;
     const provenance = provenanceSnapshot(source.provenance);
-    // Copy before hashing/awaiting storage so the source cannot mutate the export.
-    const bytes = new Uint8Array(source.bytes);
     const measured = measure(bytes);
     requireValue(
       measured.mime_type === declaredMime,

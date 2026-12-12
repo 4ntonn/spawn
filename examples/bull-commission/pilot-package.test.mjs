@@ -414,3 +414,25 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
   await data.add('buyer-consent-0', 'consent', Buffer.from([0xff]));
   await assert.rejects(data.inspect(), /invalid_json/);
 });
+
+test('one evidence file cannot be indexed under two refs', async t => {
+  const data = await fixture(t);
+  data.manifest.evidence['input-copy'] = { ...data.manifest.evidence['input-0'], kind: 'terms' };
+  await assert.rejects(data.inspect(), /duplicate_evidence_path/);
+});
+
+test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
+  const data = await fixture(t);
+  for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
+  }
+});
+
+test('a pilot manifest with duplicate JSON keys is refused', async t => {
+  const data = await fixture(t);
+  const raw = encoded(data.manifest).toString().replace(
+    '"evidence_kind":"synthetic"', '"evidence_kind":"live_recording","evidence_kind":"synthetic"');
+  await writeFile(data.manifestPath, raw);
+  await assert.rejects(inspectPilotPackage(data.manifestPath, { now: NOW }), /invalid_json/);
+});

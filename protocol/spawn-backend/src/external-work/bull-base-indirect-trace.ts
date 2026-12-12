@@ -45,7 +45,13 @@ export function matchBaseBullIndirectTrace(raw: unknown, expected: Expected) {
   function visit(value: unknown, path: number[], parentContext?: string,
     reverted = false, staticAncestor = false) {
     check(path.length <= 24 && frames.length < 512);
-    const parsed = frame.safeParse(value); check(parsed.success);
+    let parsed: ReturnType<typeof frame.safeParse>;
+    try {
+      parsed = frame.safeParse(value);
+    } catch {
+      check(false);
+    }
+    check(parsed.success);
     const f = parsed.data;
     check(!f.revertReason || f.error);
     const failed = reverted || Boolean(f.error);

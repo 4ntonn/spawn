@@ -1,7 +1,7 @@
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
 import { PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
 import { TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { LaunchError, canonicalJson, cloneStructured, sha256, requireCondition, validateText, validatePublicHttps } from './metadata.js';
+import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, requireVisibleText, validateText, validatePublicHttps } from './metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch, Quote, LaunchReview, Lamports } from './types.js';
 export const OFFICIAL_PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 export const TOKEN_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -29,19 +29,49 @@ export function lamports(value:unknown, code = 'INVALID_LAMPORTS'): bigint {
   requireCondition(typeof value === 'string' && /^(0|[1-9]\d{0,19})$/.test(value), code);
   const amount = BigInt(value); requireCondition(amount <= 18_446_744_073_709_551_615n,code); return amount;
 }
+const INPUT_KEY_SET = new Set<string>(INPUT_KEYS);
+function snapshotOwnInput(value: unknown): LaunchInput {
+  requireCondition(isRecord(value), 'UNKNOWN_LAUNCH_FIELD');
+  let proto: unknown;
+  let protoParent: unknown = null;
+  let ownKeys: (string | symbol)[];
+  try {
+    proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) {
+      protoParent = Object.getPrototypeOf(proto);
+    }
+    ownKeys = Reflect.ownKeys(value);
+  } catch {
+    throw new LaunchError('UNKNOWN_LAUNCH_FIELD');
+  }
+  requireCondition(proto === Object.prototype || proto === null || protoParent === null, 'UNKNOWN_LAUNCH_FIELD');
+  const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const key of ownKeys) {
+    requireCondition(typeof key === 'string' && INPUT_KEY_SET.has(key), 'UNKNOWN_LAUNCH_FIELD');
+    let descriptor: PropertyDescriptor | undefined;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new LaunchError('UNKNOWN_LAUNCH_FIELD');
+    }
+    requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'UNKNOWN_LAUNCH_FIELD');
+    snapshot[key] = descriptor.value;
+  }
+  return snapshot as unknown as LaunchInput;
+}
 export function validateLaunchInput(input:LaunchInput):void {
-  requireCondition(input !== null && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(key=>INPUT_KEYS.includes(key as typeof INPUT_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
-  validateText(input.intent_id,128,'INVALID_INTENT'); validateText(input.agent_id,128,'INVALID_AGENT');
-  requireCondition(Number.isSafeInteger(input.agent_version) && input.agent_version > 0,'INVALID_AGENT_VERSION');
-  requireCondition(input.network === 'mainnet-beta' || input.network === 'devnet','UNSUPPORTED_NETWORK');
-  validateText(input.expected_genesis_hash,128,'INVALID_NETWORK_GENESIS');
-  const wallet = parsePublicKey(input.wallet_public_key, 'INVALID_MINT_OR_WALLET');
-  const mint = parsePublicKey(input.mint_address, 'INVALID_MINT_OR_WALLET');
+  const safe = snapshotOwnInput(input);
+  validateText(safe.intent_id,128,'INVALID_INTENT'); validateText(safe.agent_id,128,'INVALID_AGENT');
+  requireCondition(Number.isSafeInteger(safe.agent_version) && safe.agent_version > 0,'INVALID_AGENT_VERSION');
+  requireCondition(safe.network === 'mainnet-beta' || safe.network === 'devnet','UNSUPPORTED_NETWORK');
+  validateText(safe.expected_genesis_hash,128,'INVALID_NETWORK_GENESIS');
+  const wallet = parsePublicKey(safe.wallet_public_key, 'INVALID_MINT_OR_WALLET');
+  const mint = parsePublicKey(safe.mint_address, 'INVALID_MINT_OR_WALLET');
   requireCondition(!mint.equals(wallet),'INVALID_MINT_OR_WALLET');
-  validateText(input.name,32,'INVALID_NAME'); validateText(input.symbol,13,'INVALID_SYMBOL'); validatePublicHttps(input.metadata_uri,200);
-  requireCondition(typeof input.metadata_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(input.metadata_hash),'INVALID_METADATA_HASH');
-  requireCondition(typeof input.expires_at === 'string' && Number.isFinite(Date.parse(input.expires_at)) && new Date(input.expires_at).toISOString() === input.expires_at,'INVALID_EXPIRY');
-  lamports(input.max_user_spend_lamports);
+  validateText(safe.name,32,'INVALID_NAME'); validateText(safe.symbol,13,'INVALID_SYMBOL'); validatePublicHttps(safe.metadata_uri,200);
+  requireCondition(typeof safe.metadata_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(safe.metadata_hash),'INVALID_METADATA_HASH');
+  requireCondition(typeof safe.expires_at === 'string' && Number.isFinite(Date.parse(safe.expires_at)) && new Date(safe.expires_at).toISOString() === safe.expires_at,'INVALID_EXPIRY');
+  lamports(safe.max_user_spend_lamports);
   requireCondition(PUMP_PROGRAM_ID.toBase58() === OFFICIAL_PUMP_PROGRAM && pumpIdl.address === OFFICIAL_PUMP_PROGRAM && TOKEN_2022_PROGRAM_ID.toBase58() === TOKEN_PROGRAM,'SDK_PROGRAM_MISMATCH');
 }
 export async function hashLaunchParameters(input:LaunchInput):Promise<string> {
@@ -59,13 +89,13 @@ function reviewFor(input:LaunchInput,parameters_hash:string,message_hash:string,
 /** Like verifyLaunchReceipt's clock read: a malformed injected clock is a LaunchError, not a TypeError.
  * Duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm. */
 function quoteTime(clock:Clock):{ ms: number; iso: string } {
-  requireCondition(clock !== null && typeof clock === 'object','INVALID_QUOTE_CLOCK');
+  requireCondition(isRecord(clock),'INVALID_QUOTE_CLOCK');
   const nowFn=clock.now;
   requireCondition(typeof nowFn === 'function','INVALID_QUOTE_CLOCK');
   const now:unknown=nowFn.call(clock);
-  requireCondition(now !== null && typeof now === 'object','INVALID_QUOTE_CLOCK');
-  const getTimeFn=(now as Date).getTime;
-  const toIsoFn=(now as Date).toISOString;
+  requireCondition(isRecord(now),'INVALID_QUOTE_CLOCK');
+  const getTimeFn=now.getTime;
+  const toIsoFn=now.toISOString;
   requireCondition(typeof getTimeFn === 'function' && typeof toIsoFn === 'function','INVALID_QUOTE_CLOCK');
   const ms=getTimeFn.call(now);
   requireCondition(typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15,'INVALID_QUOTE_CLOCK');
@@ -77,14 +107,16 @@ function quoteTime(clock:Clock):{ ms: number; iso: string } {
 export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=SYSTEM_CLOCK):Promise<PreparedLaunch> {
   input=cloneStructured(input,'INVALID_LAUNCH_INPUT');
   validateLaunchInput(input);
+  requireVisibleText(input.name,'INVALID_NAME'); requireVisibleText(input.symbol,'INVALID_SYMBOL');
   const now=quoteTime(clock); const expiry=Date.parse(input.expires_at);
   requireCondition(expiry > now.ms && expiry <= now.ms+QUOTE_TTL_MS,'EXPIRED_OR_STALE_QUOTE');
   requireCondition(await rpc.getGenesisHash() === input.expected_genesis_hash,'NETWORK_GENESIS_MISMATCH');
-  requireCondition((await rpc.getProgramAccount(OFFICIAL_PUMP_PROGRAM))?.executable === true,'PUMP_PROGRAM_UNAVAILABLE');
+  const programAccount=await rpc.getProgramAccount(OFFICIAL_PUMP_PROGRAM);
+  requireCondition(isRecord(programAccount) && programAccount.executable === true,'PUMP_PROGRAM_UNAVAILABLE');
   const latest=await rpc.getLatestBlockhash();
-  requireCondition(latest !== null && typeof latest === 'object' && !Array.isArray(latest),'INVALID_BLOCKHASH');
-  const lastValidBlockHeight=latest.last_valid_block_height;
-  const blockhash=latest.blockhash;
+  requireCondition(isRecord(latest),'INVALID_BLOCKHASH');
+  const lastValidBlockHeight=latest.last_valid_block_height as number;
+  const blockhash=latest.blockhash as string;
   requireCondition(Number.isSafeInteger(lastValidBlockHeight) && lastValidBlockHeight >= 0,'INVALID_BLOCK_HEIGHT');
   parsePublicKey(blockhash, 'INVALID_BLOCKHASH');
   const transaction=await buildUnsigned(input,blockhash);
@@ -93,11 +125,13 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   const unsignedTransactionBytes=transaction.serialize({requireAllSignatures:false,verifySignatures:false});
   const unsigned_transaction_base64=unsignedTransactionBytes.toString('base64');
   const simulation=await rpc.simulateAndQuote(Transaction.from(unsignedTransactionBytes));
-  requireCondition(simulation !== null && typeof simulation === 'object' && !Array.isArray(simulation) && simulation.err === null,'SIMULATION_FAILED');
-  const accountRentLamports=simulation.account_rent_lamports;
-  const walletBalanceLamports=simulation.wallet_balance_lamports;
+  requireCondition(isRecord(simulation) && simulation.err === null,'SIMULATION_FAILED');
+  const accountRentLamports=simulation.account_rent_lamports as Lamports | null;
+  const walletBalanceLamports=simulation.wallet_balance_lamports as Lamports;
   const rentSource=simulation.rent_source;
-  requireCondition(accountRentLamports !== null && rentSource === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
+  // Creation allocates new accounts, so simulated rent is always positive;
+  // a zero-rent quote understates what the wallet will actually pay.
+  requireCondition(accountRentLamports !== null && lamports(accountRentLamports) > 0n && rentSource === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
   const fee=await rpc.getFeeForMessage(unsigned_message_base64);
   requireCondition(fee !== null,'INCOMPLETE_NETWORK_QUOTE');
   const rent=lamports(accountRentLamports); const networkFee=lamports(fee); const total=rent+networkFee;
@@ -113,9 +147,9 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
 }
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
 export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
-  requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch), 'UNKNOWN_LAUNCH_FIELD');
+  requireCondition(isRecord(launch), 'UNKNOWN_LAUNCH_FIELD');
   launch=cloneStructured(launch,'INVALID_LAUNCH_STATE');
-  requireCondition(launch !== null && typeof launch === 'object' && !Array.isArray(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
+  requireCondition(isRecord(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
   const input=launchInput(launch); validateLaunchInput(input);
   parsePublicKey(launch.blockhash, 'INVALID_BLOCKHASH');
   const expected=await buildUnsigned(input,launch.blockhash); const expectedMessage=expected.serializeMessage();
@@ -127,7 +161,7 @@ export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void
   const q=launch.quote;
   requireCondition(q !== null && typeof q === 'object' && !Array.isArray(q) && Object.keys(q).every(key=>QUOTE_KEYS.includes(key as typeof QUOTE_KEYS[number])), 'QUOTE_MISMATCH');
   const total=lamports(q.account_rent_lamports)+lamports(q.network_fee_lamports);
-  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
+  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && lamports(q.account_rent_lamports) > 0n && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
   requireCondition(q.expires_at === input.expires_at && typeof q.quoted_at === 'string' && Number.isFinite(Date.parse(q.quoted_at)) && new Date(q.quoted_at).toISOString() === q.quoted_at && Date.parse(q.expires_at)>Date.parse(q.quoted_at) && Date.parse(q.expires_at)-Date.parse(q.quoted_at)<=QUOTE_TTL_MS,'STALE_QUOTE');
   requireCondition(canonicalJson(launch.review) === canonicalJson(reviewFor(input,launch.parameters_hash,launch.message_hash,launch.required_signer_public_keys,launch.last_valid_block_height,q)),'REVIEW_MISMATCH');
 }

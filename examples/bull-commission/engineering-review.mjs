@@ -1,7 +1,8 @@
+import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { checkCatalog, readRegularFileBounded } from '../../connectors/check-catalog.mjs';
+import { checkCatalog, parseManifestJson, readRegularFileBounded } from '../../connectors/check-catalog.mjs';
 
 const contractUrl = new URL('../../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url);
 const checkerUrl = new URL('../../connectors/check-catalog.mjs', import.meta.url);
@@ -30,7 +31,7 @@ const listing = {
 
 function parseJson(bytes) {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return parseManifestJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new Error('invalid_json');
   }
@@ -114,7 +115,7 @@ async function cli([operation, ...paths]) {
   return verifyDelivery(capture, draft, received);
 }
 
-if (import.meta.main) {
+if (isCliEntry(import.meta)) {
   try {
     const result = await cli(process.argv.slice(2));
     process.stdout.write(Buffer.isBuffer(result) ? result : JSON.stringify(result, null, 2) + '\n');

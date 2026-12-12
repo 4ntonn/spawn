@@ -207,6 +207,70 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
     if (parsed.success) expect(parsed.data.reason).toBe("گزارش پژوهش‌گران");
   });
 
+  it("rejects a boundedText value made only of blank-rendering fillers", () => {
+    // U+2800 (Braille blank), U+115F/U+1160/U+3164/U+FFA0 (Hangul fillers)
+    // are not Cf, are not stripped by trim(), and render as nothing — so a
+    // service name, brief, acceptance test or review reason made only of
+    // them has no visible content, the same gap fixed for model labels in
+    // #1076/#1078/#1080/#1113. U+115F/U+1160/U+3164/U+FFA0 are
+    // Default_Ignorable; U+2800 is not, so both halves need covering.
+    const blankOnly = [
+      "\u2800",
+      "\u115F",
+      "\u1160",
+      "\u3164",
+      "\uFFA0",
+      " \u2800 ",
+      "\u2800\u115F",
+    ];
+    for (const bad of blankOnly) {
+      expect(
+        serviceCardSchema.safeParse({ ...baseCard, name: bad }).success,
+        `name ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        termsSchema.safeParse({ ...baseTerms, brief: bad }).success,
+        `brief ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        termsSchema.safeParse({ ...baseTerms, acceptance_tests: [bad] }).success,
+        `acceptance_tests ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        reviewSchema.safeParse({
+          review_id: "rev_1",
+          order_id: "order_1",
+          manifest_hash: HASH,
+          reviewer_agent_id: "rev_agent",
+          reviewer_agent_version: 1,
+          decision: "approve",
+          evidence_hash: HASH,
+          reason: bad,
+        }).success,
+        `reason ${JSON.stringify(bad)}`,
+      ).toBe(false);
+    }
+    // Visible text that merely contains a filler still parses, unchanged.
+    const parsed = termsSchema.safeParse({
+      ...baseTerms,
+      brief: "Analyze \u2800 dataset A.",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.brief).toBe("Analyze \u2800 dataset A.");
+    // U+11FF is HANGUL JONGSEONG SSANGNIEUN — a real trailing consonant
+    // that renders visibly in isolation, not a filler — so the old
+    // nonblank check accepted it and this PR must keep accepting it
+    // (dd12m54 review on #1153).
+    const consonant = termsSchema.safeParse({
+      ...baseTerms,
+      brief: "\u11FF",
+    });
+    expect(consonant.success).toBe(true);
+    if (consonant.success)
+      expect(consonant.data.brief).toBe("\u11FF");
+  });
+
   it("validates RFC 9110 media-type syntax on artifactManifestSchema items[].mime_type", () => {
     for (const good of [
       "text/markdown",

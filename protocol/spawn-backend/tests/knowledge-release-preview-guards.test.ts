@@ -103,3 +103,88 @@ describe("knowledgeReleasePreview clock and selection guards", () => {
     ).toThrow();
   });
 });
+
+describe("knowledgeReleasePreview joiner-only labels", () => {
+  it("rejects a release item label made only of ZWNJ/ZWJ (invisible in review)", () => {
+    expect(() =>
+      readReleaseCatalog(
+        {
+          ...makeCatalog(),
+          offers: [
+            {
+              ...makeCatalog().offers[0],
+              items: [
+                { ...makeCatalog().offers[0].items[0], label: "‌‍" },
+              ],
+            },
+          ],
+        },
+        SOURCE,
+        1_000,
+      ),
+    ).toThrow();
+  });
+
+  it("rejects a recipient label made only of ZWNJ/ZWJ", () => {
+    expect(() =>
+      readReleaseCatalog(
+        {
+          ...makeCatalog(),
+          offers: [
+            {
+              ...makeCatalog().offers[0],
+              recipient: { ownerId: "owner-2", projectId: "project-2", label: "‍" },
+            },
+          ],
+        },
+        SOURCE,
+        1_000,
+      ),
+    ).toThrow();
+  });
+
+  it("still accepts a Persian label that uses ZWNJ inside visible text", () => {
+    expect(() =>
+      readReleaseCatalog(
+        {
+          ...makeCatalog(),
+          offers: [
+            {
+              ...makeCatalog().offers[0],
+              items: [
+                { ...makeCatalog().offers[0].items[0], label: "گزارش پژوهش‌گران" },
+              ],
+            },
+          ],
+        },
+        SOURCE,
+        1_000,
+      ),
+    ).not.toThrow();
+  });
+
+  it("rejects a release item label made only of blank filler characters", () => {
+    // U+2800, U+115F, U+3164 and U+FFA0 are not format characters, so the
+    // forbidden-text check lets them through, and trim() does not strip
+    // them — yet each renders as nothing in the recipient's review display.
+    for (const blank of ["\u2800", "\u115F", "\u3164", "\uFFA0"]) {
+      expect(() =>
+        readReleaseCatalog(
+          {
+            ...makeCatalog(),
+            offers: [
+              {
+                ...makeCatalog().offers[0],
+                items: [
+                  { ...makeCatalog().offers[0].items[0], label: blank },
+                ],
+              },
+            ],
+          },
+          SOURCE,
+          1_000,
+        ),
+      ).toThrow();
+    }
+  });
+});

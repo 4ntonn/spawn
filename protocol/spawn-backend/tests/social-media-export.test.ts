@@ -455,6 +455,25 @@ describe("MP4 audio edit-list measurement", () => {
     ).toEqual(MEASURED);
   });
 
+  it("refuses a trimmed AAC track whose ctts counts do not cover every sample", () => {
+    // The audio branch only checked that every offset is zero, so a ctts
+    // table claiming 1 of 88 samples, none of them, or 200 of them still
+    // measured — unlike the video branch, which requires the counts to tile
+    // exactly every sample.
+    for (const audioCtts of [[[1, 0]], [[0, 0]], [[200, 0]]] as [number, number][][])
+      refusal(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts }),
+        "SOCIAL_MEDIA_INVALID",
+        422,
+      );
+    // A multi-entry table that covers every sample still measures.
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: DELAY }, audioCtts: [[87, 0], [1, 0]] }),
+      ),
+    ).toEqual(MEASURED);
+  });
+
   it("refuses an audio edit that skips more than AAC-LC priming, though it ends at the last sample", () => {
     // Each edit presents the whole 2000 movie ticks and stops at the last
     // sample, so it differs from a priming trim only in where it starts: 8
