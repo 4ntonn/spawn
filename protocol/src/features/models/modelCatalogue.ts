@@ -348,7 +348,10 @@ function projectedOfficialName(raw: string): string {
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
     .map((value) => value.trim().toLowerCase())
-    .filter((value) => value.length > 0);
+    // A modality of only zero-width/blank-rendering characters survives the
+    // length filter and would be labelled " output"; it names no media
+    // output, so drop it like the empty entries.
+    .filter((value) => hasVisibleContent(value));
   const media = [...new Set(normalized.filter((value) => value !== "text"))];
   return [
     ...media.map((value) => {
