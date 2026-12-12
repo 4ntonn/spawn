@@ -21,7 +21,7 @@ describe("launch quote lamport amounts", () => {
     expect(
       launch.safeParse(
         makeLaunch({
-          max_user_spend_lamports: "2000000",
+          max_user_spend_lamports: "5000000",
           estimated_fees_lamports: "5000",
           account_rent_lamports: "2039280",
           platform_fee_lamports: "0",
