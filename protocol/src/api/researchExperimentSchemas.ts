@@ -289,7 +289,7 @@ export const researchExperimentRecord = z.object({
       items: readonly T[],
       keyOf: (item: T) => string,
       path: readonly (string | number)[],
-      field: string,
+      field: string | null,
       researchDuplicateCode: string,
     ) => {
       const seen = new Set<string>();
@@ -298,8 +298,8 @@ export const researchExperimentRecord = z.object({
         if (seen.has(key)) {
           ctx.addIssue({
             code: "custom",
-            path: [...path, i, field],
-            message: `Duplicate ${field} in ${path.join(".")}`,
+            path: field === null ? [...path, i] : [...path, i, field],
+            message: `Duplicate ${field ?? "entry"} in ${path.join(".")}`,
             params: { researchDuplicateCode },
           });
         }
@@ -330,5 +330,9 @@ export const researchExperimentRecord = z.object({
     checkUnique(value.resources.entries, (item) => item.entry_id, ["resources", "entries"], "entry_id", "RESEARCH_DUPLICATE_RESOURCE_ENTRY");
     checkUnique(value.resources.entries, (item) => item.economic_fact_id, ["resources", "entries"], "economic_fact_id", "RESEARCH_DUPLICATE_ECONOMIC_FACT");
     checkUnique(value.analyses, (item) => item.endpoint_id, ["analyses"], "endpoint_id", "RESEARCH_DUPLICATE_ANALYSIS");
+    for (const [attemptIndex, attempt] of value.attempts.entries())
+      checkUnique(attempt.evidence_classes, (item) => item, ["attempts", attemptIndex, "evidence_classes"], null, "RESEARCH_DUPLICATE_EVIDENCE_CLASS");
+    for (const [entryIndex, entry] of value.resources.entries.entries())
+      checkUnique(entry.usage, (item) => item.unit, ["resources", "entries", entryIndex, "usage"], "unit", "RESEARCH_DUPLICATE_USAGE_UNIT");
   });
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;
