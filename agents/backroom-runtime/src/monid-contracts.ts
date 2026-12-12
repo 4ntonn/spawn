@@ -503,13 +503,20 @@ export function negotiateMonidVersion(supportedVersions: readonly string[], requ
  * Supersede a profile with a newer revision. Historical originals are
  * preserved by reference and never rewritten: a profile or policy change
  * keeps the originals that were admitted under the old revision.
+ * The successor must be a new revision of the same room's profile: a profile
+ * bound to another room, or one that reuses the old revision, never
+ * supersedes it.
  */
 export function supersedeProfile(
   previous: MonidRoomCapabilityProfile,
   next: MonidRoomCapabilityProfile,
   originals: readonly MonidToolOriginal[],
 ): { profile: MonidRoomCapabilityProfile; retainedOriginals: readonly MonidToolOriginal[] } {
-  if (next.supersedes !== previous.profileRevision) {
+  if (
+    next.supersedes !== previous.profileRevision ||
+    next.profileRevision === previous.profileRevision ||
+    next.roomId !== previous.roomId
+  ) {
     throw new Error('MONID_SUPERSEDE_MISMATCH');
   }
   return { profile: next, retainedOriginals: originals };

@@ -53,7 +53,7 @@ Provider-tool calls, connected-agent assignments and peer-room commissions are d
 
 - Every record carries a literal version (`spawn.monid-*.v1`). Unknown capability, effect or profile versions fail explicitly and cannot acquire execution authority.
 - `negotiateMonidVersion` accepts a requested version only when the peer supports it; anything else fails with `MONID_VERSION_NOT_SUPPORTED` instead of silently falling back to a different contract.
-- Superseding a profile requires the new profile's `supersedes` field to equal the previous profile's revision (`MONID_SUPERSEDE_MISMATCH` otherwise). Historical originals are preserved by reference and never rewritten: a profile or policy change keeps the originals admitted under the old revision.
+- Superseding a profile requires the new profile's `supersedes` field to equal the previous profile's revision, a new `profileRevision` and the same `roomId` (`MONID_SUPERSEDE_MISMATCH` otherwise): a profile bound to another room never supersedes this room's profile. Historical originals are preserved by reference and never rewritten: a profile or policy change keeps the originals admitted under the old revision.
 - The external-tool port (`protocol/spawn-backend/src/core/native-work-requirement.ts`) is additive: retained v1 native tool requests keep their exact meaning and are never reinterpreted as external-tool requests.
 
 ## Compatibility matrix
