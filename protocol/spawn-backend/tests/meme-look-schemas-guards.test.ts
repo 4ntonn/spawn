@@ -146,6 +146,34 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     // Control: distinct names parse.
     expect(memeLookCatalogue.safeParse(catalogue("Deep-fried")).success).toBe(true);
   });
+  it("rejects duplicate look names that only render differently", () => {
+    const catalogue = (firstName: string, secondName: string) => ({
+      schema: "spawn.meme-looks.v1",
+      looks: [
+        { ...baseLook(), name: firstName },
+        { ...baseLook(), look_id: "classic_two", name: secondName },
+      ],
+      default_look_ids: ["classic"],
+    });
+    // A whitespace run renders as one space in a listing, and
+    // toLowerCase does not fold ß to ss or the ﬃ ligature to ffi, so
+    // each pair below is one display name written two ways.
+    for (const [first, second] of [
+      ["Deep fried", "Deep  fried"],
+      ["Deep fried", "Deep\tfried"],
+      ["STRASSE", "straße"],
+      ["FFI look", "ﬃ look"],
+    ])
+      expect(
+        memeLookCatalogue.safeParse(catalogue(first, second)).success,
+        `${JSON.stringify(first)} vs ${JSON.stringify(second)}`,
+      ).toBe(false);
+    // Control: a hyphen is visible, so these stay two names.
+    expect(
+      memeLookCatalogue.safeParse(catalogue("Deep fried", "Deep-fried"))
+        .success,
+    ).toBe(true);
+  });
   it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
     const duplicate = {
       schema: "spawn.meme-looks.v1",

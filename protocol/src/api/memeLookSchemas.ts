@@ -68,6 +68,32 @@ const memeLookCatalogueObject = z
   })
   .strict();
 
+// Look names are display names, so two names that render the same are one
+// name. Mirror the room-name key in backrooms/check.mjs: toLowerCase is
+// not Unicode full case folding ("STRASSE" and "straße" lower to
+// different strings, a word-final sigma lowers to ς while Σ lowers to
+// σ, and the Latin ligatures and long s do not lower at all), and a
+// whitespace run renders as one space in a listing. Fold exactly those
+// equivalences so "Deep  fried", "Deep\tfried" and "Deep fried" cannot
+// sit in one catalogue as three looks.
+const lookNameKey = (name: string): string =>
+  name
+    .trim()
+    .normalize("NFC")
+    .toLowerCase()
+    .replaceAll("ß", "ss")
+    .replaceAll("ς", "σ")
+    .replaceAll("ſ", "s")
+    .replaceAll("ﬀ", "ff")
+    .replaceAll("ﬁ", "fi")
+    .replaceAll("ﬂ", "fl")
+    .replaceAll("ﬃ", "ffi")
+    .replaceAll("ﬄ", "ffl")
+    .replaceAll("ﬅ", "st")
+    .replaceAll("ﬆ", "st")
+    .normalize("NFC")
+    .replace(/\s+/gu, " ");
+
 // Creation refuses duplicate display names; the retained read variant
 // below keeps only the id/default checks, so a stored room whose looks
 // share a name (or whose legacy blank names both normalize to the same
@@ -90,11 +116,7 @@ const refineMemeLookCatalogue =
       });
     }
     if (uniqueNames) {
-      const names = new Set(
-        catalogue.looks.map((look) =>
-          look.name.normalize("NFC").toLowerCase(),
-        ),
-      );
+      const names = new Set(catalogue.looks.map((look) => lookNameKey(look.name)));
       if (names.size !== catalogue.looks.length) {
         context.addIssue({
           code: "custom",
