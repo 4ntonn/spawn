@@ -454,7 +454,13 @@ export const stockUnderlyingReferencePriceSchema = z
     kind: z.literal("underlying_reference"),
     identity: stockInstrumentIdentitySchema,
     currency: z.literal("USD"),
-    price: decimalAmountSchema,
+    // A reference price of exactly zero is not a price: the executable
+    // quote below already requires a positive ratio, and a zero
+    // underlying price would price every scaled unit at nothing.
+    price: decimalAmountSchema.refine(
+      (value) => value.coefficient !== "0",
+      "Reference price must be positive",
+    ),
     ...timing,
     evidence_ref: reference,
   })
