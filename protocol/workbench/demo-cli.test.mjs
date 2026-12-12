@@ -112,4 +112,14 @@ test('a preloaded demo still runs when Node then starts it as the entry point', 
   assert.equal(preloaded.status, 0, preloaded.stderr);
   assert.equal(JSON.parse(preloaded.stdout).profile, 'local-synthetic-only');
   assert.equal(JSON.parse(preloaded.stdout).retainedDirectory, null);
+
+  // A --entry-url entry arrives as a file: URL; preloaded that way the demo
+  // must still print its summary, not exit 0 silently.
+  const entryUrl = spawnSync(
+    process.execPath,
+    ['--import', script, '--entry-url', pathToFileURL(script).href],
+    { encoding: 'utf8' },
+  );
+  assert.equal(entryUrl.status, 0, entryUrl.stderr);
+  assert.equal(JSON.parse(entryUrl.stdout).profile, 'local-synthetic-only');
 });
