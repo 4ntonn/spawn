@@ -67,7 +67,7 @@ export const externalToolPort = z
     supported_versions: z.array(z.string().min(1).max(128)).min(1).max(8),
     request_digest: externalToolPortDigest,
   })
-  .strict();
+  .strict().superRefine((port, ctx) => { if (new Set(port.supported_versions).size !== port.supported_versions.length) ctx.addIssue({ code: "custom", path: ["supported_versions"], message: "supported_versions must not contain duplicates" }); if (!(monidExternalToolPortVersions as readonly string[]).includes(port.requested_version) || !port.supported_versions.includes(port.requested_version)) ctx.addIssue({ code: "custom", path: ["requested_version"], message: "requested_version must be a known supported version" }); });
 export type ExternalToolPort = z.infer<typeof externalToolPort>;
 
 /** Negotiate the external-tool port version: accept only a version both sides
