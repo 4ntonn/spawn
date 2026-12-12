@@ -151,6 +151,20 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       'https://[fd00::1]/callback',
       'https://[fe80::1]/callback',
       'https://[::ffff:c0a8:101]/callback',
+    // The NAT64 well-known prefix embeds its IPv4 address in the last
+    // 32 bits, so a non-global embedded address is not a public host
+    // either: loopback, unspecified, private, link-local metadata,
+    // CGNAT and documentation forms refuse. The embedded public
+    // 8.8.8.8 control is accepted below.
+    'https://[64:ff9b::7f00:1]/callback',
+    'https://[64:ff9b::1:203]/callback',
+    'https://[64:ff9b::c0a8:101]/callback',
+    'https://[64:ff9b::a00:5]/callback',
+    'https://[64:ff9b::a9fe:a9fe]/callback',
+    'https://[64:ff9b::6440:1]/callback',
+    'https://[64:ff9b::c000:201]/callback',
+    'https://[64:ff9b::]/callback',
+    'https://[64:ff9b::100]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -161,6 +175,14 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       uri,
     );
   }
+  // An embedded public IPv4 address stays a public NAT64 host.
+  assert.equal(
+    validateConnectorManifest(
+      makeManifest({ loopback_port_mode: 'none', redirect_uris: ['https://[64:ff9b::808:808]/callback'] }),
+      ALLOWED_SCOPES,
+    ).redirect_count,
+    1,
+  );
 });
 
 test('rejects client_secret, unknown keys, none/loopback mismatch, and unverified claims', () => {

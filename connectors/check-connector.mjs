@@ -169,6 +169,34 @@ function isPrivateIpv6Host(host) {
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
 }
 
+// The NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address in its
+// last 32 bits, and that prefix must not represent a non-global IPv4
+// address: [64:ff9b::7f00:1] is 127.0.0.1 through a translator, not a
+// public host, exactly like the ::ffff: mapped form above. The embedded
+// address gets the same non-public ranges as a plain IPv4 host
+// (loopback/unspecified, private/link-local/CGNAT, and the documentation,
+// IETF-assignment and benchmarking ranges); an embedded public address
+// (64:ff9b::808:808, i.e. 8.8.8.8) stays valid.
+function isNat64EmbeddedNonPublicIpv4(host) {
+  const match = /^\[64:ff9b::([0-9a-f:]*)\]$/.exec(host);
+  if (!match) return false;
+  // The URL parser compresses a zero high hextet away, so an embedded
+  // 0.0.0.0 arrives as [64:ff9b::] and 0.0.1.0 as [64:ff9b::100].
+  const tail = match[1] === '' ? [] : match[1].split(':');
+  if (tail.length > 2) return false;
+  const [high, low] = tail.length === 2
+    ? tail.map((h) => Number.parseInt(h, 16))
+    : [0, tail.length === 1 ? Number.parseInt(tail[0], 16) : 0];
+  const first = high >> 8, second = high & 0xff;
+  const third = low >> 8, fourth = low & 0xff;
+  return first === 0 || first === 127 || isPrivateIpv4(first, second) ||
+    (first === 192 && second === 0 && third === 0 && fourth !== 9 && fourth !== 10) ||
+    (first === 192 && second === 0 && third === 2) ||
+    (first === 198 && second === 51 && third === 100) ||
+    (first === 203 && second === 0 && third === 113) ||
+    (first === 198 && second >= 18 && second <= 19);
+}
+
 // An https URL in a manifest must name a public host. A trailing root dot is
 // the same DNS name, and loopback is the whole 127.0.0.0/8 range plus the
 // whole 0.0.0.0/8 range (and their IPv4-mapped IPv6 forms), so redirect_uris
@@ -185,6 +213,7 @@ function isReservedHttpsHost(hostname) {
     isPrivateIpv4Host(host) ||
     isMappedPrivateIpv4(host) ||
     isPrivateIpv6Host(host) ||
+    isNat64EmbeddedNonPublicIpv4(host) ||
     host === '[::1]' ||
     host === '[::]' ||
     host.endsWith('.invalid')
