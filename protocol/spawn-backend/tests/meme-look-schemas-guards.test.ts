@@ -159,6 +159,8 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     // toLowerCase does not fold ß to ss or the ﬃ ligature to ffi, so
     // each pair below is one display name written two ways.
     for (const [first, second] of [
+      ["Deepfried", "Deep\u200bfried"],
+      ["Deep fried", "Deep\u00ad fried"],
       ["Deep fried", "Deep  fried"],
       ["Deep fried", "Deep\tfried"],
       ["STRASSE", "straße"],
