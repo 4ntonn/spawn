@@ -419,6 +419,25 @@ function jpeg(bytes: Uint8Array): Measurement {
           (tables >> 4) <= tableLimit && (tables & 0x0f) <= tableLimit,
         );
       }
+      // The last three header bytes hold the spectral selection Ss/Se and
+      // the successive-approximation bits Ah/Al (ITU-T T.81 Annex B.2.3,
+      // G.1.1.1). A progressive (SOF2) scan codes either the DC band alone
+      // (Ss = Se = 0) or one AC band of a single component
+      // (1 <= Ss <= Se <= 63); a refinement scan adds exactly one bit
+      // (Al = Ah - 1), and Al runs 0 to 13. libjpeg-turbo stops on any
+      // other combination ("Invalid progressive parameters"). Sequential
+      // decoders only warn about these bytes, so they stay unchecked there.
+      if (frameMarker === 0xc2) {
+        const ss = bytes[payload + 1 + 2 * count];
+        const se = bytes[payload + 2 + 2 * count];
+        const ah = bytes[payload + 3 + 2 * count] >> 4;
+        const al = bytes[payload + 3 + 2 * count] & 0x0f;
+        requireValue(
+          (ss === 0 ? se === 0 : ss <= se && se <= 63 && count === 1) &&
+            (ah === 0 || al === ah - 1) &&
+            al <= 13,
+        );
+      }
       scans++;
       let entropy = 0;
       // Stuffed bytes and restart markers belong to the scan. Every other marker
