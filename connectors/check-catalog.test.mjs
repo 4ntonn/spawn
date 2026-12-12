@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkCatalog } from './check-catalog.mjs';
+import { checkCatalog, readRegularFileBoundedWithIdentity } from './check-catalog.mjs';
 
 const CLI_PATH = fileURLToPath(new URL('./check-catalog.mjs', import.meta.url));
 const CONTRACT_PATH = fileURLToPath(new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url));
@@ -817,4 +817,28 @@ test('a blank-rendering identity or set entry does not bind a capture', () => {
   joined.before.owner_id = 'fixture\u200downer';
   joined.after = structuredClone(joined.before);
   assert.equal(checkCatalog(joined, contract).overallMatch, true);
+});
+
+test('bounded read returns the identity of the same handle it read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-catalog-identity-'));
+  try {
+    const file = join(dir, 'evidence.json');
+    writeFileSync(file, '{"ok":true}\n');
+    const { bytes, identity } = await readRegularFileBoundedWithIdentity(file, 1024);
+    assert.equal(bytes.toString('utf8'), '{"ok":true}\n');
+    const info = statSync(file);
+    assert.equal(identity, info.dev + ':' + info.ino);
+    const alias = join(dir, 'alias.json');
+    linkSync(file, alias);
+    assert.equal((await readRegularFileBoundedWithIdentity(alias, 1024)).identity, identity);
+    const copy = join(dir, 'copy.json');
+    writeFileSync(copy, '{"ok":true}\n');
+    assert.notEqual((await readRegularFileBoundedWithIdentity(copy, 1024)).identity, identity);
+    const link = join(dir, 'link.json');
+    symlinkSync(file, link);
+    await assert.rejects(readRegularFileBoundedWithIdentity(link, 1024), /file_not_regular/);
+    await assert.rejects(readRegularFileBoundedWithIdentity(file, 4), /capture_too_large/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
