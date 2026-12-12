@@ -60,14 +60,27 @@ export const memeLook = z
   .strict();
 export type MemeLook = z.infer<typeof memeLook>;
 
-export const memeLookCatalogue = z
+const memeLookCatalogueObject = z
   .object({
     schema: z.literal("spawn.meme-looks.v1"),
     looks: z.array(memeLook).min(1).max(12),
     default_look_ids: z.array(lookId).min(1).max(3),
   })
-  .strict()
-  .superRefine((catalogue, context) => {
+  .strict();
+
+// Creation refuses duplicate display names; the retained read variant
+// below keeps only the id/default checks, so a stored room whose looks
+// share a name (or whose legacy blank names both normalize to the same
+// fallback) stays readable instead of being stranded by a write rule.
+const refineMemeLookCatalogue =
+  (uniqueNames: boolean) =>
+  (
+    catalogue: {
+      looks: { look_id: string; name: string }[];
+      default_look_ids: string[];
+    },
+    context: z.RefinementCtx,
+  ) => {
     const ids = new Set(catalogue.looks.map((look) => look.look_id));
     if (ids.size !== catalogue.looks.length) {
       context.addIssue({
@@ -75,6 +88,20 @@ export const memeLookCatalogue = z
         path: ["looks"],
         message: "Look IDs must be unique.",
       });
+    }
+    if (uniqueNames) {
+      const names = new Set(
+        catalogue.looks.map((look) =>
+          look.name.normalize("NFC").toLowerCase(),
+        ),
+      );
+      if (names.size !== catalogue.looks.length) {
+        context.addIssue({
+          code: "custom",
+          path: ["looks"],
+          message: "Look names must be unique.",
+        });
+      }
     }
     if (
       new Set(catalogue.default_look_ids).size !==
@@ -87,7 +114,11 @@ export const memeLookCatalogue = z
         message: "Choose one to three distinct catalogue looks.",
       });
     }
-  });
+  };
+
+export const memeLookCatalogue = memeLookCatalogueObject.superRefine(
+  refineMemeLookCatalogue(true),
+);
 export type MemeLookCatalogue = z.infer<typeof memeLookCatalogue>;
 
 const LEGACY_BLANK_LABEL = "Untitled look";
@@ -130,14 +161,17 @@ const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
 // rooms keep decoding, with legacy blank-only labels normalized to a
 // visible fallback. Prompts retain the previous grammar because their text
 // is generation and catalogue-hash input. Writes keep the strict schema.
+// Name uniqueness is not enforced on read.
 export const retainedMemeLookCatalogue = z.preprocess(
   normalizeLegacyCatalogueLabels,
-  memeLookCatalogue.safeExtend({
-    looks: z
-      .array(memeLook.extend({ prompt: z.string().trim().min(1).max(600) }))
-    .min(1)
-    .max(12),
-  }),
+  memeLookCatalogueObject
+    .safeExtend({
+      looks: z
+        .array(memeLook.extend({ prompt: z.string().trim().min(1).max(600) }))
+        .min(1)
+        .max(12),
+    })
+    .superRefine(refineMemeLookCatalogue(false)),
 );
 
 const defaults: MemeLookCatalogue = {

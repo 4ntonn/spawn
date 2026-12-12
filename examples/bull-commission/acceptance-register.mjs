@@ -3,6 +3,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRegistry, templates, projectBlocks, chainPins, recipes, bridgePins } from './registry-conformance.mjs';
+import { parseManifestJson } from '../../connectors/check-catalog.mjs';
 
 // Evidence register only. Never mount as admission, wallet policy, or an
 // execution permission. This is a closed observed profile; upstream changes
@@ -245,7 +246,11 @@ export function buildAcceptanceRegister(observation,atlasBytes){
  const raw=Buffer.from(atlasBytes);
  const gitBlob=createHash('sha1').update('blob '+raw.length+'\0').update(raw).digest('hex');
  check(gitBlob===observation.atlas.blob,'atlas exact Git blob changed; refresh observation');
- const atlas=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));
+ // Reject duplicate object keys at any depth, like the sibling Bull
+ // readers: JSON.parse keeps only the last duplicate, so an atlas naming
+ // rooms twice would build contexts from the second array while a reader
+ // that keeps the first sees a different atlas than the one pinned here.
+ const atlas=parseManifestJson(new TextDecoder('utf-8',{fatal:true}).decode(raw));
  const contexts=contextsFromAtlas(observation,atlas);
  const capabilities=[];
  const templateByKey=new Map(catalog.template_rows.map(r=>[r.chain+':'+r.operation,r]));
@@ -336,7 +341,7 @@ export function* enumerateAcceptanceRows(register,filters={}){
  }
 }
 export function loadAcceptanceRegister(){
- const o=JSON.parse(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
+ const o=parseManifestJson(readFileSync(new URL('./acceptance-observation.v1.json',import.meta.url),'utf8'));
  const raw=readFileSync(new URL('../../backrooms/catalogue/bull-atlas.v1.json',import.meta.url));
  return buildAcceptanceRegister(o,raw);
 }

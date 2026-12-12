@@ -372,7 +372,7 @@ export type StockInstrumentSnapshot = z.infer<
   typeof stockInstrumentSnapshotSchema
 >;
 
-export const instrumentEligibilityScopeSchema = z
+const instrumentEligibilityScopeBase = z
   .object({
     identity: stockInstrumentIdentitySchema,
     principal_id: id,
@@ -389,10 +389,18 @@ export const instrumentEligibilityScopeSchema = z
     evidence_kind: z.enum(["provider_verified", "synthetic_fixture"]),
   })
   .strict();
+export const instrumentEligibilityScopeSchema =
+  instrumentEligibilityScopeBase.refine(
+    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
+    {
+      path: ["beneficiary"],
+      message: "Fee-recipient eligibility requires the exact beneficiary",
+    },
+  );
 export type InstrumentEligibilityScope = z.infer<
   typeof instrumentEligibilityScopeSchema
 >;
-export const instrumentEligibilitySchema = instrumentEligibilityScopeSchema
+export const instrumentEligibilitySchema = instrumentEligibilityScopeBase
   .extend({
     schema_version: z.literal(1),
     decision: z.enum(["allowed", "denied", "unavailable"]),
@@ -454,7 +462,13 @@ export const stockUnderlyingReferencePriceSchema = z
     kind: z.literal("underlying_reference"),
     identity: stockInstrumentIdentitySchema,
     currency: z.literal("USD"),
-    price: decimalAmountSchema,
+    // A reference price of exactly zero is not a price: the executable
+    // quote below already requires a positive ratio, and a zero
+    // underlying price would price every scaled unit at nothing.
+    price: decimalAmountSchema.refine(
+      (value) => value.coefficient !== "0",
+      "Reference price must be positive",
+    ),
     ...timing,
     evidence_ref: reference,
   })
@@ -475,7 +489,14 @@ export const stockExecutableTokenPriceSchema = z
     evidence_ref: reference,
   })
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    (value) => value.quote_asset_mint !== value.identity.mint,
+    {
+      path: ["quote_asset_mint"],
+      message: "quote_asset_mint must differ from identity.mint",
+    },
+  );
 export type UnderlyingReferencePrice = z.infer<
   typeof stockUnderlyingReferencePriceSchema
 >;

@@ -1,7 +1,7 @@
 import { ComputeBudgetProgram, PublicKey, Transaction } from '@solana/web3.js';
 import { PUMP_SDK, PUMP_PROGRAM_ID, pumpIdl } from '@pump-fun/pump-sdk';
 import { TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, requireVisibleText, validateText, validatePublicHttps } from './metadata.js';
+import { LaunchError, canonicalJson, cloneStructured, isRecord, sha256, requireCondition, requireVisibleText, validateText, validatePublicHttps, validateStoredLaunchUri } from './metadata.js';
 import type { LaunchInput, LaunchRpc, Clock, PreparedLaunch, Quote, LaunchReview, Lamports } from './types.js';
 export const OFFICIAL_PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 export const TOKEN_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -60,6 +60,9 @@ function snapshotOwnInput(value: unknown): LaunchInput {
   return snapshot as unknown as LaunchInput;
 }
 export function validateLaunchInput(input:LaunchInput):void {
+  validateInput(input,'new');
+}
+function validateInput(input:LaunchInput,mode:'new'|'receipt'):void {
   const safe = snapshotOwnInput(input);
   validateText(safe.intent_id,128,'INVALID_INTENT'); validateText(safe.agent_id,128,'INVALID_AGENT');
   requireCondition(Number.isSafeInteger(safe.agent_version) && safe.agent_version > 0,'INVALID_AGENT_VERSION');
@@ -68,7 +71,9 @@ export function validateLaunchInput(input:LaunchInput):void {
   const wallet = parsePublicKey(safe.wallet_public_key, 'INVALID_MINT_OR_WALLET');
   const mint = parsePublicKey(safe.mint_address, 'INVALID_MINT_OR_WALLET');
   requireCondition(!mint.equals(wallet),'INVALID_MINT_OR_WALLET');
-  validateText(safe.name,32,'INVALID_NAME'); validateText(safe.symbol,13,'INVALID_SYMBOL'); validatePublicHttps(safe.metadata_uri,200);
+  validateText(safe.name,32,'INVALID_NAME'); validateText(safe.symbol,13,'INVALID_SYMBOL');
+  if(mode==='receipt')validateStoredLaunchUri(safe.metadata_uri);
+  else validatePublicHttps(safe.metadata_uri,200);
   requireCondition(typeof safe.metadata_hash === 'string' && /^sha256:[0-9a-f]{64}$/.test(safe.metadata_hash),'INVALID_METADATA_HASH');
   requireCondition(typeof safe.expires_at === 'string' && Number.isFinite(Date.parse(safe.expires_at)) && new Date(safe.expires_at).toISOString() === safe.expires_at,'INVALID_EXPIRY');
   lamports(safe.max_user_spend_lamports);
@@ -133,7 +138,10 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   // a zero-rent quote understates what the wallet will actually pay.
   requireCondition(accountRentLamports !== null && lamports(accountRentLamports) > 0n && rentSource === 'simulation_account_allocations','INCOMPLETE_RENT_QUOTE');
   const fee=await rpc.getFeeForMessage(unsigned_message_base64);
-  requireCondition(fee !== null,'INCOMPLETE_NETWORK_QUOTE');
+  // The message always carries two required signers (wallet and mint), so
+  // its network fee is always positive; a zero-fee quote understates what
+  // the wallet will actually pay.
+  requireCondition(fee !== null && lamports(fee) > 0n,'INCOMPLETE_NETWORK_QUOTE');
   const rent=lamports(accountRentLamports); const networkFee=lamports(fee); const total=rent+networkFee;
   requireCondition(total <= lamports(input.max_user_spend_lamports),'MAX_SPEND_EXCEEDED');
   requireCondition(total <= lamports(walletBalanceLamports),'INSUFFICIENT_WALLET_BALANCE');
@@ -146,11 +154,14 @@ export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=
   return {...input,mode:'creation_only',parameters_hash,message_hash,unsigned_message_base64,unsigned_transaction_base64,required_signer_public_keys,blockhash,last_valid_block_height:lastValidBlockHeight,quote,review:reviewFor(input,parameters_hash,message_hash,required_signer_public_keys,lastValidBlockHeight,quote)};
 }
 /** Reconstructs the exact official-SDK message; do not trust a caller-supplied hash alone. */
-export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> {
+export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void> { return validatePreparedLaunchQuote(launch,'new'); }
+/** Historical receipt reconciliation only: a stored launch quoted by an older writer may carry a zero network fee; an inaccurate quote must not revoke a confirmed creation. New preparation/signing paths keep the strict check above. */
+export async function validateHistoricalPreparedLaunch(launch:PreparedLaunch):Promise<void> { return validatePreparedLaunchQuote(launch,'receipt'); }
+async function validatePreparedLaunchQuote(launch:PreparedLaunch,mode:'new'|'receipt'):Promise<void> {
   requireCondition(isRecord(launch), 'UNKNOWN_LAUNCH_FIELD');
   launch=cloneStructured(launch,'INVALID_LAUNCH_STATE');
   requireCondition(isRecord(launch) && Object.keys(launch).every(key=>PREPARED_KEYS.includes(key as typeof PREPARED_KEYS[number])), 'UNKNOWN_LAUNCH_FIELD');
-  const input=launchInput(launch); validateLaunchInput(input);
+  const input=launchInput(launch); validateInput(input,mode);
   parsePublicKey(launch.blockhash, 'INVALID_BLOCKHASH');
   const expected=await buildUnsigned(input,launch.blockhash); const expectedMessage=expected.serializeMessage();
   requireCondition(launch.mode === 'creation_only' && await hashLaunchParameters(input) === launch.parameters_hash,'PARAMETERS_MISMATCH');
@@ -161,7 +172,7 @@ export async function validatePreparedLaunch(launch:PreparedLaunch):Promise<void
   const q=launch.quote;
   requireCondition(q !== null && typeof q === 'object' && !Array.isArray(q) && Object.keys(q).every(key=>QUOTE_KEYS.includes(key as typeof QUOTE_KEYS[number])), 'QUOTE_MISMATCH');
   const total=lamports(q.account_rent_lamports)+lamports(q.network_fee_lamports);
-  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && lamports(q.account_rent_lamports) > 0n && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
+  requireCondition(q.platform_fee_lamports === '0' && q.initial_buy_lamports === '0' && q.tip_lamports === '0' && q.fee_includes_priority === true && q.rent_source === 'simulation_account_allocations' && lamports(q.account_rent_lamports) > 0n && (mode==='receipt' || lamports(q.network_fee_lamports) > 0n) && String(total) === q.estimated_total_lamports && q.max_user_spend_lamports === input.max_user_spend_lamports && total <= lamports(q.max_user_spend_lamports) && total <= lamports(q.wallet_balance_lamports),'QUOTE_MISMATCH');
   requireCondition(q.expires_at === input.expires_at && typeof q.quoted_at === 'string' && Number.isFinite(Date.parse(q.quoted_at)) && new Date(q.quoted_at).toISOString() === q.quoted_at && Date.parse(q.expires_at)>Date.parse(q.quoted_at) && Date.parse(q.expires_at)-Date.parse(q.quoted_at)<=QUOTE_TTL_MS,'STALE_QUOTE');
   requireCondition(canonicalJson(launch.review) === canonicalJson(reviewFor(input,launch.parameters_hash,launch.message_hash,launch.required_signer_public_keys,launch.last_valid_block_height,q)),'REVIEW_MISMATCH');
 }

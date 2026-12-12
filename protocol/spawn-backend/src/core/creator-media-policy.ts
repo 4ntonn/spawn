@@ -67,8 +67,12 @@ export function assertCreatorVideoHeader(
       422,
     );
     const size = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0);
+    // An ftyp is major brand, minor version, then whole 4-byte compatible
+    // brands: a size that is not a multiple of four cuts a brand in half,
+    // and the social media inspector already refuses such a box.
     assert(
-      size >= 16 &&
+      size % 4 === 0 &&
+        size >= 16 &&
         size <= 4096 &&
         bytes.length >= size &&
         [
@@ -190,7 +194,8 @@ export function assertCreatorSourceHeader(
   }
   assert(size >= headerBytes && size <= expectedBytes - offset, "CREATOR_SOURCE_CONTAINER_INVALID", 422);
   if (text(bytes, 4, "ftyp")) {
-    assert(size >= headerBytes + 8 && bytes.length >= headerBytes + 8 && text(bytes, headerBytes, "qt  "),
+    // Same brand layout as MP4: major, minor, whole compatible brands.
+    assert(size % 4 === 0 && size >= headerBytes + 8 && bytes.length >= headerBytes + 8 && text(bytes, headerBytes, "qt  "),
       "CREATOR_SOURCE_CONTAINER_INVALID", 422);
     return { state: "verified" };
   }

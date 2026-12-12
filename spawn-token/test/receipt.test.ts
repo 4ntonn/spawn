@@ -1,10 +1,11 @@
-import { describe,expect,it } from 'vitest';
+import { describe,expect,it,vi } from 'vitest';
 import { PublicKey,Keypair,Transaction,type AccountInfo } from '@solana/web3.js';
 import { BorshAccountsCoder,type Idl, BN } from '@coral-xyz/anchor';
 import { MintLayout,TOKEN_2022_PROGRAM_ID,TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { pumpIdl,bondingCurvePda,PUMP_PROGRAM_ID } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
-import { prepareLaunch } from '../src/launch.js';
+import * as metadata from '../src/metadata.js';
+import { prepareLaunch,validatePreparedLaunch } from '../src/launch.js';
 import * as candidate from '../src/receipt.js';
 import type { PreparedLaunch,ReceiptRpc,ReceiptResult,Clock,VerifiedReceipt } from '../src/types.js';
 import { input,rpc,clock } from './fixtures.js';
@@ -15,8 +16,8 @@ const api=candidate as unknown as {
 // Public synthetic test vector keys with fake genesis. Never network-used or user credentials.
 const wallet=Keypair.fromSeed(new Uint8Array(32).fill(17)),mint=Keypair.fromSeed(new Uint8Array(32).fill(19));
 const account=(data:Buffer,owner:PublicKey):AccountInfo<Buffer>=>({data,owner,executable:false,lamports:2000000,rentEpoch:0});
-const fixture=async(overrides:Partial<ReceiptRpc>={})=>{
- const launch=await prepareLaunch({...input,wallet_public_key:wallet.publicKey.toBase58(),mint_address:mint.publicKey.toBase58()},rpc(),clock);
+const fixture=async(overrides:Partial<ReceiptRpc>={},metadata_uri=input.metadata_uri)=>{
+ const launch=await prepareLaunch({...input,metadata_uri,wallet_public_key:wallet.publicKey.toBase58(),mint_address:mint.publicKey.toBase58()},rpc(),clock);
  const tx=Transaction.from(Buffer.from(launch.unsigned_transaction_base64,'base64'));tx.partialSign(wallet,mint);
  const signature=bs58.encode(tx.signature!);
  const mintData=Buffer.alloc(166);MintLayout.encode({mintAuthorityOption:0,mintAuthority:PublicKey.default,supply:1000000000000000n,decimals:6,isInitialized:true,freezeAuthorityOption:0,freezeAuthority:PublicKey.default},mintData);mintData[165]=1;
@@ -34,6 +35,14 @@ describe('independent finalized receipt verification, fake RPC only',()=>{
   expect(result.receipt).toMatchObject({intent_id:f.launch.intent_id,message_hash:f.launch.message_hash,transaction_signature:f.signature,wallet_public_key:f.launch.wallet_public_key,creator_public_key:f.launch.wallet_public_key,mint_address:f.launch.mint_address,metadata_uri:f.launch.metadata_uri,pump_program:PUMP_PROGRAM_ID.toBase58(),token_program:TOKEN_2022_PROGRAM_ID.toBase58(),decimals:6,slot:123});
  });
  it.each(['processed','confirmed',null] as const)('does not link %s status',async(confirmation_status)=>{const f=await fixture({getSignatureStatus:async()=>({confirmation_status,err:null,slot:123})});const r=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);expect(r.status).toBe(confirmation_status==='confirmed'?'confirmed':'inconclusive');});
+ it('reconciles a historical zero network-fee quote against a finalized receipt',async()=>{
+  const f=await fixture();const historical=structuredClone(f.launch);
+  historical.quote.network_fee_lamports='0' as typeof historical.quote.network_fee_lamports;
+  historical.quote.estimated_total_lamports=historical.quote.account_rent_lamports;
+  historical.review.quote=structuredClone(historical.quote);
+  const result=await api.verifyLaunchReceipt(historical,f.signature,f.provider,clock);
+  expect(result.status).toBe('finalized');
+ });
  it('retains unknown history without inferring failure from timeout',async()=>{const f=await fixture({getSignatureStatus:async()=>null});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,{now:()=>new Date('2026-10-04T00:00:00.000Z')})).status).toBe('inconclusive');});
  it('does not link missing finalized transaction',async()=>{const f=await fixture({getTransaction:async()=>null});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('inconclusive');});
  it('rejects network mismatch',async()=>{const f=await fixture({getGenesisHash:async()=> 'FOREIGN_CHAIN'});expect((await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock)).status).toBe('rejected');});
@@ -91,4 +100,20 @@ describe('checked receipt identity',()=>{
   expect(()=>api.receiptLinkDecision({...r.receipt,slot:124},r.receipt)).toThrow('CONFLICT');
 for(const change of [{pump_program:input.wallet_public_key},{creator_public_key:input.wallet_public_key},{decimals:9}])expect(()=>api.receiptLinkDecision({...r.receipt,...change} as VerifiedReceipt,r.receipt)).toThrow('UNVERIFIED_RECEIPT');
  });
+});
+
+it('reconciles a finalized .example creation without reopening new signing or linking',async()=>{
+ const uri='https://corporate.example/meta.json';
+ await expect(prepareLaunch({...input,metadata_uri:uri},rpc(),clock)).rejects.toMatchObject({code:'INVALID_PUBLIC_URL'});
+ // Reproduce the prior admission rule only while creating the offline fixture.
+ const prior=vi.spyOn(metadata,'validatePublicHttps').mockImplementation(metadata.validateStoredLaunchUri);
+ const f=await fixture({},uri).finally(()=>prior.mockRestore());
+ await expect(validatePreparedLaunch(f.launch)).rejects.toMatchObject({code:'INVALID_PUBLIC_URL'});
+ const result=await api.verifyLaunchReceipt(f.launch,f.signature,f.provider,clock);
+ expect(result.status).toBe('finalized');
+ if(result.status==='finalized'){
+  expect(result.receipt.metadata_uri).toBe(uri);
+  expect(api.receiptLinkDecision(result.receipt,{...result.receipt})).toBe('duplicate');
+  expect(()=>api.receiptLinkDecision(result.receipt)).toThrow('UNVERIFIED_RECEIPT');
+ }
 });

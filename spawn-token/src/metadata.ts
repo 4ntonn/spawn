@@ -41,6 +41,31 @@ export function requireVisibleText(value: string, code: string): void {
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
+  const host = validatedLaunchHost(value, maxBytes);
+  // RFC 2606 reserves the .example TLD. Second-level names such as example.com remain valid.
+  requireCondition(!host.endsWith('.example'), 'INVALID_PUBLIC_URL');
+}
+
+// Only for reconstructing a previously prepared creation during receipt verification.
+// Before the .example rule, these launches still had to pass all other host checks.
+export function validateStoredLaunchUri(value: unknown): void {
+  validatedLaunchHost(value, 200);
+}
+
+function validatedLaunchHost(value: unknown, maxBytes: number): string {
+  const host = validatedHttpsHost(value, maxBytes);
+  // Special-use .onion (RFC 7686) and .alt (RFC 9476) names are never public DNS names.
+  requireCondition(!host.endsWith('.onion') && !host.endsWith('.alt'), 'INVALID_PUBLIC_URL');
+  return host;
+}
+
+// The pre-#1496 writer could record these suffixes. This check is for comparing
+// an existing finalized receipt only. It never authorizes a new link or fetch.
+export function validateStoredReceiptUri(value: unknown): void {
+  validatedHttpsHost(value, 200);
+}
+
+function validatedHttpsHost(value: unknown, maxBytes: number): string {
   validateText(value, maxBytes, 'INVALID_URL');
   let url: URL;
   try { url = new URL(value); } catch { throw new LaunchError('INVALID_URL'); }
@@ -58,11 +83,10 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
     && !host.includes(':') && host.length <= 253 && host.includes('.')
     && host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))
     && !/^(0x[0-9a-f]+|[0-9]+)(\.(0x[0-9a-f]+|[0-9]+)){0,3}$/.test(host)
-    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names,
-    // the RFC 2606 documentation .example TLD (example.com is a second-level name and stays allowed), and the
-    // special-use .onion (RFC 7686) / .alt (RFC 9476) names, which never resolve on the public DNS.
-    && !['localhost','local','internal','lan','home','corp','intranet','arpa','example','test','invalid','onion','alt'].some(s => host === s || host.endsWith(`.${s}`))
+    // Same private-network suffixes the clipper import policy refuses (_BLOCKED_SUFFIXES), plus the RFC 6761 test names.
+    && !['localhost','local','internal','lan','home','corp','intranet','arpa','test','invalid'].some(s => host === s || host.endsWith(`.${s}`))
     && (!url.port || url.port === '443'), 'INVALID_PUBLIC_URL');
+  return host;
 }
 export function validatePublicMetadata(value: unknown): PublicMetadata {
   let isObj: boolean;

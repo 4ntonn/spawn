@@ -15,6 +15,13 @@ test("room names compare case-insensitively after trimming", () => {
   assert.equal(roomNameKey("VESPER-04"), roomNameKey("VESPER-04  "));
 });
 
+test("room names that differ only in internal whitespace share a key", () => {
+  assert.equal(roomNameKey("Neon  Room"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\tRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\nRoom"), roomNameKey("Neon Room"));
+  assert.equal(roomNameKey("Neon\u00a0Room"), roomNameKey("Neon Room"));
+});
+
 test("canonically equivalent room names share a key", () => {
   assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
 });
@@ -820,6 +827,21 @@ test("the checker runs through a symlinked script", () => {
     assert.match(result.stdout, /6 rooms/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a missing proposals or examples directory is reported instead of passing unchecked", () => {
+  for (const folder of ["proposals", "examples"]) {
+    const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+    try {
+      cpSync(here, dir, { recursive: true });
+      rmSync(join(dir, folder), { recursive: true, force: true });
+      const result = spawnSync(process.execPath, [join(dir, "check.mjs")], { encoding: "utf8" });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, new RegExp(`${folder}: cannot read directory`));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 

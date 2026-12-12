@@ -4,6 +4,7 @@ import {
   PAPER_VERSION,
   paperStrategyDefinition,
   paperReplayCommand,
+  historicalPaperReplayCommand,
   paperQuoteObservation,
   paperCashFlowCommand,
   parsePaper,
@@ -275,7 +276,7 @@ export function settleDecision(
   assertPaperAttemptBoundary(originalAttempt);
   parsePaper(paperStrategyDefinition, original.strategy.definition);
   parsePaper(paperStrategyDefinition, originalAttempt.strategy.definition);
-  parsePaper(paperReplayCommand, originalAttempt.input);
+  parsePaper(historicalPaperReplayCommand, originalAttempt.input);
   assert(originalAttempt.input.expected_strategy_version === originalAttempt.strategy.version,
     "TRADING_ATTEMPT_STRATEGY_MISMATCH", 409);
   assert(

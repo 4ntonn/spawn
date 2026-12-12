@@ -43,6 +43,15 @@ export const model = z.object({
     path: ["unavailable_reason"],
     message: "Available model must not include an unavailable_reason",
   },
+).refine(
+  (value) =>
+    value.available !== undefined ||
+    value.unavailable_reason === undefined ||
+    value.unavailable_reason === null,
+  {
+    path: ["unavailable_reason"],
+    message: "unavailable_reason requires available to be specified",
+  },
 );
 export const agent = z.object({
   agent_id: id,
@@ -280,7 +289,17 @@ export const runDiagnostics = z.object({
             })
             .optional(),
         }),
-      }),
+      }).refine(
+        (call) =>
+          call.spent_micro_usd === null ||
+          call.diagnostic.settlement === undefined ||
+          call.diagnostic.settlement.settled_micro_usd === call.spent_micro_usd,
+        {
+          path: ["diagnostic", "settlement", "settled_micro_usd"],
+          message:
+            "runDiagnostics call diagnostic.settlement.settled_micro_usd must match spent_micro_usd",
+        },
+      ),
     )
     .max(8)
     .refine(
@@ -396,7 +415,7 @@ export const publicTask = z.object({
   output: str,
   agent_id: id,
 });
-export const publicAgent = z.object({
+const publicAgentBase = z.object({
   agent_id: id,
   name: str,
   backstory: str,
@@ -405,12 +424,35 @@ export const publicAgent = z.object({
   published_at: str.optional(),
   public_tasks: z.array(publicTask).optional(),
 });
+export const publicAgent = publicAgentBase.superRefine((value, ctx) => {
+  const publicTasks = value.public_tasks ?? [];
+  const taskIds = new Set<string>();
+  for (let i = 0; i < publicTasks.length; i++) {
+    const entry = publicTasks[i]!;
+    if (taskIds.has(entry.task_id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["public_tasks", i, "task_id"],
+        message: "Duplicate task_id in publicAgent public_tasks",
+      });
+    }
+    taskIds.add(entry.task_id);
+    if (entry.agent_id !== value.agent_id) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["public_tasks", i, "agent_id"],
+        message:
+          "publicAgent public_tasks.agent_id must match agent_id",
+      });
+    }
+  }
+});
 export const publicRoom = z
   .object({
     room_id: id,
     name: str,
     description: str,
-    agents: z.array(publicAgent),
+    agents: z.array(publicAgentBase),
     tasks: z.array(publicTask),
   })
   .superRefine((value, ctx) => {
@@ -628,6 +670,42 @@ export const launch = z.object({
       path: ["signing", "required_signer_public_keys"],
       message:
         "launch.signing.required_signer_public_keys must include launch.expected_wallet_public_key",
+    });
+  }
+  if (
+    value.mint_public_key !== undefined &&
+    value.parameters?.mint_public_key !== undefined &&
+    value.parameters.mint_public_key !== value.mint_public_key
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parameters", "mint_public_key"],
+      message:
+        "launch.parameters.mint_public_key must match launch.mint_public_key",
+    });
+  }
+  if (
+    value.verified_mint_address !== null &&
+    value.mint_public_key !== undefined &&
+    value.mint_public_key !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["mint_public_key"],
+      message:
+        "launch.mint_public_key must match launch.verified_mint_address",
+    });
+  }
+  if (
+    value.verified_mint_address !== null &&
+    value.parameters?.mint_public_key !== undefined &&
+    value.parameters.mint_public_key !== value.verified_mint_address
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["parameters", "mint_public_key"],
+      message:
+        "launch.parameters.mint_public_key must match launch.verified_mint_address",
     });
   }
   if (

@@ -72,12 +72,13 @@ test('NativeResearchBridge constructor rejects invalid authority or conversation
 
 test('NativeResearchBridge send, read, and abort fail closed when conversation factory returns an incomplete handle', async () => {
   const binding = await makeValidBinding();
+  const sideEffects: string[] = [];
   const authority = {
     resolve: async () => binding,
-    prepare: async () => {},
+    prepare: async () => { sideEffects.push('prepare'); },
     admitted: async () => {},
     admission: async () => ({ uid: 'uid_1', submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
-    stop: async () => {},
+    stop: async () => { sideEffects.push('stop'); },
   } as unknown as NativeResearchAuthority;
 
   for (const badHandle of [null, undefined, {}, { dispatch: async () => ({}) }]) {
@@ -86,4 +87,31 @@ test('NativeResearchBridge send, read, and abort fail closed when conversation f
     await assert.rejects(bridge.read(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
     await assert.rejects(bridge.abort(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
   }
+  // send refuses before prepare; abort still attempts the native stop for
+  // every incomplete handle instead of skipping it.
+  assert.deepEqual(sideEffects, ['stop', 'stop', 'stop', 'stop']);
+});
+
+test('NativeResearchBridge abort surfaces the native stop failure when handle and stop both fail', async () => {
+  const binding = await makeValidBinding();
+  const calls: string[] = [];
+  const authority = {
+    resolve: async () => binding,
+    prepare: async () => {},
+    admitted: async () => {},
+    admission: async () => ({ uid: 'uid_1', submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
+    stop: async () => { calls.push('stop'); throw new Error('NATIVE_RESEARCH_STOP_FAILED'); },
+  } as unknown as NativeResearchAuthority;
+
+  const badHandleBridge = new NativeResearchBridge(authority, () => null as unknown as RuntimeConversation);
+  await assert.rejects(badHandleBridge.abort(selector), /NATIVE_RESEARCH_STOP_FAILED/);
+  assert.deepEqual(calls, ['stop']);
+
+  const abortingBridge = new NativeResearchBridge(authority, () => ({
+    dispatch: async () => ({ submissionId: 'sub_1', acceptedAt: '2026-12-01T00:00:00.000Z' }),
+    read: async () => ({}),
+    abort: async () => { calls.push('abort'); throw new Error('CONVERSATION_ABORT_FAILED'); },
+  }) as unknown as RuntimeConversation);
+  await assert.rejects(abortingBridge.abort(selector), /NATIVE_RESEARCH_STOP_FAILED/);
+  assert.deepEqual(calls, ['stop', 'stop', 'abort']);
 });

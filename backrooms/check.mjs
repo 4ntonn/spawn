@@ -96,7 +96,10 @@ const TEMPLATE_KEYS = [
 const bytes = (value) => new TextEncoder().encode(value).length;
 
 /** Room names compare case-insensitively after trimming and NFC normalization:
- * canonically equivalent spellings (composed or decomposed "Café") are one name. */
+ * canonically equivalent spellings (composed or decomposed "Café") are one name.
+ * Internal whitespace runs collapse to one space too: "Neon  Room", a tab or
+ * newline between the words, and a non-breaking space all render as the one
+ * catalogue name "Neon Room", so they must not defeat the uniqueness rule. */
 export function roomNameKey(name) {
   // toLowerCase is not Unicode full case folding: "STRASSE" and "straße"
   // lower to different strings, a word-final sigma lowers to ς while Σ
@@ -109,7 +112,8 @@ export function roomNameKey(name) {
     .replaceAll("ß", "ss").replaceAll("ς", "σ").replaceAll("ſ", "s")
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
-    .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFC");
+    .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFC")
+    .replace(/\s+/gu, " ");
 }
 
 function check(errors, where, condition, message) {
@@ -356,7 +360,8 @@ async function jsonFiles(dir, errors) {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    errors.push(`${relative(here, dir)}: cannot read directory (${error.message})`);
     return [];
   }
   // A symlink is neither a file nor a directory here, so skipping it would
