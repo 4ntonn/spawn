@@ -115,7 +115,13 @@ async function readEvidence(root, path) {
   }
   const file = join(root, ...parts);
   requireCondition(await realpath(dirname(file)) === dirname(file), 'evidence_parent_not_directory');
-  return readRegularFileBounded(file, FILE_BYTES);
+  // A hard link names the same file with a different path string, so the
+  // duplicate-path check in validateManifest cannot see it: carry the
+  // device+inode identity back so one artifact cannot be indexed twice.
+  const info = await lstat(file);
+  requireCondition(info.isFile(), 'file_not_regular');
+  return { bytes: await readRegularFileBounded(file, FILE_BYTES),
+    identity: info.dev + ':' + info.ino };
 }
 
 function consentRecord(value) {
@@ -164,9 +170,12 @@ export async function inspectPilotPackage(manifestPath, { now = Date.now() } = {
   validateManifest(manifest);
   const root = await realpath(dirname(resolve(manifestPath)));
   const index = new Map();
+  const evidenceFiles = new Set();
   let bytesRead = 0;
   for (const [ref, entry] of Object.entries(manifest.evidence)) {
-    const bytes = await readEvidence(root, entry.path);
+    const { bytes, identity } = await readEvidence(root, entry.path);
+    requireCondition(!evidenceFiles.has(identity), 'duplicate_evidence_path');
+    evidenceFiles.add(identity);
     bytesRead += bytes.length;
     requireCondition(bytesRead <= TOTAL_BYTES, 'evidence_total_too_large');
     requireCondition(sha256(bytes) === entry.sha256, 'evidence_digest_mismatch');
