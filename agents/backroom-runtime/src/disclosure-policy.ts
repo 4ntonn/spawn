@@ -91,8 +91,16 @@ function routeQualified(e: Edge, q: Qualification, hostMode: DisclosureContext['
   return !policy.effective_zdr && !excludesSafety;
 }
 
-function snapshotPlainJson(value: unknown, depth = 0): unknown {
+// A shared (DAG-shaped) input is copied once per reference, so depth alone
+// does not bound the snapshot: a depth-24 binary DAG expands to millions of
+// nodes. Cap the total nodes materialized across all three inputs. The
+// largest schema-valid snapshot (256 edges + 256 qualifications, 64-entry
+// sets) stays well under this budget.
+const MAX_SNAPSHOT_NODES = 200_000;
+
+function snapshotPlainJson(value: unknown, depth: number, budget: { remaining: number }): unknown {
   if (depth > 32) throw new Error('DEPTH');
+  if (--budget.remaining < 0) throw new Error('NODES');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) throw new Error('NUMBER');
@@ -107,7 +115,7 @@ function snapshotPlainJson(value: unknown, depth = 0): unknown {
     for (let i = 0; i < value.length; i++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, i);
       if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) throw new Error('ARRAY_ENTRY');
-      items[i] = snapshotPlainJson(descriptor.value, depth + 1);
+      items[i] = snapshotPlainJson(descriptor.value, depth + 1, budget);
     }
     return items;
   }
@@ -120,7 +128,7 @@ function snapshotPlainJson(value: unknown, depth = 0): unknown {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) throw new Error('OBJECT_ENTRY');
     Object.defineProperty(copy, key, {
-      value: snapshotPlainJson(descriptor.value, depth + 1),
+      value: snapshotPlainJson(descriptor.value, depth + 1, budget),
       enumerable: true,
       writable: true,
       configurable: true,
@@ -139,9 +147,10 @@ export function checkDisclosurePlan(context: unknown, snapshot: unknown, observe
   let safeSnapshot: unknown;
   let safeObserved: unknown;
   try {
-    safeContext = snapshotPlainJson(context);
-    safeSnapshot = snapshotPlainJson(snapshot);
-    safeObserved = snapshotPlainJson(observed);
+    const budget = { remaining: MAX_SNAPSHOT_NODES };
+    safeContext = snapshotPlainJson(context, 0, budget);
+    safeSnapshot = snapshotPlainJson(snapshot, 0, budget);
+    safeObserved = snapshotPlainJson(observed, 0, budget);
   } catch {
     return { status: 'deny', reason: 'invalid_input' };
   }
