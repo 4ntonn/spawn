@@ -168,6 +168,17 @@ function isMappedPrivateIpv4(host) {
   const high = Number.parseInt(match[1], 16);
   return isPrivateIpv4(high >> 8, high & 0xff);
 }
+// IPv4-compatible IPv6 forms ([::7f00:1] for ::127.0.0.1, [::c0a8:101]
+// for ::192.168.1.1) embed the same IPv4 host without the ffff marker, so
+// the mapped patterns above never see them. Refuse the loopback, 0.0.0.0/8,
+// private and multicast/reserved embeddings; a public embedding stays valid.
+function isCompatibleNonPublicIpv4(host) {
+  const match = /^\[::(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})\]$/.exec(host);
+  if (!match) return false;
+  const high = match[1] ? Number.parseInt(match[1], 16) : 0;
+  const first = high >> 8;
+  return first === 0 || first === 127 || first >= 224 || isPrivateIpv4(first, high & 0xff);
+}
 function isPrivateIpv6Host(host) {
   const match = /^\[([0-9a-f]{1,4}):/.exec(host);
   if (!match) return false;
@@ -306,6 +317,7 @@ function isReservedHttpsHost(hostname) {
     isPrivateIpv4Host(host) ||
     isSpecialUseIpv4Host(host) ||
     isMappedPrivateIpv4(host) ||
+    isCompatibleNonPublicIpv4(host) ||
     isPrivateIpv6Host(host) ||
     isSpecialUseIpv6Host(host) ||
     host === '[::1]' ||

@@ -163,6 +163,12 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       'https://[ff02::1]/callback',
       'https://[::ffff:e000:1]/callback',
       'https://[::ffff:c0a8:101]/callback',
+      'https://[::7f00:1]/callback',
+      'https://[::a00:1]/callback',
+      'https://[::c0a8:101]/callback',
+      'https://[::e000:1]/callback',
+    'https://[::100]/callback',
+    'https://[::ffff]/callback',
     // IPv6 special-purpose prefixes the IANA registry marks non-global:
     // documentation 2001:db8::/32, benchmarking 2001:2::/48, discard-only
     // 100::/64, and Teredo 2001::/32 — none can name a public https host.
@@ -718,6 +724,12 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
       'https://[ff02::1]/docs',
       'https://[::ffff:e000:1]/docs',
       'https://[::ffff:c0a8:101]/docs',
+      'https://[::7f00:1]/docs',
+      'https://[::a00:1]/docs',
+      'https://[::c0a8:101]/docs',
+      'https://[::e000:1]/docs',
+    'https://[::100]/docs',
+    'https://[::ffff]/docs',
     // Same non-global IPv6 special-purpose prefixes as redirect_uris,
     // including the IETF 2001::/23 block, 6to4, 3fff::/20, SRv6 SIDs,
     // local-use NAT64 and the dummy prefix.
