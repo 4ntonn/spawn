@@ -81,10 +81,13 @@ export class NativeResearchBridge {
     // Validate the handle before any side-effect, but still attempt both
     // cancellations: an unavailable handle must not skip the native stop,
     // and a failing native stop must not leave the live conversation
-    // running. The first failure surfaces.
+    // running. A native stop failure surfaces first, as on main: the run
+    // may still be active, which outranks an unavailable handle.
     let conversation: RuntimeConversation | undefined;
     let failure: unknown;
     let failed = false;
+    let stopFailure: unknown;
+    let stopFailed = false;
     try {
       conversation = this.openConversation(binding.conversation_id);
     } catch (error) {
@@ -94,7 +97,8 @@ export class NativeResearchBridge {
     try {
       await this.native.stop({ ...binding.selector });
     } catch (error) {
-      if (!failed) { failure = error; failed = true; }
+      stopFailure = error;
+      stopFailed = true;
     }
     if (conversation) {
       try {
@@ -103,6 +107,7 @@ export class NativeResearchBridge {
         if (!failed) { failure = error; failed = true; }
       }
     }
+    if (stopFailed) throw stopFailure;
     if (failed) throw failure;
   }
 }
