@@ -139,6 +139,11 @@ function hasTextControl(value, allowWordBreak = false) {
   return /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\u2060\ufeff]/u.test(value)
     || (!allowWordBreak && value.includes("\u200b"));
 }
+// U+2061–U+2064 carry meaning in mathematical prose but render invisibly in identifiers.
+function checkIdentifierOperators(errors, where, value) {
+  if (typeof value === "string")
+    check(errors, where, !/[\u2061-\u2064]/u.test(value), "must not contain invisible mathematical operators");
+}
 function text(errors, where, value, max, { required = true, allowWordBreak = false } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
   if (required) check(errors, where, value.trim().length > 0, "must not be empty");
@@ -207,6 +212,7 @@ function checkConfig(errors, where, kind, config) {
           // than the one validated. The prose fields get these guards
           // through text(); a shot id is checked inline, so it needs them
           // here.
+          checkIdentifierOperators(errors, at + ".shot_id", shot.shot_id);
           check(errors, at + ".shot_id", hasVisibleText(shot.shot_id), "must contain visible text");
           check(errors, at + ".shot_id", !hasTextControl(shot.shot_id), "must not contain control characters");
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
@@ -246,6 +252,7 @@ export function checkTemplate(template, where, status) {
   // versions would validate as the same one.
   check(errors, where + ".template_version", Number.isSafeInteger(template.template_version) && template.template_version >= 1, "must be a whole number, 1 or more");
   text(errors, where + ".name", template.name, 400);
+  checkIdentifierOperators(errors, where + ".name", template.name);
   check(errors, where + ".name", typeof template.name === "string" && Array.from(template.name).length <= 100, "must be at most 100 characters");
   text(errors, where + ".description", template.description, 2048, { allowWordBreak: true });
   check(errors, where + ".mapping_status", template.mapping_status === status, `must be "${status}"`);
@@ -418,6 +425,7 @@ async function main() {
       // validated. The prose fields get these guards through text(); the
       // catalogue id is checked inline in main(), like shot_id in
       // checkTemplate, so it needs them here.
+      checkIdentifierOperators(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id);
       check(errors, `${catalogueWhere}.catalogue_id`, hasVisibleText(catalogue.catalogue_id), "must contain visible text");
       check(errors, `${catalogueWhere}.catalogue_id`, !hasTextControl(catalogue.catalogue_id), "must not contain control characters");
       check(errors, `${catalogueWhere}.catalogue_id`, catalogue.catalogue_id.isWellFormed(), "must not contain lone surrogates");

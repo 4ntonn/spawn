@@ -1186,3 +1186,24 @@ test("catalogue IDs and provenance paths retain their word-break ban", () => {
       "catalogue/platform-rooms.v1.json." + field + ": must not contain control characters"), result.stderr);
   }
 });
+
+for (const operator of ["\u2061", "\u2062", "\u2063", "\u2064"]) {
+  const code = "U+" + operator.codePointAt(0).toString(16).toUpperCase();
+  test(code + " is rejected in room names, shot IDs and catalogue IDs", () => {
+    const room = videoTemplate([{ shot_id: "intro" + operator + "scene", description: "A quiet setting.", duration_seconds: null }]);
+    room.name = "Demo" + operator + "Room";
+    assert.deepEqual(checkTemplate(room, "test", "proposed"), [
+      "test.name: must not contain invisible mathematical operators",
+      "test.config.shots[0].shot_id: must not contain invisible mathematical operators",
+    ]);
+    const result = runChecker((catalogue) => { catalogue.catalogue_id = "spawn" + operator + "-demo"; });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /catalogue_id: must not contain invisible mathematical operators/);
+  });
+}
+
+test("visible mathematical prose can retain its invisible operators", () => {
+  const room = researchTemplate(["Explain the notation."]);
+  room.description = "Compare f\u2061(x), a\u2062b, x\u2063y and 2\u2064½.";
+  assert.deepEqual(checkTemplate(room, "test", "proposed"), []);
+});
