@@ -87,5 +87,7 @@ test('NativeResearchBridge send, read, and abort fail closed when conversation f
     await assert.rejects(bridge.read(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
     await assert.rejects(bridge.abort(selector), /NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE/);
   }
-  assert.deepEqual(sideEffects, []);
+  // send refuses before prepare; abort still attempts the native stop for
+  // every incomplete handle instead of skipping it.
+  assert.deepEqual(sideEffects, ['stop', 'stop', 'stop', 'stop']);
 });
