@@ -33,11 +33,12 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   const source = accepted?.sources[0];
   // Identity fields are sealed into the immutable pin, so a blank,
   // blank-rendering (e.g. U+2800, Hangul fillers, zero-width chars, U+0085),
-  // or non-string value must fail here rather than pinning an unnamed
-  // selection, release, operation, source room, audience or child.
+  // control-only (C0/C1), or non-string value must fail here rather than
+  // pinning an unnamed selection, release, operation, source room, audience
+  // or child.
   const named = (value: unknown): value is string =>
     typeof value === 'string' &&
-    value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu, '').trim().length > 0;
+    value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu, '').trim().length > 0;
   // Scope and recipient owner/project are checked for non-blank values
   // before their equality test below: matching whitespace on both sides
   // must not satisfy it and seal a blank recipient into the pin.

@@ -96,7 +96,7 @@ describe("buildAcceptedPreferencePin identity fields", () => {
   it("refuses whitespace-only scope/recipient owner or project even when both sides match", () => {
     const { scope, state, view } = fixture();
     for (const field of ["ownerId", "projectId"] as const) {
-      for (const blank of ["   ", "\u2800", "\u200b", "\u3164", "\u0085"]) {
+      for (const blank of ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007"]) {
         expect(() =>
           buildAcceptedPreferencePin(
             { ...scope, [field]: blank },
@@ -108,9 +108,9 @@ describe("buildAcceptedPreferencePin identity fields", () => {
     }
   });
 
-  it("refuses blank-rendering identity fields in view and scope", () => {
+  it("refuses blank-rendering and control-only identity fields in view and scope", () => {
     const { scope, state, view } = fixture();
-    for (const blank of ["\u2800", "\u200b", "\u3164", "\u0085"]) {
+    for (const blank of ["\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007"]) {
       for (const bad of [
         { ...view, selectionId: blank },
         { ...view, releaseId: blank },
