@@ -9,7 +9,27 @@ const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
 const COMMITTED_AMOUNT_PATTERN = /^(0|[1-9][0-9]{0,20})$/;
 const amount = z.string().regex(AMOUNT_PATTERN);
-const text = (max: number) => z.string().trim().min(1).max(max);
+// Chars that render as nothing but are not whitespace, so trim() does not
+// strip them: Default_Ignorable_Code_Point covers the Hangul fillers
+// (U+115F/U+1160/U+3164/U+FFA0) and the joiners (U+200C/U+200D); U+2800
+// (Braille blank) is not in that property and is listed explicitly.
+// \p{White_Space} is also stripped in this validation-only check because
+// JavaScript trim() does not remove U+0085 (NEXT LINE): a disclosure of
+// only U+2800 + U+0085 otherwise survived the guard (DasRasyo review #1157).
+// U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
+// trailing consonant that renders visibly in isolation (see the dd12m54
+// review on #1153).
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const text = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine(
+      (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
 
 export const affiliateCreativeCommand = z
   .object({

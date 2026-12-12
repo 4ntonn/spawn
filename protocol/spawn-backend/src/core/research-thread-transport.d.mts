@@ -23,7 +23,7 @@ export class ResearchThreadTransport<Subject> {
     sql: { exec(query: string, ...params: any[]): Iterable<unknown> },
     atomic: <T>(work: () => T) => T,
     scope: Endpoint,
-    wire: Pick<typeof import("./research-exchange.mjs"), "parseEnvelope" | "canonicalJson" | "originalScope">,
+    wire: Pick<typeof import("./research-exchange.mjs"), "parseEnvelope" | "parseRetainedEnvelope" | "canonicalJson" | "originalScope">,
     hash: (value: string) => Digest,
     authorize: ResearchTransportAuthority<Subject>,
     now?: () => number,

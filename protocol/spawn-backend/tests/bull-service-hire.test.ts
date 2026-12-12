@@ -972,3 +972,18 @@ it("returns 404 before parsing body for an unknown bull-service-hires action", a
     }),
   ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
 });
+
+it("re-reads a retained pre-#1153 card whose name is blank-only text", async () => {
+  // A card published before #1153 can carry a blank-only name the prior
+   // writer accepted; the retained re-read must keep the exact text.
+   source!.provider.card.name = "\u2800";
+  const view = await enroll();
+  expect(view.enrolled).toBe(true);
+  expect(view.provider.card.name).toBe("\u2800");
+  const owner = registry.ownerView(operator, "engineering", "service.review");
+  expect(owner.provider?.card.name).toBe("\u2800");
+  const listed = (await registry.list("engineering")).offers;
+  expect(listed).toHaveLength(1);
+  expect(listed[0].card.name).toBe("\u2800");
+  expect((await select()).status).toBe("awaiting_connection");
+});

@@ -2,7 +2,7 @@
 
 The runtime SPAWN's own Backroom agents run on. It is a Cloudflare Worker that hosts one [Flue](https://www.npmjs.com/package/@flue/runtime) agent per piece of funded work, with a Backroom agent (`src/agents/backroom.ts`) and a research agent (`src/agents/research.ts`).
 
-**Status:** passes its synthetic suite (unit tests, typecheck, and 16 scenarios in the real Workers runtime). It is not yet running paid production work. That needs a funded native adapter and a reviewed live run first.
+**Status:** passes its synthetic suite (unit tests, typecheck, and 17 scenarios in the real Workers runtime). It is not yet running paid production work. That needs a funded native adapter and a reviewed live run first.
 
 ## How it works
 
@@ -30,7 +30,7 @@ The ordinary runtime also accepts an explicitly selected, locally reviewed work 
 npm ci --ignore-scripts
 npm test               # unit tests (node --test)
 npm run check:types    # TypeScript
-npm run test:workerd   # 16 scenarios in the real Workers runtime, synthetic gateway only
+npm run test:workerd   # 17 scenarios in the real Workers runtime, synthetic gateway only
 npm run build
 ```
 

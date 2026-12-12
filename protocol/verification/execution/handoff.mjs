@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
+import { constants, openSync, closeSync, fstatSync, readSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson, verifyEnvelope } from '../../spawn-backend/src/core/research-exchange.mjs';
@@ -13,6 +13,26 @@ const tagged = value => 'sha256:' + sha(value).toString('hex');
 export const policyDigest = tagged(RULE);
 
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag).get;
+const typedArrayLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'length').get;
+const typedArraySet = typedArrayPrototype.set;
+
+function snapshotUint8Array(value, min, max, message) {
+  try {
+    if (typedArrayTag.call(value) !== 'Uint8Array') throw Error();
+    const length = typedArrayLength.call(value);
+    if (length < min || length > max) throw Error();
+    // %TypedArray%.prototype.set copies via internal slots and rejects both detached
+    // ArrayBuffers and out-of-bounds views backed by resized ArrayBuffers.
+    const out = Buffer.allocUnsafe(length);
+    typedArraySet.call(out, value);
+    return out;
+  } catch {
+    throw Error(message);
+  }
+}
 
 function readBoundedFd(fd, limit) {
   const stat = fstatSync(fd);
@@ -28,8 +48,13 @@ function readBoundedFd(fd, limit) {
   return bytes;
 }
 
+// O_NONBLOCK so opening a FIFO (or other non-regular file) cannot block
+// forever before readBoundedFd's isFile check gets to refuse it. It has no
+// effect on the regular files these readers accept.
+const openReadOnly = path => openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+
 export function boundedFile(path, limit) {
-  const fd = openSync(path, 'r');
+  const fd = openReadOnly(path);
   try {
     return readBoundedFd(fd, limit);
   } finally {
@@ -39,11 +64,9 @@ export function boundedFile(path, limit) {
 
 // The caller obtains the original delivery and stage from its own retained work.
 export async function prepare(delivery, stage, input, selectedArtifact) {
-  if (!(input instanceof Uint8Array) || !(selectedArtifact instanceof Uint8Array) ||
-      input.length > 4096 || selectedArtifact.length !== 4) throw Error('wrong fixture size');
   // Keep one byte snapshot for the whole verification, including async envelope validation.
-  const inputBytes = Buffer.from(input);
-  const artifactBytes = Buffer.from(selectedArtifact);
+  const inputBytes = snapshotUint8Array(input, 0, 4096, 'wrong fixture size');
+  const artifactBytes = snapshotUint8Array(selectedArtifact, 4, 4, 'wrong fixture size');
   const { envelope, envelope_sha256 } = await verifyEnvelope(delivery, tagged);
   if (!['candidate', 'correction'].includes(envelope.payload.kind)) throw Error('expected a candidate delivery');
   if (typeof stage !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(stage)) throw Error('invalid stage');
@@ -79,7 +102,7 @@ export function runPinnedVerifier(localVerifier, expectedSha256, verifierArgs, r
   }
   // Execute the very same open inode we hashed. A renamed pathname cannot
   // substitute another program between the digest check and execution.
-  const fd = openSync(resolve(localVerifier), 'r');
+  const fd = openReadOnly(resolve(localVerifier));
   let verified;
   try {
     let verifierBytes;
@@ -111,11 +134,20 @@ export async function run(args) {
   return Buffer.from(JSON.stringify(verdict) + '\n');
 }
 
-export function verifyRiscZeroReceipt({ original, expectedJournal }, receipt, verifierPath) {
+export function verifyRiscZeroReceipt(prepared, receipt, verifierPath) {
+  let original, expectedJournal;
+  try {
+    if (prepared === null || typeof prepared !== 'object') throw Error();
+    ({ original, expectedJournal } = prepared);
+  } catch {
+    throw Error('invalid expectedJournal');
+  }
+  const journalBytes = snapshotUint8Array(expectedJournal, 1, 8 * 1024 * 1024, 'invalid expectedJournal');
+  const receiptBytes = snapshotUint8Array(receipt, 1, 8 * 1024 * 1024, 'invalid receipt');
   // Policy ships beside the adapter. The evidence supplies neither verifier nor image ID.
   const { image_id, verifier_sha256 } = JSON.parse(readFileSync(new URL('./profile.json', import.meta.url), 'utf8'));
-  runPinnedVerifier(verifierPath, verifier_sha256, [image_id, expectedJournal.toString('hex')], receipt, 'native receipt');
-  return { ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receipt), verdict: 'execution_verified' };
+  runPinnedVerifier(verifierPath, verifier_sha256, [image_id, journalBytes.toString('hex')], receiptBytes, 'native receipt');
+  return { ...original, profile: PROFILE, image_id, receipt_sha256: tagged(receiptBytes), verdict: 'execution_verified' };
 }
 
 // Node resolves symlinks for import.meta.url but keeps process.argv[1] as typed, so a file

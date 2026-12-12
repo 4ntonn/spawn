@@ -129,16 +129,24 @@ function isScopeComponent(value: unknown): value is string {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value))
+  if (value === null || typeof value !== "object") return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
     return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  }
 }
 
 function readOwnEnumerableData(obj: Record<string, unknown>, key: string): unknown {
-  const desc = Object.getOwnPropertyDescriptor(obj, key);
-  if (!desc || !("value" in desc) || !desc.enumerable) return undefined;
-  return desc.value;
+  try {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (!desc || !("value" in desc) || !desc.enumerable) return undefined;
+    return desc.value;
+  } catch {
+    return undefined;
+  }
 }
 
 export function nativeResearchDate(timestamp: number): string {

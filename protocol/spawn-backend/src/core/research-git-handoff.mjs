@@ -5,22 +5,41 @@ const id=x=>typeof x==='string'&&/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(x);
 const dig=x=>typeof x==='string'&&/^sha256:[a-f0-9]{64}$/.test(x);
 const oid=x=>typeof x==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
 const nat=x=>Number.isSafeInteger(x)&&x>=0;
+const typedArrayPrototype=Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayPrototype,Symbol.toStringTag).get;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayPrototype,'length').get;
+const typedArraySet=typedArrayPrototype.set;
+function snapshotUint8Array(value,code){
+  try{
+    if(typedArrayTag.call(value)!=='Uint8Array')throw TypeError();
+    const length=typedArrayLength.call(value);
+    if(length>MAX_BYTES)throw RangeError();
+    const out=new Uint8Array(length);
+    typedArraySet.call(out,value);
+    return out;
+  }catch{
+    throw Error(code);
+  }
+}
 const denseEvery=(arr,fn)=>{if(!Array.isArray(arr))return false;for(let i=0;i<arr.length;i++)if(!Object.hasOwn(arr,i)||!fn(arr[i]))return false;return true;};
 const shape=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===k.length&&k.every(v=>Object.hasOwn(x,v));
 const scope=x=>shape(x,['owner_id','project_id','room_id'])&&Object.values(x).every(id);
 const assignment=x=>shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);
-const path=x=>typeof x==='string'&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(x)&&new TextEncoder().encode(x).byteLength<=512&&!x.startsWith('/')&&!/[\\:\x00-\x1f\x7f]/.test(x)&&x.split('/').every(p=>p&&!/[. ]$/.test(p)&&p!=='.'&&p!=='..'&&p.toLowerCase()!=='.git');
-function source(s){
+const retainedPath=x=>typeof x==='string'&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(x)&&new TextEncoder().encode(x).byteLength<=512&&!x.startsWith('/')&&!/[\\:\x00-\x1f\x7f]/.test(x)&&x.split('/').every(p=>p&&!/[. ]$/.test(p)&&p!=='.'&&p!=='..'&&p.toLowerCase()!=='.git');
+const path=x=>retainedPath(x)&&!/["<>|?*]/.test(x)&&x.split('/').every(p=>!/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(p.split('.')[0]));
+const portablePaths={validate:path,key:x=>x.toLowerCase()};
+const retainedPaths={validate:retainedPath,key:x=>x};
+function source(s,paths=portablePaths){
   need(shape(s,['kind','repo_ref','base','commit','tree','files'])&&s.kind==='git'&&id(s.repo_ref)&&[s.base,s.commit,s.tree].every(oid)&&s.base.length===s.commit.length&&s.commit.length===s.tree.length&&Array.isArray(s.files)&&s.files.length>0&&s.files.length<=MAX_FILES,'RESEARCH_GIT_SOURCE');
   let total=0;const seen=new Set();
-  for(const f of s.files){need(shape(f,['path','sha256','size_bytes'])&&path(f.path)&&dig(f.sha256)&&nat(f.size_bytes)&&f.size_bytes>0&&!seen.has(f.path),'RESEARCH_GIT_SOURCE');seen.add(f.path);total+=f.size_bytes;need(total<=MAX_BYTES,'RESEARCH_GIT_SIZE');}
+  for(const f of s.files){need(shape(f,['path','sha256','size_bytes'])&&paths.validate(f.path)&&dig(f.sha256)&&nat(f.size_bytes)&&f.size_bytes>0&&!seen.has(paths.key(f.path)),'RESEARCH_GIT_SOURCE');seen.add(paths.key(f.path));total+=f.size_bytes;need(total<=MAX_BYTES,'RESEARCH_GIT_SIZE');}
   return s;
 }
+const retainedSource=s=>source(s,retainedPaths);
 
 // The caller supplies one server-selected repo capability. Alias and credential selection
 // stay outside the handoff. Only the four read methods below are needed.
 async function artifactsRevision(repo, pin, current) {
-  const sha1 = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   const read = async operation => {
     current();
     let value;
@@ -29,14 +48,14 @@ async function artifactsRevision(repo, pin, current) {
     current();
     return value;
   };
-  need([pin.commit, pin.tree, pin.base].every(sha1), 'RESEARCH_GIT_REVISION');
+  need([pin.commit, pin.tree, pin.base].every(oid), 'RESEARCH_GIT_REVISION');
   const identity = await read(() => repo.info());
   need(identity?.id === pin.repo_ref, 'RESEARCH_GIT_REPOSITORY');
 
   const commit = async hash => {
     const value = await read(() => repo.readCommit(hash));
-    need(value?.hash === hash && sha1(value.treeHash) &&
-      denseEvery(value.parents, sha1), 'RESEARCH_GIT_REVISION');
+    need(value?.hash === hash && oid(value.treeHash) &&
+      denseEvery(value.parents, oid), 'RESEARCH_GIT_REVISION');
     return value;
   };
   const head = await commit(pin.commit);
@@ -68,7 +87,7 @@ async function artifactsRevision(repo, pin, current) {
         trees.set(tree, entries);
       }
       const matches = trees.get(tree).filter(entry => entry.name === name);
-      need(matches.length === 1 && sha1(matches[0].hash), 'RESEARCH_GIT_FILES');
+      need(matches.length === 1 && oid(matches[0].hash), 'RESEARCH_GIT_FILES');
       const entry = matches[0];
       if (index + 1 < parts.length) {
         need(entry.type === 'tree' && entry.mode === '40000', 'RESEARCH_GIT_FILES');
@@ -108,14 +127,17 @@ export class ResearchGitHandoff {
   #manifest(s){return {version:V,selection_ref:s.ref,selection_epoch:s.epoch,assignment:s.assignment,candidate_sha256:s.candidate_sha256,author:s.author,recipient:s.recipient,source:s.source,policy_sha256:s.policy_sha256,retain_until_ms:s.retain_until_ms}}
   #files(raw,s,observed=false){
     need(Array.isArray(raw)&&raw.length===s.files.length,'RESEARCH_GIT_FILES');const byPath=new Map();
-    for(const f of raw){need(shape(f,observed?['path','mode','bytes']:['path','bytes'])&&(!observed||['100644','100755'].includes(f.mode))&&f.bytes instanceof Uint8Array&&!byPath.has(f.path),'RESEARCH_GIT_FILES');byPath.set(f.path,f);}
-    return s.files.map(p=>{const f=byPath.get(p.path);need(f&&f.bytes.byteLength===p.size_bytes&&this.hashBytes(f.bytes)===p.sha256,'RESEARCH_GIT_BYTES');return {path:p.path,bytes:new Uint8Array(f.bytes)};});
+    for(const f of raw){
+      need(shape(f,observed?['path','mode','bytes']:['path','bytes'])&&(!observed||['100644','100755'].includes(f.mode))&&!byPath.has(f.path),'RESEARCH_GIT_FILES');
+      byPath.set(f.path,snapshotUint8Array(f.bytes,'RESEARCH_GIT_FILES'));
+    }
+    return s.files.map(p=>{const bytes=byPath.get(p.path);need(bytes&&bytes.byteLength===p.size_bytes&&this.hashBytes(bytes)===p.sha256,'RESEARCH_GIT_BYTES');return {path:p.path,bytes};});
   }
   #record(raw,key){
     need(shape(raw,['manifest','files'])&&this.#hash(raw.manifest)===key,'RESEARCH_GIT_RETAINED');const m=this.#copy(raw.manifest);
     const t=this.#clock();
     need(shape(m,['version','selection_ref','selection_epoch','assignment','candidate_sha256','author','recipient','source','policy_sha256','retain_until_ms'])&&m.version===V&&id(m.selection_ref)&&nat(m.selection_epoch)&&m.selection_epoch>0&&assignment(m.assignment)&&dig(m.candidate_sha256)&&scope(m.author)&&scope(m.recipient)&&dig(m.policy_sha256)&&nat(m.retain_until_ms)&&m.retain_until_ms>t,'RESEARCH_GIT_RETAINED');
-    return {manifest:m,files:this.#files(raw.files,source(m.source))};
+    return {manifest:m,files:this.#files(raw.files,retainedSource(m.source))};
   }
   async capture(ref,epoch,subject){
     const first=this.#selection(ref,epoch,subject),manifest=this.#manifest(first),key=this.#hash(manifest);
@@ -164,17 +186,57 @@ const firstRow = (sql,query,...params) => [...sql.exec(query,...params)][0];
 export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},cmd) {
   need(root!==null&&typeof root==='object'&&!Array.isArray(root)&&dig(root.exchange_id) && dig(root.acceptance_sha256) && assignment(root.assignment) &&
     nat(root.expires_at_ms) && !tenant(root.author,root.recipient), 'RESEARCH_GIT_ROOT');
-  const same = (x,y) => canonicalJson(x) === canonicalJson(y);
   const author = tenant(root.author,principal), recipient = tenant(root.recipient,principal);
   need(author || recipient, 'RESEARCH_GIT_SUBJECT');
-  need(shape(cmd,['operation','spec']) && ['offer','accept','capture','read','revoke'].includes(cmd.operation),
-    'RESEARCH_GIT_COMMAND');
-  const {spec,operation} = cmd;
-  need(shape(spec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']) &&
-    spec.version === GRANT && spec.exchange_id === root.exchange_id && same(spec.assignment,root.assignment) &&
-    same(spec.author,root.author) && same(spec.recipient,root.recipient) && dig(spec.candidate_sha256) &&
-    nat(spec.expires_at_ms) && spec.expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
-  source(spec.source);
+  let rawSpec, operation;
+  try {
+    need(shape(cmd,['operation','spec']), 'RESEARCH_GIT_COMMAND');
+    operation = cmd.operation;
+    rawSpec = cmd.spec;
+    need(['offer','accept','capture','read','revoke'].includes(operation), 'RESEARCH_GIT_COMMAND');
+  } catch {
+    throw Error('RESEARCH_GIT_COMMAND');
+  }
+  let spec, rawSource;
+  try {
+    need(shape(rawSpec,['version','exchange_id','assignment','author','recipient','candidate_sha256','source','expires_at_ms']), 'RESEARCH_GIT_SELECTION');
+    const version = rawSpec.version;
+    const exchange_id = rawSpec.exchange_id;
+    const rawAssignment = rawSpec.assignment;
+    const rawAuthor = rawSpec.author;
+    const rawRecipient = rawSpec.recipient;
+    const candidate_sha256 = rawSpec.candidate_sha256;
+    rawSource = rawSpec.source;
+    const expires_at_ms = rawSpec.expires_at_ms;
+    need(version === GRANT && exchange_id === root.exchange_id && dig(candidate_sha256) &&
+      nat(expires_at_ms) && expires_at_ms <= root.expires_at_ms, 'RESEARCH_GIT_SELECTION');
+    const assignmentJson = canonicalJson(rawAssignment);
+    const authorJson = canonicalJson(rawAuthor);
+    const recipientJson = canonicalJson(rawRecipient);
+    need(assignmentJson === canonicalJson(root.assignment) &&
+      authorJson === canonicalJson(root.author) &&
+      recipientJson === canonicalJson(root.recipient), 'RESEARCH_GIT_SELECTION');
+    spec = {
+      version,
+      exchange_id,
+      assignment: JSON.parse(assignmentJson),
+      author: JSON.parse(authorJson),
+      recipient: JSON.parse(recipientJson),
+      candidate_sha256,
+      expires_at_ms,
+    };
+  } catch {
+    throw Error('RESEARCH_GIT_SELECTION');
+  }
+  let cleanSource;
+  try {
+    cleanSource = JSON.parse(canonicalJson(rawSource));
+  } catch {
+    throw Error('RESEARCH_GIT_SOURCE');
+  }
+  if (operation === 'read' || operation === 'revoke') retainedSource(cleanSource);
+  else source(cleanSource);
+  spec.source = cleanSource;
   const ref = hash(canonicalJson([spec,root.acceptance_sha256]));
   need(dig(ref),'RESEARCH_GIT_DIGEST');
   sql.exec(`CREATE TABLE IF NOT EXISTS research_git_consents_v1(
@@ -278,7 +340,7 @@ export async function nativeResearchGitHandoff(host,binding,cmd) {
   const policy = host.availableRepo;
   // An exchange owner cannot grant themself repository authority by naming a repo.
   need(policy && wire.canonicalJson(policy.author) === wire.canonicalJson(spec.author) &&
-    wire.canonicalJson(policy.source) === wire.canonicalJson(source(spec.source)), 'RESEARCH_GIT_REPOSITORY');
+    wire.canonicalJson(policy.source) === wire.canonicalJson(operation==='read'?retainedSource(spec.source):source(spec.source)), 'RESEARCH_GIT_REPOSITORY');
   const granted=await host.pullConsent(binding,cmd);
   const selection=JSON.parse(wire.canonicalJson(granted)),ref=selection.ref;
   need(dig(ref) && selection.state==='active' && wire.canonicalJson(selection.source)===wire.canonicalJson(spec.source) &&
@@ -308,7 +370,7 @@ export async function nativeResearchGitHandoff(host,binding,cmd) {
         let manifest;
         try {manifest=JSON.parse(row.manifest);} catch {throw Error('RESEARCH_GIT_RETAINED');}
         need(manifest!==null&&typeof manifest==='object'&&!Array.isArray(manifest),'RESEARCH_GIT_RETAINED');
-        const files=source(manifest.source).files.map(file=>{
+        const files=retainedSource(manifest.source).files.map(file=>{
           const bytes=new Uint8Array(file.size_bytes);
           let offset=0;
           for (const {part} of sql.exec('SELECT bytes AS part FROM research_git_chunks_v1 WHERE ref=? AND path=? ORDER BY position',ref,file.path)) {

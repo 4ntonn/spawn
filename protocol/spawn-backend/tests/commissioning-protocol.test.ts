@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { DomainError, hash } from "../src/common";
+import { retainedTermsSchema } from "../src/commissioning/contracts";
 import {
   cancellationStatus,
   commissionOperationDigest,
   createServiceCard,
+  validateCandidateManifest,
   validateCommissionAcceptance,
   validateCommissionQuote,
   validateCommissionReview,
@@ -533,5 +535,158 @@ describe("acceptance validation", () => {
     expect(() => validateCommissionReview(review, manifest, accepted, reviewer as never, 0)).toThrow(
       "REVIEW_AUTHORITY_REQUIRED",
     );
+  });
+});
+
+describe("retained terms (prior-writer) lifecycle", () => {
+  // A work order the prior writer accepted: its brief and acceptance test
+  // render blank, so the strict new-write schema rejects them — but the
+  // order was valid when written, and the lifecycle must still carry it
+  // through quote, digest, acceptance, manifest and review without
+  // rewriting its text or changing its digest (rndrntwrk review on #1153).
+  const retained = (currentCard = card()) =>
+    retainedTermsSchema.parse(
+      terms({ brief: "\u2800", acceptance_tests: ["\u115f"], service_card_hash: hash(currentCard) }),
+    );
+  const quoteFor = (checked: ReturnType<typeof retained>) => ({
+    schema_version: "commission_quote.v1",
+    quote_id: "quote_1",
+    version: 1,
+    order_id: "order_1",
+    terms_hash: hash(checked),
+    price_revision: "price_1",
+    charge_max_micro_usd: "300000",
+    cost_max_micro_usd: "250000",
+    issued_at: now - 1,
+    expires_at: now + 60_000,
+  });
+
+  it("rejects prior-writer blank-only terms at the new-write boundary, but the retained schema reads them unchanged", () => {
+    const raw = terms({ brief: "\u2800", acceptance_tests: ["\u115f"] });
+    expect(() => validateCommissionTerms(raw, card(), now)).toThrow();
+    const parsed = retainedTermsSchema.safeParse(raw);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.brief).toBe("\u2800");
+      expect(parsed.data.acceptance_tests).toEqual(["\u115f"]);
+    }
+  });
+
+  it.each(["current", "prior-writer"] as const)("carries prior-writer terms through the lifecycle with a %s service card and unchanged digest", (profile) => {
+    const currentCard = profile === "prior-writer"
+      ? { ...card(), name: "\u2800", description: "\u115f" }
+      : card();
+    const originalCard = structuredClone(currentCard);
+    if (profile === "prior-writer") {
+      expect(() => createServiceCard({ ...publication, name: currentCard.name, description: currentCard.description }, offer, capability))
+        .toThrow("COMMISSION_CONTRACT_INVALID");
+    }
+    const checked = retained(currentCard);
+    const checkedQuote = validateCommissionQuote(quoteFor(checked), checked, now);
+    const digest = commissionOperationDigest(checked, checkedQuote);
+    expect(commissionOperationDigest(checked, checkedQuote)).toBe(digest);
+    // The digest is computed over the exact retained text: no rewrite.
+    expect(digest).toBe(
+      hash({
+        schema_version: "commission_acceptance.v1",
+        terms: checked,
+        quote: checkedQuote,
+      }),
+    );
+    const receipts = [
+      {
+        approval_id: "app_req",
+        side: "requester" as const,
+        approver_id: "approver_req",
+        authority_revision: 1,
+        grant_epoch: 1,
+        operation_digest: digest,
+        nonce: "nonce_req",
+        decision: "approved" as const,
+        issued_at: now - 1,
+        expires_at: now + 30_000,
+      },
+      {
+        approval_id: "app_rec",
+        side: "recipient" as const,
+        approver_id: "approver_rec",
+        authority_revision: 1,
+        grant_epoch: 1,
+        operation_digest: digest,
+        nonce: "nonce_rec",
+        decision: "approved" as const,
+        issued_at: now - 1,
+        expires_at: now + 30_000,
+      },
+    ];
+    const current = {
+      card: currentCard,
+      terms_hash: hash(checked),
+      grant_epoch: 1,
+      requester_approver_id: "approver_req",
+      recipient_approver_id: "approver_rec",
+      requester_authority_revision: 1,
+      recipient_authority_revision: 1,
+      revoked: false,
+      inputs_authorized: true,
+      tools_and_routes_authorized: true,
+      payer_authorized: true,
+    };
+    expect(validateCommissionAcceptance(checked, checkedQuote, receipts, current, now)).toBe(digest);
+    expect(currentCard).toEqual(originalCard);
+    expect(checked.service_card_hash).toBe(hash(originalCard));
+    expect(validateCommissionTerms(terms({ service_card_hash: hash(currentCard) }), currentCard, now).service_card_hash)
+      .toBe(hash(originalCard));
+    expect(() => validateCommissionAcceptance(checked, checkedQuote, receipts, {
+      ...current, card: { ...currentCard, name: "Revised service" },
+    }, now)).toThrow("SERVICE_CARD_STALE");
+    const manifest = {
+      schema_version: "commission_manifest.v1" as const,
+      order_id: checked.order_id,
+      terms_hash: hash(checked),
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+      items: [
+        {
+          deliverable_name: "report",
+          schema: "markdown_v1",
+          artifact_id: "art_1",
+          artifact_revision: 1,
+          content_hash: h("1"),
+          byte_length: 128,
+          mime_type: "text/markdown",
+          license_hash: h("2"),
+          provenance_hash: h("3"),
+        },
+      ],
+      checks: [
+        {
+          acceptance_test: "\u115f",
+          passed: true,
+          evidence_hash: h("4"),
+        },
+      ],
+    };
+    const checkedManifest = validateCandidateManifest(manifest, checked);
+    const review = {
+      review_id: "rev_1",
+      order_id: checked.order_id,
+      manifest_hash: hash(checkedManifest),
+      reviewer_agent_id: "agent_rev",
+      reviewer_agent_version: 1,
+      decision: "approve" as const,
+      evidence_hash: h("5"),
+      reason: "All checks passed.",
+    };
+    const reviewer = {
+      agent_id: "agent_rev",
+      agent_version: 1,
+      evidence_verified: true,
+      attempt_id: "attempt_1",
+      executor_agent_id: "agent_exec",
+      executor_agent_version: 1,
+    };
+    expect(validateCommissionReview(review, manifest, checked, reviewer, 0).decision).toBe("approve");
   });
 });

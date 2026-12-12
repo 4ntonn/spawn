@@ -15,9 +15,11 @@ function signature(value:unknown):string {
  requireCondition(typeof value==='string'&&value.length<=128,'INVALID_ECONOMY_READ_REQUEST');
  const bytes=Buffer.from(bs58.decode(value));requireCondition(bytes.length===64&&!bytes.equals(Buffer.alloc(64))&&bs58.encode(bytes)===value,'INVALID_ECONOMY_READ_REQUEST');return value;
 }
+// The binding is the host's stored one (see createEconomyReadOnlyService); it is read as
+// requireLedger reads it, so a binding written before #1048 with zero-width ids still resolves.
 function binding(value:unknown):EconomyBinding {
  onlyFields(value as object,bindingFields,'INVALID_ECONOMY_READ_REQUEST');const input=value as EconomyBinding;
- for(const field of ['economy_id','agent_id','owner_id','launch_intent_id','genesis_hash','launch_signature'] as const)validateText(input[field],160,'INVALID_ECONOMY_READ_REQUEST');
+ for(const field of ['economy_id','agent_id','owner_id','launch_intent_id','genesis_hash','launch_signature'] as const)validateText(input[field],160,'INVALID_ECONOMY_READ_REQUEST',{zeroWidth:'stored'});
  publicKey(input.mint_address);publicKey(input.creator_public_key);
  requireCondition((input.network==='devnet'||input.network==='mainnet-beta')&&Number.isSafeInteger(input.launch_slot)&&input.launch_slot>=0,'INVALID_ECONOMY_READ_REQUEST');return input;
 }
@@ -81,16 +83,32 @@ function parseStrictJson(source:string):unknown {
  if(offset!==source.length)invalid();
  return JSON.parse(source);
 }
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)?.get;
+const typedArrayByteLength=Object.getOwnPropertyDescriptor(typedArrayProto,'byteLength')?.get;
+function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
 async function body(request:Request):Promise<Record<string,unknown>> {
  const reader=request.body?.getReader();requireCondition(reader,'INVALID_ECONOMY_READ_REQUEST');
  const chunks:Uint8Array[]=[];let length=0;
  try {
   while(true) {
    const item=await reader.read();if(item.done)break;
-   if(!(item.value instanceof Uint8Array)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   length+=item.value.byteLength;
-   if(length>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
-   chunks.push(item.value);
+   const value=item.value;
+   if(!isUint8Array(value)){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   const chunkLength=typedArrayByteLength?.call(value);
+   // The cap bounds bytes, not chunk count: an empty chunk never advances
+   // length, so a stream yielding only empty chunks would be read and
+   // retained in chunks forever without reaching the cap or the end.
+   if(typeof chunkLength!=='number'||!Number.isSafeInteger(chunkLength)||chunkLength===0||length+chunkLength>8192){void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');}
+   let chunk:Uint8Array;
+   try {
+    chunk=new Uint8Array(chunkLength);
+    chunk.set(value);
+   } catch {
+    void reader.cancel().catch(()=>{});throw new Error('INVALID_ECONOMY_READ_REQUEST');
+   }
+   length+=chunkLength;
+   chunks.push(chunk);
   }
  }finally{reader.releaseLock();}
  return parseStrictJson(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as Record<string,unknown>;

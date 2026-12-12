@@ -28,17 +28,19 @@ const opaqueId = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const isId = (s: unknown): s is string => typeof s === 'string' && opaqueId.test(s);
 const BINDING_FIELDS = ['issuerId', 'installationId', 'keyEpoch', 'ed25519KeyId', 'mlDsa65KeyId'] as const;
 const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const taTag = Object.getOwnPropertyDescriptor(typedArrayProto, Symbol.toStringTag)!.get!;
 const taBuffer = Object.getOwnPropertyDescriptor(typedArrayProto, 'buffer')!.get!;
 const taByteOffset = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteOffset')!.get!;
 const taByteLength = Object.getOwnPropertyDescriptor(typedArrayProto, 'byteLength')!.get!;
 
-function copyNonEmptyPayload(payload: unknown): Uint8Array<ArrayBuffer> | null {
+export function copyUint8Array(value: unknown, exactLength?: number): Uint8Array<ArrayBuffer> | null {
   try {
-    if (!(payload instanceof Uint8Array)) return null;
-    const byteLength = taByteLength.call(payload) as number;
-    if (!Number.isSafeInteger(byteLength) || byteLength <= 0) return null;
-    const buffer = taBuffer.call(payload) as ArrayBufferLike;
-    const byteOffset = taByteOffset.call(payload) as number;
+    if (taTag.call(value) !== 'Uint8Array') return null;
+    const byteLength = taByteLength.call(value) as number;
+    if (!Number.isSafeInteger(byteLength)) return null;
+    if (exactLength !== undefined ? byteLength !== exactLength : byteLength <= 0) return null;
+    const buffer = taBuffer.call(value) as ArrayBufferLike;
+    const byteOffset = taByteOffset.call(value) as number;
     const out = new Uint8Array(byteLength);
     out.set(new Uint8Array(buffer, byteOffset, byteLength));
     return out;
@@ -47,22 +49,41 @@ function copyNonEmptyPayload(payload: unknown): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-export function hasOnlyDataFields(input: unknown, fields: readonly string[]): input is Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== fields.length) return false;
-  return fields.every(k => {
-    const field = Object.getOwnPropertyDescriptor(input, k);
-    return field?.enumerable && 'value' in field;
-  });
+export function readOwnEnumerableData(input: unknown, key: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false };
+    const field = Object.getOwnPropertyDescriptor(input, key);
+    if (!field?.enumerable || !('value' in field)) return { ok: false };
+    return { ok: true, value: field.value };
+  } catch {
+    return { ok: false };
+  }
 }
 
-function snapshotReleaseKeyBinding(input: unknown): ReleaseKeyBinding | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== BINDING_FIELDS.length) return null;
-  const values: Record<string, unknown> = {};
-  for (const k of BINDING_FIELDS) {
-    const field = Object.getOwnPropertyDescriptor(input, k);
-    if (!field?.enumerable || !('value' in field)) return null;
-    values[k] = field.value;
+export function snapshotDataFields<K extends string>(input: unknown, fields: readonly K[]): Record<K, unknown> | null {
+  try {
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== fields.length) {
+      return null;
+    }
+    const values = Object.create(null) as Record<K, unknown>;
+    for (const k of fields) {
+      const field = Object.getOwnPropertyDescriptor(input, k);
+      if (!field?.enumerable || !('value' in field)) return null;
+      values[k] = field.value;
+    }
+    return values;
+  } catch {
+    return null;
   }
+}
+
+export function hasOnlyDataFields(input: unknown, fields: readonly string[]): input is Record<string, unknown> {
+  return snapshotDataFields(input, fields) !== null;
+}
+
+export function snapshotReleaseKeyBinding(input: unknown): ReleaseKeyBinding | null {
+  const values = snapshotDataFields(input, BINDING_FIELDS);
+  if (!values) return null;
   const issuerId = values.issuerId;
   const installationId = values.installationId;
   const keyEpoch = values.keyEpoch;
@@ -84,7 +105,7 @@ export function isReleaseKeyBinding(input: unknown): input is ReleaseKeyBinding 
  * The restricted ASCII identifiers make the JSON representation unambiguous.
  * The zero byte terminates the header; the remaining payload is verbatim. */
 export function dualReleaseSigningBytes(payload: Uint8Array, binding: ReleaseKeyBinding): Uint8Array<ArrayBuffer> {
-  const bytes = copyNonEmptyPayload(payload);
+  const bytes = copyUint8Array(payload);
   const snapshot = snapshotReleaseKeyBinding(binding);
   if (!bytes || !snapshot) {
     throw new TypeError('INVALID_RELEASE_SIGNING_INPUT');

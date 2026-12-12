@@ -59,3 +59,19 @@ test('checkDisclosurePlan still denies own undefined properties and matches vali
   });
   assert.deepEqual(checkDisclosurePlan(f.context, f.snapshot, f.observed), { status: 'match' });
 });
+
+test('checkDisclosurePlan denies a shared-object DAG instead of expanding it without bound', () => {
+  const f = disclosureFixture();
+  // Depth 24 is inside the depth cap, but each level doubles the number of
+  // references, so an unbounded snapshot copy materializes ~16M leaves.
+  let dag: unknown = { leaf: 1 };
+  for (let i = 0; i < 24; i++) dag = { x: dag, y: dag };
+  const started = Date.now();
+  assert.deepEqual(checkDisclosurePlan(dag, f.snapshot, f.observed), {
+    status: 'deny',
+    reason: 'invalid_input',
+  });
+  assert.ok(Date.now() - started < 2000, 'DAG snapshot must be refused promptly');
+  // Ordinary fixtures still match.
+  assert.deepEqual(checkDisclosurePlan(f.context, f.snapshot, f.observed), { status: 'match' });
+});

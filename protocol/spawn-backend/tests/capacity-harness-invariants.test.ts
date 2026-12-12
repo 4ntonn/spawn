@@ -152,7 +152,9 @@ describe("capacity harness", () => {
     expect(jain([3, 1])).toBeCloseTo(0.8);
   });
 
-  it("runs a small manifest with every functional check passing and a reproducible functional digest", () => {
+  // Two full harness runs on file-backed SQLite stores (synchronous=FULL):
+  // about 1,150 fsync calls each, so the wall time follows disk latency.
+  it("runs a small manifest with every functional check passing and a reproducible functional digest", { timeout: 60_000 }, () => {
     const manifest = { samples: 3, capacity: 4, histories: [0, 8], researchRows: [0, 70], competing: { a: 4, b: 2, c: 1 } };
     const first = runCapacityHarness(manifest);
     const second = runCapacityHarness(manifest);

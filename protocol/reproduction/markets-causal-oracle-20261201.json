@@ -1,0 +1,35 @@
+{
+  "schema": "spawn.local-reproduction.v1",
+  "scope": "synthetic offline helper differential tests",
+  "source_revision": "7f291ed1301122d036dee533bd592d835041ef82",
+  "environment": {
+    "os": "Linux x86_64",
+    "node": "v22.16.0",
+    "checkout": "transferred exact source files; git hash-object checked against published blob IDs; no full checkout or dependencies"
+  },
+  "command": "cd protocol && node --test spawn-backend/tests/markets-causal-oracle.test.mjs",
+  "blobs": {
+    "protocol/spawn-backend/src/trading/paper-input-boundary.mjs": "6ae7ebdd9019a044472338d267a29779cc733a3a",
+    "protocol/spawn-backend/src/trading/historical-clock.mjs": "d5434055dc81b83363a05ac78f563272f38383c8",
+    "protocol/spawn-backend/tests/markets-causal-oracle.test.mjs": "f98aa850d780c18e736e0988b041b397ab62bf90"
+  },
+  "results": {
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "quote_sets": 4096,
+    "quote_admissions": 2203,
+    "quote_fills": 1403,
+    "execution_clock_sets": 4096,
+    "execution_eligible": 14,
+    "fee_identity_sets": 4096,
+    "known_conflicts": 98,
+    "malformed_array_controls": 9
+  },
+  "tap_sha256": "58d57fd4f946fa871db070ec3ee3057fbbc14e5008f1e513c19e08ad8b5ad8cc",
+  "limitations": [
+    "No full integrated Node 24/Vitest/typecheck or numerical portfolio/inference test on this revision.",
+    "Same-owner evidence, not independent controlling-owner acceptance.",
+    "Synthetic inputs; no actual market data, funds, execution, signing, native adoption, deployment or production authority."
+  ]
+}

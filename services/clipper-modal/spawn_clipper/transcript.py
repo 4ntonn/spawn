@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import math
 
-from spawn_clipper.policy import MAX_CAPTION_WORD_TEXT, MAX_DURATION_MS, PolicyError
+from spawn_clipper.policy import (
+    MAX_CAPTION_WORD_TEXT,
+    MAX_CAPTION_WORDS,
+    MAX_DURATION_MS,
+    PolicyError,
+)
 
 EVIDENCE_VERSION = "spawn.clip-transcript.v2"
 MAX_SEGMENTS = 16_384
@@ -39,10 +44,19 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
             raise PolicyError("TRANSCRIPT_TEXT_LIMIT")
         normalized = {"start_ms": start, "end_ms": end, "text": text}
         raw_words = segment.get("words")
-        word_times_valid = isinstance(raw_words, list) and all(
-            isinstance(word, dict) and all(
-                _valid_seconds(word.get(field)) for field in ("start", "end")
-            ) for word in raw_words
+        # The word normalizer retains at most MAX_CAPTION_WORDS words and
+        # returns [] for a longer list, so timing-validating every word of
+        # an oversized list is unbounded work for words that can never be
+        # retained. Bound the list before scanning it, like the segment
+        # and text caps above.
+        word_times_valid = (
+            isinstance(raw_words, list)
+            and len(raw_words) <= MAX_CAPTION_WORDS
+            and all(
+                isinstance(word, dict) and all(
+                    _valid_seconds(word.get(field)) for field in ("start", "end")
+                ) for word in raw_words
+            )
         )
         words = normalize_words(raw_words, start, end) if word_times_valid else []
         if words and all(_text_units(word["text"]) <= MAX_CAPTION_WORD_TEXT for word in words):

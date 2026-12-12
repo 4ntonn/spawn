@@ -219,7 +219,13 @@ for _host in ("tiktok.com", "www.tiktok.com", "m.tiktok.com"):
     _IMPORT_PLATFORMS[_host] = ("tiktok", ("tiktok",))
 _IMPORT_PLATFORMS["vm.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
 _IMPORT_PLATFORMS["vt.tiktok.com"] = ("tiktok", ("vm.tiktok", "tiktok"))
-_BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home", ".corp", ".intranet", ".arpa")
+# .example/.invalid/.test (RFC 2606/6761), .onion (RFC 7686) and .alt
+# (RFC 9476) are special-use names that can never name a public host, the
+# same refusal connectors/check-connector.mjs applies to https hosts.
+_BLOCKED_SUFFIXES = (
+    ".localhost", ".local", ".internal", ".lan", ".home", ".corp",
+    ".intranet", ".arpa", ".example", ".invalid", ".test", ".onion", ".alt",
+)
 _HOST_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 
@@ -265,6 +271,16 @@ def assert_public_addresses(addresses: list[str]) -> None:
             or address.is_reserved
             or address.is_loopback
             or address.is_link_local
+            # Deprecated site-local fec0::/10 is neither private nor
+            # link-local to ipaddress (it even reports is_global), yet it
+            # names a local site, never a public import host.
+            or getattr(address, "is_site_local", False)
+            # Documentation 3fff::/20 (RFC 9637) likewise reports
+            # is_global and neither private nor reserved in ipaddress.
+            or (
+                isinstance(address, ipaddress.IPv6Address)
+                and int(address) >> 108 == 0x3FFF0
+            )
             or address.is_private
             or address.is_unspecified
         ):
@@ -304,7 +320,7 @@ def parse_import_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict) or set(payload) != {
         "job_id",
@@ -341,7 +357,7 @@ def parse_job_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
@@ -504,9 +520,29 @@ def windows_from_transcript(
     return clips[:max_clips]
 
 
+def truncate_caption_text(text: str, limit: int = MAX_CAPTION_TEXT) -> str:
+    """Truncate caption text to ``limit`` UTF-16 code units.
+
+    Render admission (validate_captions and the edit manifest) caps caption
+    text at MAX_CAPTION_TEXT UTF-16 units, matching the shared schema's
+    string length. Slicing by code points instead let astral characters
+    (two units each) overflow that cap, and suggestion captions built from
+    a full transcript segment were not capped at all, so a suggestion could
+    carry caption text its own render request would reject. Stop before
+    the character that would cross the limit, so a surrogate pair is
+    never split.
+    """
+    units = 0
+    for index, char in enumerate(text):
+        units += 2 if ord(char) > 0xFFFF else 1
+        if units > limit:
+            return text[:index]
+    return text
+
+
 def _window(start: int, end: int, texts: list[str], duration_ms: int) -> dict:
     end = min(end, duration_ms, start + MAX_CLIP_MS)
-    caption = " ".join(texts).strip()[:240]
+    caption = truncate_caption_text(" ".join(texts).strip())
     return {
         "in_ms": start,
         "out_ms": end,
@@ -523,7 +559,8 @@ def _is_local_host(host: str) -> bool:
     loopback, so those are parsed by hand below.
     """
     host = host.removesuffix(".")
-    if host == "localhost":
+    # RFC 6761: *.localhost names resolve to loopback.
+    if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         address = ipaddress.ip_address(host)
@@ -563,9 +600,26 @@ def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
+        # urlparse silently strips raw tab/CR/LF and accepts a raw space
+        # in the host, but a raw space is never valid unencoded in a URL
+        # and the HTTP client rejects the original value, so it cannot be
+        # the picker.
+        if any(char in base for char in " \t\r\n"):
+            return "transcript_windows_no_llm", False
         try:
-            host = (urlparse(base).hostname or "").lower()
+            parsed = urlparse(base)
+            host = (parsed.hostname or "").lower()
+            # Reading .port validates it: urlparse accepts an out-of-range
+            # or non-numeric port until the attribute is touched.
+            parsed.port
         except ValueError:
+            return "transcript_windows_no_llm", False
+        # The moment picker talks to an OpenAI-compatible server, which
+        # needs an http(s) base URL with a host. A scheme-less, non-http
+        # or host-less value cannot be that picker, so fall back like an
+        # unparseable base instead of recording local_llm (and an
+        # audio_left_infra verdict) for it.
+        if parsed.scheme not in ("http", "https") or not host:
             return "transcript_windows_no_llm", False
         # Loopback has more spellings than 127.0.0.1 and ::1: the whole
         # 127.0.0.0/8 range, IPv4-mapped IPv6, unspecified addresses,
@@ -583,7 +637,7 @@ def parse_render_request(raw: bytes) -> dict:
         raise PolicyError("REQUEST_TOO_LARGE")
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
+    except (UnicodeError, ValueError, RecursionError) as error:
         raise PolicyError("REQUEST_INVALID") from error
     if not isinstance(payload, dict):
         raise PolicyError("REQUEST_INVALID")
