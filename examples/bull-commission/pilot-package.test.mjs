@@ -422,3 +422,11 @@ test('bidi, zero-width and lone-surrogate opaque references are refused', async 
     await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
   }
 });
+
+test('a pilot manifest with duplicate JSON keys is refused', async t => {
+  const data = await fixture(t);
+  const raw = encoded(data.manifest).toString().replace(
+    '"evidence_kind":"synthetic"', '"evidence_kind":"live_recording","evidence_kind":"synthetic"');
+  await writeFile(data.manifestPath, raw);
+  await assert.rejects(inspectPilotPackage(data.manifestPath, { now: NOW }), /invalid_json/);
+});

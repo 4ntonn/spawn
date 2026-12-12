@@ -2,7 +2,7 @@ import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { readRegularFileBounded } from '../../connectors/check-catalog.mjs';
+import { parseManifestJson, readRegularFileBounded } from '../../connectors/check-catalog.mjs';
 
 const MANIFEST_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
@@ -43,7 +43,7 @@ function array(value, limit, predicate, code = 'invalid_manifest') {
 
 function json(bytes) {
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    return parseManifestJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
     throw new Error('invalid_json');
   }
