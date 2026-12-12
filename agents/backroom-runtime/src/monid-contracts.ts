@@ -330,7 +330,7 @@ export type MonidExecutableCheck =
 /**
  * Decide whether a route may execute for one room and stage right now.
  * Fails closed: any unknown version, any unqualified/disabled/expired/revoked
- * route, any binding mismatch, any expired room binding, any effect outside
+ * route, any binding mismatch, any room binding not yet enabled or expired, any effect outside
  * the stage's allowance or the profile's room-level ceiling, a malformed
  * clock, or a missing stage requirement means "not executable". A model
  * proposal, catalog entry, role name or room template is never consulted
@@ -370,6 +370,12 @@ export function isRouteExecutableForRoom(
   }
   if (!Number.isFinite(nowMs)) {
     return { executable: false, reason: 'MONID_CLOCK_INVALID' };
+  }
+  // A binding enables the route from enabledAt on, the same lower bound the
+  // route's own validFrom sets. Written as !(bound <= now) so a NaN bound
+  // fails closed.
+  if (!(Date.parse(binding.enabledAt) <= nowMs)) {
+    return { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' };
   }
   // Written as !(now <= bound) so a bound Date.parse cannot read (NaN) fails
   // closed instead of comparing false and never expiring.

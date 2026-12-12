@@ -213,6 +213,32 @@ test('an expired room binding cannot execute even when the route is in window', 
     { executable: false, reason: 'MONID_CLOCK_INVALID' });
 });
 
+test('a room binding enabled for a later time does not execute before it', () => {
+  // The owner enabled the route for this room from tomorrow; the route itself
+  // is in window. Like the route's validFrom, enabledAt is a lower bound.
+  const scheduled = binding({ enabledAt: '2026-12-11T00:00:00.000Z' });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', NOW),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+  assert.throws(() => assertRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', NOW),
+    /MONID_BINDING_NOT_YET_ENABLED/);
+  // unavailableCapabilities reports the read effect as unavailable until then.
+  assert.deepEqual(unavailableCapabilities(profile(), [route()], [scheduled], NOW), [
+    { stageId: 'step-01', effectClass: 'read', reason: 'MONID_NO_ENABLED_ROUTE' },
+    { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+  ]);
+  // From enabledAt on, the same binding executes; the bound is inclusive.
+  const at = Date.parse('2026-12-11T00:00:00.000Z');
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', at), { executable: true });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), scheduled, 'step-01', at - 1),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+  // An offset is read as the same instant: 01:00+01:00 is midnight UTC.
+  const offset = binding({ enabledAt: '2026-12-11T01:00:00+01:00' });
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), offset, 'step-01', at), { executable: true });
+  // A record built without the parser and an unreadable enabledAt fails closed.
+  assert.deepEqual(isRouteExecutableForRoom(profile(), route(), binding({ enabledAt: '2026-12-09T00:00:00+00' }), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BINDING_NOT_YET_ENABLED' });
+});
+
 test('a window bound Date.parse cannot read never leaves a binding or route executable', () => {
   // isoTimestamp accepts an hour-only or space-separated offset, but Date.parse
   // returns NaN for it. Both bounds below are long past.
