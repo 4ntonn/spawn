@@ -176,7 +176,21 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
   roomId: identifier,
   roomRevision: digest,
   workflowRevision: digest,
-  stageRequirements: v.pipe(v.array(monidStageRequirementSchema), v.minLength(1), v.maxLength(64)),
+  // A stageId identifies one requirement: the executability gate looks a
+  // stage up by id, so two requirements under one id would let the first
+  // one's allowedEffects govern while unavailableCapabilities iterates
+  // both. Refuse the ambiguous profile instead of picking a winner.
+  stageRequirements: v.pipe(
+    v.array(monidStageRequirementSchema),
+    v.minLength(1),
+    v.maxLength(64),
+    v.check(
+      (requirements) =>
+        new Set(requirements.map((requirement) => requirement.stageId)).size ===
+        requirements.length,
+      'MONID_STAGE_REQUIREMENT_DUPLICATE',
+    ),
+  ),
   allowedEffects: v.pipe(v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5)),
   outputContract: identifier,
   acceptanceContract: identifier,
@@ -362,10 +376,17 @@ export function isRouteExecutableForRoom(
   if (binding.expiresAt !== undefined && !(nowMs <= Date.parse(binding.expiresAt))) {
     return { executable: false, reason: 'MONID_BINDING_EXPIRED' };
   }
-  const requirement = profile.stageRequirements.find((stage) => stage.stageId === stageId);
-  if (requirement === undefined) {
+  const matches = profile.stageRequirements.filter((stage) => stage.stageId === stageId);
+  if (matches.length === 0) {
     return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_MISSING' };
   }
+  // The schema refuses duplicate stageIds, but a profile built in code
+  // (defaultProfileForRoom) never passes through it. Fail closed rather
+  // than let the first duplicate's allowedEffects govern the stage.
+  if (matches.length > 1) {
+    return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_DUPLICATE' };
+  }
+  const requirement = matches[0]!;
   const forbidden = route.effectClasses.filter(
     (effect) => !requirement.allowedEffects.includes(effect) || !profile.allowedEffects.includes(effect),
   );
