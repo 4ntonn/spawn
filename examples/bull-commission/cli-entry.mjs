@@ -11,6 +11,11 @@ import { fileURLToPath } from 'node:url';
 export function isCliEntry(meta, entryArg = process.argv[1], execArgv = process.execArgv) {
   if (typeof meta.main === 'boolean' && meta.main) return true;
   if (!entryArg || execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  const self = fileURLToPath(meta.url), entry = resolve(entryArg);
+  // A --entry-url entry arrives as a file: URL, not a filesystem path.
+  let entryPath = entryArg;
+  if (entryPath.startsWith('file:')) {
+    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+  }
+  const self = fileURLToPath(meta.url), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }

@@ -31,6 +31,8 @@ test('without import.meta.main the entry check follows argv[1] through links and
   // point, so false must fall through to the argv[1] comparison instead of
   // suppressing the command; an inline caller is still refused.
   assert.equal(isCliEntry({ ...meta, main: false }, script, []), true);
+  assert.equal(isCliEntry({ ...meta, main: false }, pathToFileURL(script).href, []), true);
+  assert.equal(isCliEntry({ ...meta, main: false }, pathToFileURL(join(home, 'other.mjs')).href, []), false);
   assert.equal(isCliEntry({ ...meta, main: false }, join(home, 'other.mjs'), []), false);
   assert.equal(isCliEntry({ ...meta, main: false }, script, ['-e']), false);
   assert.equal(isCliEntry({ ...meta, main: true }, join(home, 'other.mjs'), []), true);
@@ -50,6 +52,11 @@ test('a preloaded command still runs when Node then starts it as the entry point
   const preloaded = spawnSync(process.execPath, ['--import', script, script], { encoding: 'utf8' });
   assert.equal(preloaded.status, 0, preloaded.stderr);
   assert.equal(preloaded.stdout, 'RAN\n');
+
+  const entryUrl = spawnSync(process.execPath,
+    ['--import', script, '--entry-url', pathToFileURL(script).href], { encoding: 'utf8' });
+  assert.equal(entryUrl.status, 0, entryUrl.stderr);
+  assert.equal(entryUrl.stdout, 'RAN\n');
 
   const inline = spawnSync(process.execPath, ['--input-type=module', '-e',
     'import { pathToFileURL } from \'node:url\'; await import(pathToFileURL(process.argv[1]).href);',
