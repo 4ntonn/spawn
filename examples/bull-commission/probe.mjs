@@ -23,6 +23,16 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
   if (!Number.isSafeInteger(quoteExpiry) || quoteExpiry <= Math.floor(now / 1_000)) {
     throw new Error('Bull quote is missing its expiry or has expired');
   }
+  // The agreement expiry is part of the requested terms (expiryHours), not
+  // display metadata: a quote expiring in a minute, or in a year, is not the
+  // escrow the plan asked for even when every other field matches. Bull
+  // stamps it when it answers, so allow a minute of skew either way, the
+  // same tolerance readBullHireQuote applies.
+  const agreementExpiry = quote.expiresAt;
+  if (!Number.isSafeInteger(agreementExpiry) ||
+      Math.abs(agreementExpiry - Math.floor(now / 1_000) - plan.request.body.expiryHours * 3600) > 60) {
+    throw new Error('Bull quote agreement expiry does not match the requested expiryHours');
+  }
   const step = quote.steps?.[0];
   if (quote.steps?.length !== 1 || step?.name !== 'createAgreement' ||
       step.transaction?.feePayer !== payer || step.transaction?.from !== payer) {
@@ -36,8 +46,31 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
     orderHash: plan.orderHash,
     termsHash: quote.termsHash,
     quoteExpiresAt: quoteExpiry,
+    agreementExpiresAt: agreementExpiry,
     agreementProgram: quote.agreement,
   };
+}
+
+// Bound the planner response before parsing it, like the registry audit's
+// 256 KiB read bound: response.json() would buffer an arbitrarily large body
+// from the network before summarizeFixtureQuote ever sees it.
+export async function readQuoteJson(response, maxBytes = 256 * 1024) {
+  if (!response.body) throw new Error('Bull template planner returned no body');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) throw new Error('Bull template planner response exceeds ' + maxBytes + ' bytes');
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size)));
 }
 
 if (isCliEntry(import.meta)) {
@@ -54,5 +87,5 @@ if (isCliEntry(import.meta)) {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) throw new Error('Bull template planner returned HTTP ' + response.status);
-  console.log(JSON.stringify(summarizeFixtureQuote(plan, await response.json()), null, 2));
+  console.log(JSON.stringify(summarizeFixtureQuote(plan, await readQuoteJson(response)), null, 2));
 }

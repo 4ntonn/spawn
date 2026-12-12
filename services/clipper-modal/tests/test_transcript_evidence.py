@@ -20,6 +20,14 @@ class TranscriptEvidenceTest(unittest.TestCase):
                 normalized({"language": language, "segments": []})
         self.assertEqual(normalized({"language": "en", "segments": []})["language"], "en")
 
+    def test_segment_text_rejects_control_and_bidi_characters(self):
+        for text in ("hello\u202eevil", "hello\x00world", "hello\x7f", "hello\u2066world"):
+            with self.subTest(text=text), self.assertRaisesRegex(PolicyError, "TRANSCRIPT_TEXT_INVALID"):
+                normalized({"segments": [{"start": 0, "end": 1, "text": text}]})
+        # Tab/newline are ordinary transcript whitespace and stay allowed.
+        value = normalized({"segments": [{"start": 0, "end": 1, "text": "line\nbreak\ttab"}]})
+        self.assertEqual(value["segments"][0]["text"], "line\nbreak\ttab")
+
     def test_retains_beginning_middle_and_end_without_a_prefix_limit(self):
         segments = [{"start": i, "end": i + .75, "text": f"Sentence {i}."} for i in range(1800)]
         raw = {"language": "en", "segments": segments}

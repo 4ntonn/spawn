@@ -137,6 +137,29 @@ test('rejects changes to each authority field, extra identity fields, and revoke
   assert.throws(() => run(extraAfter), /identity_extra_fields/);
 });
 
+test('rejects extra fields in the capture envelope, pages and tools', () => {
+  // qualification.md constructs the capture from exactly schema_version,
+  // before, after and pages, with pages carrying cursor/tools/nextCursor and
+  // tools only name and inputSchema, and says to strip everything else.
+  // Identity extra fields are already refused; an extra envelope, page or
+  // tool field (a pasted token, a drifted annotations block) must not pass
+  // silently either.
+  const envelope = fixture();
+  envelope.capture.access_token = 'secret_token';
+  assert.throws(() => run(envelope), /capture_extra_fields/);
+
+  const page = fixture();
+  page.capture.pages[0].extra = 'x';
+  assert.throws(() => run(page), /page_extra_fields/);
+
+  const tool = fixture();
+  tool.capture.pages[0].tools[0].annotations = { readOnlyHint: false };
+  assert.throws(() => run(tool), /tool_extra_fields/);
+
+  // The unmodified fixture still compares clean.
+  assert.equal(run(fixture()).overallMatch, true);
+});
+
 test('rejects incomplete, duplicated, reordered, cyclic, mismatched, and excessive pagination', () => {
   const cases = [
     [p => p.pop(), /incomplete_catalog/],
@@ -238,6 +261,24 @@ test('schema equality is key-order insensitive for JSON values', () => {
   const r = run(f);
   assert.equal(r.all_in_scope.matches, true);
   assert.equal(r.overallMatch, true);
+});
+
+test('bounds canonical expansion of shared-object schemas instead of expanding exponentially', () => {
+  // A shared-object DAG is not a cycle: the same sub-object referenced twice
+  // per level doubles the canonical form each level, so depth 30 (inside the
+  // depth cap) would expand to billions of nodes and hang the comparison.
+  let dag = { type: 'string' };
+  for (let i = 0; i < 30; i++) dag = { a: dag, b: dag };
+  const f = fixture();
+  f.capture.pages[0].tools[0].inputSchema = dag;
+  assert.throws(() => run(f), /schema_value_invalid/);
+
+  // Modest sharing is still a legitimate schema and compares by value.
+  const shared = { type: 'string' };
+  const g = fixture();
+  g.contract.tools[0].inputSchema = { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } } };
+  g.capture.pages[0].tools[0].inputSchema = { type: 'object', properties: { a: shared, b: shared } };
+  assert.equal(run(g).all_in_scope.matches, true);
 });
 
 test('rejects non-JSON schema values instead of treating them as equal', () => {
@@ -731,4 +772,22 @@ test('rejects sparse arrays, non-plain/inherited objects, accessor properties, a
   infSchema.contract.tools[0].inputSchema = { type: 'object', default: null };
   infSchema.capture.pages[0].tools[0].inputSchema = { type: 'object', default: Number.POSITIVE_INFINITY };
   assert.throws(() => run(infSchema), /schema_value_invalid/);
+});
+
+test('contract tool and scope lists are bounded like the capture side', () => {
+  const { contract, capture } = fixture();
+  const manyTools = {
+    ...contract,
+    tools: Array.from({ length: 257 }, (_, i) => ({
+      name: 'tool_' + i, required_scopes: [], inputSchema: { type: 'object' },
+    })),
+  };
+  assert.throws(() => checkCatalog(capture, manyTools), /contract_invalid/);
+  const manyScopes = structuredClone(contract);
+  manyScopes.tools[0].required_scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  assert.throws(() => checkCatalog(capture, manyScopes), /contract_invalid/);
+  const wideIdentity = structuredClone(capture);
+  wideIdentity.before.scopes = Array.from({ length: 33 }, (_, i) => 'scope_' + i);
+  wideIdentity.after = structuredClone(wideIdentity.before);
+  assert.throws(() => checkCatalog(wideIdentity, contract), /identity_sets_invalid/);
 });

@@ -121,8 +121,6 @@ function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
       accounts.length &&
     new Set(value.targets.map((target) => target?.account_id)).size ===
       accounts.length &&
-    new Set(value.targets.map((target) => target?.platform)).size ===
-      accounts.length &&
     value.targets.every(
       (target) =>
         target &&

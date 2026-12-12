@@ -261,7 +261,8 @@ function features(registration: HistoricalRegistration, dataset: ResearchDataset
   requireFact(projected >= -10000n && projected <= 10000n, "HISTORICAL_RESIDUAL_UNAVAILABLE");
   const flows = current.resolution.records.filter(record => record.payload.kind === "flow" && record.payload.asset_id === registration.assets[0].asset_id);
   requireFact(flows.length === 1 && flows[0].payload.kind === "flow", "HISTORICAL_FLOW_UNAVAILABLE");
-  requireFact([flows[0], ...current.resolution.records.filter(record => record.payload.kind === "mark")].every(record =>
+  // The trailing baseline is a feature input too: a mark selected at a trailing cut must not predate the split.
+  requireFact([flows[0], ...[current, ...past].flatMap(pair => pair.resolution.records.filter(record => record.payload.kind === "mark"))].every(record =>
     record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms), "HISTORICAL_FEATURE_OUTSIDE_PARTITION");
   let semanticValue = { sentiment_bps: 0, independent_sources: 0, cluster_ids: [] as string[], input_hash: hash([]) }, donor: number | null = null;
   const currentSemantic = current.resolution.records.filter(record => record.payload.kind === "semantic" && record.payload.asset_id === registration.assets[0].asset_id);
