@@ -945,3 +945,36 @@ test("a FIFO proposal is reported instead of being skipped", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("an oversized proposal or catalogue is refused before it is read whole", () => {
+  // Every sibling checker bounds its input (connectors 64 KiB, check-catalog
+  // 8 MiB, mods manifests bounded too); this one readFile()d the catalogue
+  // and every proposal unbounded, so a whitespace-padded multi-megabyte
+  // file was loaded and duplicate-scanned whole before any field cap ran.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-oversized-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const template = JSON.parse(readFileSync(join(dir, "examples", "spool-21.json"), "utf8"));
+    template.seed_id = "padded-01";
+    template.name = "Padded Room";
+    template.mapping_status = "proposed";
+    const text = JSON.stringify(template);
+    writeFileSync(
+      join(dir, "proposals", "padded-01.json"),
+      text.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}",
+    );
+    const proposal = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(proposal.status, 1, proposal.stdout);
+    assert.match(proposal.stderr, /proposals\/padded-01\.json: must be at most 8388608 bytes/);
+
+    rmSync(join(dir, "proposals", "padded-01.json"));
+    const cataloguePath = join(dir, "catalogue", "platform-rooms.v1.json");
+    const catalogue = readFileSync(cataloguePath, "utf8").trimEnd();
+    writeFileSync(cataloguePath, catalogue.slice(0, -1) + " ".repeat(9 * 1024 * 1024) + "}");
+    const padded = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(padded.status, 1, padded.stdout);
+    assert.match(padded.stderr, /catalogue\/platform-rooms\.v1\.json: must be at most 8388608 bytes/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

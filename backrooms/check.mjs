@@ -7,7 +7,7 @@
 // The rules mirror what SPAWN's room store accepts when a room is created,
 // so a proposal that passes here can be provisioned without reshaping.
 import { realpathSync } from "node:fs";
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat, open, readdir } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -281,9 +281,37 @@ export function checkTemplate(template, where, status) {
   return errors;
 }
 
+// Every sibling checker bounds its input before parsing (connector
+// manifests 64 KiB, host catalog captures 8 MiB, mod manifests bounded
+// too); the catalogue and proposal files here were read whole unbounded,
+// so a padded multi-megabyte file was loaded and duplicate-scanned before
+// any field cap ran. 8 MiB matches check-catalog's capture bound and is
+// far above any template the field caps admit (~230 KiB decoded).
+const MAX_JSON_BYTES = 8 * 1024 * 1024;
 async function json(path) {
+  let bytes;
+  let handle;
   try {
-    return parseManifestJson(utf8.decode(await readFile(path)));
+    handle = await open(path, "r");
+    const info = await handle.stat();
+    if (info.size > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    const buf = Buffer.allocUnsafe(MAX_JSON_BYTES + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const { bytesRead } = await handle.read(buf, offset, buf.length - offset, null);
+      if (bytesRead === 0) break;
+      offset += bytesRead;
+    }
+    if (offset > MAX_JSON_BYTES) throw new Error(`must be at most ${MAX_JSON_BYTES} bytes`);
+    bytes = buf.subarray(0, offset);
+  } catch (error) {
+    if (error.message === `must be at most ${MAX_JSON_BYTES} bytes`) throw error;
+    throw new Error(`not valid JSON (${error.message})`);
+  } finally {
+    await handle?.close();
+  }
+  try {
+    return parseManifestJson(utf8.decode(bytes));
   } catch (error) {
     throw new Error(`not valid JSON (${error.message})`);
   }
