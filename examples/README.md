@@ -17,3 +17,13 @@ python3 examples/hermes/signal-below/test-package.py
 ```
 
 Extract `/tmp/signal-below.zip` and open its `index.html` in a browser. Move with the arrow keys, WASD, or the on-screen controls. Find the key and reach the exit. [Game source and delivery criteria](hermes/signal-below/README.md)
+
+## Preview a synthetic knowledge release
+
+The knowledge release preview is a synthetic receiving UI: load fixture options, preview a release to a selected recipient, record critic review and acceptance, then correct or revoke it. All identities and records are fixtures; no actual tasks run and no credentials or balances are loaded. Its service tests need no install (Node.js 24 or newer):
+
+```sh
+(cd examples/knowledge-release-preview && npm test)
+```
+
+Running the UI itself needs `npm install` first, then `npm run dev`. [Run the preview](knowledge-release-preview/README.md)

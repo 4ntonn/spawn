@@ -54,6 +54,9 @@ node mods/check.mjs
 
 # Token SDK
 (cd spawn-token && npm ci --ignore-scripts && npm run check)
+
+# Knowledge release preview (no dependencies)
+(cd examples/knowledge-release-preview && npm test)
 ```
 
 CI also runs connector checks, the Signal Below fixture, and package-specific builds and audits. Pull requests from first-time contributors wait for a maintainer to approve the read-only workflow run. [CI commands](.github/workflows/checks.yml)
