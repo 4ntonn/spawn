@@ -178,7 +178,7 @@ export const paperQuoteObservation = z
       q.available_at_ms <= q.valid_until_ms,
   );
 export type PaperQuoteObservation = z.infer<typeof paperQuoteObservation>;
-export const paperReplayCommand = z
+export const historicalPaperReplayCommand = z
   .object({
     expected_strategy_version: z.number().int().positive(),
     decision_at_ms: timestamp,
@@ -191,6 +191,17 @@ export const paperReplayCommand = z
       new Set(v.quote_observations.map((q) => q.quote_id)).size ===
       v.quote_observations.length,
   );
+export const paperReplayCommand = historicalPaperReplayCommand.refine(
+  (v) =>
+    v.quote_observations.every(
+      (q) => q.snapshot_id === v.snapshot.snapshot_id,
+    ),
+  {
+    path: ["quote_observations"],
+    message:
+      "quote_observations snapshot_id must match snapshot.snapshot_id",
+  },
+);
 export type PaperReplayCommand = z.infer<typeof paperReplayCommand>;
 export const paperInitializeCommand = z
   .object({ expected_room_revision: z.number().int().positive() })
