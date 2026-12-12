@@ -169,11 +169,16 @@ export function checkRegistry({ registry, catalogs, recipeIndex, project, trade,
     check(['symbol', 'address', 'mint', 'id'].some(field =>
       typeof token[field] === 'string' && token[field].trim().length > 0),
       'registered token identity');
+    // An EVM address is the same identity in checksum and lowercase form
+    // (canonicalAddress above folds contract addresses the same way), so
+    // fold address-shaped strings before comparing entries; otherwise one
+    // token listed in both forms counts as two. Case stays significant
+    // for everything else, such as a base58 Solana mint.
     const canonical = value => Array.isArray(value)
       ? '[' + value.map(canonical).join(',') + ']'
       : value !== null && typeof value === 'object'
         ? '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonical(value[k])).join(',') + '}'
-        : JSON.stringify(value);
+        : JSON.stringify(evmAddress(value) ? value.toLowerCase() : value);
     const entry = canonical(token);
     check(!tokenEntries.has(entry), 'registered token duplicate');
     tokenEntries.add(entry);
