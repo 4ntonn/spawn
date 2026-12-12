@@ -165,7 +165,7 @@ export function checkManifest(m, at = "mod.json") {
   // as a different catalogue name than the one validated, and distinct
   // manifests collide on the same rendered name. (U+200C/U+200D stay
   // allowed above: real scripts and emoji sequences need them.)
-  if (typeof m.name === "string" && /[\u00ad\u034f\u180e]/u.test(m.name))
+  if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
     errors.push(`${at}.name: no invisible format characters`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
