@@ -154,6 +154,14 @@ export const modelOptionsSchema = z
           message: "Unavailable model must have an unavailable_reason",
         });
       }
+      if (!model.available && model.coordinator_available === true) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_available"],
+          message:
+            "Unavailable model cannot have coordinator_available set to true",
+        });
+      }
       if (
         model.coordinator_available &&
         model.coordinator_unavailable_reason != null
