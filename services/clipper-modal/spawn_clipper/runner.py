@@ -703,7 +703,10 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-map", "0:v:0", "-map", "0:a:0?",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(output),
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            # Like the auto/contain deliverable: moov up front, so playback
+            # can start before the whole clip has downloaded.
+            "-movflags", "+faststart", str(output),
         ],
         check=True, capture_output=True, timeout=180,
     )
