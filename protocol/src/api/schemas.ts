@@ -145,8 +145,8 @@ export const runDiagnostics = z.object({
           "outcome_unknown",
           "released",
         ]),
-        held_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/),
-        spent_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).nullable(),
+        held_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30),
+        spent_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30).nullable(),
         diagnostic: z.object({
           version: z.literal(1),
           evidence_complete: z.boolean(),
@@ -221,7 +221,7 @@ export const runDiagnostics = z.object({
           settlement: z
             .object({
               output_tokens: nonneg.max(Number.MAX_SAFE_INTEGER),
-              settled_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/),
+              settled_micro_usd: str.regex(/^(0|[1-9][0-9]*)$/).max(30),
             })
             .optional(),
         }),
