@@ -2,7 +2,7 @@ import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { parseManifestJson, readRegularFileBounded } from '../../connectors/check-catalog.mjs';
+import { parseManifestJson, readRegularFileBoundedWithIdentity } from '../../connectors/check-catalog.mjs';
 
 const MANIFEST_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
@@ -118,10 +118,10 @@ async function readEvidence(root, path) {
   // A hard link names the same file with a different path string, so the
   // duplicate-path check in validateManifest cannot see it: carry the
   // device+inode identity back so one artifact cannot be indexed twice.
-  const info = await lstat(file);
-  requireCondition(info.isFile(), 'file_not_regular');
-  return { bytes: await readRegularFileBounded(file, FILE_BYTES),
-    identity: info.dev + ':' + info.ino };
+  // The identity comes from the same open handle the bytes are read
+  // through, so it cannot describe a different file than the bytes the
+  // digest check authenticates if the path changes in between.
+  return readRegularFileBoundedWithIdentity(file, FILE_BYTES);
 }
 
 function consentRecord(value) {
