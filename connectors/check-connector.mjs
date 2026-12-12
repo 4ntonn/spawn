@@ -278,8 +278,20 @@ function isSpecialUseHextets(parts) {
 // and docs_url share this list.
 function isReservedHttpsHost(hostname) {
   const host = hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
+  // A DNS name that cannot exist cannot be a public https host either:
+  // underscore or empty labels, hyphen-edged labels and labels over 63
+  // octets (or a name over 253) never carry a publicly trusted
+  // certificate. IP literals are judged by the range checks below.
+  const invalidDnsName =
+    !host.startsWith('[') &&
+    !/^\d+\.\d+\.\d+\.\d+$/.test(host) &&
+    (host.length > 253 ||
+      host
+        .split('.')
+        .some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)));
   return (
     !host ||
+    invalidDnsName ||
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     /^127\.\d+\.\d+\.\d+$/.test(host) ||
