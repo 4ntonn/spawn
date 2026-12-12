@@ -12,6 +12,11 @@ The accepted native requirement and release registers retain authority. This dir
 | `schema.json` | Versioned JSON Schema with the exact programme, historical and mandatory handoff ID sets, plus the retained historical acceptance groups. Objects reject unrecognized fields. |
 | `validate.mjs` | Dependency-free shape and semantic checks, including the separate reconciliation gate. |
 | `validate.test.mjs` | Focused positive and negative fixtures for integrity, public boundaries and unresolved completion. |
+| `PROFILE-REGISTER.md` | The S1 additive profile-register slice: scope, authority limits and how to run its checks. |
+| `profile-register.v1.json` | The proposed wider-portfolio profile inventory (not an accepted Rings denominator). |
+| `profile-register.schema.json` | JSON Schema for the profile register. |
+| `profile-register.validate.mjs` | Structural validator for the register; `production_authorized` is always false. |
+| `profile-register.test.mjs` | Fixture cases for the profile-register validator, run in CI. |
 
 ## Observed public sources
 
@@ -70,12 +75,13 @@ Use Node.js 24 or later from the repository root:
 ```sh
 node docs/programmes/rings/q01/validate.mjs
 node --test docs/programmes/rings/q01/validate.test.mjs
+node docs/programmes/rings/q01/profile-register.test.mjs
 node docs/programmes/rings/q01/validate.mjs --require-reconciled
 ```
 
-The first command validates projection integrity. For this snapshot it returns success with 60 units, 123 historical records, 123 unresolved historical records, five unresolved handoffs and 60 unassigned programme owners. The focused suite has 23 tests.
+The first command validates projection integrity. For this snapshot it returns success with 60 units, 123 historical records, 123 unresolved historical records, five unresolved handoffs and 60 unassigned programme owners. The focused suite has 33 tests.
 
-**The third command must exit with status 1 for this snapshot.** It rejects full Q01 reconciliation while requirements, owners, residual acceptance or handoffs remain unresolved. Setting `completion.q01` to `reconciled` cannot bypass that check. Programme completion and release readiness remain `unassessed` even if a future snapshot reconciles Q01's records.
+**The fourth command must exit with status 1 for this snapshot.** It rejects full Q01 reconciliation while requirements, owners, residual acceptance or handoffs remain unresolved. Setting `completion.q01` to `reconciled` cannot bypass that check. Programme completion and release readiness remain `unassessed` even if a future snapshot reconciles Q01's records.
 
 `schema.json` is a standard JSON Schema document. The dependency-free runner implements the schema keywords used here and additional semantic checks; it is not a general JSON Schema engine. It checks identity sets, immutable source-reference paths, links, dependencies, owner-state consistency, required decision references, explicit unknowns and public-reference restrictions. All five mandatory handoffs and the ordered historical acceptance groups are retained in this version; removing them cannot bypass reconciliation. It cannot establish the truth of a maintainer's decision, consent to ownership, a deployed identity or an acceptance result. Those require reviewable source evidence and the existing authority.
 
