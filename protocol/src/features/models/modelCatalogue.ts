@@ -166,6 +166,17 @@ export const modelOptionsSchema = z
         });
       }
       if (
+        model.coordinator_available === undefined &&
+        model.coordinator_unavailable_reason != null
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["models", i, "coordinator_unavailable_reason"],
+          message:
+            "coordinator_unavailable_reason requires coordinator_available",
+        });
+      }
+      if (
         model.coordinator_available === false &&
         model.coordinator_unavailable_reason == null
       ) {
