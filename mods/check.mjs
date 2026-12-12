@@ -197,6 +197,14 @@ async function main() {
       errors.push(`${at}: mod manifest must be a regular file`);
       continue;
     }
+    // Every manifest field is bounded (name 60, description 200, fixed
+    // content shapes; a real manifest is about a kilobyte), so refuse an
+    // oversized file from its stat instead of reading, decoding and
+    // parsing it whole. 64 KiB leaves generous room for formatting.
+    if (stat.size > 65_536) {
+      errors.push(`${at}: mod manifest must be at most 65536 bytes`);
+      continue;
+    }
     let manifest;
     // JSON text is UTF-8 (RFC 8259). A lossy decode would turn invalid bytes into U+FFFD and pass them.
     try { manifest = parseManifestJson(utf8.decode(await readFile(fullPath))); } catch (error) { errors.push(`${at}: not valid JSON (${error.message})`); continue; }

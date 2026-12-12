@@ -589,6 +589,28 @@ test("CLI rejects duplicate JSON keys instead of validating only the last value"
   }
 });
 
+test("CLI refuses an oversized manifest before reading it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-oversized-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const file = join(modDir, "mod.json");
+    // Every manifest field is bounded (name 60, description 200, fixed
+    // content shapes), so a manifest past 64 KiB is padding or an unbounded
+    // string the checker would otherwise read, decode and parse whole.
+    writeFileSync(file, JSON.stringify(validStyle) + " ".repeat(65_536));
+    const bad = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(bad.status, 1, bad.stdout);
+    assert.match(bad.stderr, /at most 65536 bytes/);
+
+    writeFileSync(file, JSON.stringify(validStyle, null, 2));
+    const good = spawnSync(process.execPath, [join(here, "check.mjs"), file], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("version cap is stated in the error, matching the hosted schema maximum", () => {
   const atCap = structuredClone(validStyle);
   atCap.version = 10000;
