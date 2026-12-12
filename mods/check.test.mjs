@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -598,4 +598,41 @@ test("version cap is stated in the error, matching the hosted schema maximum", (
   assert.deepEqual(checkManifest(overCap), [
     "mod.json.version: a whole number from 1 to 10000",
   ]);
+});
+
+test("CLI does not run when imported by an inline caller, but still runs preloaded as the entry point", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-cli-entry-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    const file = join(modDir, "mod.json");
+    writeFileSync(file, JSON.stringify(validStyle));
+    const script = join(here, "check.mjs");
+
+    // An inline (-e) caller naming this file as argv[1] must not trigger validation.
+    const inline = spawnSync(
+      process.execPath,
+      ["--input-type=module", "-e", "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);", script],
+      { encoding: "utf8" },
+    );
+    assert.equal(inline.status, 0, inline.stderr);
+    assert.equal(inline.stdout, "");
+
+    // A preloaded run as the entry point still validates like a direct run.
+    const preloaded = spawnSync(process.execPath, ["--import", script, script, file], { encoding: "utf8" });
+    assert.equal(preloaded.status, 0, preloaded.stderr);
+    assert.match(preloaded.stdout, /1 mod\(s\) are valid/);
+
+    // A --entry-url entry arrives as a file: URL; preloaded that way the
+    // checker must still emit its report, not exit 0 silently.
+    const entryUrl = spawnSync(
+      process.execPath,
+      ["--import", script, "--entry-url", pathToFileURL(script).href, file],
+      { encoding: "utf8" },
+    );
+    assert.equal(entryUrl.status, 0, entryUrl.stderr);
+    assert.match(entryUrl.stdout, /1 mod\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
