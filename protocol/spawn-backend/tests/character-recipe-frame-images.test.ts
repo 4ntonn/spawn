@@ -56,4 +56,24 @@ describe("characterRecipe frame-image coherence", () => {
         .success,
     ).toBe(false);
   });
+
+  it("rejects a prompt-only recipe that still advertises references", () => {
+    const parsed = characterRecipe.safeParse({
+      ...videoRecipe,
+      reference_mode: "prompt",
+      max_frame_images: 0,
+      reference_types: ["image"],
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["max_references"],
+            message: "Prompt-only recipe must not advertise references",
+          }),
+        ]),
+      );
+    }
+  });
 });

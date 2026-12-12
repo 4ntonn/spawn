@@ -514,6 +514,16 @@ export const characterRecipe = z
           "Recipe with zero max_references must not use a non-prompt reference mode",
       });
     }
+    // Mirror of the zero-max_references rule above: a prompt-only recipe
+    // takes no references, so it must not advertise a reference budget
+    // (or, with it, reference types) either.
+    if (value.reference_mode === "prompt" && value.max_references > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Prompt-only recipe must not advertise references",
+      });
+    }
     // Keyframes are reference images too: a prompt-only recipe (or one
     // allowing zero references) that still advertises frame images
     // promises an input its mode says it does not take.
