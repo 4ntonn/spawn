@@ -475,6 +475,23 @@ export const characterRecipe = z
         message: "Image recipe must not promise more than 4 references",
       });
     }
+    if (
+      value.request.kind === "image" &&
+      value.reference_types?.includes("video")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message: "Image recipe must not advertise video references",
+      });
+    }
+    if (value.request.kind === "image" && value.reference_mode === "video") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_mode"],
+        message: "Image recipe must not use a video reference mode",
+      });
+    }
     if (value.max_references === 0 && (value.reference_types?.length ?? 0) > 0) {
       ctx.addIssue({
         code: "custom",
