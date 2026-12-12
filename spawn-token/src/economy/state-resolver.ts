@@ -11,6 +11,22 @@ export const EXISTING_HELIUS_CONNECTION_REFERENCE='NEXT_PUBLIC_HELIUS_SECURE_MAI
 export type EconomyStateConnection=Pick<Connection,'getGenesisHash'|'getMultipleAccountsInfoAndContext'>;
 type RecordValue=Record<string,unknown>;
 const MAX_ACCOUNT_BYTES=16384;
+const typedArrayProto=Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
+const typedArrayTag=Object.getOwnPropertyDescriptor(typedArrayProto,Symbol.toStringTag)!.get!;
+const typedArrayLength=Object.getOwnPropertyDescriptor(typedArrayProto,'length')!.get!;
+const typedArraySet=typedArrayProto.set;
+function snapshotAccountBytes(value:unknown):Buffer {
+ try {
+  if(typedArrayTag.call(value)!=='Uint8Array')throw new TypeError();
+  const byteLength=typedArrayLength.call(value) as number;
+  if(byteLength>MAX_ACCOUNT_BYTES)throw new RangeError();
+  const copy=Buffer.allocUnsafe(byteLength);
+  typedArraySet.call(copy,value as Uint8Array);
+  return copy;
+ } catch {
+  requireCondition(false,'UNTRUSTED_CHAIN_ACCOUNT');
+ }
+}
 function record(value:unknown):RecordValue {
  requireCondition(value!==null&&typeof value==='object'&&!Array.isArray(value),'MALFORMED_CHAIN_STATE');return value as RecordValue;
 }
@@ -21,8 +37,8 @@ function owned(account:unknown,owner:PublicKey):AccountInfo<Buffer> {
  requireCondition(account!==null&&typeof account==='object'&&!Array.isArray(account),'UNTRUSTED_CHAIN_ACCOUNT');
  const candidate=account as AccountInfo<Buffer>;
  const executable=candidate.executable,accountOwner=candidate.owner,data=candidate.data;
- requireCondition(executable===false&&accountOwner!==null&&typeof accountOwner==='object'&&owner.equals(accountOwner)&&Buffer.isBuffer(data)&&data.length<=MAX_ACCOUNT_BYTES,'UNTRUSTED_CHAIN_ACCOUNT');
- return {...candidate,executable,owner,data:Buffer.from(data)};
+ requireCondition(executable===false&&accountOwner!==null&&typeof accountOwner==='object'&&owner.equals(accountOwner),'UNTRUSTED_CHAIN_ACCOUNT');
+ return {...candidate,executable,owner,data:snapshotAccountBytes(data)};
 }
 function regular(value:RecordValue):void {
  requireCondition(value.isMayhemMode===false&&value.isCashbackCoin===false&&value.isHolderReward===false,'UNSUPPORTED_ECONOMY_COIN_MODE');
