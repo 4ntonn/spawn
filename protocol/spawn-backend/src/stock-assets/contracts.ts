@@ -475,7 +475,14 @@ export const stockExecutableTokenPriceSchema = z
     evidence_ref: reference,
   })
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    (value) => value.quote_asset_mint !== value.identity.mint,
+    {
+      path: ["quote_asset_mint"],
+      message: "quote_asset_mint must differ from identity.mint",
+    },
+  );
 export type UnderlyingReferencePrice = z.infer<
   typeof stockUnderlyingReferencePriceSchema
 >;
