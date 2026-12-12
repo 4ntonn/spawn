@@ -63,6 +63,16 @@ test("clean catalogue still passes", () => {
   assert.match(result.stdout, /6 rooms/);
 });
 
+test("catalogue with no rooms fails", () => {
+  // The catalogue seeds the platform rooms; a truncated templates list
+  // used to pass as a valid catalogue of zero rooms.
+  const result = runChecker((catalogue) => {
+    catalogue.templates = [];
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /templates: must be a list of at least one room/);
+});
+
 test("catalogue with a duplicate key fails", () => {
   const catalogue = readFileSync(join(here, "catalogue", "platform-rooms.v1.json"), "utf8");
   // Duplicate "kind": the first value is bogus, the second valid. JSON.parse
