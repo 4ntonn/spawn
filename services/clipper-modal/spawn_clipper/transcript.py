@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import unicodedata
 
 from spawn_clipper.policy import (
     MAX_CAPTION_WORD_TEXT,
@@ -81,7 +82,36 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     # The language is an identifier-like label in the evidence document;
     # refuse control/bidi characters, matching the label guards elsewhere.
-    if any(ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or 0x202A <= ord(char) <= 0x202E or 0x2066 <= ord(char) <= 0x2069 for char in language):
+    # Format characters (category Cf: zero-width space, word joiner, BOM,
+    # soft hyphen, Arabic letter mark, tag characters, ...) render blank,
+    # so a label of only those would pass as non-empty yet display as
+    # nothing, and an embedded one makes distinct labels render the same.
+    # ZWNJ/ZWJ stay allowed: real scripts need them. The line/paragraph
+    # separators split the label like a newline would, and the Hangul
+    # fillers (incl. halfwidth U+FFA0) / braille pattern blank render
+    # blank without being Cf, and the combining grapheme joiner U+034F
+    # is default-ignorable with no use in an identifier-like label.
+    if any(
+        ord(char) < 0x20
+        or 0x7F <= ord(char) <= 0x9F
+        or char in "\u2028\u2029\u115f\u1160\u2800\u3164\uffa0\u034f"
+        or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
+        for char in language
+    ):
+        raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
+    # Joiners and variation selectors only modify a visible base
+    # character, so a label of nothing but those still renders blank.
+    # They stay allowed inside a visible label; what is refused is a
+    # label with no visible content once they are ignored.
+    if not any(
+        not char.isspace()
+        and char not in "\u200c\u200d"
+        and not 0xFE00 <= ord(char) <= 0xFE0F
+        and not 0xE0100 <= ord(char) <= 0xE01EF
+        and not 0x180B <= ord(char) <= 0x180D
+        and ord(char) != 0x180F
+        for char in language
+    ):
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     try:
         language_units = _text_units(language)
