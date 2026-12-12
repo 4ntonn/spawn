@@ -28,6 +28,12 @@ SPAWN does not allow dynamic client registration, so each host gets its own publ
    node --test connectors/check-connector.test.mjs
    ```
 
+   CI runs the wider connector suite as well, so run it before opening the pull request:
+
+   ```sh
+   node --test connectors/check-connector.test.mjs connectors/openai/prepare-registered.test.mjs connectors/openai/prepare-registered-symlink-guards.test.mjs connectors/check-catalog.test.mjs connectors/check-catalog-boundaries.test.mjs connectors/readme-tool-args.test.mjs connectors/check-annotations.test.mjs connectors/claude/server/claude-oauth.test.mjs
+   ```
+
 3. Open a "Connector request" issue with the host's name and version, its MCP transport, and the exact OAuth redirect URI(s) it uses (including any loopback port) so a maintainer can register the public client ID.
 4. Once registered and tested against a real host install, verify the server's live tool catalog with [`check-catalog.mjs`](check-catalog.mjs) before marking `status` as `"verified"`.
 
