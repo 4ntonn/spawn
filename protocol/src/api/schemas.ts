@@ -29,6 +29,15 @@ export const model = z.object({
     path: ["unavailable_reason"],
     message: "Available model must not include an unavailable_reason",
   },
+).refine(
+  (value) =>
+    value.available !== undefined ||
+    value.unavailable_reason === undefined ||
+    value.unavailable_reason === null,
+  {
+    path: ["unavailable_reason"],
+    message: "unavailable_reason requires available to be specified",
+  },
 );
 export const agent = z.object({
   agent_id: id,
