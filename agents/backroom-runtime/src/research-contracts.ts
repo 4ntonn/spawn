@@ -99,10 +99,25 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
-  requireCondition(isPlainObject(value), 'NATIVE_RESEARCH_BINDING_CHANGED');
+  // A revoked Proxy or a throwing trap must fail closed with the typed code,
+  // as parseBinding does in contracts.ts, not leak a raw TypeError or an
+  // arbitrary trap error to bridge and provider callers.
+  let ownKeys: Array<string | symbol>;
+  try {
+    requireCondition(isPlainObject(value), 'NATIVE_RESEARCH_BINDING_CHANGED');
+    ownKeys = Reflect.ownKeys(value);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'NATIVE_RESEARCH_BINDING_CHANGED') throw error;
+    throw new Error('NATIVE_RESEARCH_BINDING_CHANGED');
+  }
   const copy: Record<string, unknown> = Object.create(null);
-  for (const key of Reflect.ownKeys(value)) {
-    const desc = Object.getOwnPropertyDescriptor(value, key);
+  for (const key of ownKeys) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(value, key);
+    } catch {
+      throw new Error('NATIVE_RESEARCH_BINDING_CHANGED');
+    }
     // Workers RPC adds a non-enumerable disposer to every object it returns.
     if (key === Symbol.dispose && desc?.enumerable === false) continue;
     requireCondition(typeof key === 'string', 'NATIVE_RESEARCH_BINDING_CHANGED');
