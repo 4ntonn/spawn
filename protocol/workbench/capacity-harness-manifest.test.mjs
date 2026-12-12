@@ -46,3 +46,13 @@ test('runCapacityHarness snapshots competing and list fields once against mutabl
   assert.deepEqual(report.manifest.competing, { a: 2, b: 1, c: 1 });
   for (const ok of Object.values(report.checks)) assert.equal(ok, true);
 });
+
+test('runCapacityHarness rejects histories whose cumulative admission probes exceed retention', () => {
+  // Each checkpoint alone fits (1900 + 100 and 1948 + 100 <= 2048), but the
+  // first checkpoint's 100 probes stay retained, so the second checkpoint
+  // starts at 2000 retained and its probes cross the 2048 retention limit.
+  assert.throws(
+    () => runCapacityHarness({ samples: 100, histories: [1900, 1948], researchRows: [0] }),
+    /HARNESS_MANIFEST/,
+  );
+});

@@ -56,4 +56,39 @@ describe('createEconomyRpcAdapter getFeeTransaction instruction data guard', () 
         err instanceof LaunchError && err.code === 'MALFORMED_TRANSACTION_MESSAGE',
     );
   });
+
+  it('rejects revoked Proxy and out-of-bounds resized ArrayBuffer views, and ignores forged subclass iterators', async () => {
+    const { proxy: revoked, revoke } = Proxy.revocable(new Uint8Array([1, 2, 3]), {});
+    revoke();
+    const ResizableArrayBuffer = ArrayBuffer as unknown as new (
+      byteLength: number,
+      options?: { maxByteLength?: number },
+    ) => ArrayBuffer & { resize(n: number): void };
+    const rab = new ResizableArrayBuffer(8, { maxByteLength: 16 });
+    const oob = new Uint8Array(rab, 0, 8);
+    rab.resize(2);
+
+    for (const bad of [revoked, oob]) {
+      const adapter = createEconomyRpcAdapter({
+        getTransaction: async () => baseTransaction(bad),
+      } as unknown as Connection);
+      await expect(adapter.getFeeTransaction('sig1')).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof LaunchError && err.code === 'MALFORMED_TRANSACTION_MESSAGE',
+      );
+    }
+
+    class ForgedIteratorUint8Array extends Uint8Array {
+      override *[Symbol.iterator](): ArrayIterator<number> {
+        yield 0xde;
+        yield 0xad;
+      }
+    }
+    const forged = new ForgedIteratorUint8Array([1, 2, 3]);
+    const adapter = createEconomyRpcAdapter({
+      getTransaction: async () => baseTransaction(forged),
+    } as unknown as Connection);
+    const tx = await adapter.getFeeTransaction('sig1');
+    expect(tx?.instructions[0]?.data_base64).toBe(Buffer.from([1, 2, 3]).toString('base64'));
+  });
 });
