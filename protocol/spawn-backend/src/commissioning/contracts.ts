@@ -252,7 +252,19 @@ export const quoteSchema = z
     expires_at: time,
   })
   .strict()
-  .refine((v) => v.expires_at > v.issued_at);
+  .refine((v) => v.expires_at > v.issued_at)
+  .refine((v) => {
+    // validateCommissionQuote refuses a below-cost quote as
+    // UNFUNDED_QUOTE (recipient-funded v1 authorizes no sponsorship),
+    // and reserveInput already carries the same bound; a quote parsed
+    // or digested through this schema alone must not accept one.
+    if (
+      !/^[1-9][0-9]*$/.test(v.charge_max_micro_usd) ||
+      !/^[1-9][0-9]*$/.test(v.cost_max_micro_usd)
+    )
+      return true;
+    return BigInt(v.cost_max_micro_usd) <= BigInt(v.charge_max_micro_usd);
+  });
 
 /** Internal authority receipts, never accepted directly from browser bodies. */
 export const acceptanceSchema = z
