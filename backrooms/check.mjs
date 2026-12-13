@@ -95,8 +95,10 @@ const TEMPLATE_KEYS = [
 ];
 const bytes = (value) => new TextEncoder().encode(value).length;
 
-/** Room names compare case-insensitively after trimming and NFC normalization:
- * canonically equivalent spellings (composed or decomposed "Café") are one name.
+/** Room names compare case-insensitively after trimming and NFKC normalization:
+ * canonically equivalent spellings (composed or decomposed "Café") are one name,
+ * and so are compatibility spellings of the same letters ("ＶＥＳＰＥＲ-04"
+ * in fullwidth, "①" for "1") — they read as the same catalogue name.
  * Internal whitespace runs collapse to one space too: "Neon  Room", a tab or
  * newline between the words, and a non-breaking space all render as the one
  * catalogue name "Neon Room", so they must not defeat the uniqueness rule. */
@@ -108,11 +110,11 @@ export function roomNameKey(name) {
   // a key: "FFI-04" and "ﬃ-04" are one name. This is deliberately not
   // complete Unicode case folding (for example Armenian և is not folded
   // to եւ); it covers the Latin/Greek equivalences above only.
-  return String(name).trim().normalize("NFC").toLowerCase()
+  return String(name).trim().normalize("NFKC").toLowerCase()
     .replaceAll("ß", "ss").replaceAll("ς", "σ").replaceAll("ſ", "s")
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
-    .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFC")
+    .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFKC")
     .replace(/\s+/gu, " ");
 }
 
