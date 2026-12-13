@@ -113,6 +113,32 @@ async function body(request:Request):Promise<Record<string,unknown>> {
  return parseStrictJson(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as Record<string,unknown>;
 }
 
+// The body is decoded as plain UTF-8 JSON, never decompressed or transcoded,
+// so a label claiming otherwise must refuse rather than be silently ignored
+// (the same refusal the commissioning and external-work body readers make):
+// otherwise a plain body labelled gzip or a non-UTF-8 charset is accepted as
+// if unencoded, and a genuinely encoded one fails later as malformed JSON.
+// An absent label stays accepted: existing internal callers may construct
+// the request without headers, and only a contradicting label is refused.
+function requestLabelsPlainJson(request:Request):boolean {
+ let contentType:unknown,contentEncoding:unknown;
+ try{contentType=request.headers?.get('content-type');contentEncoding=request.headers?.get('content-encoding');}catch{return false;}
+ if(contentEncoding)return false;
+ if(contentType===null||contentType===undefined)return true;
+ if(typeof contentType!=='string'||!contentType)return false;
+ const [mediaType,...params]=contentType.split(';');
+ if(mediaType!.trim().toLowerCase()!=='application/json')return false;
+ for(const param of params){
+  const trimmed=param.trim();if(!trimmed)continue;
+  const eq=trimmed.indexOf('=');
+  if(eq===-1){if(trimmed.toLowerCase()==='charset')return false;continue;}
+  if(trimmed.slice(0,eq).trim().toLowerCase()!=='charset')continue;
+  let value=trimmed.slice(eq+1).trim();
+  if(value.length>=2&&value.startsWith('"')&&value.endsWith('"'))value=value.slice(1,-1);
+  try{if(new TextDecoder(value).encoding!=='utf-8')return false;}catch{return false;}
+ }
+ return true;
+}
 /**
  * Internal host adapter only: place behind the existing authenticated economy routes and pass
  * stored bindings/plans from their ledger. This service does not authenticate a browser caller.
@@ -129,6 +155,7 @@ export function createEconomyReadOnlyService(connection:EconomyReadOnlyConnectio
    const path=parsedUrl.pathname;
    if(request.method!=='POST'||!paths.has(path))return failure(404,'NOT_FOUND');
    if(parsedUrl.search!==''||request.url.includes('?'))return failure(422,'INVALID_ECONOMY_READ_REQUEST');
+   if(!requestLabelsPlainJson(request))return failure(422,'INVALID_ECONOMY_READ_REQUEST');
    let inputSignature:string|undefined,inputBinding:EconomyBinding|undefined;
    try {
     const input=await body(request);
