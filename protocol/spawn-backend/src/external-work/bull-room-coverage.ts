@@ -192,6 +192,7 @@ async function collectPages<T extends Offer | InstalledOffer>(
   budget: CoverageBudget,
 ): Promise<PageScan<T & { available_slots: number }>> {
   const offers: (T & { available_slots: number })[] = [];
+  const seen = new Set<string>();
   let after = "";
   let complete = true;
   for (;;) {
@@ -199,6 +200,7 @@ async function collectPages<T extends Offer | InstalledOffer>(
     const page = await pageFor(after);
     for (const offer of page.offers) {
       if (!budget.take("maxOffers")) return { offers, complete: false };
+      if (seen.has(offer.card.service_id)) throw new Error("Invalid Bull discovery response"); seen.add(offer.card.service_id);
       const slots = offer.available_slots;
       if (!belongs(offer))
         throw new Error("Invalid Bull discovery response");
