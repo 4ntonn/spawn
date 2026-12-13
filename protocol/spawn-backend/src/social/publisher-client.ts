@@ -284,13 +284,20 @@ export class PublisherClient {
     }
     if (target.pathname !== path.split("?", 1)[0])
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    // The guard is the authority recheck that runs immediately before
+    // dispatch and nothing here time-bounds it, so it runs before the
+    // 120-second token is minted: minting first would dispatch an
+    // already-expired token whenever a slow guard outlasts the token's
+    // lifetime, and the publisher would reject a request the guard just
+    // allowed. Route validation above still runs first, and a refusing
+    // guard still prevents dispatch.
+    if (input.guard) await input.guard();
     const headers = new Headers({
       Authorization: "Bearer " + (await this.token(scope)),
     });
     if (input.body !== undefined)
       headers.set("Content-Type", "application/json");
     if (input.key) headers.set("Idempotency-Key", input.key);
-    if (input.guard) await input.guard();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {
