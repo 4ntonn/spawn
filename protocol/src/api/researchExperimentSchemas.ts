@@ -293,6 +293,19 @@ export const researchPreregistration = z.object({
         });
       }
     }
+    // A duplicated matching dimension (another dimension then missing)
+    // must not let find() below read only the first entry's verdict.
+    if (
+      new Set(value.matching.map((item) => item.dimension)).size !==
+      value.matching.length
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["matching"],
+        message: "matching must name each dimension exactly once",
+        params: { researchCode: "RESEARCH_MATCHING_COVERAGE" },
+      });
+    }
     for (const [dimension, field] of [
       ["model_versions", "model_ids"],
       ["tool_versions", "tool_ids"],
