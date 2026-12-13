@@ -329,13 +329,15 @@ export const artifactManifestSchema = artifactManifestBaseSchema.refine(
     // CHECK_DUPLICATE: one deliverable delivered twice, one artifact
     // delivering two deliverables, or one acceptance test checked
     // twice leaves which entry the review judged ambiguous, so the
-    // schema alone must not accept them either.
+    // schema alone must not accept them either. Acceptance tests
+    // compare trimmed, as work-order uniqueness does: the stored
+    // text and exact terms match stay verbatim.
     (manifest) =>
       new Set(manifest.items.map((item) => item.deliverable_name)).size ===
         manifest.items.length &&
       new Set(manifest.items.map((item) => item.artifact_id)).size ===
         manifest.items.length &&
-      new Set(manifest.checks.map((check) => check.acceptance_test)).size ===
+      new Set(manifest.checks.map((check) => check.acceptance_test.trim())).size ===
         manifest.checks.length,
 );
 

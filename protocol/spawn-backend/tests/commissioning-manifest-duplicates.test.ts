@@ -47,4 +47,29 @@ describe("commissioning manifest uniqueness", () => {
     });
     expect(artifactManifestSchema.safeParse(dupCheck).success).toBe(false);
   });
+
+  it("refuses a padded respelling of one acceptance check", () => {
+    const padded = manifest();
+    padded.checks[1] = {
+      acceptance_test: " includes methodology ",
+      passed: false,
+      evidence_hash: HASH,
+    };
+    expect(artifactManifestSchema.safeParse(padded).success).toBe(false);
+  });
+
+  it("round-trips a single padded check verbatim beside a distinct one", () => {
+    const single = manifest();
+    single.checks[0] = {
+      acceptance_test: " includes methodology ",
+      passed: true,
+      evidence_hash: HASH,
+    };
+    const parsed = artifactManifestSchema.safeParse(single);
+    expect(parsed.success).toBe(true);
+    if (parsed.success)
+      expect(parsed.data.checks[0].acceptance_test).toBe(
+        " includes methodology ",
+      );
+  });
 });
