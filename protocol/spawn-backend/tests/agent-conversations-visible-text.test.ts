@@ -76,4 +76,46 @@ describe("agent conversation message visible text", () => {
     });
     expect(sent.messages.at(-1)?.body).toBe("A visible follow-up");
   });
+
+  it("refuses a blank-rendering proposal draft", () => {
+    const store = makeStore();
+    const opened = store.open(
+      alice,
+      {
+        target: { kind: "installation", installation_id: bob.installation_id },
+        idempotency_key: "open-draft-blank",
+        message: "Let us agree on scope",
+      },
+      { participant: bobParticipant },
+    );
+    store.agree(alice, {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+    });
+    store.agree(bob, {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+    });
+    const proposal = {
+      title: "Audit",
+      summary: "Deliver audit",
+      deliverable: "Report",
+      acceptance_criteria: ["Verified"],
+    };
+    for (const [index, blank] of [
+      { title: "\u2800" },
+      { summary: "\uFFF9" },
+      { deliverable: "\u{13430}" },
+      { acceptance_criteria: ["\u200B"] },
+    ].entries()) {
+      expectRefusal(() =>
+        store.draft(alice, {
+          conversation_id: opened.conversation_id,
+          idempotency_key: `draft-blank-${index}`,
+          transcript_hash: opened.transcript_hash,
+          proposal: { ...proposal, ...blank },
+        }),
+      );
+    }
+  });
 });
