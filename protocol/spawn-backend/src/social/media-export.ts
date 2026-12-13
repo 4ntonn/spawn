@@ -910,8 +910,13 @@ function webp(bytes: Uint8Array): Measurement {
       // order: the colour profile and the alpha bitstream belong before
       // the frame chunk. Metadata (EXIF/XMP) may sit on either side of
       // it (RFC 9649 section 2.7). Each may appear at most once.
+      // A zero-length chunk satisfies its VP8X flag below while carrying
+      // nothing to decode: an empty ALPH has not even its one-byte alpha
+      // header, an empty ICCP is not a profile, and empty EXIF/XMP chunks
+      // hold no metadata packet. The flag must name data that is present.
       requireValue(
-        ((type !== "ICCP" && type !== "ALPH") || !frame) &&
+        length > 0 &&
+          ((type !== "ICCP" && type !== "ALPH") || !frame) &&
           !extended.has(type),
       );
       extended.add(type);
