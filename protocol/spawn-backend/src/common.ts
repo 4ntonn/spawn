@@ -134,12 +134,23 @@ function canonicalValue(
   if (isOmittedJsonValue(v)) return undefined;
   // Charge the unwrapped value, not the raw one: a toJSON returning a long
   // string expands exactly like a stored string, so charging only raw
-  // strings let the same payload through wrapped.
-  if (typeof v === "string") chargeCanonical(budget, v.length);
+  // strings let the same payload through wrapped. Charge the encoded form,
+  // not the raw length: a control character encodes as six characters
+  // (\u0000), so charging raw length let an escaped payload materialize
+  // roughly six times the budget.
+  if (typeof v === "string") {
+    const encoded = JSON.stringify(v);
+    chargeCanonical(budget, encoded.length);
+    return encoded;
+  }
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (v instanceof Number || v instanceof Boolean || v instanceof String) {
     // A boxed string serializes to its full contents; charge them too.
-    if (v instanceof String) chargeCanonical(budget, v.length);
+    if (v instanceof String) {
+      const encoded = JSON.stringify(v.valueOf());
+      chargeCanonical(budget, encoded.length);
+      return encoded;
+    }
     return JSON.stringify(v.valueOf());
   }
   if (isWrapperObj) seen.add(raw);
@@ -161,7 +172,8 @@ function canonicalValue(
       const rec = v as Record<string, unknown>;
       const entries: string[] = [];
       for (const k of Object.keys(rec).sort()) {
-        chargeCanonical(budget, k.length);
+        // Keys encode with the same escaping as string values, plus the colon.
+        chargeCanonical(budget, JSON.stringify(k).length + 1);
         const encoded = canonicalValue(rec[k], k, seen, budget, depth + 1);
         if (encoded !== undefined) {
           entries.push(JSON.stringify(k) + ":" + encoded);
