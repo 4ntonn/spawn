@@ -9,7 +9,18 @@ export const FIXTURE_SOURCE = "fixture:spyx-v1" as const;
 export const USDC_DECIMALS = 6;
 const raw = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 const positiveRaw = raw.refine((v) => /^[1-9][0-9]{0,77}$/.test(v));
-const identifier = z.string().min(1).max(160);
+// A mint, issuer, instrument, snapshot or quote identifier of only
+// blank rendering names nothing, and trim() alone lets it through.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const identifier = z
+  .string()
+  .min(1)
+  .max(160)
+  .refine(
+    (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+    "Must contain visible text",
+  );
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const bps = z.number().int().min(0).max(10000);
 const ratio = z
@@ -370,3 +381,4 @@ export interface PaperLedgerEvent {
 // These are event-time quantities. No multiplier is looked up again when replaying a fill.
 export type EventTimeAmountContext = StockAmountContext;
 export type UsdcMicrosPerScaledUnit = ExactRatio;
+
