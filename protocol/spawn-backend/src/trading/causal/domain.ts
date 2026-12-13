@@ -144,7 +144,39 @@ export const datasetSchema = z
     records: z.array(recordSchema).max(LIMITS.records),
     execution_tape: z.array(executionSchema).max(576),
   })
-  .strict();
+  .strict()
+  .refine((d) => {
+    // validate() refuses a dataset whose two assets are one asset, whose
+    // records repeat an id, become available before their event or expire
+    // before they are available, name an asset outside the pinned pair,
+    // or whose execution tape is acausal or repeats a decision key; a
+    // serialized dataset must not parse into that shape either.
+    const pinned = d.assets.map((a) => JSON.stringify(a));
+    const recordIds = new Set(d.records.map((v) => v.id));
+    const tapeKeys = new Set(
+      d.execution_tape.map((v) => `${v.decision_at_ms}:${v.available_at_ms}`),
+    );
+    return (
+      pinned[0] !== pinned[1] &&
+      recordIds.size === d.records.length &&
+      d.records.every(
+        (v) =>
+          v.event_at_ms <= v.available_at_ms &&
+          v.available_at_ms < v.expires_at_ms &&
+          (!("asset" in v) || pinned.includes(JSON.stringify(v.asset))),
+      ) &&
+      tapeKeys.size === d.execution_tape.length &&
+      d.execution_tape.every(
+        (v) =>
+          v.available_at_ms > v.decision_at_ms &&
+          v.event_at_ms >= v.decision_at_ms &&
+          v.event_at_ms <= v.available_at_ms &&
+          v.expires_at_ms > v.available_at_ms &&
+          v.quote_observed_at_ms <= v.available_at_ms &&
+          v.quote_expires_at_ms > v.quote_observed_at_ms,
+      )
+    );
+  });
 export type Dataset = z.infer<typeof datasetSchema>;
 const split = z
   .object({
