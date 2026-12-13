@@ -73,6 +73,13 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
             "e\u1160n",
             "\u034f",
             "e\u034fn",
+            # Khmer inherent vowels U+17B4/U+17B5 are in the blank-filler
+            # set has_visible_text applies to segment text; the language
+            # guard must refuse them too, alone and embedded.
+            "\u17b4",
+            "\u17b5",
+            "e\u17b4n",
+            "e\u17b5n",
         ):
             with self.subTest(language=bad_language):
                 with self.assertRaises(PolicyError) as caught:
