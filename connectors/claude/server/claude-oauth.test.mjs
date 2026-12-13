@@ -447,6 +447,53 @@ test("a metadata document with duplicate JSON keys is refused", async () => {
   }
 });
 
+test("a metadata document labelled non-JSON or non-UTF-8 is refused", async () => {
+  // The body is decoded as UTF-8 (TextDecoder default) whatever the label
+  // says, so a label claiming another media type or charset is a parser
+  // differential: another reader in the path may decode the same bytes as
+  // the labelled charset and see a different client. The old prefix regex
+  // stopped at a word boundary, so application/json-foo passed, and it
+  // never looked at parameters at all. Same refusal the external-work and
+  // commissioning JSON readers already make for malformed or repeated
+  // Content-Type parameters.
+  const refused = [
+    "application/json-foo",
+    "application/json.foo",
+    "application/json; charset=utf-16",
+    "application/json; charset=iso-8859-1",
+    "application/json; charset=",
+    "application/json; charset",
+    "application/json; charset='utf-8'",
+    'application/json; charset="utf-8',
+    "application/json; charset=utf-8; charset=utf-8",
+    "application/json; charset=utf-8; CHARSET=iso-8859-1",
+    "application/json; boundary",
+    "application/json; foo bar=iso-8859-1",
+    "application/json; =utf-8",
+    "application/json; charset=utf-8 junk",
+    'application/json; note="a; charset=iso-8859-1',
+  ];
+  for (const type of refused) {
+    const res = new Response(JSON.stringify(hostedDoc()), { headers: { "content-type": type } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+  const accepted = [
+    "application/json",
+    "APPLICATION/JSON; charset=UTF-8",
+    "application/json ; charset=utf8",
+    'application/vnd.example+json; charset="utf-8"',
+    "application/ld+json",
+    'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
+  ];
+  for (const type of accepted) {
+    const res = new Response(JSON.stringify(hostedDoc()), { headers: { "content-type": type } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    const client = await oauth.resolveMetadataClient(HOSTED_ID);
+    assert.equal(client.clientId, HOSTED_ID, type);
+  }
+});
+
 test("a metadata body of unbounded empty chunks is refused as too large", async () => {
   const stream = new ReadableStream({
     start(controller) {
