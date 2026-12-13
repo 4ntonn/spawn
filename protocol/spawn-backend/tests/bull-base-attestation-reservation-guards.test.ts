@@ -294,4 +294,51 @@ describe("BullBaseAttestationWalletJournal stored bounds and mandate guards", ()
     const valid = await x.attest.prepare(x.id, { ...gas }, "100", allow, x.rpc);
     expect(x.attest.read(x.id)?.request.request_id).toBe(valid.request_id);
   });
+
+  it("maps throwing mandate.allows, revoked Proxy mandates, and throwing/invalid clocks to typed DomainError", async () => {
+    const x = await mounted();
+
+    const throwingMandate = {
+      allows: () => {
+        throw new Error("mandate store offline");
+      },
+    };
+    await expectAsyncDomainError(
+      () => x.attest.prepare(x.id, gas, "100", throwingMandate, x.rpc),
+      "BULL_WALLET_MANDATE_REQUIRED",
+      409,
+    );
+
+    const revoked = Proxy.revocable(allow, {});
+    revoked.revoke();
+    await expectAsyncDomainError(
+      () => x.attest.prepare(x.id, gas, "100", revoked.proxy, x.rpc),
+      "BULL_WALLET_MANDATE_REQUIRED",
+      409,
+    );
+
+    const badClock = new BullBaseAttestationWalletJournal(
+      x.sql,
+      (fn) => x.sql.transaction(fn),
+      () => Number.NaN,
+    );
+    await expectAsyncDomainError(
+      () => badClock.prepare(x.id, gas, "100", allow, x.rpc),
+      "BULL_WALLET_CLOCK_INVALID",
+      500,
+    );
+
+    const throwingClock = new BullBaseAttestationWalletJournal(
+      x.sql,
+      (fn) => x.sql.transaction(fn),
+      () => {
+        throw new Error("clock unavailable");
+      },
+    );
+    await expectAsyncDomainError(
+      () => throwingClock.prepare(x.id, gas, "100", allow, x.rpc),
+      "BULL_WALLET_CLOCK_INVALID",
+      500,
+    );
+  });
 });
