@@ -311,27 +311,57 @@ function isTranslatedNonPublicIpv4(host) {
 // Expand the compressed form first: the URL parser serialises
 // [2001:db8::1] and [2001:0db8:0:0:0:0:0:1] the same way, so compare
 // full hextets, not string prefixes.
-function isSpecialUseIpv6Host(host) {
+function expandIpv6Hextets(host) {
   const match = /^\[([0-9a-f:]+)\]$/.exec(host);
-  if (!match) return false;
+  if (!match) return null;
   const [head, tail] = match[1].split('::');
   const headParts = head === '' ? [] : head.split(':');
   // No '::' means the address is written out in full (8 hextets).
   if (tail === undefined) {
-    if (headParts.length !== 8) return false;
-    return isSpecialUseHextets(headParts);
+    return headParts.length === 8 ? headParts.map((h) => Number.parseInt(h, 16)) : null;
   }
   const tailParts = tail === '' ? [] : tail.split(':');
   const missing = 8 - headParts.length - tailParts.length;
-  if (missing < 1) return false;
-  return isSpecialUseHextets([
+  if (missing < 1) return null;
+  return [
     ...headParts,
     ...Array(missing).fill('0'),
     ...tailParts,
-  ]);
+  ].map((h) => Number.parseInt(h, 16));
 }
-function isSpecialUseHextets(parts) {
-  const n = parts.map((h) => Number.parseInt(h, 16));
+function isSpecialUseIpv6Host(host) {
+  const hextets = expandIpv6Hextets(host);
+  return hextets !== null && isSpecialUseHextets(hextets);
+}
+// IANA assigns global unicast only from 2000::/3; every other block is
+// reserved by the IETF except the special-purpose assignments judged
+// above. A literal in the reserved space ([4000::1], [1000::1],
+// [e000::1], ...) can never be a public host or carry a publicly
+// trusted certificate, yet no special-use entry covers those blocks,
+// so it passed as a public https host. The assignments outside
+// 2000::/3 that stay public keep their existing verdicts: the NAT64
+// well-known prefix 64:ff9b::/96 and the IPv4-embedding forms
+// (mapped ::ffff:0:0/96, compatible ::/96, translated
+// ::ffff:0:0:0/96) are judged by their embedded address above, so
+// only their exact prefixes are exempt here — 64:ff9b:2::1, the /48
+// next to local-use 64:ff9b:1::/48, is reserved space, not NAT64.
+// Unique-local, link-local, site-local and multicast literals are
+// refused by their own checks; refusing them here too changes
+// nothing. The clipper import policy refuses the same space through
+// ipaddress is_reserved (assert_public_addresses).
+function isReservedIpv6Host(host) {
+  const n = expandIpv6Hextets(host);
+  if (n === null) return false;
+  if ((n[0] & 0xe000) === 0x2000) return false; // 2000::/3 global unicast
+  const zero = (from, to) => n.slice(from, to).every((h) => h === 0);
+  return !(
+    (n[0] === 0x0064 && n[1] === 0xff9b && zero(2, 6)) || // NAT64 64:ff9b::/96
+    (zero(0, 5) && n[5] === 0xffff) || // IPv4-mapped ::ffff:0:0/96
+    zero(0, 6) || // IPv4-compatible ::/96 (incl. :: and ::1, refused above)
+    (zero(0, 4) && n[4] === 0xffff && n[5] === 0) // translated ::ffff:0:0:0/96
+  );
+}
+function isSpecialUseHextets(n) {
   if (n[0] === 0x2001 && n[1] < 0x0200) {
     // IETF protocol assignments (2001::/23) default to non-global. These
     // three /128 anycasts, AMT /32, AS112 /48, and two /28s are global.
@@ -398,6 +428,7 @@ function isReservedHttpsHost(hostname) {
     isTranslatedNonPublicIpv4(host) ||
     isPrivateIpv6Host(host) ||
     isSpecialUseIpv6Host(host) ||
+    isReservedIpv6Host(host) ||
     host === '[::1]' ||
     host === '[::]' ||
     host === 'invalid' || host.endsWith('.invalid') ||

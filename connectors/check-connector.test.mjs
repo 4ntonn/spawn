@@ -1123,6 +1123,34 @@ test('rejects deprecated site-local fec0::/10 hosts in both https fields', () =>
   }
 });
 
+test('rejects reserved IPv6 hosts outside the global-unicast block in both https fields', () => {
+  // IANA assigns global unicast only from 2000::/3; the rest of the
+  // IPv6 space is reserved by the IETF except for the special-purpose
+  // assignments the checks above already judge (NAT64 well-known
+  // 64:ff9b::/96, the IPv4-embedding forms, unique-local, link-local,
+  // multicast). A literal such as [4000::1] or [1000::1] can never be
+  // a public host or carry a publicly trusted certificate, yet it
+  // passed isReservedHttpsHost because no special-use entry covers
+  // the reserved blocks. 64:ff9b:2::1 is the same gap one step over:
+  // only 64:ff9b::/96 is the NAT64 well-known prefix and
+  // 64:ff9b:1::/48 is local-use, so the next /48 is reserved space,
+  // not a public host. The clipper import policy already refuses
+  // these through ipaddress is_reserved.
+  for (const host of [
+    '4000::1', '6000::1', '8000::1', 'a000::1', 'c000::1', 'e000::1',
+    '1000::1', '200::1', '400::1', '800::1', 'f000::1', 'fe00::1',
+    '64:ff9b:2::1', '64:ff9b:0:1::808:808',
+    '4000:0:0:0:0:0:0:1',
+  ]) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
 test('accepts globally-reachable IPv6 special-purpose assignments and public controls', () => {
   // The IANA registry marks these Global: True, so they stay public
   // hosts: the NAT64 well-known prefix 64:ff9b::/96 and the AS112
@@ -1134,13 +1162,16 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     'https://[::ffff:0:808:808]/callback',
     'https://[2620:4f:8000::1]/callback',
     // Accepted neighbours pin the new rules exact: 2001:4860 is just
-    // outside the IETF 2001::/23 block, 3fff:f000 is just above the
-    // 3fff::/20 mask, and 64:ff9b:2::1 is the next NAT64 /48 over.
+    // outside the IETF 2001::/23 block and 3fff:f000 is just above the
+    // 3fff::/20 mask. The IPv4-embedding forms with a public embedded
+    // address (mapped and compatible, like NAT64/translated above)
+    // stay accepted even though they sit outside 2000::/3.
+    'https://[::ffff:808:808]/callback',
+    'https://[::808:808]/callback',
     'https://[2001:4860:4860::8888]/callback',
     'https://[2606:4700:4700::1111]/callback',
     'https://[3fff:efff::1]/callback',
     'https://[3fff:f000::1]/callback',
-    'https://[64:ff9b:2::1]/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(
@@ -1158,7 +1189,6 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     'https://[2001:4860:4860::8888]/docs',
     'https://[3fff:efff::1]/docs',
     'https://[3fff:f000::1]/docs',
-    'https://[64:ff9b:2::1]/docs',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,
