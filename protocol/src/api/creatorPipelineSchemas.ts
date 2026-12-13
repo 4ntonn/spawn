@@ -331,6 +331,32 @@ export const creatorReview = z
           path: ["generations", i, "request", "kind"],
           message: "Generation request must be a video request",
         });
+      // input_artifact_ids is the generation's declared input list, so
+      // it must name every artifact the quote actually consumes: the
+      // reference the definition node names and every artifact the
+      // request pins as a reference or keyframe. A consumed artifact
+      // missing from the list would be disclosed without being
+      // declared. Extra declared inputs stay allowed, as before.
+      const declaredInputs = new Set(generation.input_artifact_ids);
+      const consumedInputs = new Set<string>();
+      if (node?.reference_artifact_id)
+        consumedInputs.add(node.reference_artifact_id);
+      for (const pin of [
+        ...(generation.request.input_references ?? []),
+        ...(generation.request.kind === "video"
+          ? (generation.request.frame_images ?? [])
+          : []),
+      ])
+        consumedInputs.add(pin.artifact.artifact_id);
+      for (const artifactId of consumedInputs) {
+        if (!declaredInputs.has(artifactId))
+          ctx.addIssue({
+            code: "custom",
+            path: ["generations", i, "input_artifact_ids"],
+            message:
+              "Generation input_artifact_ids must include every reference artifact it consumes",
+          });
+      }
       if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
         sum += BigInt(generation.upper_bound_micro_usd);
       } else {
