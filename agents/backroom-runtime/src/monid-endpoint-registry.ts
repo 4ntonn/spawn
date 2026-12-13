@@ -329,6 +329,47 @@ function isValidIdentifier(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value);
 }
 
+/**
+ * Parse registry JSON, rejecting duplicate object keys at any depth.
+ * JSON.parse keeps only the last duplicate, so a restored record naming
+ * "lifecycle" (or a nested billing ceiling) twice would validate as the
+ * second value while a reader that keeps the first sees a different
+ * record. Same guard backrooms/check.mjs applies to room templates.
+ */
+function parseRegistryJson(text: string): unknown {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    throw new MonidAdapterError('MONID_REGISTRY_INVALID', 'Monid registry JSON is invalid.');
+  }
+  const stack: Array<{ object: boolean; keys?: Set<string>; expectingKey?: boolean }> = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (top.keys?.has(key)) {
+          throw new MonidAdapterError('MONID_REGISTRY_INVALID', 'Monid registry JSON has a duplicate object key.');
+        }
+        top.keys?.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 /** Detached deep copy of a stored record (records are plain JSON). */
 function cloneRecord(record: MonidQualifiedEndpointRecord): MonidQualifiedEndpointRecord {
   return structuredClone(record);
@@ -781,12 +822,7 @@ export class MonidEndpointRegistry {
     adapterRevision: string = MONID_ADAPTER_REVISION,
     options: MonidEndpointRegistryOptions = {},
   ): MonidEndpointRegistry {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(text) as unknown;
-    } catch {
-      throw new MonidAdapterError('MONID_REGISTRY_INVALID', 'Monid registry JSON is invalid.');
-    }
+    const raw = parseRegistryJson(text);
     if (!Array.isArray(raw)) throw new MonidAdapterError('MONID_REGISTRY_INVALID', 'Monid registry must be a JSON array.');
     const records = raw.map((entry) => {
       const validated = v.parse(monidQualifiedEndpointRecordSchema, entry, { abortEarly: true });
