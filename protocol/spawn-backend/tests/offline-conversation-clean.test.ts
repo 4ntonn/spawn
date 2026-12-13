@@ -42,6 +42,32 @@ describe('conversationPacket clean error normalization', () => {
     }
   });
 
+  it('refuses embedded bidi or control characters in visible prose', () => {
+    const spoofed = [
+      'pay alice\u202eevil\u202c now',
+      'hello\u2066world\u2069',
+      'hello\u0007world',
+      'hello\u0085world',
+      'hello\ufeffworld',
+    ];
+    for (const text of spoofed) {
+      expect(() => conversationPacket({ ...validRaw(), text })).toThrowError(
+        /^OFFLINE_INVALID$/,
+      );
+    }
+  });
+
+  it('still accepts multiline prose carrying joiners or combining marks', () => {
+    for (const text of [
+      'line1\nline2\tok',
+      'a\u200bb',
+      'e\u0301',
+      '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}',
+    ]) {
+      expect(conversationPacket({ ...validRaw(), text }).text).toBe(text);
+    }
+  });
+
   it('still builds a valid packet for canonical inputs', () => {
     const packet = conversationPacket(validRaw());
     expect(packet.text).toBe('hello offline conversation');

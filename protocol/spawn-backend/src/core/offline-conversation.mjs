@@ -24,8 +24,13 @@ function validateRef(r){
   require(keys(r,referenceKeys)&&r.version===CONVERSATION_VERSION&&endpoint(r.source)&&endpoint(r.target)&&!eq(r.source,r.target)&&id(r.actor)&&id(r.thread)&&id(r.original_key)&&keys(r.grant,['ref','epoch'])&&id(r.grant.ref)&&integer(r.grant.epoch)&&r.grant.epoch>0&&integer(r.expires_at_ms)&&r.expires_at_ms>0&&digest(r.original_id)&&digest(r.request_sha256)&&r.original_id===originalId(r));
   return r;
 }
+// Prose permits U+200B word breaks and script-shaping joiners, as in
+// conversation-negotiation's visibleText; other format (bidi override/
+// isolate, BOM) and control characters would display differently from the
+// text the packet hash binds, so they cannot ride in a message body.
+const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 export function conversationPacket(raw){
-  const request=clean(raw);require(keys(request,requestKeys)&&typeof request.text==='string'&&Buffer.byteLength(request.text)>0&&Buffer.byteLength(request.text)<=8192&&(request.reply_to===null||digest(request.reply_to)));
+  const request=clean(raw);require(keys(request,requestKeys)&&typeof request.text==='string'&&Buffer.byteLength(request.text)>0&&Buffer.byteLength(request.text)<=8192&&!FORBIDDEN_TEXT_CHARS.test(request.text)&&(request.reply_to===null||digest(request.reply_to)));
   const {text,reply_to,...metadata}=request;
   const reference=validateRef({...metadata,original_id:originalId(metadata),request_sha256:hash(request)});
   return {reference,text,reply_to};
