@@ -67,8 +67,10 @@ export const catalogueSchema = z
       });
   });
 export type ModelCatalogue = z.infer<typeof catalogueSchema>;
-const nonBlankString = z.string().trim().min(1);
-// Route identifiers need visible content while retaining script shaping.
+// Route and recommendation identifiers need visible content while
+// retaining script shaping: a recommended/alternative model id (or a
+// recommendations key) of only blank rendering names no model, and
+// trim() alone lets it through.
 // \p{White_Space} covers U+0085 (NEXT LINE), which trim() does not remove.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
@@ -78,6 +80,13 @@ const nonBlankVisible = z
   .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
     message: "Must not be empty or whitespace-only",
   });
+// Record keys are validated without transforming them: trimming a key
+// would silently collapse two distinct keys (e.g. "default" and
+// " default ") into one entry, dropping a recommendation.
+const nonBlankVisibleKey = z.string().refine(
+  (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+  { message: "Must not be empty or whitespace-only" },
+);
 // Retained reasons keep the reader's previous shape; blank-rendering text
 // gets a display fallback without rejecting healthy rows in the snapshot.
 const nonBlankReason = z
@@ -90,8 +99,8 @@ const nonBlankReason = z
     : "Reason unavailable");
 export const modelRecommendationSchema = z
   .object({
-    recommended_model_id: nonBlankString.nullable(),
-    alternative_model_ids: z.array(nonBlankString).max(4),
+    recommended_model_id: nonBlankVisible.nullable(),
+    alternative_model_ids: z.array(nonBlankVisible).max(4),
   })
   .superRefine((value, context) => {
     if (
@@ -142,7 +151,7 @@ export const modelOptionsSchema = z
           ),
       }),
     ),
-    recommendations: z.record(z.string(), modelRecommendationSchema).optional(),
+    recommendations: z.record(nonBlankVisibleKey, modelRecommendationSchema).optional(),
   })
   .superRefine((value, context) => {
     const modelIds = new Set(value.models.map((model) => model.model_selection_id));
