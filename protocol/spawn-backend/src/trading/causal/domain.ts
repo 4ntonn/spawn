@@ -154,7 +154,7 @@ const split = z
     decisions: z.array(time).min(1).max(LIMITS.decisions),
   })
   .strict();
-export const registrationSchema = z
+export const registrationObjectSchema = z
   .object({
     schema_version: z.literal(1),
     implementation_version: z.literal(VERSION),
@@ -187,6 +187,31 @@ export const registrationSchema = z
     splits: z.tuple([split, split, split]),
   })
   .strict();
+// validate() refuses a registration whose splits are out of
+// train/calibration/test order, whose decisions leave the split or its
+// horizon tail, whose splits overlap inside the embargo, or whose
+// trailing offsets repeat; the schema is the boundary for serialized
+// registrations validate() has not seen, so it must refuse them too.
+export const registrationSchema = registrationObjectSchema.refine((r) => {
+  const names = ["train", "calibration", "test"];
+  return (
+    JSON.stringify(r.assets[0]) !== JSON.stringify(r.assets[1]) &&
+    new Set(r.trailing_offsets_ms).size === r.trailing_offsets_ms.length &&
+    r.splits.every(
+      (s, i) =>
+        s.name === names[i] &&
+        s.start_ms < s.end_ms &&
+        (i === 0 ||
+          s.start_ms >= r.splits[i - 1].end_ms + r.embargo_ms + r.horizon_ms) &&
+        s.decisions.every(
+          (at, j) =>
+            at >= s.start_ms &&
+            at + r.horizon_ms < s.end_ms &&
+            (j === 0 || at > s.decisions[j - 1]),
+        ),
+    )
+  );
+});
 export type Registration = z.infer<typeof registrationSchema>;
 export function fail(code: string): never {
   throw new Error(code);
