@@ -749,7 +749,28 @@ export const characterJob = z
       message:
         "Settled character job reservation must carry actual_micro_usd",
     },
-  );
+  )
+  // error_code names the failure, as on a workflow step: a completed
+  // job carrying one reports two outcomes for one job, and a failed
+  // job without a visible one names no failure at all. Other states
+  // may still carry the last error they saw, so they stay unchanged.
+  .superRefine((job, ctx) => {
+    if (job.state === "completed" && job.error_code !== null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["error_code"],
+        message: "completed character jobs must not carry an error_code",
+      });
+    if (
+      job.state === "failed" &&
+      (job.error_code === null || !hasVisibleText(job.error_code))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["error_code"],
+        message: "failed character jobs must include a visible error_code",
+      });
+  });
 export const characterStatus = z
   .object({ workflow: characterWorkflow, job: characterJob.nullable() })
   .strict()
