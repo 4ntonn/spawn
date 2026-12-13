@@ -270,6 +270,13 @@ export function validateResearchExperimentRecord(
       RESEARCH_CLOSED_WITH_PLANNED_ATTEMPTS: [3, 8],
       RESEARCH_ATTEMPT_OUTSIDE_REGISTRATION: [3, 9],
       RESEARCH_ATTEMPT_TIME_ORDER: [3, 10],
+      RESEARCH_RESOURCE_ATTEMPT: [4, 0],
+      RESEARCH_INHERITED_COST_BINDING: [4, 1],
+      RESEARCH_TRANSFER_DUPLICATES_USAGE: [4, 2],
+      RESEARCH_HUMAN_EFFORT_MISSING: [4, 3],
+      RESEARCH_RECORDED_RESOURCE_MISSING: [5, 0],
+      RESEARCH_RESOURCE_NOT_APPLICABLE: [5, 1],
+      RESEARCH_PROVIDER_COST_UNACCOUNTED: [6, 0],
     };
     const tagged = parsed.error.issues.map((issue) => ({
       code: (issue as { params?: { researchCode?: unknown } }).params

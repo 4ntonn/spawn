@@ -706,5 +706,108 @@ export const researchExperimentRecord = z.object({
           params: { researchCode: "RESEARCH_ATTEMPT_TIME_ORDER" },
         });
     }
+    // Resource accounting is a ledger too: the domain validator refuses
+    // an entry naming an attempt outside the record, inherited-knowledge
+    // cost not bound to a knowledge artifact (or bound to an attempt), a
+    // transfer/subsidy annotation that also carries usage, human effort
+    // with no human_ms usage, coverage claiming "recorded" with no
+    // recorded entry or "not_applicable" beside entries, and real
+    // provider evidence while generation cost is declared
+    // not_applicable. A record parsed through the schema alone must not
+    // accept any of those either; each issue is tagged with the domain
+    // code so the parse boundary keeps the typed refusal.
+    const attemptIdSet = new Set(attemptIds);
+    for (let i = 0; i < value.resources.entries.length; i++) {
+      const entry = value.resources.entries[i]!;
+      if (entry.attempt_id !== null && !attemptIdSet.has(entry.attempt_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["resources", "entries", i, "attempt_id"],
+          message: "resource entry attempt_id must reference a record attempt",
+          params: { researchCode: "RESEARCH_RESOURCE_ATTEMPT" },
+        });
+      if (
+        entry.scope === "inherited_knowledge_production" &&
+        (entry.knowledge_artifact === null || entry.attempt_id !== null)
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: [
+            "resources",
+            "entries",
+            i,
+            entry.knowledge_artifact === null
+              ? "knowledge_artifact"
+              : "attempt_id",
+          ],
+          message:
+            "Inherited knowledge production must bind a knowledge artifact and no attempt",
+          params: { researchCode: "RESEARCH_INHERITED_COST_BINDING" },
+        });
+      const financialAnnotation =
+        entry.money.kind === "internal_transfer" ||
+        entry.money.kind === "subsidy";
+      if (financialAnnotation && entry.usage.length > 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["resources", "entries", i, "usage"],
+          message: "A transfer or subsidy annotation must not also carry usage",
+          params: { researchCode: "RESEARCH_TRANSFER_DUPLICATES_USAGE" },
+        });
+      if (
+        entry.category === "human" &&
+        !financialAnnotation &&
+        !entry.usage.some((item) => item.unit === "human_ms")
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["resources", "entries", i, "usage"],
+          message: "Human resource entry must carry human_ms usage",
+          params: { researchCode: "RESEARCH_HUMAN_EFFORT_MISSING" },
+        });
+    }
+    for (let i = 0; i < value.resources.coverage.length; i++) {
+      const coverage = value.resources.coverage[i]!;
+      const entries = value.resources.entries.filter(
+        (entry) =>
+          entry.category === coverage.category &&
+          entry.money.kind !== "internal_transfer" &&
+          entry.money.kind !== "subsidy",
+      );
+      const recordedEntries = entries.filter(
+        (entry) => entry.money.kind !== "not_applicable" || entry.usage.length > 0,
+      );
+      if (coverage.status === "recorded" && recordedEntries.length === 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["resources", "coverage", i, "status"],
+          message: "Recorded resource coverage requires a recorded entry",
+          params: { researchCode: "RESEARCH_RECORDED_RESOURCE_MISSING" },
+        });
+      if (coverage.status === "not_applicable" && entries.length > 0)
+        ctx.addIssue({
+          code: "custom",
+          path: ["resources", "coverage", i, "status"],
+          message: "Not-applicable resource coverage must not carry entries",
+          params: { researchCode: "RESEARCH_RESOURCE_NOT_APPLICABLE" },
+        });
+    }
+    const generationIndex = value.resources.coverage.findIndex(
+      (item) => item.category === "generation",
+    );
+    if (
+      generationIndex !== -1 &&
+      value.resources.coverage[generationIndex]!.status === "not_applicable" &&
+      value.attempts.some((item) =>
+        item.evidence_classes.includes("real_provider"),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["resources", "coverage", generationIndex, "status"],
+        message:
+          "Real provider evidence requires generation cost coverage",
+        params: { researchCode: "RESEARCH_PROVIDER_COST_UNACCOUNTED" },
+      });
   });
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;
