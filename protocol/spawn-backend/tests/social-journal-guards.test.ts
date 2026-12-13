@@ -113,4 +113,55 @@ describe("SocialJournal clock, postId, and observation JSON guards", () => {
       expect((err as SocialJournalError).status).toBe(503);
     }
   });
+
+  it("fails closed with unknown for getter, extra-field, and hidden-key pointers in referenceState()", () => {
+    const { sql, tx } = makeSqlite();
+    const nowMs = 1_700_000_100_000;
+    const journal = new SocialJournal(sql, tx, () => nowMs);
+    const base = {
+      owner_id: SCOPE.owner_id,
+      project_id: SCOPE.project_id,
+      key: `social-exports/v1/${HEX64}`,
+      etag: "etag-1",
+      expires_at_ms: nowMs - 1_000,
+      artifact_id: "art-1",
+      content_sha256: SHA64,
+    };
+
+    // Valid expired pointer with no referencing reviews returns inactive.
+    expect(journal.referenceState(base)).toBe("inactive");
+
+    let ownerReads = 0;
+    const toctouPointer = {
+      ...base,
+      get owner_id() {
+        ownerReads += 1;
+        return ownerReads === 1 ? SCOPE.owner_id : "owner-other";
+      },
+    };
+    const throwingPointer = {
+      ...base,
+      get key() {
+        throw new Error("getter_boom");
+      },
+    };
+    const hiddenPointer = { ...base };
+    Object.defineProperty(hiddenPointer, "hidden", {
+      value: "x",
+      enumerable: false,
+    });
+
+    for (const candidate of [
+      toctouPointer,
+      throwingPointer,
+      { ...base, extra: "smuggled" },
+      { ...base, [Symbol("k")]: "smuggled" },
+      hiddenPointer,
+    ]) {
+      expect(
+        journal.referenceState(candidate as unknown as typeof base),
+      ).toBe("unknown");
+    }
+    expect(ownerReads).toBe(0);
+  });
 });

@@ -64,6 +64,68 @@ const expiration = (value: unknown): value is number =>
   Number.isSafeInteger(value) &&
   value > 0 &&
   value <= 8.64e15;
+function snapshotDataFields<K extends string>(
+  value: unknown,
+  keys: readonly K[],
+): Record<K, unknown> | null {
+  try {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Reflect.ownKeys(value).length !== keys.length
+    )
+      return null;
+    const out = Object.create(null) as Record<K, unknown>;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable || !("value" in desc)) return null;
+      out[key] = desc.value;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+function snapshotReferencePointer(
+  value: unknown,
+): SocialExportReferencePointer | null {
+  const fields = snapshotDataFields(value, [
+    "owner_id",
+    "project_id",
+    "key",
+    "etag",
+    "expires_at_ms",
+    "artifact_id",
+    "content_sha256",
+  ]);
+  if (
+    !fields ||
+    !label(fields.owner_id) ||
+    !label(fields.project_id) ||
+    !label(fields.artifact_id) ||
+    typeof fields.key !== "string" ||
+    !/^social-exports\/v1\/[a-f0-9]{64}$/.test(fields.key) ||
+    fields.key.trim() !== fields.key ||
+    typeof fields.etag !== "string" ||
+    fields.etag.length < 1 ||
+    fields.etag.length > 256 ||
+    /[\u0000-\u0020\u007f]/.test(fields.etag) ||
+    !expiration(fields.expires_at_ms) ||
+    typeof fields.content_sha256 !== "string" ||
+    checksum(fields.content_sha256) !== fields.content_sha256
+  )
+    return null;
+  return {
+    owner_id: fields.owner_id,
+    project_id: fields.project_id,
+    key: fields.key,
+    etag: fields.etag,
+    expires_at_ms: fields.expires_at_ms,
+    artifact_id: fields.artifact_id,
+    content_sha256: fields.content_sha256,
+  };
+}
 function exportKey(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 1024) return null;
   try {
@@ -425,33 +487,19 @@ export class SocialJournal implements SocialJournalPort {
   referenceState(
     pointer: Readonly<SocialExportReferencePointer>,
   ): SocialExportReferenceState {
-    if (
-      !pointer ||
-      !label(pointer.owner_id) ||
-      !label(pointer.project_id) ||
-      !label(pointer.artifact_id) ||
-      typeof pointer.key !== "string" ||
-      !/^social-exports\/v1\/[a-f0-9]{64}$/.test(pointer.key) ||
-      pointer.key.trim() !== pointer.key ||
-      typeof pointer.etag !== "string" ||
-      pointer.etag.length < 1 ||
-      pointer.etag.length > 256 ||
-      /[\u0000-\u0020\u007f]/.test(pointer.etag) ||
-      !expiration(pointer.expires_at_ms) ||
-      checksum(pointer.content_sha256) !== pointer.content_sha256
-    )
-      return "unknown";
+    const snap = snapshotReferencePointer(pointer);
+    if (!snap) return "unknown";
     const now = this.now();
     if (!expiration(now)) return "unknown";
-    if (pointer.expires_at_ms > now) return "active";
+    if (snap.expires_at_ms > now) return "active";
     try {
       // Older reviews contain the raw lease URL, not an indexed export key.
       // Bound compatibility lookup and retain if the whole owned set is unclear.
       const found = rows<{ id: string; post_id: string | null; body: string }>(
         this.sql,
         "SELECT id,post_id,body FROM social_publish_reviews WHERE owner_id=? AND project_id=? LIMIT 257",
-        pointer.owner_id,
-        pointer.project_id,
+        snap.owner_id,
+        snap.project_id,
       );
       if (found.length > 256) return "unknown";
       let state: SocialExportReferenceState = "inactive";
@@ -471,21 +519,20 @@ export class SocialJournal implements SocialJournalPort {
             : null;
         const previewKey = exportKey(review.preview.url);
         if (!bodyKey || !previewKey) return "unknown";
-        if (bodyKey !== pointer.key && previewKey !== pointer.key) continue;
+        if (bodyKey !== snap.key && previewKey !== snap.key) continue;
         if (
-          bodyKey !== pointer.key ||
-          previewKey !== pointer.key ||
+          bodyKey !== snap.key ||
+          previewKey !== snap.key ||
           review.id !== row.id ||
-          review.scope?.owner_id !== pointer.owner_id ||
-          review.scope?.project_id !== pointer.project_id ||
+          review.scope?.owner_id !== snap.owner_id ||
+          review.scope?.project_id !== snap.project_id ||
           review.post_id !== (row.post_id ?? undefined) ||
-          review.artifact?.artifact_id !== pointer.artifact_id ||
-          checksum(review.artifact?.content_sha256) !==
-            pointer.content_sha256 ||
-          checksum(review.preview.content_sha256) !== pointer.content_sha256 ||
-          review.export_expires_at_ms !== pointer.expires_at_ms ||
+          review.artifact?.artifact_id !== snap.artifact_id ||
+          checksum(review.artifact?.content_sha256) !== snap.content_sha256 ||
+          checksum(review.preview.content_sha256) !== snap.content_sha256 ||
+          review.export_expires_at_ms !== snap.expires_at_ms ||
           Date.parse(String(review.preview.expires_at)) !==
-            pointer.expires_at_ms ||
+            snap.expires_at_ms ||
           !expiration(review.expires_at_ms) ||
           typeof review.approved !== "boolean"
         )
