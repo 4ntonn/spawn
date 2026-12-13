@@ -2,9 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
-import { hash } from "../src/common";
-import { BullX402NonceJournal, type BullX402Offer } from "../src/external-work/bull-x402-nonce";
+import { describe, expect, it, vi } from "vitest";
+import { DomainError, hash } from "../src/common";
+import {
+  BullX402NonceJournal,
+  type BullX402AdmissionAuthority,
+  type BullX402DispositionAuthority,
+  type BullX402Offer,
+} from "../src/external-work/bull-x402-nonce";
 import { bullHireChains } from "../src/external-work/bull-hire";
 import { TestSql } from "./sql";
 const n = "nonce_original_01", initial = 1796371000;
@@ -160,5 +165,59 @@ describe("Bull Base x402 durable nonce fence (no funding proof)",()=>{
       expect(()=>f.journal.read(n,auth)).toThrow();
       expect(()=>f.journal.reserve(reservation(o.offer_digest),auth)).toThrow();
     }finally{f.sql.db.close();}
+  });
+
+  it("rejects malformed authority objects and reserve input getters/extra/hidden/symbol keys with typed DomainError", async () => {
+    const f = fixture();
+    try {
+      for (const badAuth of [null, undefined, {}, { allows: "yes" }]) {
+        expect(() => f.journal.issue(offer(), badAuth as unknown as typeof auth)).toThrow(
+          expect.objectContaining({ code: "BULL_X402_HOST_AUTHORITY_REQUIRED", status: 409 }),
+        );
+      }
+      const o = f.journal.issue(offer(), auth);
+
+      let getterInvoked = false;
+      const getterInput = {
+        offer_digest: o.offer_digest,
+        candidate,
+        get nonce() {
+          getterInvoked = true;
+          return n;
+        },
+      };
+      const extraInput = { ...reservation(o.offer_digest), extra: 1 };
+      const hiddenInput = { ...reservation(o.offer_digest) };
+      Object.defineProperty(hiddenInput, "hidden", { value: 1, enumerable: false });
+      const symInput = { ...reservation(o.offer_digest), [Symbol("s")]: 1 };
+
+      for (const badInput of [null, undefined, [], getterInput, extraInput, hiddenInput, symInput]) {
+        expect(() =>
+          f.journal.reserve(badInput as unknown as ReturnType<typeof reservation>, auth),
+        ).toThrow(expect.objectContaining({ code: "BULL_X402_INVALID_INPUT", status: 409 }));
+      }
+      expect(getterInvoked).toBe(false);
+      expect(f.journal.read(n, auth)?.candidate).toBeNull();
+
+      f.journal.reserve(reservation(o.offer_digest), auth);
+      const verify = vi.fn(async () => ({}));
+      const enqueue = vi.fn(() => "job-1");
+      await expect(
+        f.journal.admitWork(n, auth as unknown as BullX402AdmissionAuthority, verify, enqueue),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ADMISSION_AUTHORITY_REQUIRED" && e.status === 409,
+      );
+      await expect(
+        f.journal.retainDisposition(n, auth as unknown as BullX402DispositionAuthority, verify),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_HOST_AUTHORITY_REQUIRED" && e.status === 409,
+      );
+      expect(verify).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+    } finally {
+      f.sql.db.close();
+    }
   });
 });
