@@ -114,7 +114,13 @@ describe("Base Bull shared original lock exclusivity",()=>{
     sql.exec("UPDATE bull_funded_orders SET body='not JSON' WHERE order_id=?",id);
     expect(()=>requireBaseBullCrossRailMount(sql)).toThrow("BULL_CROSS_RAIL_LOCK_INDEX_INVALID");
   });
-  it("does not mistake a standalone rail or separate database for shared authority",()=>{
+  it("refuses a duplicate funding_tx key in the retained order body",()=>{
+  orders.bindFundingTransaction(id,tx("a"));
+  const body=(sql.db.prepare("SELECT body FROM bull_funded_orders WHERE order_id=?").get(id) as {body:string}).body;
+  sql.exec("UPDATE bull_funded_orders SET body=? WHERE order_id=?",body.slice(0,-1)+',"funding_tx":"'+tx("b")+'"}',id);
+  expect(()=>requireBaseBullCrossRailMount(sql)).toThrow("BULL_CROSS_RAIL_LOCK_INDEX_INVALID");
+});
+it("does not mistake a standalone rail or separate database for shared authority",()=>{
     const standalone=new TestSql();
     try{
       const j=new BullX402NonceJournal(standalone,fn=>standalone.transaction(fn),()=>now);
