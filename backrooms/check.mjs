@@ -307,14 +307,16 @@ export function checkTemplate(template, where, status) {
     // \S is not enough: a bracket holding only blank-rendering characters
     // ("[\u200b]", "[\u2800]") matches \S yet names no field a customer can
     // see or fill in, the same reason a whitespace-only bracket is refused.
-    // Default-ignorable format characters and the blank fillers outside
-    // that property (U+2800, U+115F/U+3164/U+FFA0) are stripped from a
-    // validation copy of each bracket's contents; a placeholder counts
-    // only when visible text remains, so such characters inside a visible
-    // name stay allowed.
+    // Default-ignorable format characters and the blank-rendering
+    // characters outside that property (U+2800, U+115F/U+3164/U+FFA0,
+    // U+FFF9-U+FFFB interlinear annotation anchors and U+13430-U+1343F
+    // Egyptian hieroglyph format controls, as in mods/check.mjs) are
+    // stripped from a validation copy of each bracket's contents; a
+    // placeholder counts only when visible text remains, so such
+    // characters inside a visible name stay allowed.
     check(errors, where + ".input_brief",
       [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
-        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0),
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0),
       "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384, { allowWordBreak: true });
   checkConfig(errors, where + ".config", template.kind, template.config);

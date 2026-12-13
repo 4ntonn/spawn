@@ -521,7 +521,11 @@ test("a blank-rendering-only bracket is not a [placeholder]", () => {
   const template = researchTemplate(["Only one question?"]);
   // Each of these matches \S, so the old placeholder regex accepted a
   // bracket that renders as "[]" and names no fillable field.
-  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164"]) {
+  // U+FFF9-U+FFFB (interlinear annotation anchors) and U+13430-U+1343F
+  // (Egyptian hieroglyph format controls) render as nothing too, but sit
+  // outside Default_Ignorable_Code_Point, so they need naming explicitly,
+  // like mods/check.mjs does for mod display text.
+  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164", "\uFFF9", "\uFFFB", "\u{13430}", "\u{1343F}"]) {
     template.input_brief = `Ask [${blank}].`;
     const errors = checkTemplate(template, "test", "proposed");
     assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));
