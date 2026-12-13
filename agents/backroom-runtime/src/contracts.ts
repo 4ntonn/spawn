@@ -321,6 +321,7 @@ export function canonicalJson(input: unknown): string {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
     charge(1);
     if (typeof value === 'string') charge(jsonStringLength(value));
+    else if (value === null || typeof value === 'boolean' || typeof value === 'number') charge(JSON.stringify(value).length);
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
