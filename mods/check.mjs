@@ -280,6 +280,9 @@ async function main() {
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
       let hasPngPlte = false;
+      let pngPlteCount = 0;
+      let pngPlteLength = 0;
+      let hasPngDuplicateIhdr = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -336,13 +339,28 @@ async function main() {
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
-              if (chunkType === "PLTE" &&
-                  chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
-                hasPngPlte = true;
+              // PNG allows exactly one IHDR, as the first chunk (already
+              // checked above): a second one anywhere before the closing
+              // IEND, before or after IDAT, is not a renderable preview.
+              // Keep walking past IDAT so a duplicate after it is seen too.
+              if (chunkType === "IHDR") {
+                hasPngDuplicateIhdr = true;
+              }
+              if (chunkType === "PLTE") {
+                // PNG allows at most one PLTE chunk (and it must precede the
+                // first IDAT), forbids it for color types 0 and 4, and caps
+                // its entries at 2^bitDepth for indexed color type 3; record
+                // every PLTE so the isPng conjunction below can refuse a
+                // palette that contradicts the IHDR instead of only noting a
+                // well-sized one.
+                pngPlteCount += 1;
+                pngPlteLength = chunkLength;
+                if (!hasPngIdat && chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
+                  hasPngPlte = true;
+                }
               }
               if (chunkLength > 0 && chunkType === "IDAT") {
                 hasPngIdat = true;
-                break;
               }
               offset += 12 + chunkLength;
             }
@@ -415,8 +433,16 @@ async function main() {
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        hasPngIdat &&
+        hasPngIdat && !hasPngDuplicateIhdr &&
         (header[25] !== 3 || hasPngPlte) &&
+        pngPlteCount <= 1 &&
+        (pngPlteCount === 0 ||
+          (pngPlteLength > 0 &&
+            pngPlteLength % 3 === 0 &&
+            pngPlteLength <= 768 &&
+            header[25] !== 0 &&
+            header[25] !== 4 &&
+            (header[25] !== 3 || pngPlteLength / 3 <= 2 ** header[24]))) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&
