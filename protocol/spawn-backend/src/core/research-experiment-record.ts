@@ -97,11 +97,28 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
           (typeof code === "string" && taggedCodes.includes(code))
         );
       });
-    const hasTagged = issues.some((issue) => {
+    const isTagged = (issue: (typeof issues)[number]) => {
       const code = (issue as { params?: { researchCode?: unknown } })
         .params?.researchCode;
       return typeof code === "string" && taggedCodes.includes(code);
-    });
+    };
+    const hasTagged = issues.some(isTagged);
+    // A pre-existing duplicate-reference / endpoint issue competing
+    // with a tagged one keeps the old parse-stage refusal: on the
+    // base validator that issue threw before any domain coverage
+    // check, so falling through would change the reported code.
+    const existingCode = issues
+      .map((issue, i) => (isTagged(issue) ? null : codes[i]))
+      .find((code) => code !== null);
+    const hasExisting =
+      existingCode !== undefined ||
+      issues.some((issue) => !isTagged(issue) && endpointComparison(issue));
+    if (taggedOnly && hasTagged && hasExisting) {
+      throw new DomainError(
+        existingCode ?? "RESEARCH_ENDPOINT_COMPARISON",
+        422,
+      );
+    }
     if (!taggedOnly || !hasTagged) {
       assert(
         issues.length > 0 &&

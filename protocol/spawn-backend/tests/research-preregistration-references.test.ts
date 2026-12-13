@@ -101,4 +101,13 @@ describe("researchPreregistration precedence with tagged refusals", () => {
       "RESEARCH_CONTROL_COVERAGE",
     );
   });
+
+  it("keeps parse-stage order: duplicate reference before coverage", () => {
+    const plan = basePreregistration();
+    plan.controls[1].control = plan.controls[0].control;
+    plan.conditions[0].model_ids = ["ghost-model", "ghost-model"];
+    expect(() => validateResearchPreregistration(plan)).toThrow(
+      "RESEARCH_DUPLICATE_MODEL_REFERENCE",
+    );
+  });
 });
