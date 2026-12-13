@@ -91,3 +91,12 @@ test('binds optional explicit partner attribution and omits it by default', () =
   assert.equal(attributed.orderHash, baseline.orderHash);
   assert.throws(() => planCommission({ ...input, commercial: { ...input.commercial, ref: '0x' + '0'.repeat(40) } }));
 });
+
+test('one escrow amount and ref spelling mints one commitment', () => {
+  const input = fixture();
+  const plain = planCommission({ ...input, commercial: { ...input.commercial, amount: '25.5', ref: '0x' + 'ab'.repeat(20) } });
+  const respelled = planCommission({ ...input, commercial: { ...input.commercial, amount: '25.500000', ref: '0x' + 'aB'.repeat(20) } });
+  assert.deepEqual(respelled, plain);
+  assert.equal(plain.request.body.amount, '25.5');
+  assert.equal(plain.request.body.ref, '0x' + 'ab'.repeat(20));
+});
