@@ -330,6 +330,18 @@ export const comfyGraphInspection = z
   })
   .strict()
   .superRefine((inspection, ctx) => {
+    // The inspector omits `input` for an invalid input name and only
+    // attaches it once the name passes its visible-text check, so a
+    // present input that renders as nothing names no input. Validation
+    // only, no trim: a padded visible name is a distinct graph key.
+    // `node_id` stays plain because the inspector emits the raw id on
+    // INVALID_NODE precisely when that id itself renders as nothing.
+    for (let i = 0; i < inspection.issues.length; i++) {
+      const input = inspection.issues[i]!.input;
+      if (input !== undefined && input.replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").length === 0) {
+        ctx.addIssue({ code: "custom", path: ["issues", i, "input"], message: "Text must contain visible characters" });
+      }
+    }
     if (
       inspection.structurally_valid &&
       inspection.issues.some((entry) => entry.severity === "error")
