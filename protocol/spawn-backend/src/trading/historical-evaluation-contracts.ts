@@ -164,6 +164,30 @@ const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive",
 export type HistoricalContrastResult = z.infer<typeof contrastResult>;
 const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z.array(historicalRatioSchema).max(52),
   exceedances: z.number().int().min(0).max(1999) }).strict();
+type HistoricalTails = z.infer<typeof tails>;
+const ratioAtMost = (a: { numerator: string; denominator: string },
+  b: { numerator: string; denominator: string }) =>
+  BigInt(a.numerator) * BigInt(b.denominator) <= BigInt(b.numerator) * BigInt(a.denominator);
+// retainReplicate inserts every replicate into both tails (capped at the
+// tail size, kept sorted) and counts at most one exceedance per replicate.
+const tailConsistent = (tail: HistoricalTails, replicate: number) =>
+  tail.lower.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
+  tail.upper.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
+  tail.exceedances <= replicate &&
+  tail.lower.every((value, index) => index === 0 || ratioAtMost(tail.lower[index - 1], value)) &&
+  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
+// finishContrast fills every interval and p-value; unavailableContrast
+// nulls them all. Holm adjustment is applied only at the terminal state.
+const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
+  const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
+    result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
+    result.conservative_p];
+  return result.status === "descriptive"
+    ? result.reason === null && statistics.every(value => value !== null) &&
+      (terminal ? result.holm_adjusted_p !== null : result.holm_adjusted_p === null)
+    : result.reason !== null && statistics.every(value => value === null) &&
+      result.holm_adjusted_p === null;
+};
 export const historicalInferenceSchema = z.object({
   version: z.literal("spawn.historical-inference.v1"), registration_hash: researchHash,
   cells_hash: researchHash, state: z.enum(["pending", "running", "complete", "unavailable"]),
@@ -172,7 +196,29 @@ export const historicalInferenceSchema = z.object({
   results: z.array(contrastResult).max(10), reason: reason.nullable(),
   qualification: z.literal("synthetic_descriptive_only"), inference_qualification: z.literal("unavailable"),
   economic_claim: z.literal("unavailable"), live_execution_available: z.literal(false),
-}).strict();
+}).strict().refine(value => {
+  // Only states createInference/advanceInference can reach: summarize
+  // trusts a terminal inference's results for mechanical_success without
+  // re-checking contrast order or result status, so a forged "complete"
+  // inference must not smuggle unavailable results with passing statistics.
+  if (value.contrast_index !== value.results.length) return false;
+  if (!value.results.every((result, index) => result.id === HISTORICAL_FAMILY[index]))
+    return false;
+  const terminal = value.state === "complete" || value.state === "unavailable";
+  if (!value.results.every(result => resultConsistent(result, terminal))) return false;
+  if (!tailConsistent(value.block, value.replicate) ||
+    !tailConsistent(value.cluster, value.replicate)) return false;
+  if (value.state === "pending")
+    return value.contrast_index === 0 && value.replicate === 0 && value.reason === null;
+  if (value.state === "running")
+    return value.contrast_index < HISTORICAL_FAMILY.length &&
+      value.replicate < HISTORICAL_LIMITS.replicates && value.reason === null;
+  if (value.state === "complete")
+    return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
+      value.reason === null && value.results.every(result => result.status === "descriptive");
+  return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
+    value.reason !== null && value.results.some(result => result.status === "unavailable");
+});
 export type HistoricalInference = z.infer<typeof historicalInferenceSchema>;
 
 export const historicalReportSchema = z.object({
