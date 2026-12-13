@@ -150,3 +150,13 @@ test('a body of unbounded empty chunks is refused, not buffered forever', async 
   }));
   await assert.rejects(auditLiveRegistry(empty), /too large/);
 });
+
+test('a registry response with duplicate object keys is refused', async () => {
+  // JSON.parse keeps only the last duplicate, so a registry body naming a
+  // field twice would be audited as the second value while a reader that
+  // keeps the first sees a different registry than the one qualified here.
+  await assert.rejects(
+    auditLiveRegistry(async () => new Response('{"chains":[],"chains":[]}')),
+    /duplicate key "chains"/,
+  );
+});
