@@ -8,7 +8,7 @@ import {
 } from "../src/trading/paper-input-boundary.mjs";
 const source = "fixture:spyx-v1";
 const strategy = () => ({definition:{mode:"paper",accounting_version:"risk-accounting.v2",data_budget:{source_id:source,endpoint:"local/replay"}}});
-const quote = (id, available = 100, observed = available) => ({quote_id:id,source_id:source,evidence_mode:"fixture",snapshot_id:"s",side:"buy",stock_raw_units:"5",available_at_ms:available,observed_at_ms:observed});
+const quote = (id, available = 100, observed = available) => ({quote_id:id,source_id:source,evidence_mode:"fixture",snapshot_id:"s",side:"buy",stock_raw_units:"5",available_at_ms:available,observed_at_ms:observed,valid_until_ms:available+10000});
 const input = () => ({decision_at_ms:100,snapshot:{snapshot_id:"s",source_id:source,evidence_mode:"fixture",endpoint:"local/replay",mark:{source_id:source}},quote_observations:[quote("a"),quote("fill",600)]});
 const portfolio = () => ({mode:"paper",version:"spawn.paper-trading.v1",accounting_version:"risk-accounting.v2",strategy:strategy(),last_mark:null,reservations:{}});
 const attempt = () => ({attempt_id:"attempt_1",mode:"paper",source:"fixture",strategy:strategy(),input:input(),accepted_quote:quote("a"),reservation:{attempt_id:"attempt_1"}});
@@ -67,6 +67,16 @@ test("pre-decision quote ignores future observation and wrong scope",()=>{
   const v=input();v.quote_observations.push(quote("future",101),quote("late-observed",100,101),{...quote("wrong-size"),stock_raw_units:"6"});
   assert.equal(selectPaperAdmissionQuote(v,decision).quote_id,"a");
   v.quote_observations=v.quote_observations.filter(q=>q.quote_id!=="a");assert.equal(selectPaperAdmissionQuote(v,decision),null);
+});
+test("an expired latest quote does not shadow an earlier still-valid quote",()=>{
+  const v=input();
+  v.quote_observations=[{...quote("valid",90),valid_until_ms:10000},{...quote("expired",100),valid_until_ms:99}];
+  assert.equal(selectPaperAdmissionQuote(v,decision).quote_id,"valid");
+  v.quote_observations=v.quote_observations.filter(q=>q.quote_id!=="valid");
+  assert.equal(selectPaperAdmissionQuote(v,decision),null);
+  // Expiry is inclusive at the decision time, matching quoteFailure.
+  v.quote_observations=[{...quote("edge",100),valid_until_ms:100}];
+  assert.equal(selectPaperAdmissionQuote(v,decision).quote_id,"edge");
 });
 test("fill observation must be observed after latency, not merely available then",()=>{
   const v=input();v.quote_observations=[quote("a"),quote("stale",600,99),quote("fill",700)];
