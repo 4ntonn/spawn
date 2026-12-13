@@ -986,7 +986,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       join(modDir, "preview.png"),
       Buffer.concat([
         palettePng.subarray(0, 33),
-        Buffer.from([0, 0, 0, 3, 0x50, 0x4c, 0x54, 0x45, 0, 0, 0, 0, 0, 0, 0]),
+        Buffer.from([0, 0, 0, 3, 0x50, 0x4c, 0x54, 0x45, 0, 0, 0, 0xa7, 0x7a, 0x3d, 0xda]),
         palettePng.subarray(33),
       ]),
     );
@@ -1001,12 +1001,20 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // indexed (type 3) palette at 2^bitDepth entries. Each bad case
     // keeps a valid signature, IDAT and IEND, so only the palette
     // contradiction can refuse it.
-    const plteChunk = (entries) =>
-      Buffer.concat([
+    // PLTE is a critical chunk, so its stored CRC must match type+data
+    // for a case to exercise the palette rule it names.
+    const plteChunk = (entries) => {
+      const chunk = Buffer.concat([
         Buffer.from([0, 0, 0, entries * 3, 0x50, 0x4c, 0x54, 0x45]),
         Buffer.alloc(entries * 3),
         Buffer.from([0, 0, 0, 0]),
       ]);
+      let crc = 0xffffffff;
+      for (let at = 4; at < 8 + entries * 3; at++)
+        crc = pngCrcTable[(crc ^ chunk[at]) & 0xff] ^ (crc >>> 8);
+      chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 8 + entries * 3);
+      return chunk;
+    };
     const pltePng = ({ bitDepth = 8, colorType = 6, chunks = [plteChunk(1)] }) => {
       const png = Buffer.concat([
         validPng.subarray(0, 33),
@@ -1211,6 +1219,31 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(ancillaryCrc.status, 0, ancillaryCrc.stderr);
+    rmSync(join(modDir, "preview.png"));
+    // PLTE and IDAT are critical chunks like IHDR: a stored CRC that
+    // disagrees with the type+data is one a decoder must refuse, so a
+    // flipped IDAT CRC byte (or palette CRC) makes the preview
+    // unrenderable however valid the rest of the file looks.
+    const idatLength = validPng.readUInt32BE(33);
+    const corruptIdatCrc = Buffer.from(validPng);
+    corruptIdatCrc[41 + idatLength] ^= 0xff;
+    const corruptPlteCrc = Buffer.concat([
+      palettePng.subarray(0, 33),
+      plteChunk(1),
+      palettePng.subarray(33),
+    ]);
+    corruptPlteCrc[33 + 8 + 3] ^= 0xff;
+    for (const [label, png] of [
+      ["IDAT CRC", corruptIdatCrc],
+      ["PLTE CRC", corruptPlteCrc],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, `${label}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
     rmSync(join(modDir, "preview.png"));
     // pHYs and tIME are singletons: pHYs is 9 bytes with a unit byte of
     // 0 or 1 and must precede IDAT; tIME is 7 bytes naming a real time
