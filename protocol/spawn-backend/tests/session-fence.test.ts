@@ -118,4 +118,51 @@ describe("session-fence hardening", () => {
       expect.objectContaining({ code: "SESSION_FENCE_CORRUPT", status: 500 }),
     );
   });
+
+  it("enrolls the successor epoch after revocation and refuses other epochs", () => {
+    const fence = new WorkspaceSessionFence(makeFakeSql());
+    fence.install(
+      enrollmentIntent({
+        enrollment_version: "spawn.session-enrollment.v1",
+        activation_id: "act_1",
+        binding: BINDING,
+      }),
+      SCOPE,
+      5_000,
+    );
+    fence.revoke(
+      {
+        revocation_version: "spawn.session-revocation.v1",
+        revocation_id: "rev_1",
+        binding: BINDING,
+        successor_epoch: 6,
+      },
+      SCOPE,
+    );
+    const successor = { ...BINDING, session_epoch: 6, expires_at_ms: 20_000 };
+    // Skipping past the recorded successor epoch is still a revoked ref.
+    expect(() =>
+      fence.install(
+        enrollmentIntent({
+          enrollment_version: "spawn.session-enrollment.v1",
+          activation_id: "act_3",
+          binding: { ...successor, session_epoch: 7 },
+        }),
+        SCOPE,
+        6_000,
+      ),
+    ).toThrow(expect.objectContaining({ code: "SESSION_REVOKED", status: 401 }));
+    const ack = fence.install(
+      enrollmentIntent({
+        enrollment_version: "spawn.session-enrollment.v1",
+        activation_id: "act_2",
+        binding: successor,
+      }),
+      SCOPE,
+      6_000,
+    );
+    expect(ack.binding.session_epoch).toBe(6);
+    expect(() => fence.assertCurrent(successor, SCOPE, 6_000)).not.toThrow();
+    expect(() => fence.assertCurrent(BINDING, SCOPE, 6_000)).toThrow(DomainError);
+  });
 });
