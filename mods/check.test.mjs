@@ -666,11 +666,29 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(headerOnlyWebp.status, 1, headerOnlyWebp.stdout);
     assert.match(headerOnlyWebp.stderr, /preview\.webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
-    // PNG signature + IHDR + IEND, with no IDAT chunk, carries no image data.
+    const profilePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"); const profileChunk = (type, data) => { const chunk = Buffer.alloc(12 + data.length); chunk.writeUInt32BE(data.length, 0); chunk.write(type, 4, "ascii"); data.copy(chunk, 8); return chunk; }; const iccpData = (name, method, profile) => Buffer.concat([Buffer.from(name, "latin1"), Buffer.from([0, method]), profile]); const iccp = profileChunk("iCCP", iccpData("profile", 0, Buffer.from([0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x62, 0x60]))); const sbit = profileChunk("sBIT", Buffer.from([8, 8, 8, 8])); const withChunks = (...chunks) => Buffer.concat([profilePng.subarray(0, 33), ...chunks, profilePng.subarray(33)]); const profileAfterIdat = (chunk) => Buffer.concat([profilePng.subarray(0, profilePng.length - 12), chunk, profilePng.subarray(profilePng.length - 12)]); for (const [label, png, status] of [["iCCP and sBIT before IDAT", withChunks(iccp, sbit), 0], ["duplicate iCCP", withChunks(iccp, iccp), 1], ["iCCP after IDAT", profileAfterIdat(iccp), 1], ["iCCP empty name", withChunks(profileChunk("iCCP", iccpData("", 0, Buffer.from([1])))), 1], ["iCCP method 1", withChunks(profileChunk("iCCP", iccpData("profile", 1, Buffer.from([1])))), 1], ["iCCP no profile", withChunks(profileChunk("iCCP", iccpData("profile", 0, Buffer.alloc(0)))), 1], ["duplicate sBIT", withChunks(sbit, sbit), 1], ["sBIT after IDAT", profileAfterIdat(sbit), 1], ["sBIT wrong length", withChunks(profileChunk("sBIT", Buffer.from([8, 8]))), 1], ["sBIT zero", withChunks(profileChunk("sBIT", Buffer.from([8, 8, 8, 0]))), 1], ["sBIT over bit depth", withChunks(profileChunk("sBIT", Buffer.from([9, 8, 8, 8]))), 1], ["over-long iCCP after IDAT", Buffer.concat([profilePng.subarray(0, profilePng.length - 12), Buffer.from([0, 0, 0, 100]), Buffer.from("iCCP", "ascii"), Buffer.alloc(4), profilePng.subarray(profilePng.length - 12)]), 1]]) { writeFileSync(join(modDir, "preview.png"), png); const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" }); assert.equal(result.status, status, label + ": " + result.stderr); rmSync(join(modDir, "preview.png")); } // PNG signature + IHDR + IEND, with no IDAT chunk, carries no image data.
     const validPng = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
+    // Mutating an IHDR field below must recompute the chunk CRC (bytes
+    // 29-32, over the type and data at bytes 12-28): a real preview
+    // carrying those fields stores the matching CRC, and the checker
+    // refuses a stored CRC that disagrees with its type+data, so
+    // without the fix-up a case would be refused for its stale CRC
+    // instead of the field or palette rule it means to exercise.
+    const pngCrcTable = Uint32Array.from({ length: 256 }, (_, initial) => {
+      let value = initial;
+      for (let bit = 0; bit < 8; bit++)
+        value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+      return value >>> 0;
+    });
+    const fixIhdrCrc = (png) => {
+      let crc = 0xffffffff;
+      for (let at = 12; at < 29; at++) crc = pngCrcTable[(crc ^ png[at]) & 0xff] ^ (crc >>> 8);
+      png.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 29);
+      return png;
+    };
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([validPng.subarray(0, 33), validPng.subarray(validPng.length - 12)]),
@@ -741,6 +759,68 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(emptyThenRealIdat.status, 0, emptyThenRealIdat.stderr);
+    rmSync(join(modDir, "preview.png"));
+    const textChunk = Buffer.from([
+      0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x6b, 0, 0x76, 0xcb, 0x04, 0xf3, 0x90,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        textChunk,
+        validPng.subarray(validPng.length - 12),
+      ]),
+    );
+    const textAfterIdat = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(textAfterIdat.status, 0, textAfterIdat.stderr);
+    rmSync(join(modDir, "preview.png"));
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        textChunk,
+        emptyIdat,
+        validPng.subarray(validPng.length - 12),
+      ]),
+    );
+    const splitIdat = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(splitIdat.status, 1, splitIdat.stdout);
+    assert.match(splitIdat.stderr, /preview[.]png: preview image must be a PNG file/);
+    rmSync(join(modDir, "preview.png"));
+    // An unknown critical chunk (uppercase first letter, "ABCD") between
+    // IHDR and IDAT is a chunk a PNG decoder must refuse if it does not
+    // understand it, so the preview is not a renderable PNG even though
+    // IHDR, IDAT and IEND are all present and well formed.
+    const unknownCritical = Buffer.from([
+      0, 0, 0, 0, 0x41, 0x42, 0x43, 0x44, 0xdb, 0x17, 0x20, 0xa5,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([validPng.subarray(0, 33), unknownCritical, validPng.subarray(33)]),
+    );
+    const pngUnknownCritical = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(pngUnknownCritical.status, 1, pngUnknownCritical.stdout);
+    assert.match(pngUnknownCritical.stderr, /preview[.]png: preview image must be a PNG file/);
+    rmSync(join(modDir, "preview.png"));
+    // An unknown ancillary chunk (lowercase first letter, "abCD") may be
+    // skipped safely, so the same preview stays valid.
+    const unknownAncillary = Buffer.from([
+      0, 0, 0, 0, 0x61, 0x62, 0x43, 0x44, 0x43, 0x68, 0xc9, 0x7b,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([validPng.subarray(0, 33), unknownAncillary, validPng.subarray(33)]),
+    );
+    const pngUnknownAncillary = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(pngUnknownAncillary.status, 0, pngUnknownAncillary.stderr);
     rmSync(join(modDir, "preview.png"));
     // A VP8X canvas header with no VP8/VP8L image chunk after it
     // carries no image data.
@@ -888,6 +968,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     for (const [offset, value] of [[25, 1], [25, 3], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
       const badIhdr = Buffer.from(validPng);
       badIhdr[offset] = value;
+      fixIhdrCrc(badIhdr);
       writeFileSync(join(modDir, "preview.png"), badIhdr);
       const badIhdrResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
         encoding: "utf8",
@@ -900,6 +981,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // renderable preview and must still pass.
     const palettePng = Buffer.from(validPng);
     palettePng[25] = 3;
+    fixIhdrCrc(palettePng);
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([
@@ -933,7 +1015,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       ]);
       png[24] = bitDepth;
       png[25] = colorType;
-      return png;
+      return fixIhdrCrc(png);
     };
     for (const [name, png] of [
       ["PLTE on grayscale type 0", pltePng({ colorType: 0 })],
@@ -980,6 +1062,109 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(result.status, 0, `${name}: ${result.stderr}`);
     }
     rmSync(join(modDir, "preview.png"));
+  // A tRNS chunk must agree with the IHDR too: PNG allows at most
+  // one, forbids it for alpha types 4 and 6, fixes its length by
+  // color type (2 bytes for grayscale, 6 for truecolor, at most one
+  // alpha per palette entry for indexed), and places it after PLTE
+  // and before IDAT. Each bad case keeps a valid signature, IDAT and
+  // IEND, so only the transparency contradiction can refuse it.
+  const trnsChunk = (length) =>
+    Buffer.concat([
+      Buffer.from([0, 0, 0, length, 0x74, 0x52, 0x4e, 0x53]),
+      Buffer.alloc(length),
+      Buffer.from([0, 0, 0, 0]),
+    ]);
+  const trnsAfterIdatPng = Buffer.concat([
+    validPng.subarray(0, validPng.length - 12),
+    trnsChunk(2),
+    validPng.subarray(validPng.length - 12),
+  ]);
+  trnsAfterIdatPng[25] = 0;
+  fixIhdrCrc(trnsAfterIdatPng);
+  for (const [name, png] of [
+    ["tRNS on truecolor+alpha type 6", pltePng({ colorType: 6, chunks: [trnsChunk(6)] })],
+    ["tRNS on grayscale+alpha type 4", pltePng({ colorType: 4, chunks: [trnsChunk(2)] })],
+    [
+      "tRNS longer than the indexed palette",
+      pltePng({ colorType: 3, chunks: [plteChunk(1), trnsChunk(2)] }),
+    ],
+    [
+      "tRNS before PLTE on indexed type 3",
+      pltePng({ colorType: 3, chunks: [trnsChunk(1), plteChunk(1)] }),
+    ],
+    ["1-byte tRNS on grayscale type 0", pltePng({ colorType: 0, chunks: [trnsChunk(1)] })],
+    ["2-byte tRNS on truecolor type 2", pltePng({ colorType: 2, chunks: [trnsChunk(2)] })],
+    [
+      "two tRNS chunks",
+      pltePng({ colorType: 0, chunks: [trnsChunk(2), trnsChunk(2)] }),
+    ],
+    ["tRNS after IDAT", trnsAfterIdatPng],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+  }
+  for (const [name, png] of [
+    [
+      "tRNS within the indexed palette",
+      pltePng({ colorType: 3, chunks: [plteChunk(1), trnsChunk(1)] }),
+    ],
+    ["2-byte tRNS on grayscale type 0", pltePng({ colorType: 0, chunks: [trnsChunk(2)] })],
+    ["6-byte tRNS on truecolor type 2", pltePng({ colorType: 2, chunks: [trnsChunk(6)] })],
+    [
+      "tRNS after a suggested PLTE for truecolor type 2",
+      pltePng({ colorType: 2, chunks: [plteChunk(1), trnsChunk(6)] }),
+    ],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  }
+  rmSync(join(modDir, "preview.png"));
+  // bKGD and hIST must agree with the palette and colour type: each
+    // appears at most once, after PLTE and before IDAT; a bKGD names a
+    // palette index for indexed colour, a 2-byte grey value for types
+    // 0/4 and a 6-byte RGB value otherwise; an hIST holds one 2-byte
+    // frequency per palette entry and needs a PLTE to describe.
+    const pngChunk = (type, data) =>
+      Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), Buffer.from(data), Buffer.from([0, 0, 0, 0])]);
+    const afterIdat = (chunk) =>
+      Buffer.concat([validPng.subarray(0, validPng.length - 12), chunk, validPng.subarray(validPng.length - 12)]);
+    for (const [name, png] of [
+      ["two bKGD chunks", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6)), pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["2-byte bKGD on truecolor+alpha", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
+      ["6-byte bKGD on grayscale", pltePng({ colorType: 0, chunks: [pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["bKGD index past the palette", pltePng({ colorType: 3, chunks: [plteChunk(1), pngChunk("bKGD", Buffer.from([1]))] })],
+      ["bKGD before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("bKGD", Buffer.from([0])), plteChunk(1)] })],
+      ["bKGD after IDAT", afterIdat(pngChunk("bKGD", Buffer.alloc(6)))],
+      ["two hIST chunks", pltePng({ colorType: 3, chunks: [plteChunk(1), pngChunk("hIST", Buffer.alloc(2)), pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST without PLTE", pltePng({ chunks: [pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST length not the palette entries", pltePng({ colorType: 3, chunks: [plteChunk(2), pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("hIST", Buffer.alloc(2)), plteChunk(1)] })],
+      ["hIST after IDAT", Buffer.concat([validPng.subarray(0, 33), plteChunk(1), validPng.subarray(33, validPng.length - 12), pngChunk("hIST", Buffer.alloc(2)), validPng.subarray(validPng.length - 12)])],
+      ["PLTE after IDAT", afterIdat(plteChunk(1))],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["indexed PLTE with bKGD index and hIST", pltePng({ colorType: 3, chunks: [plteChunk(2), pngChunk("bKGD", Buffer.from([1])), pngChunk("hIST", Buffer.alloc(4))] })],
+      ["grayscale bKGD", pltePng({ colorType: 0, chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
+      ["suggested PLTE with hIST and bKGD", pltePng({ colorType: 2, chunks: [plteChunk(1), pngChunk("hIST", Buffer.alloc(2)), pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["truecolor+alpha bKGD without PLTE", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6))] })],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+      rmSync(join(modDir, "preview.png"));
+    }
     // PNG allows exactly one IHDR, as the first chunk: a second IHDR
     // before or after IDAT is a file no decoder can render, however
     // valid the first header, IDAT and closing IEND look.
@@ -995,6 +1180,92 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.match(duplicateIhdr.stderr, /preview[.]png: preview image must be a PNG file/);
       rmSync(join(modDir, "preview.png"));
     }
+    // The IHDR chunk CRC (bytes 29-32, over the type and data) must
+    // match: a CRC error in the critical IHDR chunk is one a decoder
+    // must refuse, so one flipped CRC byte makes the preview
+    // unrenderable however valid its signature, fields, IDAT and
+    // closing IEND look.
+    for (const crcOffset of [29, 32]) {
+      const corruptCrc = Buffer.from(validPng);
+      corruptCrc[crcOffset] ^= 0xff;
+      writeFileSync(join(modDir, "preview.png"), corruptCrc);
+      const corruptCrcResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(corruptCrcResult.status, 1, `IHDR CRC byte ${crcOffset}: ${corruptCrcResult.stdout}`);
+      assert.match(corruptCrcResult.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    rmSync(join(modDir, "preview.png"));
+    // An ancillary chunk's CRC stays unverified, as before: a tEXt
+    // chunk storing a wrong CRC does not stop a decoder rendering
+    // the image, so the preview still passes.
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        Buffer.from([0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x61, 0x00, 0x62, 0, 0, 0, 0]),
+        validPng.subarray(33),
+      ]),
+    );
+    const ancillaryCrc = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(ancillaryCrc.status, 0, ancillaryCrc.stderr);
+    rmSync(join(modDir, "preview.png"));
+    // pHYs and tIME are singletons: pHYs is 9 bytes with a unit byte of
+    // 0 or 1 and must precede IDAT; tIME is 7 bytes naming a real time
+    // and may sit either side of IDAT. Duplicated or malformed copies
+    // are refused however valid the IDAT and IEND look.
+    const physChunk = (unit = 1) =>
+      pngChunk("pHYs", [0, 0, 0x0e, 0xc2, 0, 0, 0x0e, 0xc2, unit]);
+    const timeChunk = (fields = [0x07, 0xe9, 12, 14, 0, 44, 37]) =>
+      pngChunk("tIME", fields);
+    const pngWithChunks = (...chunks) =>
+      Buffer.concat([validPng.subarray(0, 33), ...chunks, validPng.subarray(33)]);
+    const pngWithLateChunks = (...chunks) =>
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        ...chunks,
+        validPng.subarray(validPng.length - 12),
+      ]);
+    for (const [name, png] of [
+      ["two pHYs chunks", pngWithChunks(physChunk(), physChunk())],
+      ["pHYs after IDAT", pngWithLateChunks(physChunk())],
+      ["8-byte pHYs", pngWithChunks(pngChunk("pHYs", [0, 0, 0, 1, 0, 0, 0, 1]))],
+      ["pHYs unit 2", pngWithChunks(physChunk(2))],
+      ["two tIME chunks", pngWithChunks(timeChunk(), timeChunk())],
+      ["two late tIME chunks", pngWithLateChunks(timeChunk(), timeChunk())],
+      ["6-byte tIME", pngWithChunks(pngChunk("tIME", [0x07, 0xe9, 12, 14, 0, 44]))],
+      ...[[2, 0], [2, 13], [3, 0], [3, 32], [4, 24], [5, 60], [6, 61]].map(
+        ([index, value]) => {
+          const fields = [0x07, 0xe9, 12, 14, 0, 44, 37];
+          fields[index] = value;
+          return ["tIME field " + index + "=" + value, pngWithChunks(timeChunk(fields))];
+        },
+      ),
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["pHYs unit 0", pngWithChunks(physChunk(0))],
+      ["pHYs unit 1", pngWithChunks(physChunk(1))],
+      ["tIME before IDAT", pngWithChunks(timeChunk())],
+      ["tIME after IDAT", pngWithLateChunks(timeChunk())],
+      ["tIME leap second", pngWithChunks(timeChunk([0x07, 0xe9, 12, 31, 23, 59, 60]))],
+      ["pHYs and tIME together", pngWithChunks(physChunk(), timeChunk())],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+    }
+    rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
@@ -1048,6 +1319,63 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(signed.status, 0, signed.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects a preview PNG whose chunks do not end at the closing IEND", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-walk-end-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const beforeIend = validPng.subarray(0, validPng.length - 12);
+    const iend = validPng.subarray(validPng.length - 12);
+    // Zero-length tEXt chunk (length, type, CRC).
+    const textChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Each file keeps a real IDAT and a closing IEND, so only the bytes
+    // the chunk walk cannot account for before that IEND can refuse it.
+    for (const [name, png] of [
+      [
+        "junk bytes between IDAT and IEND",
+        Buffer.concat([beforeIend, Buffer.from("junkjunk"), iend]),
+      ],
+      [
+        "one padding byte between IDAT and IEND",
+        Buffer.concat([beforeIend, Buffer.from([0]), iend]),
+      ],
+      [
+        "an early IEND before a tEXt chunk and the closing IEND",
+        Buffer.concat([beforeIend, iend, textChunk, iend]),
+      ],
+      [
+        "a tEXt header declaring data past the closing IEND",
+        Buffer.concat([beforeIend, Buffer.from([0, 0, 0, 100, 0x74, 0x45, 0x58, 0x74]), iend]),
+      ],
+      [
+        "a tEXt chunk declaring two data bytes but carrying one",
+        Buffer.concat([beforeIend, Buffer.from([0, 0, 0, 2, 0x74, 0x45, 0x58, 0x74, 0x61]), iend]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    // A well-formed tEXt chunk after IDAT ends exactly at the closing
+    // IEND, so the walk accounts for every byte and the preview passes.
+    writeFileSync(join(modDir, "preview.png"), Buffer.concat([beforeIend, textChunk, iend]));
+    const control = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(control.status, 0, control.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -750,6 +750,18 @@ export const characterJob = z
         "Settled character job reservation must carry actual_micro_usd",
     },
   )
+  .refine(
+    (value) =>
+      !(
+        (value.reservation === "settled" && value.bank_state === "released") ||
+        (value.reservation === "released" && value.bank_state === "settled")
+      ),
+    {
+      path: ["bank_state"],
+      message:
+        "character job reservation and bank_state must not settle opposite ways",
+    },
+  )
   // error_code names the failure, as on a workflow step: a completed
   // job carrying one reports two outcomes for one job, and a failed
   // job without a visible one names no failure at all. Other states
@@ -760,6 +772,13 @@ export const characterJob = z
         code: "custom",
         path: ["error_code"],
         message: "completed character jobs must not carry an error_code",
+      });
+    if (job.state === "completed" && job.artifact_ids.length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifact_ids"],
+        message:
+          "completed character jobs must carry at least one artifact_id",
       });
     if (
       job.state === "failed" &&
@@ -779,6 +798,34 @@ export const characterStatus = z
       !value.job ||
       (value.workflow.job_id === value.job.job_id &&
         value.workflow.kind === value.job.kind),
+  )
+  .refine(
+    (value) => {
+      if (!value.job) return true;
+      const workflowState = value.workflow.state;
+      const jobState = value.job.state;
+      const terminalJobFor: Record<string, string> = {
+        succeeded: "completed",
+        failed: "failed",
+        cancelled: "cancelled",
+      };
+      if (
+        workflowState in terminalJobFor &&
+        (jobState === "completed" ||
+          jobState === "failed" ||
+          jobState === "cancelled") &&
+        terminalJobFor[workflowState] !== jobState
+      )
+        return false;
+      return !(
+        jobState === "expired" &&
+        (workflowState === "succeeded" || workflowState === "cancelled")
+      );
+    },
+    {
+      path: ["job", "state"],
+      message: "character workflow and job must not end opposite ways",
+    },
   );
 export const characterReview = z
   .object({

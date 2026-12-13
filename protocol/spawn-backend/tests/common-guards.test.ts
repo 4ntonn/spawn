@@ -122,6 +122,28 @@ describe("common.ts guards", () => {
     expect(noSecrets("'password': 'ab\\'cd'")).toBe(true);
   });
 
+  it("noSecrets refuses a password carried in URL userinfo, which has no secret label", () => {
+    expect(noSecrets("connect with postgres://app:s3cret-pass@db.example.com/app")).toBe(false);
+    expect(noSecrets("https://deploy:hunter2hunter2@example.com/hook")).toBe(false);
+    expect(noSecrets("redis://default:p%40ssw0rd-value@cache.example.com:6379/0")).toBe(false);
+    expect(noSecrets("amqp://guest:guest-password@mq.example.com/vhost")).toBe(false);
+    expect(noSecrets("redis://:only-password@cache.example.com:6379/0")).toBe(false);
+    expect(noSecrets("postgres://app:placeholder1@db.example.com/app")).toBe(false);
+    expect(noSecrets("https://user@example.com/account")).toBe(true);
+    expect(noSecrets("ssh://git@github.com/Spawn-Backrooms/spawn.git")).toBe(true);
+    expect(noSecrets("https://example.com:8080/path")).toBe(true);
+    expect(noSecrets("postgres://app:short@db.example.com/app")).toBe(true);
+    expect(noSecrets("postgres://app:redacted@db.example.com/app")).toBe(true);
+    expect(noSecrets("postgres://app:placeholder@db.example.com/app")).toBe(true);
+    expect(noSecrets("postgres://app:changeme@db.example.com/app")).toBe(true);
+    expect(noSecrets("see https://example.com/docs?next=/a:b@c for details")).toBe(true);
+    expect(noSecrets("postgres://app:p@ssw0rd-long@db.example.com/app")).toBe(false);
+    expect(noSecrets("//app:s3cret-pass@db.example.com/app")).toBe(false);
+    const user = encodeURIComponent("user@corp");
+    const pass = encodeURIComponent("p@ss/w#rd?long");
+    expect(noSecrets(`postgres://${user}:${pass}@db.example.com/app`)).toBe(false);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,

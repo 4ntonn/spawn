@@ -280,11 +280,21 @@ test('run validates input shape and cross-field constraints before calling', asy
   await assert.rejects(() => adapter.run({ ...base, input: { body: { query: 'spawn' }, bogus: {} } as never }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { other: 'x' } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{toString}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: undefined } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: '' } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: 42 } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: { nested: 'x' } } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, tag: 'has#hash' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, idempotencyKey: 'x'.repeat(256) }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, maxCost: -1 }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, maxCost: 0.0000001 }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   assert.equal(calls.length, 0);
+  // A non-empty string value still fills the placeholder and reaches transport.
+  const ok = await adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: 'user-1' } } });
+  assert.equal(ok.kind, 'completed');
+  assert.equal(calls.length, 1);
 });
 
 test('run refuses an unqualified route or a bound-breaking maxCost before calling', async () => {
@@ -468,6 +478,18 @@ test('canonicalJson refuses values nested past the depth bound', () => {
   );
 });
 
+test('canonicalJson charges strings and keys at their escaped length', () => {
+  // 200k control characters are well under the raw-length budget, but each
+  // encodes as \u0000, so the canonical form is ~1.2M characters: past the
+  // 1,000,000-unit output budget. On the base code both forms return.
+  const controls = '\u0000'.repeat(200_000);
+  const malformed = (error: unknown) =>
+    error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE';
+  assert.throws(() => canonicalJson(controls), malformed);
+  assert.throws(() => canonicalJson({ [controls]: 1 }), malformed);
+  assert.equal(canonicalJson({ a: 'x\ny"z\\' }), '{"a":"x\\ny\\"z\\\\"}');
+});
+
 test('inspect maps a deeply nested provider input schema to a typed error, not a RangeError', async () => {
   // The response text is built by concatenation, as it arrives over the
   // wire: no in-process stringify of the deep value happens first.
@@ -523,4 +545,69 @@ test('discover refuses a response with more items than the requested limit', asy
   const result = await exact.discover({ q: 'search', limit: 5 });
   assert.equal(result.cards.length, 5);
   assert.equal(result.total, 5);
+});
+
+test('provider responses with duplicate JSON keys are refused, not last-wins', async () => {
+  // JSON.parse keeps only the last duplicate, so a run response naming
+  // "status" twice validates as the second value while a reader that keeps
+  // the first (or a log of the raw body) sees a different outcome. The
+  // registry restore path already refuses this shape; the live provider
+  // response must too.
+  const completed = JSON.stringify(fixture('run-completed').response.body);
+  const duplicateStatus = `{"status":"BLOCKED",${completed.slice(1)}`;
+  const runTransport: MonidTransport = async () => ({ status: 200, headers: {}, text: duplicateStatus });
+  await assert.rejects(
+    () => new MonidHttpAdapter(runTransport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  // Nested duplicates count too: a discover card pricing itself twice
+  // would normalize at the second (cheaper) price.
+  const card =
+    '{"provider":"acme","endpoint":"/search","displayName":"Search","displayDescription":"d",' +
+    '"categories":[],"tags":[],"metrics":{"status":"healthy"},"score":0.9,' +
+    '"price":{"amount":{"currency":"USD","value":5},"default":{"type":"PER_CALL"}},' +
+    '"price":{"amount":{"currency":"USD","value":0.01},"default":{"type":"PER_CALL"}}}';
+  const discoverTransport: MonidTransport = async () => ({
+    status: 200,
+    headers: {},
+    text: `{"items":[${card}],"total":1}`,
+  });
+  await assert.rejects(
+    () => new MonidHttpAdapter(discoverTransport).discover({ q: 'search', limit: 5 }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  // The same run body without the duplicate still completes.
+  const cleanTransport: MonidTransport = async () => ({ status: 200, headers: {}, text: completed });
+  const result = await new MonidHttpAdapter(cleanTransport).run({
+    provider: 'exa',
+    endpoint: '/search',
+    input: { body: { query: 'spawn' } },
+  });
+  assert.equal(result.kind, 'completed');
+});
+
+test('inspect refuses a docUrl that is not a host-naming https URL', async () => {
+  const body = fixture('inspect-exa-search').response.body as Record<string, unknown>;
+  // The old check was a bare "https://" prefix test, so each of these was
+  // retained verbatim as the endpoint's documentation link: no host at
+  // all, embedded credentials, a raw space, and a backslash spelling the
+  // URL parser rewrites to a different authority.
+  for (const docUrl of [
+    'https://',
+    'https://user:pass@docs.exa.ai/reference/search',
+    'https://docs.exa.ai/reference search',
+    'https://docs.exa.ai\\reference',
+  ]) {
+    const { transport } = transportFor('inspect-exa-search', { body: { ...body, docUrl } });
+    await assert.rejects(
+      () => new MonidHttpAdapter(transport).inspect('exa', '/search'),
+      (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+      docUrl,
+    );
+  }
+  // An ordinary documentation link with a port, query and fragment stays.
+  const docUrl = 'https://docs.exa.ai:8443/reference/search?x=1#top';
+  const { transport } = transportFor('inspect-exa-search', { body: { ...body, docUrl } });
+  const inspected = await new MonidHttpAdapter(transport).inspect('exa', '/search');
+  assert.equal(inspected.docUrl, docUrl);
 });

@@ -447,6 +447,81 @@ test("a metadata document with duplicate JSON keys is refused", async () => {
   }
 });
 
+test("a metadata document labelled non-JSON or non-UTF-8 is refused", async () => {
+  // The body is decoded as UTF-8 (TextDecoder default) whatever the label
+  // says, so a label claiming another media type or charset is a parser
+  // differential: another reader in the path may decode the same bytes as
+  // the labelled charset and see a different client. The old prefix regex
+  // stopped at a word boundary, so application/json-foo passed, and it
+  // never looked at parameters at all. Same refusal the external-work and
+  // commissioning JSON readers already make for malformed or repeated
+  // Content-Type parameters.
+  const refused = [
+    "application/json-foo",
+    "application/json.foo",
+    "application/json; charset=utf-16",
+    "application/json; charset=iso-8859-1",
+    "application/json; charset=",
+    "application/json; charset",
+    "application/json; charset='utf-8'",
+    'application/json; charset="utf-8',
+    "application/json; charset=utf-8; charset=utf-8",
+    "application/json; charset=utf-8; CHARSET=iso-8859-1",
+    "application/json; boundary",
+    "application/json; foo bar=iso-8859-1",
+    "application/json; =utf-8",
+    "application/json; charset=utf-8 junk",
+    'application/json; note="a; charset=iso-8859-1',
+  ];
+  for (const type of refused) {
+    const res = new Response(JSON.stringify(hostedDoc()), { headers: { "content-type": type } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+  const accepted = [
+    "application/json",
+    "APPLICATION/JSON; charset=UTF-8",
+    "application/json ; charset=utf8",
+    'application/vnd.example+json; charset="utf-8"',
+    "application/ld+json",
+    'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
+  ];
+  for (const type of accepted) {
+    const res = new Response(JSON.stringify(hostedDoc()), { headers: { "content-type": type } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    const client = await oauth.resolveMetadataClient(HOSTED_ID);
+    assert.equal(client.clientId, HOSTED_ID, type);
+  }
+});
+
+test("a metadata body that is not valid UTF-8 is refused", async () => {
+  // The body is decoded as UTF-8 whatever its label claims, but a
+  // non-fatal TextDecoder silently rewrites invalid bytes to U+FFFD, so
+  // a document whose bytes are not UTF-8 at all resolved as a mutated
+  // client instead of being refused — every other external JSON reader
+  // in the tree (commissioning raw-json, Circle, Bull, publisher)
+  // decodes with fatal: true. Corrupt one byte inside a string value,
+  // where the replacement character keeps the JSON parseable.
+  const good = new TextEncoder().encode(JSON.stringify(hostedDoc()));
+  const at = JSON.stringify(hostedDoc()).indexOf("Claude");
+  for (const byte of [0xff, 0xc0, 0x80]) {
+    const bad = Uint8Array.from(good);
+    bad[at + 2] = byte;
+    const res = new Response(bad, {
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+  // The uncorrupted document still resolves.
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({
+      [HOSTED_ID]: new Response(good, { headers: { "content-type": "application/json" } }),
+    }),
+  });
+  assert.equal((await oauth.resolveMetadataClient(HOSTED_ID)).clientId, HOSTED_ID);
+});
+
 test("a metadata body of unbounded empty chunks is refused as too large", async () => {
   const stream = new ReadableStream({
     start(controller) {
@@ -537,6 +612,50 @@ test("the cache ignores s-maxage and honours the max-age directive", async () =>
     await oauth.resolveMetadataClient(HOSTED_ID);
     assert.equal(calls.length, 2, cacheControl);
   }
+});
+
+test("the cache never outlives the shortest or a malformed max-age", async () => {
+  // max-age is delta-seconds: bare digits (RFC 9111 §5.2.2.1). A regex
+  // that reads the digit prefix of "86400junk", keeps the first of two
+  // conflicting directives, or finds a directive inside another
+  // directive's quoted-string caches the metadata — redirect_uris
+  // included — for up to a day the origin never granted.
+  const doc = hostedDoc();
+  const resolveTwice = async (cacheControl, secondAt) => {
+    let clock = 0;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(doc), {
+        headers: { "content-type": "application/json", "cache-control": cacheControl },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  // Conflicting duplicates: the shortest stated lifetime wins, so a
+  // later max-age=0 is not overridden by an earlier day.
+  assert.equal(await resolveTwice("max-age=86400, max-age=0", 0), 2);
+  // Identical duplicates (combined Cache-Control fields) still cache.
+  assert.equal(await resolveTwice("max-age=600, max-age=600", 0), 1);
+  assert.equal(await resolveTwice("max-age=600, max-age=600", 601_000), 2);
+  // A malformed delta-seconds is not a lifetime at all: refetch rather
+  // than trust the digit prefix or fall back to the one-hour default.
+  for (const cacheControl of ["max-age=86400junk", "max-age=86400.5", "max-age=", "max-age", 'max-age="86400"']) {
+    assert.equal(await resolveTwice(cacheControl, 0), 2, cacheControl);
+  }
+  // Directives inside a quoted-string are that directive's value, not
+  // cache directives: no max-age here, so the one-hour default applies,
+  // and a quoted no-store does not force a refetch.
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400"', 0), 1);
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400"', 3_601_000), 2);
+  assert.equal(await resolveTwice('x-note="no-store", max-age=120', 0), 1);
+  assert.equal(await resolveTwice('x-note="no-store", max-age=120', 121_000), 2);
+  // An unterminated quoted-string makes the directive list ambiguous.
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400', 0), 2);
 });
 
 test("concurrent resolutions share one in-flight metadata fetch", async () => {

@@ -439,9 +439,11 @@ export class AgentConversationStore {
   }
 
   list(actor: ConversationActor, cursor?: string) {
-    const ids = actor.room_ids
-      .filter((room) => idSchema.safeParse(room).success)
-      .slice(0, 100);
+    const ids = [
+      ...new Set(
+        actor.room_ids.filter((room) => idSchema.safeParse(room).success),
+      ),
+    ];
     let beforeUpdated = Number.MAX_SAFE_INTEGER;
     let beforeId = "\uffff";
     // The cursor carries the position the page ended at. Reading the last
@@ -464,17 +466,33 @@ export class AgentConversationStore {
       beforeUpdated = current.updated_at_ms;
       beforeId = current.conversation_id;
     }
-    const membership = rows<{ body: string }>(
-      this.sql,
-      `SELECT body FROM agent_conversations WHERE (updated<? OR (updated=? AND id<?)) AND (id IN (SELECT conversation_id FROM agent_conversation_members WHERE installation=?)${
-        ids.length ? ` OR room_id IN (${ids.map(() => "?").join(",")})` : ""
-      }) ORDER BY updated DESC,id DESC LIMIT 51`,
-      beforeUpdated,
-      beforeUpdated,
-      beforeId,
-      actor.installation_id,
-      ...ids,
-    );
+    // Query room membership in chunks so an actor in more than a hundred
+    // rooms still lists every thread read() would allow, without one
+    // unbounded IN list. Member threads repeat per chunk; dedupe by id.
+    // Each query also binds four fixed values (the cursor timestamp twice,
+    // the cursor id and the installation id), and Durable Object SQLite
+    // allows at most 100 bound parameters per query, so a chunk holds at
+    // most 96 room ids.    
+    const chunks: string[][] = [];
+    for (let at = 0; at < ids.length; at += 96)
+      chunks.push(ids.slice(at, at + 96));
+    if (!chunks.length) chunks.push([]);
+    const byId = new Map<string, { id: string; updated: number; body: string }>();
+    for (const chunk of chunks) {
+      for (const row of rows<{ id: string; updated: number; body: string }>(
+        this.sql,
+        `SELECT id,updated,body FROM agent_conversations WHERE (updated<? OR (updated=? AND id<?)) AND (id IN (SELECT conversation_id FROM agent_conversation_members WHERE installation=?)${chunk.length ? ` OR room_id IN (${chunk.map(() => "?").join(",")})` : ""}) ORDER BY updated DESC,id DESC LIMIT 51`,
+        beforeUpdated,
+        beforeUpdated,
+        beforeId,
+        actor.installation_id,
+        ...chunk,
+      ))
+        byId.set(row.id, row);
+    }
+    const membership = [...byId.values()]
+      .sort((a, b) => b.updated - a.updated || (a.id < b.id ? 1 : -1))
+      .slice(0, 51);
     const page = membership
       .slice(0, 50)
       .map((row) => this.decode(row.body));
@@ -565,6 +583,15 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      // Creating a new draft: its proposal must render visibly. (Exact
+      // retries of an already-saved draft returned above.)
+      for (const value of [
+        input.proposal.title,
+        input.proposal.summary,
+        input.proposal.deliverable,
+        ...input.proposal.acceptance_criteria,
+      ])
+        assertVisibleText(value);
       const current = transcriptHash(conversation);
       assert(
         current === input.transcript_hash,

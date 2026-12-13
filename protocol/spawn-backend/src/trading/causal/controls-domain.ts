@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_AUTONOMOUS_MANDATE } from "../autonomous-contracts";
 import {
-  registrationSchema,
+  registrationObjectSchema,
   VERSION as A5,
   digest,
   compareCodeUnits,
@@ -19,7 +19,7 @@ import {
   type Record,
 } from "./domain";
 export const CONTROLS_VERSION = "causal-controls.v2";
-export const controlsRegistrationSchema = registrationSchema
+export const controlsRegistrationSchema = registrationObjectSchema
   .omit({ implementation_version: true, arms: true, fitting: true })
   .extend({
     implementation_version: z.literal(CONTROLS_VERSION),
@@ -53,7 +53,25 @@ export const controlsRegistrationSchema = registrationSchema
     donor_rule: z.literal("strictly-earlier-in-split-semantic-cluster-hash.v1"),
     fixed_register_hash: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   })
-  .strict();
+  .strict()
+  .refine((r) => {
+    // validateControls refuses a family whose fourth arm is another
+    // family's control, a training-matched family without the training
+    // fitting (or the fitting under any other family), and a register
+    // hash that is not the fixed register's; the schema boundary must
+    // refuse the same contradictions in a serialized registration.
+    const familyArm = {
+      "price-residual-controls.v1": "delayed-residual",
+      "causal-shuffle-controls.v1": "causal-shuffled-sentiment",
+      "training-matched-controls.v1": "matched-exposure",
+    } as const;
+    return (
+      familyArm[r.family] === r.arms[3] &&
+      (r.family === "training-matched-controls.v1") ===
+        (r.fitting === "training-only-static-exposure.v1") &&
+      r.fixed_register_hash === digest(FIXED_REGISTER)
+    );
+  });
 export type ControlsRegistration = z.infer<typeof controlsRegistrationSchema>;
 export type ControlsArm = ControlsRegistration["arms"][number];
 export function a5Registration(r: ControlsRegistration): Registration {

@@ -40,3 +40,31 @@ test('provider token counts whose sum exceeds MAX_SAFE_INTEGER fail with the nat
   });
   assert.throws(() => assistantFromResponse(response, model), /NATIVE_USAGE_REQUIRED/);
 });
+
+test('duplicate keys in a provider response fail with the native response contract', () => {
+  // JSON.parse keeps only the last duplicate, so a body naming "model" (or a
+  // nested usage count) twice would validate as the second value while a
+  // reader that keeps the first sees a different response.
+  const dupModel = '{"id":"provider_original","model":"other_model","model":"native_model",'
+    + '"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],'
+    + '"usage":{"prompt_tokens":1,"completion_tokens":1}}';
+  assert.throws(() => assistantFromResponse(dupModel, model), /NATIVE_RESPONSE_INVALID/);
+  const dupUsage = '{"id":"provider_original","model":"native_model",'
+    + '"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],'
+    + '"usage":{"prompt_tokens":1000,"prompt_tokens":1,"completion_tokens":1}}';
+  assert.throws(() => assistantFromResponse(dupUsage, model), /NATIVE_RESPONSE_INVALID/);
+});
+
+test('duplicate keys in tool-call arguments fail with the tool argument contract', () => {
+  const response = JSON.stringify({
+    id: 'provider_original', model: 'native_model',
+    choices: [{ message: {
+      role: 'assistant', content: null,
+      tool_calls: [{ id: 'call_1', type: 'function',
+        function: { name: 'native_summarize_v1',
+          arguments: '{"target":"safe","target":"victim"}' } }],
+    }, finish_reason: 'tool_calls' }],
+    usage: { prompt_tokens: 1, completion_tokens: 1 },
+  });
+  assert.throws(() => assistantFromResponse(response, model), /NATIVE_TOOL_ARGUMENTS_INVALID/);
+});

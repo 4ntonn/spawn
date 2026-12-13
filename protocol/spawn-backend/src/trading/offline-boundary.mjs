@@ -42,8 +42,31 @@ function resolve(from, specifier) {
 // exactly like `new Function(code)`, so the `new` is optional there.
 const gap = String.raw`(?:\s|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029]|/\*[\s\S]*?\*/)*`;
 const callGap = String.raw`${gap}(?:\?\.${gap})?`;
+// A unicode escape in an identifier is the same identifier: `f\u0065tch`,
+// `ev\u0061l` and `proc\u0065ss.e\u006ev` reach the same authority as
+// their plain spellings, so each letter of a banned name may also be
+// spelled `\uXXXX` or `\u{XX}`. The lookarounds keep a longer identifier
+// that merely contains the name (`myfetch`, `fetch2`, `fetch\u0032`)
+// from matching. Bracket access reaches the same authority too:
+// `globalThis["fetch"](url)` and `process["env"]` are the dotted calls
+// with the name in a string, where the same escapes decode identically.
+// Indirect comma/grouped calls `(0, eval)(...)` and `.call`/`.apply`/`.bind`
+// suffixes invoke the same authority, so match those too.
+const hexDigit = digit => /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit;
+const ident = word => [...word].map(letter => {
+  const hex = letter.codePointAt(0).toString(16).padStart(2, "0");
+  const digits = [...hex].map(hexDigit).join("");
+  return String.raw`(?:${letter}|\\u00${digits}|\\u\{0*${digits}\})`;
+}).join("");
+const name = word => String.raw`(?<![A-Za-z0-9_$\\])${ident(word)}(?![A-Za-z0-9_$\\])`;
+const bracket = word =>
+  String.raw`\[${gap}(?<q_${word}>["'\x60])${ident(word)}\k<q_${word}>${gap}\]`;
+const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)${gap}(?:call|apply|bind)${callGap}\()`;
+const callNames = ["require", "eval", "fetch", "Function", "signTransaction",
+  "signAllTransactions", "sendTransaction", "sendRawTransaction",
+  "broadcastTransaction", "placeOrder", "submitOrder"];
 const activeAuthority = new RegExp(
-  String.raw`\b(?:import${gap}\(|require${callGap}\(|eval${callGap}\(|(?:new${gap})?Function${callGap}\(|fetch${callGap}\(|new${gap}(?:WebSocket|XMLHttpRequest)${gap}\(|process${gap}(?:\.|\?\.)${gap}env\b|(?:signTransaction|signAllTransactions|sendTransaction|sendRawTransaction|broadcastTransaction|placeOrder|submitOrder)${callGap}\()`);
+  String.raw`\bimport${gap}\(|(?:${callNames.map(name).join("|")})${callSuffix}|new${gap}(?:${name("WebSocket")}|${name("XMLHttpRequest")})${gap}\(|${name("process")}${gap}(?:(?:\.|\?\.)${gap}${name("env")}|(?:\?\.)?${bracket("env")})|(?:${[...callNames, "WebSocket", "XMLHttpRequest"].map(bracket).join("|")})${callSuffix}`);
 const importSpecifier = new RegExp(String.raw`\b(?:from${gap}|import${gap})(["'])([^"'\n]+)\1`, "g");
 export function checkMarketsBoundary(sources) {
   const edges = [];

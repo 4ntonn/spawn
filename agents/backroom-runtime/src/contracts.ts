@@ -281,6 +281,28 @@ export function interruptible<T>(
   });
 }
 
+// The budget bounds the encoded output, so charge a string at its JSON
+// escaped length, not its raw length: a control character encodes as six
+// characters (\u0000), so charging raw length let an escaped payload
+// materialize roughly six times the budget. Count without materializing
+// the escaped form first.
+function jsonStringLength(value: string): number {
+  let length = 2; // the surrounding quotes
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 ||
+        code === 0x0a || code === 0x0c || code === 0x0d) length += 2;
+    else if (code < 0x20) length += 6;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { length += 2; i++; }
+      else length += 6; // a lone surrogate encodes as \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) length += 6;
+    else length += 1;
+  }
+  return length;
+}
+
 export function canonicalJson(input: unknown): string {
   // Depth alone does not bound expansion: a shared-object DAG (the same child
   // referenced from both keys, ~20 levels deep) or an array repeating one long
@@ -298,7 +320,7 @@ export function canonicalJson(input: unknown): string {
   const encode = (value: unknown, depth: number): string => {
     requireCondition(depth <= 32, 'NATIVE_JSON_DEPTH');
     charge(1);
-    if (typeof value === 'string') charge(value.length);
+    if (typeof value === 'string') charge(jsonStringLength(value));
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
     if (typeof value === 'number') {
       requireCondition(Number.isFinite(value), 'NATIVE_JSON_NUMBER');
@@ -324,7 +346,7 @@ export function canonicalJson(input: unknown): string {
     return `{${entries
       .filter(([, descriptor]) => descriptor.value !== undefined)
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, descriptor]) => { charge(key.length); return `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`; })
+      .map(([key, descriptor]) => { charge(jsonStringLength(key) + 1); return `${JSON.stringify(key)}:${encode(descriptor.value, depth + 1)}`; })
       .join(',')}}`;
   };
   return encode(input, 0);

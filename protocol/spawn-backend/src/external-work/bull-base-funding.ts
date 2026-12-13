@@ -128,7 +128,7 @@ async function notYet<T>(read: Promise<T>): Promise<T | null> {
 }
 
 function checkedTerms(expected: BaseBullFundingTerms) {
-  const terms = termsSchema.parse(expected);
+  const terms = parseCheck(termsSchema, expected);
   const parties = [terms.payer, terms.payee, terms.arbiter];
   requireMatch(
     terms.contract === agreement &&
@@ -236,7 +236,7 @@ async function readOriginalLock(
   rpc: BullBaseRpc,
 ) {
   const terms = checkedTerms(expected),
-    tx = digest.parse(transactionHash);
+    tx = parseCheck(digest, transactionHash);
   const proof = await finalizedReceipt(tx, rpc);
   if (!proof) return null;
   const { receipt, block, finalized } = proof;
@@ -379,7 +379,7 @@ async function observeSettlement(
   rpc: BullBaseRpc,
 ) {
   const terms = checkedTerms(expected),
-    tx = digest.parse(transactionHash);
+    tx = parseCheck(digest, transactionHash);
   requireMatch(
     /^[1-9]\d{0,77}$/.test(agreementId) && BigInt(agreementId) < 1n << 256n,
   );
@@ -551,8 +551,8 @@ async function verifyBaseBullCreditClaimEvidence(
   exclusive: boolean,
 ) {
   const credit = original.receipt;
-  const tx = digest.parse(claimHash);
-  const destination = address.parse(expectedDestination);
+  const tx = parseCheck(digest, claimHash);
+  const destination = parseCheck(address, expectedDestination);
   requireMatch(
     tx !== credit.transaction_hash && destination !== "0x" + "0".repeat(40),
   );

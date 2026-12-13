@@ -243,6 +243,19 @@ describe("Index Allocation v1 and exact paper accounting", () => {
       "BENCHMARK_RAW_CAPACITY",
     );
   });
+  it("withholds the benchmark when one raw unit exceeds the allocation", () => {
+    const state = initial();
+    const input = inputFor(state, OPEN, "6000000000");
+    input.snapshot.mark!.amount_context = {
+      decimals: 0,
+      multiplier: { numerator: "1", denominator: "1" },
+    };
+    input.quote_observations = [];
+    const prepared = prepareDecision(state, "attempt_benchmark_zero", input);
+    const view = portfolioView(prepared.state);
+    expect(view.benchmark_equity_usdc_micros).toBeNull();
+    expect(view.benchmark_unavailable_reason).toBe("BENCHMARK_RAW_CAPACITY");
+  });
   it("does not let a refused read outside the schedule delay the next scheduled decision", () => {
     const early = inputFor(initial(), OPEN - 2000);
     const preOpen = run(initial(), early);

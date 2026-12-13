@@ -2,6 +2,7 @@
 // Reviewed against Bull /api/v1, /api/v1/recipes, /api/v1/templates and /llms.txt
 // on 2026-12-04, including filtered catalogs, token registry and x402.
 // Raw-response digests still require this command on a network-enabled host.
+import { parseManifestJson } from '../../connectors/check-catalog.mjs';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -236,7 +237,11 @@ async function readJson(path, read) {
     }
   } finally { await reader.cancel(); }
   const bytes = Buffer.concat(chunks);
-  return { value: JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
+  // Reject duplicate object keys at any depth, like the sibling Bull
+  // readers: JSON.parse keeps only the last duplicate, so a registry body
+  // naming a field twice would be audited as the second value while a
+  // reader that keeps the first sees a different registry.
+  return { value: parseManifestJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes)),
     sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 

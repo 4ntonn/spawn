@@ -29,6 +29,14 @@ describe("external-work request-body guards", () => {
     expect(isJsonMediaType("application/json; boundary")).toBe(false);
     expect(isJsonMediaType("application/json; charset=utf-8 junk")).toBe(false);
     expect(isJsonMediaType('application/json; note="a b"; charset=utf-8')).toBe(true);
+    // An empty parameter is not a parameter at all (RFC 9110 section 8.3.1:
+    // media-type = type "/" subtype *( OWS ";" OWS parameter )). Skipping
+    // one lets a malformed label through that stricter parsers in the path
+    // refuse, so it fails closed like the other malformed shapes above.
+    expect(isJsonMediaType("application/json;; charset=utf-8")).toBe(false);
+    expect(isJsonMediaType("application/json; charset=utf-8;")).toBe(false);
+    expect(isJsonMediaType("application/json;")).toBe(false);
+    expect(isJsonMediaType("application/json; ; charset=utf-8")).toBe(false);
   });
 
   it("aborts and cancels immediately on a non-Uint8Array stream chunk instead of turning size into NaN", async () => {

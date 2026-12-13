@@ -266,8 +266,16 @@ function features(registration: HistoricalRegistration, dataset: ResearchDataset
     record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms), "HISTORICAL_FEATURE_OUTSIDE_PARTITION");
   let semanticValue = { sentiment_bps: 0, independent_sources: 0, cluster_ids: [] as string[], input_hash: hash([]) }, donor: number | null = null;
   const currentSemantic = current.resolution.records.filter(record => record.payload.kind === "semantic" && record.payload.asset_id === registration.assets[0].asset_id);
-  const grouping = new Set(currentSemantic.map(record => record.payload.kind === "semantic" ? record.payload.cluster_id : ""));
-  if (cell.arm === "sentiment-flow") semanticValue = semantic(current.resolution.records, registration.assets[0].asset_id);
+  // Cluster grouping stays partition-local for every arm: pre-split semantic records contribute no cluster id.
+  const grouping = new Set(currentSemantic.filter(record =>
+    record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms)
+    .map(record => record.payload.kind === "semantic" ? record.payload.cluster_id : ""));
+  if (cell.arm === "sentiment-flow") {
+    // Semantic evidence drives this arm's sentiment, so a selected pre-split record refuses like a pre-split mark.
+    requireFact(currentSemantic.every(record =>
+      record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms), "HISTORICAL_FEATURE_OUTSIDE_PARTITION");
+    semanticValue = semantic(current.resolution.records, registration.assets[0].asset_id);
+  }
   if (cell.arm === "earlier-semantic-donor") {
     const donors = [...new Set(records.filter(record => record.payload.kind === "semantic" &&
       record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms !== null &&
@@ -281,6 +289,9 @@ function features(registration: HistoricalRegistration, dataset: ResearchDataset
     donor = donors[0];
     const resolved = resolve(donor);
     requireFact(resolved.status === "resolved", resolved.reason ?? "HISTORICAL_DONOR_UNAVAILABLE");
+    // The donor cut is in-split, but its resolved evidence set can still select a pre-split semantic record.
+    requireFact(resolved.records.filter(record => record.payload.kind === "semantic" && record.payload.asset_id === registration.assets[0].asset_id).every(record =>
+      record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms), "HISTORICAL_FEATURE_OUTSIDE_PARTITION");
     semanticValue = semantic(resolved.records, registration.assets[0].asset_id);
   }
   const inputHash = hash({ current: current.input_hash, past: past.map(pair => pair.input_hash),
@@ -481,7 +492,9 @@ export function advanceCell(registration: HistoricalRegistration, dataset: Resea
       dayOpening = openingValue;
       dayOpeningHash = openingInputHash(registration, at, cell.balances, before.input_hash, openingValue);
     }
-    const currentClusters = new Set(before.resolution.records.filter(record => record.payload.kind === "semantic")
+    // Attempt clusters stay partition-local: pre-split semantic records never contribute a cluster id.
+    const currentClusters = new Set(before.resolution.records.filter(record => record.payload.kind === "semantic" &&
+      record.clocks.event_at_ms >= split.start_ms && record.clocks.available_at_ms! >= split.start_ms)
       .map(record => record.payload.kind === "semantic" ? record.payload.cluster_id : ""));
     requireFact(currentClusters.size <= LIMITS.samples, "HISTORICAL_SEMANTIC_CLUSTER_LIMIT");
     clusters = [...currentClusters].sort();

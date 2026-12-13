@@ -143,15 +143,22 @@ function canonicalValue(
     chargeCanonical(budget, encoded.length);
     return encoded;
   }
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (v === null || typeof v !== "object") {
+    // Charge the encoded form like strings and keys: a number leaf is
+    // charged one unit per visit but encodes to up to 23 characters, so
+    // an array DAG of maximum-length numbers (20 shared arrays, about
+    // 2.1M visits) materialized roughly 27M characters under the
+    // 2,097,152 budget. Booleans and null encode to 4-5 characters.
+    // JSON.stringify still throws for a BigInt before any charge.
+    const encoded = JSON.stringify(v);
+    chargeCanonical(budget, encoded.length);
+    return encoded;
+  }
   if (v instanceof Number || v instanceof Boolean || v instanceof String) {
-    // A boxed string serializes to its full contents; charge them too.
-    if (v instanceof String) {
-      const encoded = JSON.stringify(v.valueOf());
-      chargeCanonical(budget, encoded.length);
-      return encoded;
-    }
-    return JSON.stringify(v.valueOf());
+    // A boxed primitive serializes to its full contents; charge them too.
+    const encoded = JSON.stringify(v.valueOf());
+    chargeCanonical(budget, encoded.length);
+    return encoded;
   }
   if (isWrapperObj) seen.add(raw);
   try {
@@ -250,6 +257,124 @@ export function noSecrets(s: string): boolean {
   return (
     !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
       s,
-    ) && !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s)
+    ) &&
+    !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s) &&
+    // A connection string carries its credential as URL userinfo, with no
+    // secret label or token shape for the clauses above to catch; refuse a
+    // password of 8+ chars there too, while exact placeholders, passwordless
+    // userinfo and host:port still pass. URL parsers treat the last @ as the userinfo delimiter, so allow @ inside the password (and protocol-relative //user:pass@host), still excluding / and ? so query shapes like ?next=/a:b@c pass.
+    !/(?:\b[a-z][a-z0-9+.-]*:)?\/\/[^\s\/:?]*:(?!(?:redacted|placeholder|changeme|example)@)[^\s\/?]{8,}@/i.test(s)
   );
+}
+
+// The duplicate-key JSON guard lives in common, not commissioning/raw-json:
+// bull-hire (in the bull-local-qualification workflow path list, like this
+// file) reads provider quotes through it, and importing commissioning/
+// raw-json from bull-hire would put a module outside that list into the
+// replay closure. commissioning/raw-json re-exports it for its callers.
+const MAX_JSON_BYTES = 131072;
+const MAX_DEPTH = 64;
+
+/** Validate raw JSON before JSON.parse can discard duplicate object members. */
+export function parseCommissioningJson(
+  source: string,
+  maxBytes: number = MAX_JSON_BYTES,
+): unknown {
+  if (typeof source !== "string") throw new DomainError("INVALID_JSON", 400);
+  if (bytes(source) > maxBytes) throw new DomainError("BODY_TOO_LARGE", 413);
+  let offset = 0;
+  const invalid = (): never => {
+    throw new DomainError("INVALID_JSON", 400);
+  };
+  const whitespace = () => {
+    while (/[\t\n\r ]/.test(source[offset] ?? "x")) offset++;
+  };
+  const string = (): string => {
+    const start = offset++;
+    while (offset < source.length) {
+      const character = source[offset++];
+      if (character === '"') {
+        let decoded: string;
+        try {
+          decoded = JSON.parse(source.slice(start, offset)) as string;
+        } catch {
+          return invalid();
+        }
+        for (let index = 0; index < decoded.length; index++) {
+          const code = decoded.charCodeAt(index);
+          if (code >= 0xd800 && code <= 0xdbff) {
+            const next = decoded.charCodeAt(++index);
+            if (!(next >= 0xdc00 && next <= 0xdfff)) invalid();
+          } else if (code >= 0xdc00 && code <= 0xdfff) invalid();
+        }
+        return decoded;
+      }
+      if (character.charCodeAt(0) < 0x20) invalid();
+      if (character === "\\") {
+        const escape = source[offset++];
+        if (escape === "u") {
+          if (!/^[a-fA-F0-9]{4}$/.test(source.slice(offset, offset + 4)))
+            invalid();
+          offset += 4;
+        } else if (!escape || !'"\\/bfnrt'.includes(escape)) invalid();
+      }
+    }
+    return invalid();
+  };
+  const number = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+  const value = (depth: number): void => {
+    if (depth > MAX_DEPTH) invalid();
+    whitespace();
+    const character = source[offset];
+    if (character === "{" || character === "[") {
+      if (depth >= MAX_DEPTH) invalid();
+      const object = character === "{";
+      const close = object ? "}" : "]";
+      const keys = new Set<string>();
+      offset++;
+      whitespace();
+      if (source[offset] === close) {
+        offset++;
+        return;
+      }
+      for (;;) {
+        whitespace();
+        if (object) {
+          if (source[offset] !== '"') invalid();
+          const key = string();
+          if (keys.has(key)) invalid();
+          keys.add(key);
+          whitespace();
+          if (source[offset++] !== ":") invalid();
+        }
+        value(depth + 1);
+        whitespace();
+        const next = source[offset++];
+        if (next === close) return;
+        if (next !== ",") invalid();
+      }
+    }
+    if (character === '"') {
+      string();
+      return;
+    }
+    for (const literal of ["true", "false", "null"]) {
+      if (source.startsWith(literal, offset)) {
+        offset += literal.length;
+        return;
+      }
+    }
+    number.lastIndex = offset;
+    const match = number.exec(source);
+    if (!match || !Number.isFinite(Number(match[0]))) invalid();
+    offset = number.lastIndex;
+  };
+  value(0);
+  whitespace();
+  if (offset !== source.length) invalid();
+  try {
+    return JSON.parse(source);
+  } catch {
+    return invalid();
+  }
 }

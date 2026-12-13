@@ -6,6 +6,16 @@ const s = z.string(),
   id = s.min(1),
   n = z.number().int().nonnegative(),
   pos = z.number().int().positive();
+// Blank-rendering text (Default_Ignorable, U+2800, Hangul fillers,
+// White_Space, Cc, annotation U+FFF9..U+FFFB and Egyptian format
+// U+13430..U+1343F) displays as nothing, so it cannot name a file or
+// say why something is blocked. Validation only; stored values are
+// unchanged. Shared by the code_review finding rule and the reason
+// checks below (hasVisibleReasonText).
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 export const kind = z.enum([
   "coding",
   "art",
@@ -175,12 +185,26 @@ export const content = z.discriminatedUnion("type", [
     summary: s,
     verdict,
     findings: z.array(
-      z.object({
-        severity: z.enum(["info", "warning", "error"]),
-        file: s.nullable(),
-        line: pos.nullable(),
-        message: s,
-      }),
+      z
+        .object({
+          severity: z.enum(["info", "warning", "error"]),
+          file: s.nullable(),
+          line: pos.nullable(),
+          message: s,
+        })
+        // A line number names a place in a file: without the file (or
+        // with a blank-rendering one such as "\u200b" or "\uFFF9",
+        // which trim() alone lets through) the finding points at line
+        // N of nothing, so a reader cannot locate what it flags.
+        .refine(
+          (finding) =>
+            finding.line === null ||
+            (finding.file !== null && hasVisibleText(finding.file)),
+          {
+            path: ["line"],
+            message: "code_review finding line requires a file",
+          },
+        ),
     ),
   }),
   z
@@ -276,6 +300,19 @@ export const artifact = z.object({
       message: "Artifact provenance agent_version requires agent_id",
     });
   }
+  // A run is one attempt of one task: provenance naming a run
+  // without its task attributes the artifact to an attempt of
+  // nothing (the same rule workflow steps follow for run_id).
+  if (
+    value.provenance.run_id !== null &&
+    value.provenance.task_id === null
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "run_id"],
+      message: "Artifact provenance run_id requires task_id",
+    });
+  }
   const checkUniqueProvenanceIds = (
     items: readonly string[],
     field: string,
@@ -365,10 +402,7 @@ export const taskLink = z.object({
 // so a reason made only of them reads as "a reason was given" while
 // displaying as nothing. Named distinctly from the tokenText helper in the
 // open PR #1534 so this patch applies whether or not that PR lands first.
-const REASON_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleReasonText = (value: string) =>
-  value.replace(REASON_BLANK_RENDERING, "").trim().length > 0;
+const hasVisibleReasonText = hasVisibleText;
 export const capability = z.object({
   name: z.enum([
     "room.context",
@@ -722,8 +756,7 @@ export const workflow = z.object({
     }
     if (
       step.state === "failed" &&
-      (step.error_code === null ||
-        !/[^\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/u.test(step.error_code))
+      (step.error_code === null || !hasVisibleReasonText(step.error_code))
     ) {
       ctx.addIssue({
         code: "custom",
@@ -736,6 +769,19 @@ export const workflow = z.object({
         code: "custom",
         path: ["steps", i, "error_code"],
         message: "succeeded workflow steps must not carry an error_code",
+      });
+    }
+    if (
+      (value.state === "succeeded" ||
+        value.state === "failed" ||
+        value.state === "cancelled") &&
+      (step.state === "running" || step.state === "awaiting_input")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "state"],
+        message:
+          "terminal workflow steps must not still be running or awaiting input",
       });
     }
     // execution.max_budget_micro_usd is the consented ceiling for the

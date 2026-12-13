@@ -45,13 +45,30 @@ const types = {
 };
 const encoder = TypedDataEncoder.from({ValidityPredicate:predicateFields});
 function check(ok: unknown, code = "BULL_BASE_VALIDITY_MISMATCH"): asserts ok { assert(ok,code,409); }
+function parseCheck<T>(schema: z.ZodType<T>, value: unknown, code = "BULL_BASE_VALIDITY_MISMATCH"): T {
+  const parsed = schema.safeParse(value);
+  check(parsed.success, code);
+  return parsed.data;
+}
+function verifyLayout(
+  layoutAuthority: BaseBullPoolLayoutAuthority,
+  order: BullOrder,
+  request: BullBaseCreditRequest,
+): BaseBullPoolLayoutProof | null {
+  try {
+    return layoutAuthority.verify(Object.freeze({...order}), Object.freeze({...request}));
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("BULL_BASE_POOL_LAYOUT_REQUIRED", 409);
+  }
+}
 
 /** Canonical EIP-712 values are JSON safe; never export the signed raw tx. */
 export function baseValidityTypedData(transactionHash:string, predicates: readonly BaseValidityPredicate[]) {
-  bytes32.parse(transactionHash);
+  parseCheck(bytes32,transactionHash);
   check(Array.isArray(predicates)&&predicates.length>=1&&predicates.length<=64);
   const validity = predicates.map(p=>{
-    const item=predicate.parse(p), params=item.params;
+    const item=parseCheck(predicate,p), params=item.params;
     const value=BigInt(params.value);
     const slot=item.type==="storage" ? BigInt(item.params.slot):0n;
     const mask=item.type==="storage" ? BigInt(item.params.mask??hex(UINT256_MAX)):0n;
@@ -107,8 +124,8 @@ const poolSchema=z.object({
 const owedAbi=new Interface(["function owed(address,address) view returns (uint256)"]);
 const coder=AbiCoder.defaultAbiCoder();
 export function baseBullOwedSlot(asset:string,beneficiary:string,mappingRoot:string) {
-  address.parse(asset);address.parse(beneficiary);
-  const root=baseBullQuantity.parse(mappingRoot);
+  parseCheck(address,asset);parseCheck(address,beneficiary);
+  const root=parseCheck(baseBullQuantity,mappingRoot);
   return keccak256(coder.encode(["address","bytes32"],[beneficiary,
     keccak256(coder.encode(["address","uint256"],[asset,root]))]));
 }
@@ -134,7 +151,7 @@ export async function observeBaseBullPoolGuard(order:BullOrder,request:BullBaseC
     original.to?.toLowerCase()===order.terms.contract&&original.accessList?.length===0&&
     original.unsignedSerialized===request.unsigned_transaction&&
     original.data===new Interface(["function claim(address)"]).encodeFunctionData("claim",[request.token]));
-  const layout=layoutAuthority.verify(Object.freeze({...order}),Object.freeze({...request}));
+  const layout=verifyLayout(layoutAuthority,order,request);
   check(layout&&layout.contract===order.terms.contract&&bytes32.safeParse(layout.runtimeCodeHash).success&&
     ref.safeParse(layout.layoutRef).success&&layout.assetThenBeneficiary===true&&layout.onlyBeneficiaryCanDecrease===true&&
     layout.immutableCode===true,"BULL_BASE_POOL_LAYOUT_REQUIRED");
@@ -150,19 +167,20 @@ export async function observeBaseBullPoolGuard(order:BullOrder,request:BullBaseC
     rpc("eth_getTransactionCount",[request.sender,at]),rpc("eth_getStorageAt",[pinned.contract,slot,at]),
     rpc("eth_call",[{to:pinned.contract,data:owedAbi.encodeFunctionData("owed",[request.token,request.sender])},at]),
   ]);
-  const amount=uint.parse(request.amount_micro);
+  const amount=parseCheck(uint,request.amount_micro,"BULL_BASE_POOL_GUARD_MISMATCH");
   check(typeof code==="string"&&/^0x(?:[0-9a-fA-F]{2})+$/.test(code)&&keccak256(code)===pinned.runtimeCodeHash&&
-    beneficiaryCode==="0x"&&baseBullQuantity.parse(nonce)===BigInt(original.nonce)&&
+    beneficiaryCode==="0x"&&parseCheck(baseBullQuantity,nonce,"BULL_BASE_POOL_GUARD_MISMATCH")===BigInt(original.nonce)&&
     typeof stored==="string"&&/^0x[0-9a-fA-F]{64}$/.test(stored)&&BigInt(stored)===amount&&
     typeof getter==="string"&&/^0x[0-9a-fA-F]{64}$/.test(getter)&&BigInt(getter)===amount,
     "BULL_BASE_POOL_GUARD_MISMATCH");
   const canonical=await rpc("eth_getBlockByNumber",[hex(history.finalized_block_number),false]) as {hash?:unknown;number?:unknown};
-  check(canonical&&canonical.hash===history.finalized_block_hash&&baseBullQuantity.parse(canonical.number)===BigInt(history.finalized_block_number)&&
-    hash(layoutAuthority.verify(Object.freeze({...order}),Object.freeze({...request})))===hash(pinned));
-  return poolSchema.parse({request_id,credit_digest:request.credit_digest,beneficiary:request.sender,
+  check(canonical&&canonical.hash===history.finalized_block_hash&&
+    parseCheck(baseBullQuantity,canonical.number,"BULL_BASE_POOL_GUARD_MISMATCH")===BigInt(history.finalized_block_number)&&
+    hash(verifyLayout(layoutAuthority,order,request))===hash(pinned));
+  return parseCheck(poolSchema,{request_id,credit_digest:request.credit_digest,beneficiary:request.sender,
     asset:request.token,amount_micro:request.amount_micro,contract:pinned.contract,storage_slot:slot,runtime_code_hash:pinned.runtimeCodeHash,
     layout_ref:pinned.layoutRef,finalized_block_hash:history.finalized_block_hash,finalized_block_number:history.finalized_block_number,
-    beneficiary_nonce:original.nonce});
+    beneficiary_nonce:original.nonce},"BULL_BASE_POOL_GUARD_MISMATCH");
 }
 
 /** Build an offline conditional inclusion candidate from an exact signed,
@@ -187,9 +205,9 @@ export function prepareBaseBullValidityCandidate(original:OriginalSignedBaseRequ
     tx.unsignedSerialized===request.unsigned_transaction&&tx.accessList?.length===0&&
     tx.maxFeePerGas!==null&&tx.maxPriorityFeePerGas!==null&&tx.maxFeePerGas>0n&&
     tx.maxPriorityFeePerGas<=tx.maxFeePerGas&&tx.gasLimit>=21000n);
-  const additional=uint.parse(request.additional_fee_bound_wei),execution=tx.gasLimit*tx.maxFeePerGas;
+  const additional=parseCheck(uint,request.additional_fee_bound_wei),execution=tx.gasLimit*tx.maxFeePerGas;
   const ceiling=execution+additional+tx.value;
-  check(execution+additional<=uint.parse(request.max_gas_cost_wei)&&ceiling<=UINT256_MAX);
+  check(execution+additional<=parseCheck(uint,request.max_gas_cost_wei)&&ceiling<=UINT256_MAX);
   check(Number.isSafeInteger(window.firstBlock)&&Number.isSafeInteger(window.lastBlock)&&window.firstBlock>0&&
     window.lastBlock>=window.firstBlock&&window.lastBlock-window.firstBlock<=8);
   const predicates:BaseValidityPredicate[]=[
@@ -202,13 +220,13 @@ export function prepareBaseBullValidityCandidate(original:OriginalSignedBaseRequ
   let poolEvidence:string|null=null;
   if("schema" in request&&request.schema==="spawn.bull-base-credit-wallet-request.v1"){
     check(pool,"BULL_BASE_POOL_GUARD_REQUIRED");
-    const observation=poolSchema.parse(pool);
+    const observation=parseCheck(poolSchema,pool,"BULL_BASE_POOL_GUARD_MISMATCH");
     check(observation.request_id===request_id&&observation.credit_digest===request.credit_digest&&
       observation.beneficiary===request.sender&&observation.beneficiary_nonce===tx.nonce&&observation.asset===request.token&&
       observation.amount_micro===request.amount_micro&&observation.contract===tx.to.toLowerCase()&&
       window.firstBlock>observation.finalized_block_number,"BULL_BASE_POOL_GUARD_MISMATCH");
     predicates.push({type:"storage",params:{address:observation.contract,
-      slot:hex(BigInt(observation.storage_slot)),mask:hex(UINT256_MAX),op:"=",value:hex(uint.parse(observation.amount_micro))}});
+      slot:hex(BigInt(observation.storage_slot)),mask:hex(UINT256_MAX),op:"=",value:hex(parseCheck(uint,observation.amount_micro,"BULL_BASE_POOL_GUARD_MISMATCH"))}});
     poolEvidence=hash(observation);
   } else check(pool===undefined,"BULL_BASE_POOL_GUARD_MISMATCH");
   const body={schema:"spawn.bull-base-validity-candidate.v1" as const,reference:BASE_VALIDITY_REFERENCE,

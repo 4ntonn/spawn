@@ -228,9 +228,26 @@ export class BaseBullSigningMandates<Subject> {
   revoke(subject: Subject, grantId: string) {
     return this.atomic(() => {
       const retained = this.read(grantId);
-      check(retained && this.authority.canRevoke(subject, Object.freeze({ ...retained.pin.scope })) === true);
-      if (retained.row.revoked_at_ms === null)
-        this.sql.exec("UPDATE bull_base_sign_only_mandates_v1 SET revoked_at_ms=? WHERE grant_id=?", this.now(), grantId);
+      check(retained);
+      let allowed = false;
+      try {
+        allowed = this.authority.canRevoke(subject, Object.freeze({ ...retained.pin.scope })) === true;
+      } catch (error) {
+        if (error instanceof DomainError) throw error;
+        throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+      }
+      check(allowed);
+      if (retained.row.revoked_at_ms === null) {
+        let revokedAtMs: number;
+        try {
+          revokedAtMs = this.now();
+        } catch (error) {
+          if (error instanceof DomainError) throw error;
+          throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+        }
+        check(Number.isSafeInteger(revokedAtMs) && revokedAtMs > 0);
+        this.sql.exec("UPDATE bull_base_sign_only_mandates_v1 SET revoked_at_ms=? WHERE grant_id=?", revokedAtMs, grantId);
+      }
       return { grantId, requestId: retained.row.request_id, state: "revoked" as const };
     });
   }

@@ -35,8 +35,18 @@ export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
 export const historicalRatioSchema = z.object({
   numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,617})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
-}).strict().refine(v => BigInt(v.numerator).toString(2).replace("-", "").length <= 2048 &&
-  BigInt(v.denominator).toString(2).length <= 2048);
+}).strict().refine(v => {
+  // The kernel's rational() always emits the reduced form (zero as 0/1),
+  // and these ratios are hashed into attempt/cell/report identities: a
+  // non-reduced spelling of the same value would hash as a different
+  // attempt while comparing equal everywhere else.
+  const numerator = BigInt(v.numerator), denominator = BigInt(v.denominator);
+  let a = numerator < 0n ? -numerator : numerator, b = denominator;
+  while (b) { const rest = a % b; a = b; b = rest; }
+  return numerator.toString(2).replace("-", "").length <= 2048 &&
+    denominator.toString(2).length <= 2048 &&
+    (numerator === 0n ? denominator === 1n : a === 1n);
+});
 const raw = z.string().regex(/^(0|-?[1-9][0-9]{0,95})$/);
 const unsignedRaw = z.string().regex(/^(0|[1-9][0-9]{0,29})$/);
 const reason = z.string().regex(/^[A-Z0-9_:-]{1,160}$/);
@@ -90,7 +100,33 @@ export const historicalRegistrationSchema = z.object({
     intervals: z.literal("union-of-percentile-and-basic-over-both-methods"),
     p_value: z.literal("one-plus-null-centered-exceedances-over-2000"), correction: z.literal("Holm-complete-family"),
     family: z.array(researchId).length(10) }).strict(),
-}).strict();
+}).strict().refine(registration => {
+  // validateRegistration refuses all of these against a dataset, but the
+  // schema alone accepted them: splits out of train/calibration/final
+  // order, decisions before their split or inside the label+purge tail,
+  // overlapping splits inside the embargo, duplicated trailing offsets,
+  // one asset listed as both legs, and an inference family that is not
+  // the frozen ten contrasts in order. A registration is the frozen
+  // preregistration; none of those shapes can be validated or run.
+  const partitions = ["train", "calibration", "final"];
+  return registration.assets[0].asset_id !== registration.assets[1].asset_id &&
+    new Set(registration.trailing_offsets_ms).size ===
+      registration.trailing_offsets_ms.length &&
+    registration.inference.family.every((id, index) =>
+      id === HISTORICAL_FAMILY[index]) &&
+    registration.splits.every((split, index) =>
+      split.partition === partitions[index] &&
+      split.start_ms < split.end_ms &&
+      (index === 0 || split.start_ms >=
+        registration.splits[index - 1].end_ms + registration.embargo_ms) &&
+      split.decisions.every((at, decision) =>
+        at >= split.start_ms &&
+        at + registration.label_horizon_ms + registration.purge_ms <
+          split.end_ms &&
+        (decision === 0 ||
+          at > split.decisions[decision - 1] +
+            registration.label_horizon_ms)));
+});
 export type HistoricalRegistration = z.infer<typeof historicalRegistrationSchema>;
 
 export const historicalBalanceSchema = z.object({ asset_id: researchId, raw }).strict();
@@ -113,7 +149,52 @@ export const historicalAttemptSchema = z.object({
   net_equity: historicalRatioSchema.nullable(), period_return: historicalRatioSchema.nullable(),
   turnover_value: historicalRatioSchema, balances: z.array(historicalBalanceSchema).min(2).max(8),
   charges: z.array(charge).max(6), attempt_hash: researchHash,
-}).strict();
+}).strict().refine(attempt => {
+  // advanceCell derives comparable from exactly these three facts, and a
+  // valuation is complete exactly when it produced a net equity; a forged
+  // attempt must not claim comparability (which drives cell state and
+  // coverage) without them, or hide it when they are present.
+  if (attempt.comparable !== (attempt.costs_complete &&
+    attempt.valuation_complete && attempt.period_return !== null)) return false;
+  if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // Paired facts are set together: the day opening and its input hash, and
+  // the execution delay and its cost input. A fill requires its input
+  // hash, but the converse does not hold: advanceCell sets fillHash from
+  // the fill valuation pair before fill() runs, so a no_fill attempt
+  // legitimately carries the hash of the fill that was attempted and
+  // refused, with fill_at_ms still null.
+  if ((attempt.day_opening_equity === null) !==
+    (attempt.day_opening_input_hash === null)) return false;
+  if ((attempt.actual_delay_ms === null) !==
+    (attempt.cost_input_hash === null)) return false;
+  if (attempt.fill_at_ms !== null && attempt.fill_input_hash === null)
+    return false;
+  // policy only targets a positive weight, reduces to zero, and holds or
+  // refuses with no target.
+  const targetConsistent = attempt.action === "target"
+    ? attempt.target_weight_bps !== null && attempt.target_weight_bps > 0
+    : attempt.action === "reduce" ? attempt.target_weight_bps === 0
+    : attempt.target_weight_bps === null;
+  if (!targetConsistent) return false;
+  if (attempt.outcome === "filled" &&
+    !((attempt.action === "target" || attempt.action === "reduce") &&
+      attempt.fill_at_ms !== null && attempt.actual_delay_ms !== null &&
+      attempt.fill_at_ms === attempt.decision_at_ms + attempt.actual_delay_ms))
+    return false;
+  if (attempt.outcome === "held" &&
+    !(attempt.action === "hold" && attempt.fill_at_ms === null)) return false;
+  if (attempt.outcome === "no_fill" &&
+    !((attempt.action === "target" || attempt.action === "reduce") &&
+      attempt.fill_at_ms === null)) return false;
+  return attempt.feature_at_ms <= attempt.decision_at_ms &&
+    attempt.decision_at_ms < attempt.score_at_ms &&
+    (attempt.donor_at_ms === null ||
+      attempt.donor_at_ms < attempt.decision_at_ms) &&
+    (attempt.fill_at_ms === null ||
+      (attempt.fill_at_ms > attempt.decision_at_ms &&
+        attempt.fill_at_ms <= attempt.score_at_ms)) &&
+    attempt.risk_day === Math.floor(attempt.decision_at_ms / 86400000);
+});
 export type HistoricalAttempt = z.infer<typeof historicalAttemptSchema>;
 export const historicalCellSchema = z.object({
   version: z.literal("spawn.historical-cell.v1"), id: researchHash, registration_hash: researchHash,
@@ -122,7 +203,37 @@ export const historicalCellSchema = z.object({
   state: z.enum(["pending", "running", "complete", "partial", "incomparable", "failed"]), reason: reason.nullable(),
   initial_equity: historicalRatioSchema.nullable(), balances: z.array(historicalBalanceSchema).min(2).max(8),
   attempts: z.array(historicalAttemptSchema).max(HISTORICAL_LIMITS.decisions),
-}).strict();
+}).strict().refine(cell => {
+  // Only states createCells/advanceCell can reach: the cursor counts the
+  // attempts, whose indexes are their positions, and the cell balances are
+  // the last attempt's. Terminal comparability states are decided by how
+  // many attempts are comparable, so a forged "complete" cell must not
+  // smuggle incomparable attempts into coverage or inference pairing.
+  if (cell.cursor !== cell.attempts.length) return false;
+  if (!cell.attempts.every((attempt, index) => attempt.index === index))
+    return false;
+  if (cell.attempts.length &&
+    JSON.stringify(cell.balances) !==
+      JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
+    return false;
+  const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  if (cell.state === "pending")
+    return cell.cursor === 0 && cell.reason === null &&
+      cell.partition_input_hash === null && cell.initial_equity === null;
+  if (cell.cursor === 0 || cell.partition_input_hash === null) return false;
+  if (cell.state === "running") return cell.reason === null;
+  if (cell.state === "complete")
+    return cell.reason === null && comparable === cell.attempts.length &&
+      cell.initial_equity !== null &&
+      BigInt(cell.initial_equity.numerator) > 0n;
+  if (cell.state === "partial")
+    return cell.reason !== null && comparable > 0 &&
+      comparable < cell.attempts.length;
+  if (cell.state === "incomparable")
+    return cell.reason !== null && comparable === 0;
+  return cell.reason !== null &&
+    cell.attempts[cell.attempts.length - 1].outcome === "failed";
+});
 export type HistoricalCell = z.infer<typeof historicalCellSchema>;
 const fitSample = z.object({ at_ms: researchClock, attempt_hash: researchHash,
   achieved_base_weight_bps: z.number().int().min(0).max(10000).nullable(),
@@ -134,7 +245,16 @@ export const historicalFitSchema = z.object({
   samples: z.array(fitSample).min(1).max(HISTORICAL_LIMITS.decisions),
   target_weight_bps: z.number().int().min(0).max(10000).nullable(),
   scope: z.literal("static-training-average-not-dynamic-matching"), fit_hash: researchHash,
-}).strict();
+}).strict().refine(fit => fit.status === "frozen"
+  // freezeFit only freezes when every training sample has an achieved
+  // weight, and the target is the floor of their mean; assertFit checks
+  // only the unkeyed fit_hash, so a forged frozen fit could otherwise
+  // drive the training-average-exposure arm at an arbitrary target.
+  ? fit.reason === null && fit.target_weight_bps !== null &&
+    fit.samples.every(sample => sample.achieved_base_weight_bps !== null) &&
+    fit.target_weight_bps === Math.floor(fit.samples.reduce(
+      (total, sample) => total + sample.achieved_base_weight_bps!, 0) / fit.samples.length)
+  : fit.target_weight_bps === null && fit.reason !== null);
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
 const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
@@ -155,6 +275,30 @@ const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive",
 export type HistoricalContrastResult = z.infer<typeof contrastResult>;
 const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z.array(historicalRatioSchema).max(52),
   exceedances: z.number().int().min(0).max(1999) }).strict();
+type HistoricalTails = z.infer<typeof tails>;
+const ratioAtMost = (a: { numerator: string; denominator: string },
+  b: { numerator: string; denominator: string }) =>
+  BigInt(a.numerator) * BigInt(b.denominator) <= BigInt(b.numerator) * BigInt(a.denominator);
+// retainReplicate inserts every replicate into both tails (capped at the
+// tail size, kept sorted) and counts at most one exceedance per replicate.
+const tailConsistent = (tail: HistoricalTails, replicate: number) =>
+  tail.lower.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
+  tail.upper.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
+  tail.exceedances <= replicate &&
+  tail.lower.every((value, index) => index === 0 || ratioAtMost(tail.lower[index - 1], value)) &&
+  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
+// finishContrast fills every interval and p-value; unavailableContrast
+// nulls them all. Holm adjustment is applied only at the terminal state.
+const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
+  const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
+    result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
+    result.conservative_p];
+  return result.status === "descriptive"
+    ? result.reason === null && statistics.every(value => value !== null) &&
+      (terminal ? result.holm_adjusted_p !== null : result.holm_adjusted_p === null)
+    : result.reason !== null && statistics.every(value => value === null) &&
+      result.holm_adjusted_p === null;
+};
 export const historicalInferenceSchema = z.object({
   version: z.literal("spawn.historical-inference.v1"), registration_hash: researchHash,
   cells_hash: researchHash, state: z.enum(["pending", "running", "complete", "unavailable"]),
@@ -163,7 +307,29 @@ export const historicalInferenceSchema = z.object({
   results: z.array(contrastResult).max(10), reason: reason.nullable(),
   qualification: z.literal("synthetic_descriptive_only"), inference_qualification: z.literal("unavailable"),
   economic_claim: z.literal("unavailable"), live_execution_available: z.literal(false),
-}).strict();
+}).strict().refine(value => {
+  // Only states createInference/advanceInference can reach: summarize
+  // trusts a terminal inference's results for mechanical_success without
+  // re-checking contrast order or result status, so a forged "complete"
+  // inference must not smuggle unavailable results with passing statistics.
+  if (value.contrast_index !== value.results.length) return false;
+  if (!value.results.every((result, index) => result.id === HISTORICAL_FAMILY[index]))
+    return false;
+  const terminal = value.state === "complete" || value.state === "unavailable";
+  if (!value.results.every(result => resultConsistent(result, terminal))) return false;
+  if (!tailConsistent(value.block, value.replicate) ||
+    !tailConsistent(value.cluster, value.replicate)) return false;
+  if (value.state === "pending")
+    return value.contrast_index === 0 && value.replicate === 0 && value.reason === null;
+  if (value.state === "running")
+    return value.contrast_index < HISTORICAL_FAMILY.length &&
+      value.replicate < HISTORICAL_LIMITS.replicates && value.reason === null;
+  if (value.state === "complete")
+    return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
+      value.reason === null && value.results.every(result => result.status === "descriptive");
+  return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
+    value.reason !== null && value.results.some(result => result.status === "unavailable");
+});
 export type HistoricalInference = z.infer<typeof historicalInferenceSchema>;
 
 export const historicalReportSchema = z.object({
@@ -183,11 +349,84 @@ export const historicalReportSchema = z.object({
     timing: z.array(z.object({ decision_at_ms: researchClock, actual_delay_ms: z.number().int().nonnegative().nullable(),
       outcome: historicalAttemptSchema.shape.outcome, reason, input_hash: researchHash }).strict()).max(64),
     attempts_hash: researchHash, partition_input_hash: researchHash.nullable(),
-  }).strict()).min(1).max(HISTORICAL_LIMITS.cells),
+  }).strict().refine(summary => {
+    // summarizeCell counts outcomes from the attempts themselves, so the
+    // four named outcomes can never outnumber the attempts (the rest are
+    // held); a complete summary always carries its equities and
+    // drawdown, drawdown is a fraction of peak equity, aggregate charges
+    // are one sorted row per kind+asset, final exposures name each asset
+    // once, and a non-training arm's mismatch is against the fixed
+    // 5000 bps target. A forged summary must not inflate coverage counts
+    // or hide a complete cell's equities.
+    const chargeKeys = summary.aggregate_charges.map(
+      charge => `${charge.kind}:${charge.asset_id}`);
+    return summary.filled + summary.no_fills + summary.refused +
+        summary.failed <= summary.attempts &&
+      (summary.state !== "complete" || (summary.reason === null &&
+        summary.initial_equity !== null && summary.net_equity !== null &&
+        summary.maximum_drawdown !== null)) &&
+      (summary.maximum_drawdown === null ||
+        (BigInt(summary.maximum_drawdown.numerator) >= 0n &&
+          BigInt(summary.maximum_drawdown.numerator) <=
+            BigInt(summary.maximum_drawdown.denominator))) &&
+      new Set(summary.final_exposures.map(balance => balance.asset_id)).size ===
+        summary.final_exposures.length &&
+      chargeKeys.every((key, index) =>
+        index === 0 || chargeKeys[index - 1] < key) &&
+      (summary.mean_base_weight_bps !== null ||
+        summary.target_mismatch_bps === null) &&
+      (summary.arm === "training-average-exposure" ||
+        summary.mean_base_weight_bps === null ||
+        summary.target_mismatch_bps ===
+          summary.mean_base_weight_bps - 5000);
+  })).min(1).max(HISTORICAL_LIMITS.cells),
   inference: historicalInferenceSchema, economic_claim: z.literal("unavailable"),
   live_execution_available: z.literal(false), stress_attribution: z.literal("coupled-fee-and-minimum-delay-not-factorial"),
   exposure_comparator: z.literal("static-training-average-not-dynamic-matching"),
-}).strict();
+}).strict().refine(report => {
+  // summarize derives both verdicts from the cells and inference it
+  // embeds: family_complete needs a complete inference over the full
+  // 36-cell family at full coverage, and mechanical_success additionally
+  // needs every contrast to pass and the treatment to beat every final
+  // control on drawdown and net equity. A serialized report must not
+  // assert either verdict its own contents do not earn.
+  const family = new Set(report.cells.map(cell =>
+    `${cell.partition}:${cell.stress_id}:${cell.arm}`));
+  if (report.cells.length !== 36 || family.size !== 36) return false;
+  const familyComplete = report.inference.state === "complete" &&
+    report.cells.every(cell => cell.state === "complete" &&
+      cell.coverage_bps >= 10000);
+  if (report.family_complete !== familyComplete) return false;
+  const atMost = (a: { numerator: string; denominator: string },
+    b: { numerator: string; denominator: string }) =>
+    BigInt(a.numerator) * BigInt(b.denominator) <=
+      BigInt(b.numerator) * BigInt(a.denominator);
+  const greater = (a: { numerator: string; denominator: string },
+    b: { numerator: string; denominator: string }) => !atMost(a, b);
+  const contrastIds = new Set(report.inference.results.map(result => result.id));
+  const statisticsPass =
+    report.inference.results.length === HISTORICAL_FAMILY.length &&
+    contrastIds.size === HISTORICAL_FAMILY.length &&
+    report.inference.results.every(result => HISTORICAL_FAMILY.includes(result.id)) &&
+    report.inference.results.every(result =>
+      result.conservative_union !== null && result.holm_adjusted_p !== null &&
+      greater(result.conservative_union.low,
+        { numerator: "1", denominator: "10000" }) &&
+      atMost(result.holm_adjusted_p, { numerator: "1", denominator: "20" }));
+  const drawdownPass = HISTORICAL_STRESSES.every(stress => {
+    const selected = report.cells.filter(cell =>
+      cell.partition === "final" && cell.stress_id === stress.id);
+    const treatment = selected.find(cell => cell.arm === "sentiment-flow");
+    return treatment !== undefined && treatment.maximum_drawdown !== null &&
+      treatment.net_equity !== null && selected.every(cell =>
+        cell.maximum_drawdown !== null && cell.net_equity !== null &&
+        atMost(treatment.maximum_drawdown!, cell.maximum_drawdown) &&
+        (cell.arm === "sentiment-flow" ||
+          greater(treatment.net_equity!, cell.net_equity)));
+  });
+  return report.mechanical_success ===
+    (familyComplete && statisticsPass && drawdownPass);
+});
 export type HistoricalReport = z.infer<typeof historicalReportSchema>;
 export const historicalCellSummarySchema = historicalReportSchema.shape.cells.element;
 export type HistoricalCellSummary = z.infer<typeof historicalCellSummarySchema>;

@@ -249,6 +249,22 @@ export const run = z
           message: "run.error.code must match the latest attempt error_code",
         });
       }
+      if (
+        attempt &&
+        (value.state === "succeeded" ||
+          value.state === "failed" ||
+          value.state === "cancelled") &&
+        (attempt.state === "succeeded" ||
+          attempt.state === "failed" ||
+          attempt.state === "cancelled") &&
+        attempt.state !== value.state
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["state"],
+          message: "run.state must match the latest attempt state",
+        });
+      }
     }
     const error =
       value.error ??
@@ -378,6 +394,37 @@ export const runDiagnostics = z.object({
           path: ["diagnostic", "settlement", "settled_micro_usd"],
           message:
             "runDiagnostics call diagnostic.settlement.settled_micro_usd must match spent_micro_usd",
+        },
+      )
+      // Settlement is the act of charging an amount against the hold:
+      // a call that already reads settled while neither spent_micro_usd
+      // nor the settlement projection names an amount states that funds
+      // moved without naming how much (the same rule characterJob
+      // applies to a settled reservation). Either spelling may carry
+      // the amount, as before; an unsettled call may not know it yet.
+      .refine(
+        (call) =>
+          call.state !== "settled" ||
+          call.spent_micro_usd !== null ||
+          call.diagnostic.settlement !== undefined,
+        {
+          path: ["spent_micro_usd"],
+          message:
+            "Settled runDiagnostics call must carry spent_micro_usd or a settlement",
+        },
+      )
+      // The settlement projection is written after both settlement
+      // commits, so it cannot ride beside a call that has not settled:
+      // a reserved, dispatched, outcome-unknown or released call
+      // carrying one reports a settlement that never happened.
+      .refine(
+        (call) =>
+          call.state === "settled" ||
+          call.diagnostic.settlement === undefined,
+        {
+          path: ["diagnostic", "settlement"],
+          message:
+            "Only a settled runDiagnostics call may carry a settlement",
         },
       ),
     )
@@ -551,6 +598,28 @@ export const memory = z.object({
         message:
           "memory.provenance.attempt_id must contain visible text when present",
       }),
+  ).refine(
+    (entries) =>
+      new Set(
+        entries.map((entry) =>
+          JSON.stringify(
+            [entry.kind, entry.id, entry.run_id, entry.attempt_id].map(
+              (part) =>
+                part === undefined
+                  ? null
+                  : part
+                      // Padding alias only at the edges: interior
+                      // characters (a tab, a ZWNJ in a Persian id)
+                      // are part of the opaque identifier and stay.
+                      .replace(
+                        /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
+                        "",
+                      ),
+            ),
+          ),
+        ),
+      ).size === entries.length,
+    { message: "Duplicate provenance entry in memory.provenance" },
   ),
 });
 // All public objects are deliberately allowlisted; unknown/private fields are stripped.

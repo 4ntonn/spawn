@@ -593,6 +593,29 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       'example-agent mcp add spawn --url HtTpS://evil.example.com/mcp',
       /setup_command_endpoint_mismatch/,
     ],
+    // Shell spelling must not hide the joined word from the scans: a
+    // backslash escape or quote concatenation still passes the drifted
+    // endpoint, client id, or callback port to the host.
+    [
+      'example-agent mcp add spawn --url https\\://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      'example-agent mcp add spawn --url "https"://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      `example-agent mcp add --client\\-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_client_id_mismatch/,
+    ],
+    [
+      `example-agent mcp add --callback\\-port 9999 spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_callback_port_mismatch/,
+    ],
+    [
+      `example-agent mcp add --callback-port="27950"junk spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_callback_port_mismatch/,
+    ],
     [
       `example-agent mcp add --client-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_client_id_mismatch/,
@@ -665,6 +688,7 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
   for (const setupCommand of [
     `example-agent mcp add --client-id example-agent --callback-port 27950 spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT} --oauth-client-id=example-agent`,
+    'example-agent mcp add spawn --url https\\://spawnbackrooms.com/api/v1/external-work/mcp --client\\-id example-agent',
     `example-agent mcp add --callback-port "27950" spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add --callback-port='27950' spawn ${SPAWN_MCP_ENDPOINT}`,
     // The declared endpoint itself in uppercase scheme/host spelling is
@@ -1253,6 +1277,52 @@ test('rejects https hosts that are not valid DNS hostnames', () => {
     'https://example.com./callback',
     'https://8.8.8.8/callback',
     `https://${'a'.repeat(63)}.com/callback`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+});
+
+test('rejects https hosts whose final label cannot be a delegated TLD', () => {
+  // The invalid-DNS-name gate checked every label against the generic
+  // label grammar, so a final label that cannot be a delegated TLD
+  // passed: TLDs are letters only (ccTLD/gTLD) or xn-- punycode, hence
+  // example.x, example.c0m, example.1a and example.co-m can never
+  // resolve publicly or carry a publicly trusted certificate.
+  for (const uri of [
+    'https://example.x/callback',
+    'https://example.c0m/callback',
+    'https://example.1a/callback',
+    'https://example.co-m/callback',
+    'https://example.c0m./callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ docs_url: 'https://example.c0m/docs' }),
+      ALLOWED_SCOPES,
+    ),
+    /docs_url_invalid/,
+  );
+  // Digit-bearing subdomains, two-letter TLDs and punycode TLDs stay valid.
+  for (const uri of [
+    'https://123.example.com/callback',
+    'https://example.co/callback',
+    'https://example.xn--p1ai/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(

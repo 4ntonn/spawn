@@ -90,6 +90,27 @@ class RunnerInputValidationTest(unittest.TestCase):
         )
         self.assertEqual([clip["title"] for clip in clips], ["exactly one second"])
 
+    def test_from_shorts_title_falls_back_to_hook_when_not_visible_text(self):
+        job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        frame = {"width": 1920, "height": 1080}
+        clips = runner._from_shorts(
+            [
+                {"start": 0.0, "end": 4.0, "title": "   ", "hook": "hook wins"},
+                {"start": 5.0, "end": 9.0, "title": "\u200b\u2060", "hook": "blank title"},
+                {"start": 10.0, "end": 14.0, "title": {"x": 1}, "hook": "not a string"},
+                {"start": 15.0, "end": 19.0, "title": True},
+                {"start": 20.0, "end": 24.0, "title": "  padded title  ", "hook": "unused"},
+            ],
+            transcript,
+            job,
+            frame,
+        )
+        self.assertEqual(
+            [clip["title"] for clip in clips],
+            ["hook wins", "blank title", "not a string", None, "padded title"],
+        )
+
     def test_ass_skips_non_dict_bool_and_nonfinite_captions(self):
         ass = runner._ass(
             [

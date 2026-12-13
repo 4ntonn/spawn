@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DomainError } from "../common";
+import { DomainError, parseCommissioningJson } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
 import { boundedBytes } from "./request-body";
 
@@ -99,7 +99,14 @@ async function loadCatalog(read: typeof fetch) {
       throw new Error("Bull registry unavailable");
     }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    // Duplicate keys must refuse, not collapse last-wins: a registry
+    // carrying two supportedChains (or agreement contracts) would be
+    // qualified as the second while a reader that keeps the first sees
+    // a different registry. Same guard the Bull hiring-evidence reader
+    // already applies to its provider response.
+    return parseCommissioningJson(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
   }
 
   const [registry, project, x402, tokenTrade] = await Promise.all([

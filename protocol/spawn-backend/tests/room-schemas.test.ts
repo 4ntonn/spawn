@@ -123,7 +123,7 @@ describe("workflow step budget caps are numeric micro-USD", () => {
 
 describe("failed workflow steps carry an error_code", () => {
   it("rejects a failed step with a missing or blank-rendering error_code", () => {
-    for (const error_code of [null, "", " ", "\u200b", "\u2800"]) {
+    for (const error_code of [null, "", " ", "\u200b", "\u2800", "\uFFF9", "\u{13430}", "\u0000"]) {
       const parsed = workflow.safeParse(
         makeWorkflow({
           state: "failed",
@@ -190,6 +190,58 @@ describe("failed workflow steps carry an error_code", () => {
         }),
       ).success,
     ).toBe(true);
+  });
+});
+
+describe("terminal workflow steps are not still active", () => {
+  it("rejects a terminal workflow with a running or awaiting-input step", () => {
+    for (const state of ["succeeded", "failed", "cancelled"] as const) {
+      for (const stepState of ["running", "awaiting_input"] as const) {
+        const parsed = workflow.safeParse(
+          makeWorkflow({
+            state,
+            steps: [{ ...step("step-1", "role-1"), state: stepState }],
+          }),
+        );
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.issues).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                path: ["steps", 0, "state"],
+                message:
+                  "terminal workflow steps must not still be running or awaiting input",
+              }),
+            ]),
+          );
+        }
+      }
+    }
+  });
+
+  it("accepts terminal workflows with settled or never-started steps", () => {
+    for (const [state, stepState] of [
+      ["succeeded", "succeeded"],
+      ["failed", "failed"],
+      ["failed", "pending"],
+      ["cancelled", "queued"],
+      ["running", "running"],
+    ] as const) {
+      expect(
+        workflow.safeParse(
+          makeWorkflow({
+            state,
+            steps: [
+              {
+                ...step("step-1", "role-1"),
+                state: stepState,
+                error_code: stepState === "failed" ? "provider_timeout" : null,
+              },
+            ],
+          }),
+        ).success,
+      ).toBe(true);
+    }
   });
 });
 

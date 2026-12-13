@@ -54,6 +54,27 @@ describe("canonical expansion budget", () => {
     expect(canonical({ "a\nb": 1 })).toBe('{"a\\nb":1}');
   });
 
+  it("charges number leaves at their encoded length", () => {
+    // A maximum-length number encodes to 23 characters but was charged
+    // one unit per visit: 20 shared arrays around it visit about 2.1M
+    // nodes (inside the 2,097,152 budget) yet materialize roughly 27M
+    // characters. Charging the encoded form refuses it like the string
+    // DAG above.
+    let dag: unknown = 1.7976931348623157e308;
+    for (let i = 0; i < 20; i++) dag = [dag, dag];
+    expect(() => canonical(dag)).toThrow(TypeError);
+    expect(() => hash(dag)).toThrow(TypeError);
+    // Ordinary numbers, booleans, null, and boxed primitives still
+    // encode exactly as JSON.stringify does.
+    expect(canonical([1.5, -0, 1e21, true, false, null])).toBe(
+      "[1.5,0,1e+21,true,false,null]",
+    );
+    expect(canonical([Number.NaN, Number.POSITIVE_INFINITY])).toBe(
+      "[null,null]",
+    );
+    expect(canonical([new Number(2), new Boolean(true)])).toBe("[2,true]");
+  });
+
   it("still encodes ordinary, shared, and large legitimate inputs", () => {
     const shared = { b: 2, a: 1 };
     expect(canonical([shared, shared])).toBe(

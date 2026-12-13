@@ -231,7 +231,12 @@ def _seconds_to_ms(value: object) -> int | None:
     scaled = seconds * 1000
     if not math.isfinite(scaled):
         return None
-    return int(round(scaled))
+    # Match transcript._milliseconds (half-up), not round()'s banker's
+    # rounding: normalize_transcript rounds segment boundaries half-up and
+    # then validates these word boundaries against them, so an exact
+    # half-millisecond word start (0.0625s = 62.5ms) rounded down to 62
+    # fell before its 63ms segment start and dropped every word timing.
+    return int(math.floor(scaled + .5))
 
 
 def _coerce_ms(value: object) -> int | None:
@@ -253,7 +258,10 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     raw_segments = payload.get("segments")
     segment_list = raw_segments if isinstance(raw_segments, list) else []
     segments = []
-    for segment in segment_list[:512]:
+    # The 512 cap is on retained segments (below), so blank or invalid
+    # segments must not consume it: scan up to the same input bound
+    # normalize_transcript enforces, then keep the earliest 512 retained.
+    for segment in segment_list[:16_384]:
         if not isinstance(segment, dict):
             continue
         start = _seconds_to_ms(segment.get("start", 0))
@@ -373,12 +381,26 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         # be rendered and only consumes a max_clips slot.
         if start < 0 or end - start < 1000:
             continue
-        title = short.get("title") or short.get("hook")
+        # The upstream title/hook are display text, not arbitrary values:
+        # a non-string title was stringified ("True", "{'x': 1}") and a
+        # whitespace- or blank-rendering-only title blocked the hook
+        # fallback while displaying as nothing. Take the first candidate
+        # whose retained (stripped, 120-character) form has visible text,
+        # like the malformed-row handling above; otherwise no title.
+        title = next(
+            (
+                candidate.strip()[:120]
+                for candidate in (short.get("title"), short.get("hook"))
+                if isinstance(candidate, str)
+                and has_visible_text(candidate.strip()[:120])
+            ),
+            None,
+        )
         clips.append(
             {
                 "in_ms": start,
                 "out_ms": end,
-                "title": str(title)[:120] if title else None,
+                "title": title,
                 "captions": _captions_between(transcript, start, end),
                 "crop": _center_crop(frame, job["aspect"]),
                 "face_track": None,

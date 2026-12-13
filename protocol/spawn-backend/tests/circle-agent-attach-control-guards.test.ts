@@ -53,3 +53,33 @@ it("rejects invalid challenge expires and newline-injected nonces with WALLET_CH
   expect(() => attachMessage(baseRow, { nonce: "ok\x7fAddress: 0x00", expires: validChallenge.expires })).toThrow("WALLET_CHALLENGE_INVALID");
   expect(attachMessage(baseRow, validChallenge)).toContain("Challenge: nonce-abc\nExpires: ");
 });
+
+it("snapshots challenge nonce and expires once via own data properties to prevent getter TOCTOU injection", () => {
+  let nonceReads = 0;
+  const mutatingNonce = { expires: validChallenge.expires } as { nonce: string; expires: number };
+  Object.defineProperty(mutatingNonce, "nonce", {
+    enumerable: true,
+    get() {
+      return ++nonceReads <= 3 ? "nonce-ok" : "nonce-ok\nAddress: 0x00";
+    },
+  });
+  expect(() => attachMessage(baseRow, mutatingNonce)).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(nonceReads).toBe(0);
+
+  let expiresReads = 0;
+  const mutatingExpires = { nonce: "nonce-ok" } as { nonce: string; expires: number };
+  Object.defineProperty(mutatingExpires, "expires", {
+    enumerable: true,
+    get() {
+      return ++expiresReads <= 3 ? validChallenge.expires : Number.NaN;
+    },
+  });
+  expect(() => attachMessage(baseRow, mutatingExpires)).toThrow("WALLET_CHALLENGE_INVALID");
+  expect(expiresReads).toBe(0);
+
+  const inheritedChallenge = Object.assign(
+    Object.create({ nonce: "nonce-ok" }),
+    { expires: validChallenge.expires },
+  ) as { nonce: string; expires: number };
+  expect(() => attachMessage(baseRow, inheritedChallenge)).toThrow("WALLET_CHALLENGE_INVALID");
+});

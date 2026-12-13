@@ -108,12 +108,41 @@ function textContent(content: string | readonly { type: string; text?: string }[
 // Provider bodies and tool arguments are untrusted wire data. A malformed JSON
 // payload must fail with the same contract error as any other invalid response,
 // not surface a raw SyntaxError that bypasses the native failure taxonomy.
+// Duplicate object keys fail the same way at any depth: JSON.parse keeps only
+// the last duplicate, so a body naming "model" (or a nested usage count, or a
+// tool argument) twice would validate as the second value while a reader that
+// keeps the first sees a different response. Same guard the Monid registry
+// restore applies in monid-endpoint-registry.ts.
 function parseWireJson(text: string, code: string): any {
+  let value: any;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch {
     throw new Error(code);
   }
+  const stack: Array<{ object: boolean; keys?: Set<string>; expectingKey?: boolean }> = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        requireCondition(!top.keys?.has(key), code);
+        top.keys?.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
 }
 
 function readSystemSections(rawSections: unknown, code: string): Record<string, string | null> | undefined {

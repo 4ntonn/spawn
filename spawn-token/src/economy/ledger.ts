@@ -105,6 +105,26 @@ export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeRec
   requireCondition(canonicalJson(previous)===canonicalJson(candidateReceipt),'FEE_RECEIPT_CONFLICT');
   return alreadyNormalized?ledger:frozen({binding:snapshot.binding,policy:snapshot.storedPolicy,receipts:snapshot.receipts.map(item=>frozen(item))});
  }
+ // verifyEconomyFeeReceipt admits exactly one distribution event per
+ // transaction, so a signature is one distribution however the flattened
+ // inner-instruction list positions that event: a provider reporting more
+ // inner instructions before it (the graduated transfer leg) shifts
+ // event_index and the receipt_id embedding it, and keying replay on either
+ // would count the same lamports twice. A same-signature candidate that is
+ // the stored distribution apart from those coordinates (and the policy
+ // version it was re-verified under) replays idempotently; any other
+ // same-signature claim is already accounted. Stored ledgers keep the old
+ // coordinate rule in requireLedger, so a ledger written before this check
+ // stays readable instead of becoming invalid.
+ const sameSignature=snapshot.receipts.find(item=>item.network===candidateReceipt.network&&item.transaction_signature===candidateReceipt.transaction_signature);
+ if(sameSignature){
+  const distribution=(r:FinalizedFeeReceipt)=>{const {receipt_id:_id,event_index:_index,policy_version:_version,...rest}=r;return rest;};
+  // At the stored coordinate a different receipt_id stays the conflict it
+  // has always been; only a shifted coordinate can be the same distribution
+  // re-observed, and only when every other field still matches.
+  requireCondition(sameSignature.event_index!==candidateReceipt.event_index&&canonicalJson(distribution(sameSignature))===canonicalJson(distribution(candidateReceipt)),'FEE_SOURCE_ALREADY_ACCOUNTED');
+  return alreadyNormalized?ledger:frozen({binding:snapshot.binding,policy:snapshot.storedPolicy,receipts:snapshot.receipts.map(item=>frozen(item))});
+ }
  requireCondition(candidateReceipt.policy_version===snapshot.normalizedPolicy.version,'FEE_IDENTITY_MISMATCH');
  requireReceiptAmounts(candidateReceipt);
  requireCondition(!snapshot.receipts.some(item=>sourceCoordinate(item)===sourceCoordinate(candidateReceipt)),'FEE_SOURCE_ALREADY_ACCOUNTED');

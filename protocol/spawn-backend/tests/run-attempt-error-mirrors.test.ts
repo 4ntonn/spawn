@@ -164,4 +164,63 @@ describe("run top-level attempt_id/error mirrors", () => {
       );
     }
   });
+
+  it("rejects a terminal run whose latest attempt ended the opposite way", () => {
+    for (const [state, attemptState] of [
+      ["succeeded", "failed"],
+      ["failed", "succeeded"],
+      ["cancelled", "succeeded"],
+      ["cancelled", "failed"],
+    ] as const) {
+      const parsed = run.safeParse({
+        ...baseRun,
+        state,
+        error: null,
+        attempts: [
+          { attempt_id: "att_1", number: 1, state: attemptState, error_code: null },
+        ],
+      });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["state"],
+              message: "run.state must match the latest attempt state",
+            }),
+          ]),
+        );
+      }
+    }
+  });
+
+  it("accepts matching terminal states, a retrying run, and a truncated history", () => {
+    for (const [state, attemptState] of [
+      ["succeeded", "succeeded"],
+      ["failed", "failed"],
+      ["running", "failed"],
+    ] as const) {
+      expect(
+        run.safeParse({
+          ...baseRun,
+          state,
+          error: null,
+          attempts: [
+            { attempt_id: "att_1", number: 1, state: attemptState, error_code: null },
+          ],
+        }).success,
+      ).toBe(true);
+    }
+    expect(
+      run.safeParse({
+        ...baseRun,
+        state: "succeeded",
+        error: null,
+        attempt_count: 2,
+        attempts: [
+          { attempt_id: "att_1", number: 1, state: "failed", error_code: null },
+        ],
+      }).success,
+    ).toBe(true);
+  });  
 });

@@ -32,6 +32,18 @@ test("compatibility spellings of a room name share a key", () => {
   assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
 });
 
+test("fraction-slash and keycap spellings of a room name share a key", () => {
+  // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2 and leaves
+  // the keycap mark U+20E3 behind; both still read as the plain spelling,
+  // like the circled digit above and the workflow-tag / look-name keys.
+  assert.equal(roomNameKey("Room 1/2"), roomNameKey("Room \u00bd"));
+  assert.equal(roomNameKey("Room a/b"), roomNameKey("Room a\u2044b"));
+  assert.equal(roomNameKey("Room 1"), roomNameKey("Room 1\ufe0f\u20e3"));
+  assert.equal(roomNameKey("Room 1"), roomNameKey("Room 1\ufe0e\u20e3"));
+  assert.notEqual(roomNameKey("Room 1/2"), roomNameKey("Room 1/3"));
+  assert.notEqual(roomNameKey("Room 1"), roomNameKey("Room 2\ufe0f\u20e3"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));

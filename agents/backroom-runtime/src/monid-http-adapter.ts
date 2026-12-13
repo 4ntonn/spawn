@@ -129,12 +129,75 @@ function requirePlainObject(raw: unknown, code: string): asserts raw is Record<s
   if (!isPlainObject(raw)) throw new Error(code);
 }
 
+/**
+ * Parse a provider response body, rejecting duplicate object keys at any
+ * depth. JSON.parse keeps only the last duplicate, so a run response naming
+ * "status" (or a card naming "price") twice would validate as the second
+ * value while a reader that keeps the first sees a different outcome. Same
+ * guard the endpoint registry applies when restoring its records.
+ */
+function parseProviderJson(text: string): unknown {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is not JSON.');
+  }
+  const stack: Array<{ object: boolean; keys?: Set<string>; expectingKey?: boolean }> = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (top.keys?.has(key)) {
+          throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body has a duplicate object key.');
+        }
+        top.keys?.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 /** Stable JSON: object keys sorted recursively, so digests are reproducible.
  * Bounded like the contracts.ts canonicalJson (fixed by #1390): depth at most
  * 32 and a 1,000,000-unit output budget, so a provider-supplied value nested
  * thousands deep — or a shared-object DAG — cannot throw a raw RangeError
  * out of inspect()/digest paths that promise typed MonidAdapterError
  * failures. A value past either bound is malformed provider data. */
+// The budget bounds the encoded output, so charge a string at its JSON
+// escaped length, not its raw length: a control character encodes as six
+// characters (\u0000), so charging raw length let an escaped payload
+// materialize roughly six times the budget. Count without materializing
+// the escaped form first.
+function jsonStringLength(value: string): number {
+  let length = 2; // the surrounding quotes
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 ||
+        code === 0x0a || code === 0x0c || code === 0x0d) length += 2;
+    else if (code < 0x20) length += 6;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { length += 2; i++; }
+      else length += 6; // a lone surrogate encodes as \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) length += 6;
+    else length += 1;
+  }
+  return length;
+}
+
 export function canonicalJson(value: unknown): string {
   let budget = 1_000_000;
   const charge = (units: number): void => {
@@ -148,14 +211,14 @@ export function canonicalJson(value: unknown): string {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON depth bound.');
     }
     charge(1);
-    if (typeof input === 'string') charge(input.length);
+    if (typeof input === 'string') charge(jsonStringLength(input));
     if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
     if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
     const record = input as Record<string, unknown>;
     const keys = Object.keys(record).sort();
     return `{${keys
       .map((key) => {
-        charge(key.length);
+        charge(jsonStringLength(key) + 1);
         return `${JSON.stringify(key)}:${encode(record[key], depth + 1)}`;
       })
       .join(',')}}`;
@@ -726,7 +789,17 @@ export class MonidHttpAdapter {
    * and notes are never consulted here — they are data, not instructions.
    */
   private validateRunInput(input: MonidRunInput | undefined, endpoint: string): MonidRunInput | undefined {
-    if (input === undefined) return undefined;
+    const placeholders = monidPathPlaceholders(endpoint);
+    if (input === undefined) {
+      // Omitting input entirely is not the same as an endpoint without
+      // placeholders: /users/{id} with no input at all skipped the
+      // missing-pathParam check below and sent a paid run the provider
+      // cannot route, while input: { pathParams: {} } was refused.
+      if (placeholders.length > 0) {
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run is missing pathParam "${placeholders[0]}".`);
+      }
+      return undefined;
+    }
     if (!isPlainObject(input)) throw new MonidAdapterError('MONID_VALIDATION_FAILED', 'Monid run input must be an object.');
     const keys = Object.keys(input);
     if (keys.some((key) => key !== 'body' && key !== 'queryParams' && key !== 'pathParams')) {
@@ -738,7 +811,6 @@ export class MonidHttpAdapter {
     if (jsonSize(input) > 65_536) {
       throw new MonidAdapterError('MONID_VALIDATION_FAILED', 'Monid run input exceeds 64 KiB.');
     }
-    const placeholders = monidPathPlaceholders(endpoint);
     const pathParams = input.pathParams ?? {};
     for (const key of Object.keys(pathParams)) {
       if (!placeholders.includes(key)) {
@@ -746,8 +818,17 @@ export class MonidHttpAdapter {
       }
     }
     for (const name of placeholders) {
-      if (!(name in pathParams)) {
+      // Own keys only: `in` also sees Object.prototype, so a placeholder
+      // named {toString} or {constructor} passed with pathParams: {}.
+      if (!Object.hasOwn(pathParams, name)) {
         throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run is missing pathParam "${name}".`);
+      }
+      // Key presence is not a usable value: { id: undefined } has the own
+      // key, but JSON serialisation drops it, and ''/null/42/{} cannot fill
+      // a path segment either. Require a non-empty string per placeholder.
+      const value = pathParams[name];
+      if (typeof value !== 'string' || value.length === 0) {
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be a non-empty string.`);
       }
     }
     return input;
@@ -825,8 +906,29 @@ export class MonidHttpAdapter {
     const price = raw['price'];
     if (!isPlainObject(price)) throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect has no price (${source}).`);
     const docUrl = typeof raw['docUrl'] === 'string' ? raw['docUrl'] : undefined;
-    if (docUrl !== undefined && !docUrl.startsWith('https://')) {
-      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
+    if (docUrl !== undefined) {
+      // A prefix check alone accepts "https://" with no host, a
+      // credential-bearing "https://user:pass@host/..." and spellings the
+      // URL parser silently rewrites (raw spaces, tabs/newlines it strips,
+      // backslashes it reads as slashes), so the retained docUrl would not
+      // be the link that was checked. Require a parseable https URL naming
+      // a host, carrying no credentials, in its raw form.
+      let parsedDocUrl: URL | undefined;
+      try {
+        parsedDocUrl = new URL(docUrl);
+      } catch {
+        parsedDocUrl = undefined;
+      }
+      if (
+        !parsedDocUrl ||
+        parsedDocUrl.protocol !== 'https:' ||
+        !parsedDocUrl.hostname ||
+        parsedDocUrl.username ||
+        parsedDocUrl.password ||
+        /[\s\\\u0000-\u001f\u007f]/.test(docUrl)
+      ) {
+        throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
+      }
     }
     const input = isPlainObject(raw['input']) ? raw['input'] : {};
     const requiredBodyFields = extractRequiredFields(input['body']);
@@ -1029,12 +1131,7 @@ export class MonidHttpAdapter {
     if (response.text.trim() === '') {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is empty.');
     }
-    let json: unknown;
-    try {
-      json = JSON.parse(response.text) as unknown;
-    } catch {
-      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is not JSON.');
-    }
+    const json = parseProviderJson(response.text);
     if (response.status === 429) {
       throw this.errorFromBody('MONID_RATE_LIMITED', 'Monid rate limit reached.', 429, json, undefined, retryAfterFrom(headers));
     }
