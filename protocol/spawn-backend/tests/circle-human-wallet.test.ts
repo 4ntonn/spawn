@@ -195,6 +195,28 @@ describe("human Circle original user and wallet provisioning",()=>{
     await expect(store.reconcile(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");
     expect(store.status(subject)?.address).toBe(address);
   });
+  it("maps malformed or zero wallet addresses and throwing host callbacks to DomainError(409)",async()=>{
+    await store.start(subject);complete=true;
+    for(const badAddress of ["not-an-address","0x"+"00".repeat(20)]){
+      mutateWallet={address:badAddress};
+      await expect(store.reconcile(subject)).rejects.toThrow(
+        expect.objectContaining({code:"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH",status:409}),
+      );
+      expect(store.status(subject)?.address).toBeNull();
+    }
+    const throwingResolve=new CircleHumanWalletProvisioning(sql,fn=>sql.transaction(fn),{
+      ...host,resolve:()=>{throw new Error("resolve-boom");},
+    },profile);
+    expect(()=>throwingResolve.status(subject)).toThrow(
+      expect.objectContaining({code:"CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED",status:409}),
+    );
+    const throwingApiKey=new CircleHumanWalletProvisioning(sql,fn=>sql.transaction(fn),{
+      ...host,apiKey:()=>{throw new Error("apikey-boom");},
+    },profile);
+    await expect(throwingApiKey.reconcile(subject)).rejects.toThrow(
+      expect.objectContaining({code:"CIRCLE_HUMAN_WALLET_PROVIDER_REQUIRED",status:409}),
+    );
+  });
   it("does not disclose SDK credentials after session switch or completed challenge",async()=>{
     await store.start(subject);
     challengePending=false;await expect(store.presentation(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_CHALLENGE_NOT_PENDING");
