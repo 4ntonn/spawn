@@ -164,4 +164,24 @@ describe("research-local-capacity input and single-read guards", () => {
       db.close();
     }
   });
+
+  it("advances one page per namespace even when a scope is repeated", () => {
+    const { db, sql } = makeSql();
+    try {
+      db.exec(`CREATE TABLE research_thread_v1(ns TEXT, thread TEXT, body TEXT);
+        CREATE TABLE research_outbox_v1(ns TEXT, id TEXT, thread TEXT, seq INTEGER, target TEXT, packet TEXT, state TEXT, attempts INTEGER);`);
+      const insert = db.prepare("INSERT INTO research_outbox_v1 VALUES(?,?,?,?,?,?,?,?)");
+      for (let i = 0; i < 200; i++)
+        insert.run("main", "delivery-" + String(i).padStart(3, "0"), "thread-" + i, 1, "author", "{}", "delivered", 1);
+      // Three entries naming one namespace must still advance a single
+      // 64-row page, not three pages (192 rows) in one call.
+      prepareLocalResearchCapacity(sql, [["outbox", "main"], ["outbox", "main"], ["outbox", "main"]]);
+      const indexed = db.prepare("SELECT COUNT(*) AS n FROM research_capacity_v1 WHERE kind=? AND ns=?").get("outbox", "main") as { n: number };
+      expect(indexed.n).toBe(64);
+      const cursor = db.prepare("SELECT complete FROM research_capacity_cursor_v1 WHERE kind=? AND ns=?").get("outbox", "main") as { complete: number };
+      expect(cursor.complete).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
 });
