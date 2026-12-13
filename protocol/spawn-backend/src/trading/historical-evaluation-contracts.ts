@@ -113,7 +113,52 @@ export const historicalAttemptSchema = z.object({
   net_equity: historicalRatioSchema.nullable(), period_return: historicalRatioSchema.nullable(),
   turnover_value: historicalRatioSchema, balances: z.array(historicalBalanceSchema).min(2).max(8),
   charges: z.array(charge).max(6), attempt_hash: researchHash,
-}).strict();
+}).strict().refine(attempt => {
+  // advanceCell derives comparable from exactly these three facts, and a
+  // valuation is complete exactly when it produced a net equity; a forged
+  // attempt must not claim comparability (which drives cell state and
+  // coverage) without them, or hide it when they are present.
+  if (attempt.comparable !== (attempt.costs_complete &&
+    attempt.valuation_complete && attempt.period_return !== null)) return false;
+  if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // Paired facts are set together: the day opening and its input hash, and
+  // the execution delay and its cost input. A fill requires its input
+  // hash, but the converse does not hold: advanceCell sets fillHash from
+  // the fill valuation pair before fill() runs, so a no_fill attempt
+  // legitimately carries the hash of the fill that was attempted and
+  // refused, with fill_at_ms still null.
+  if ((attempt.day_opening_equity === null) !==
+    (attempt.day_opening_input_hash === null)) return false;
+  if ((attempt.actual_delay_ms === null) !==
+    (attempt.cost_input_hash === null)) return false;
+  if (attempt.fill_at_ms !== null && attempt.fill_input_hash === null)
+    return false;
+  // policy only targets a positive weight, reduces to zero, and holds or
+  // refuses with no target.
+  const targetConsistent = attempt.action === "target"
+    ? attempt.target_weight_bps !== null && attempt.target_weight_bps > 0
+    : attempt.action === "reduce" ? attempt.target_weight_bps === 0
+    : attempt.target_weight_bps === null;
+  if (!targetConsistent) return false;
+  if (attempt.outcome === "filled" &&
+    !((attempt.action === "target" || attempt.action === "reduce") &&
+      attempt.fill_at_ms !== null && attempt.actual_delay_ms !== null &&
+      attempt.fill_at_ms === attempt.decision_at_ms + attempt.actual_delay_ms))
+    return false;
+  if (attempt.outcome === "held" &&
+    !(attempt.action === "hold" && attempt.fill_at_ms === null)) return false;
+  if (attempt.outcome === "no_fill" &&
+    !((attempt.action === "target" || attempt.action === "reduce") &&
+      attempt.fill_at_ms === null)) return false;
+  return attempt.feature_at_ms <= attempt.decision_at_ms &&
+    attempt.decision_at_ms < attempt.score_at_ms &&
+    (attempt.donor_at_ms === null ||
+      attempt.donor_at_ms < attempt.decision_at_ms) &&
+    (attempt.fill_at_ms === null ||
+      (attempt.fill_at_ms > attempt.decision_at_ms &&
+        attempt.fill_at_ms <= attempt.score_at_ms)) &&
+    attempt.risk_day === Math.floor(attempt.decision_at_ms / 86400000);
+});
 export type HistoricalAttempt = z.infer<typeof historicalAttemptSchema>;
 export const historicalCellSchema = z.object({
   version: z.literal("spawn.historical-cell.v1"), id: researchHash, registration_hash: researchHash,
