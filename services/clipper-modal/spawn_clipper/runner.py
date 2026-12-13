@@ -258,7 +258,10 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     raw_segments = payload.get("segments")
     segment_list = raw_segments if isinstance(raw_segments, list) else []
     segments = []
-    for segment in segment_list[:512]:
+    # The 512 cap is on retained segments (below), so blank or invalid
+    # segments must not consume it: scan up to the same input bound
+    # normalize_transcript enforces, then keep the earliest 512 retained.
+    for segment in segment_list[:16_384]:
         if not isinstance(segment, dict):
             continue
         start = _seconds_to_ms(segment.get("start", 0))

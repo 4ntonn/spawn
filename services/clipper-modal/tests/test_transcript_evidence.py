@@ -40,6 +40,12 @@ class TranscriptEvidenceTest(unittest.TestCase):
         self.assertEqual(evidence["evidence"]["retained_segments"], 1800)
         self.assertEqual(evidence["evidence"]["scope"], "returned_transcript")
 
+    def test_blank_segments_do_not_consume_the_retained_segment_cap(self):
+        segments = [{"start": i, "end": i + .5, "text": "  "} for i in range(512)]
+        segments.append({"start": 600, "end": 601, "text": "Real speech."})
+        value = _transcript({"language": "en", "segments": segments}, 1_800_000)
+        self.assertEqual([s["text"] for s in value["segments"]], ["Real speech."])
+
     def test_preserves_complete_long_text_and_multibyte_accounting(self):
         text = "This complete thought must survive. " * 40 + "終了。"
         value = normalized({"segments": [{"start": 1, "end": 30, "text": text}]})
