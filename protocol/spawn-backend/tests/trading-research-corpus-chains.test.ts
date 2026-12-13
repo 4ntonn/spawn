@@ -53,5 +53,13 @@ describe("research corpus revision chains", () => {
     const skipped = clone();
     skipped.records[1].revision = 3;
     expect(researchCorpusPartSchema.safeParse(skipped).success).toBe(false);
+    // A null parent is only the first revision: a lone later revision,
+    // or a later revision beside its root, still has no chain link.
+    const loneLater = clone();
+    loneLater.records = [record("record-2", "lineage-1", 2, null)];
+    expect(researchCorpusPartSchema.safeParse(loneLater).success).toBe(false);
+    const unlinkedLater = clone();
+    unlinkedLater.records[1].parent_id = null;
+    expect(researchCorpusPartSchema.safeParse(unlinkedLater).success).toBe(false);
   });
 });

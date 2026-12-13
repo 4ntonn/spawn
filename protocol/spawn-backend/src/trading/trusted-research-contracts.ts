@@ -124,10 +124,15 @@ export const researchCorpusPartSchema = z.object({
   return byId.size === part.records.length &&
     new Set(part.records.map(record => `${record.lineage}:${record.revision}`))
       .size === part.records.length &&
-    part.records.every(record => record.parent_id === null ||
-      (byId.has(record.parent_id) &&
-        byId.get(record.parent_id)!.lineage === record.lineage &&
-        byId.get(record.parent_id)!.revision === record.revision - 1));
+    part.records.every(record =>
+      // A null parent spells the first revision: a later revision with
+      // no parent has no link back to revision 1, however unique its
+      // lineage revision is.
+      (record.revision === 1) === (record.parent_id === null) &&
+      (record.parent_id === null ||
+        (byId.has(record.parent_id) &&
+          byId.get(record.parent_id)!.lineage === record.lineage &&
+          byId.get(record.parent_id)!.revision === record.revision - 1)));
 });
 export type ResearchCorpusPart = z.infer<typeof researchCorpusPartSchema>;
 export const researchSourceSchema = z.object({
