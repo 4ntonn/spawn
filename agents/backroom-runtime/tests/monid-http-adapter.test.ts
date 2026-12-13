@@ -585,3 +585,29 @@ test('provider responses with duplicate JSON keys are refused, not last-wins', a
   });
   assert.equal(result.kind, 'completed');
 });
+
+test('inspect refuses a docUrl that is not a host-naming https URL', async () => {
+  const body = fixture('inspect-exa-search').response.body as Record<string, unknown>;
+  // The old check was a bare "https://" prefix test, so each of these was
+  // retained verbatim as the endpoint's documentation link: no host at
+  // all, embedded credentials, a raw space, and a backslash spelling the
+  // URL parser rewrites to a different authority.
+  for (const docUrl of [
+    'https://',
+    'https://user:pass@docs.exa.ai/reference/search',
+    'https://docs.exa.ai/reference search',
+    'https://docs.exa.ai\\reference',
+  ]) {
+    const { transport } = transportFor('inspect-exa-search', { body: { ...body, docUrl } });
+    await assert.rejects(
+      () => new MonidHttpAdapter(transport).inspect('exa', '/search'),
+      (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+      docUrl,
+    );
+  }
+  // An ordinary documentation link with a port, query and fragment stays.
+  const docUrl = 'https://docs.exa.ai:8443/reference/search?x=1#top';
+  const { transport } = transportFor('inspect-exa-search', { body: { ...body, docUrl } });
+  const inspected = await new MonidHttpAdapter(transport).inspect('exa', '/search');
+  assert.equal(inspected.docUrl, docUrl);
+});
