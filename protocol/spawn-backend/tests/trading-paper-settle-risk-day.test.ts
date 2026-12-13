@@ -39,6 +39,7 @@ describe("settleDecision risk day binding", () => {
     input.snapshot.mark!.valid_until_ms = OPEN + 60_000;
     input.quote_observations = [];
 
+    const before = JSON.parse(JSON.stringify(state));
     const prepared = prepareDecision(state, "attempt_risk_day", input);
     expect(prepared.attempt.accepted_quote).toBeNull();
     expect(prepared.attempt.reservation).toBeNull();
@@ -56,6 +57,11 @@ describe("settleDecision risk day binding", () => {
     expect(thrown).toBeInstanceOf(DomainError);
     expect((thrown as DomainError).code).toBe("TRADING_RISK_DAY_MISSING");
     expect((thrown as DomainError).status).toBe(500);
+    // The refusal happens before the state is advanced: the portfolio
+    // handed in is untouched.
+    expect(state.as_of_ms).toBe(before.as_of_ms);
+    expect(state.revision).toBe(before.revision);
+    expect(state).toEqual(before);
   });
 
   it("refuses with a typed error when the portfolio has no risk_days record", () => {
