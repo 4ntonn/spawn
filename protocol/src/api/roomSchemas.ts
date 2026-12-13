@@ -722,8 +722,7 @@ export const workflow = z.object({
     }
     if (
       step.state === "failed" &&
-      (step.error_code === null ||
-        !/[^\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/u.test(step.error_code))
+      (step.error_code === null || !hasVisibleReasonText(step.error_code))
     ) {
       ctx.addIssue({
         code: "custom",
