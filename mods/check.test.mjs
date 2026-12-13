@@ -908,7 +908,41 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(animated.status, 0, animated.stderr);
     rmSync(join(modDir, "preview.webp"));
-    // An ANMF frame with no image subchunk after its header is not a
+    // VP8X flags must agree with the chunks present: ICC, EXIF and XMP
+  // flags name their chunks, an ALPH chunk needs the alpha flag, and
+  // the reserved flag bits stay clear.
+  const webpChunk = (type, payload = []) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(payload.length);
+    return Buffer.concat([Buffer.from(type), size, Buffer.from(payload), ...(payload.length % 2 ? [Buffer.from([0])] : [])]);
+  };
+  const vp8xWebp = (flags, chunks) => {
+    const body = Buffer.concat([Buffer.from("WEBP"), webpChunk("VP8X", [flags, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ...chunks]);
+    const riff = Buffer.alloc(8);
+    riff.write("RIFF");
+    riff.writeUInt32LE(body.length, 4);
+    return Buffer.concat([riff, body]);
+  };
+  const vp8lChunk = webpChunk("VP8L", [0x2f, 0, 0, 0, 0]);
+  for (const [label, preview, status] of [
+    ["ICC flag without ICCP", vp8xWebp(0x20, [vp8lChunk]), 1],
+    ["ICCP without ICC flag", vp8xWebp(0, [webpChunk("ICCP"), vp8lChunk]), 1],
+    ["EXIF flag without EXIF", vp8xWebp(0x08, [vp8lChunk]), 1],
+    ["EXIF without EXIF flag", vp8xWebp(0, [webpChunk("EXIF"), vp8lChunk]), 1],
+    ["XMP flag without XMP", vp8xWebp(0x04, [vp8lChunk]), 1],
+    ["XMP without XMP flag", vp8xWebp(0, [webpChunk("XMP "), vp8lChunk]), 1],
+    ["ALPH without alpha flag", vp8xWebp(0, [webpChunk("ALPH"), vp8lChunk]), 1],
+    ["reserved VP8X flag bit", vp8xWebp(0x40, [vp8lChunk]), 1],
+    ["ICC flag with ICCP", vp8xWebp(0x20, [webpChunk("ICCP"), vp8lChunk]), 0],
+    ["EXIF flag with EXIF after image", vp8xWebp(0x08, [vp8lChunk, webpChunk("EXIF")]), 0],
+    ["XMP flag with XMP after image", vp8xWebp(0x04, [vp8lChunk, webpChunk("XMP ")]), 0],
+  ]) {
+    writeFileSync(join(modDir, "preview.webp"), preview);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+    assert.equal(result.status, status, label + ": " + result.stdout + result.stderr);
+    rmSync(join(modDir, "preview.webp"));
+  }
+  // An ANMF frame with no image subchunk after its header is not a
     // preview, even with ANIM present.
     writeFileSync(
       join(modDir, "preview.webp"),
