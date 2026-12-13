@@ -282,11 +282,19 @@ test('run validates input shape and cross-field constraints before calling', asy
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{toString}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: undefined } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: '' } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: 42 } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: { nested: 'x' } } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, tag: 'has#hash' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, idempotencyKey: 'x'.repeat(256) }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, maxCost: -1 }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, maxCost: 0.0000001 }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   assert.equal(calls.length, 0);
+  // A non-empty string value still fills the placeholder and reaches transport.
+  const ok = await adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { id: 'user-1' } } });
+  assert.equal(ok.kind, 'completed');
+  assert.equal(calls.length, 1);
 });
 
 test('run refuses an unqualified route or a bound-breaking maxCost before calling', async () => {

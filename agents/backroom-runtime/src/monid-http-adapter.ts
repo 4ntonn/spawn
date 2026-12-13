@@ -760,6 +760,13 @@ export class MonidHttpAdapter {
       if (!Object.hasOwn(pathParams, name)) {
         throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run is missing pathParam "${name}".`);
       }
+      // Key presence is not a usable value: { id: undefined } has the own
+      // key, but JSON serialisation drops it, and ''/null/42/{} cannot fill
+      // a path segment either. Require a non-empty string per placeholder.
+      const value = pathParams[name];
+      if (typeof value !== 'string' || value.length === 0) {
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run pathParam "${name}" must be a non-empty string.`);
+      }
     }
     return input;
   }
