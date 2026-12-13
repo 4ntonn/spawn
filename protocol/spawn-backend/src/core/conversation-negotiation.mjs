@@ -79,7 +79,7 @@ function visibleText(x, singleLine = false) {
   // U+3164/U+FFA0 Hangul fillers) survive trim() and render as nothing,
   // so they cannot be the visible text either; same set the Backroom
   // catalogue guard strips.
-  check(x.replace(/[\u200B\u200C\u200D\u2800\u115F\u1160\u3164\uFFA0]/g, '').trim().length > 0);
+  check(x.replace(/[\u200B\u200C\u200D\u2800\u115F\u1160\u3164\uFFA0]|\p{Mn}|\p{Me}/gu, '').trim().length > 0);
   check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
   return x;
 }

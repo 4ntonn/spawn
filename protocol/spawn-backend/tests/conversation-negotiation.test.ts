@@ -392,11 +392,21 @@ describe("conversation negotiation conformance", () => {
       for (const [index, body] of [" ", "\u200C", "\u2800", "A\u202EB", "A\u0007B"].entries()) {
         expect(errorOf(() => conv.send({ conversation_id: id, idempotency_key: `bad-${index}`, body }, sa))).toBe("CONVERSATION_INVALID");
       }
+      // Mark-only bodies (Mn/Me) render blank and must refuse, while a
+      // base letter carrying combining marks still sends.
+      for (const [index, body] of ["\u034F", "\uFE0F", "\u17B4"].entries()) {
+        expect(errorOf(() => conv.send({ conversation_id: id, idempotency_key: `mark-${index}`, body }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      const cafe = conv.send({ conversation_id: id, idempotency_key: "cafe", body: "Cafe\u0301" }, sa);
+      expect(cafe).toBeTruthy();
       // A joiner inside visible text and ordinary multiline prose still send.
       const m = conv.send({ conversation_id: id, idempotency_key: "m1", body: "A\u200CB\nsecond line" }, sa);
       conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
       const requested = conv.request({ conversation_id: id, idempotency_key: "r1", transcript_hash: m.transcript_hash, scope }, sa);
       for (const result of [" ", "\u200D", "A\u202EB"]) {
+        expect(errorOf(() => conv.submitResult(requested.request_id, result, sb))).toBe("CONVERSATION_INVALID");
+      }
+      for (const result of ["\u034F", "\uFE0F", "\u17B4"]) {
         expect(errorOf(() => conv.submitResult(requested.request_id, result, sb))).toBe("CONVERSATION_INVALID");
       }
       expect(conv.submitResult(requested.request_id, "The retained evidence.", sb).state).toBe("submitted");
