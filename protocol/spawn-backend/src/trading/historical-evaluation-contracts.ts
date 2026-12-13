@@ -251,7 +251,7 @@ export const historicalFitSchema = z.object({
   // times never go backwards; a reordered sample list is not the fit
   // the training cell produced (its mean would still match).
   fit.samples.every((sample, index) =>
-    index === 0 || sample.at_ms >= fit.samples[index - 1].at_ms) &&
+    index === 0 || sample.at_ms > fit.samples[index - 1].at_ms) &&
   (fit.status === "frozen"
   // freezeFit only freezes when every training sample has an achieved
   // weight, and the target is the floor of their mean; assertFit checks

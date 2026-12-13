@@ -20,15 +20,17 @@ const fit = (overrides: Record<string, unknown> = {}) => ({
 describe("historical fit sample order", () => {
   it("keeps samples in decision order", () => {
     expect(historicalFitSchema.safeParse(fit()).success).toBe(true);
-    expect(historicalFitSchema.safeParse(fit({
-      samples: [sample(1000, 1000), sample(1000, 2001)],
-    })).success).toBe(true);
   });
 
   it("refuses samples that go backwards in time", () => {
     // Same samples, same mean target: only the order is wrong.
     expect(historicalFitSchema.safeParse(fit({
       samples: [sample(2001, 2001), sample(1000, 1000)],
+    })).success).toBe(false);
+    // Registration decisions strictly increase, so two samples at one
+    // decision time are not a fit the kernel produced either.
+    expect(historicalFitSchema.safeParse(fit({
+      samples: [sample(1000, 1000), sample(1000, 2001)],
     })).success).toBe(false);
     expect(historicalFitSchema.safeParse(fit({
       status: "unavailable",
