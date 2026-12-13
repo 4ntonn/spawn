@@ -554,6 +554,9 @@ describe("synthetic resampling mechanics without inference or economic qualifica
     expect(report.cells).toHaveLength(36);
     expect(report.qualification).toEqual(RESEARCH_FIXTURE_QUALIFICATION);
     expect(() => summarize(registration, cells, fit, inference, summaries.slice(1))).toThrow("HISTORICAL_SUMMARY_MISMATCH");
+    const forged = summaries.map((summary, index) => index ? summary :
+      { ...summary, coverage_bps: summary.coverage_bps === 10000 ? 0 : 10000 });
+    expect(() => summarize(registration, cells, fit, inference, forged)).toThrow("HISTORICAL_SUMMARY_MISMATCH");
   }, 120_000);
 
   it("makes undeclared dependence unavailable and keeps the registered family unchanged", () => {
