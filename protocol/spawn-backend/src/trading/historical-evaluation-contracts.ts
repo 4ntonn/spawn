@@ -366,9 +366,15 @@ export const historicalReportSchema = z.object({
     // with net_return exactly net_equity / initial_equity - 1.
     const timingCounts = (outcome: string) =>
       summary.timing.filter(row => row.outcome === outcome).length;
+    // A complete cell's equities are positive (summarizeCell only
+    // completes on positive initial equity, and the last attempt's net
+    // equity is positive); without that the cross-multiplied identity
+    // is vacuous at zero initial equity and pins no return at all.
     const netReturnExact = summary.state !== "complete" ||
       (summary.net_return !== null && summary.net_equity !== null &&
         summary.initial_equity !== null &&
+        BigInt(summary.initial_equity.numerator) > 0n &&
+        BigInt(summary.net_equity.numerator) > 0n &&
         BigInt(summary.net_return.numerator) *
             BigInt(summary.net_equity.denominator) *
             BigInt(summary.initial_equity.numerator) ===

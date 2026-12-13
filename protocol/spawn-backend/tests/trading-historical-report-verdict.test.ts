@@ -68,10 +68,11 @@ const report = (overrides: Record<string, unknown> = {}) => ({
 describe("historical report verdicts", () => {
   it("keeps a report whose contents earn both verdicts, and one that earns neither", () => {
     expect(historicalReportSchema.safeParse(report()).success).toBe(true);
-    const incomplete = cells();
-''    incomplete[0] = { ...incomplete[0], state: "partial" as never,
-      reason: "HISTORICAL_INCOMPLETE_COMPARABILITY", coverage_bps: 5000,
-      net_equity: null, net_return: null, maximum_drawdown: null };
+    const incomplete = cells().map((cell, i) => i === 0
+      ? { ...cell, state: "partial" as const,
+          reason: "HISTORICAL_INCOMPLETE_COMPARABILITY", coverage_bps: 5000,
+          net_equity: null, net_return: null, maximum_drawdown: null }
+      : cell);
     expect(historicalReportSchema.safeParse(report({
       cells: incomplete, family_complete: false, mechanical_success: false,
     })).success).toBe(true);
@@ -101,9 +102,15 @@ describe("historical report verdicts", () => {
     const foreign = report();
     foreign.inference.results[9] = result("not-a-family-contrast");
     expect(historicalReportSchema.safeParse(foreign).success).toBe(false);
+    // Beaten treatment: final 900 on initial 1000 earns -1/10, so the
+    // report parses with mechanical_success false and refuses true.
     const beaten = cells().map(cell =>
       cell.partition === "final" && cell.arm === "sentiment-flow"
-        ? { ...cell, net_equity: ratio("900") } : cell);
+        ? { ...cell, net_equity: ratio("900"), net_return: ratio("-1", "10") }
+        : cell);
+    expect(historicalReportSchema.safeParse(report({
+      cells: beaten, mechanical_success: false,
+    })).success).toBe(true);
     expect(historicalReportSchema.safeParse(report({
       cells: beaten,
     })).success).toBe(false);

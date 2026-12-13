@@ -93,5 +93,14 @@ describe("historical cell summary consistency", () => {
       state: "partial", reason: "HISTORICAL_INCOMPLETE_COMPARABILITY",
       net_equity: null, net_return: null, maximum_drawdown: null,
     })).success).toBe(true);
+    // Zero equities make the return identity vacuous: any net_return
+    // would satisfy it, and no complete cell carries them.
+    expect(historicalCellSummarySchema.safeParse(summary({
+      initial_equity: ratio("0"), net_equity: ratio("0"),
+      net_return: ratio("5"),
+    })).success).toBe(false);
+    expect(historicalCellSummarySchema.safeParse(summary({
+      net_equity: ratio("0"), net_return: ratio("-1"),
+    })).success).toBe(false);
   });
 });
