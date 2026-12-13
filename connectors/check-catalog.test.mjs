@@ -842,3 +842,35 @@ test('bounded read returns the identity of the same handle it read', async () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('interlinear annotation and Egyptian format controls do not bind an identity', () => {
+  // U+FFF9-U+FFFB and U+13430-U+1343F render as nothing yet are not
+     // Default_Ignorable_Code_Point, so the visible-text strip never removes
+     // them: a blank-only owner_id binds a capture whose authority was never
+     // identified, and "fixture<U+13430>owner" binds as a distinct owner that
+     // renders as "fixtureowner". backrooms/check.mjs and mods/check.mjs
+     // refuse the same set in catalogue names; open PR #1753 refuses a
+     // different invisible/control set in this same function but does not
+     // cover either range.
+     const { contract, capture } = fixture();
+  for (const blank of ['\uFFF9', '\uFFFA', '\uFFFB', '\u{13430}', '\u{1343F}']) {
+    const blankOwner = structuredClone(capture);
+    blankOwner.before.owner_id = blank;
+    blankOwner.after = structuredClone(blankOwner.before);
+    assert.throws(() => checkCatalog(blankOwner, contract), /identity_binding_missing/, JSON.stringify(blank));
+    const blankRoom = structuredClone(capture);
+    blankRoom.before.room_ids = [blank];
+    blankRoom.after = structuredClone(blankRoom.before);
+    assert.throws(() => checkCatalog(blankRoom, contract), /identity_sets_invalid/, JSON.stringify(blank));
+  }
+  for (const spoof of ['\uFFF9', '\u{13430}', '\u{13435}', '\u{1343F}']) {
+    const owner = structuredClone(capture);
+    owner.before.owner_id = `fixture${spoof}owner`;
+    owner.after = structuredClone(owner.before);
+    assert.throws(() => checkCatalog(owner, contract), /identity_binding_missing/, JSON.stringify(spoof));
+    const room = structuredClone(capture);
+    room.before.room_ids = [`r${spoof}1`];
+    room.after = structuredClone(room.before);
+    assert.throws(() => checkCatalog(room, contract), /identity_sets_invalid/, JSON.stringify(spoof));
+  }
+});
