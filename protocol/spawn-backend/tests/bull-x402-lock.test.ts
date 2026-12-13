@@ -369,4 +369,25 @@ describe("Bull x402 original direct terminal discovery (synthetic RPC)",()=>{
       expect(x.journal.read(n,auth)?.candidate?.funding_transaction_hash).toBe(funding);
     }finally{x.sql.db.close();}
   });
+  it("fails closed with typed DomainError on throwing/non-function pin readers and malformed/revoked journals",async()=>{
+    const x=terminalFixture();try{
+      await expect(
+        x.discover(x.rpc,auth,()=>{throw new Error("pin store offline");}),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      await expect(
+        x.discover(x.rpc,auth,null as unknown as ()=>typeof x.pin),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      const revokedJournal=Proxy.revocable(x.journal,{});
+      revokedJournal.revoke();
+      await expect(
+        x.discover(x.rpc,auth,()=>x.pin,revokedJournal.proxy),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      await expect(
+        x.discover(x.rpc,auth,()=>x.pin,null as unknown as BullX402NonceJournal),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+    }finally{x.sql.db.close();}
+  });
 });
