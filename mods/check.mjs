@@ -282,6 +282,14 @@ async function main() {
       let hasPngPlte = false;
       let pngPlteCount = 0;
       let pngPlteLength = 0;
+      let pngPlteMisplaced = false;
+      let pngBkgdCount = 0;
+      let pngBkgdLength = 0;
+      let pngBkgdIndex = 0;
+      let pngBkgdMisplaced = false;
+      let pngHistCount = 0;
+      let pngHistLength = 0;
+      let pngHistMisplaced = false;
       let hasPngDuplicateIhdr = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
