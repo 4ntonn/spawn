@@ -725,6 +725,28 @@ export const workflow = z.object({
         message: "succeeded workflow steps must not carry an error_code",
       });
     }
+    // execution.max_budget_micro_usd is the consented ceiling for the
+    // whole workflow, so a single step capped above it is authorized
+    // beyond that consent (the same sub-cap rule creatorProposal applies
+    // to its per-call maximum). A draft without execution consent yet
+    // keeps its planned step caps unbounded. Compare as BigInt so long
+    // amounts keep full precision, and only once both spellings are
+    // canonical, so a malformed amount reports its format issue instead
+    // of throwing here.
+    if (
+      value.execution &&
+      /^(0|[1-9]\d*)$/.test(step.budget_cap_micro_usd) &&
+      /^[1-9]\d*$/.test(value.execution.max_budget_micro_usd) &&
+      BigInt(step.budget_cap_micro_usd) >
+        BigInt(value.execution.max_budget_micro_usd)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "budget_cap_micro_usd"],
+        message:
+          "workflow step budget_cap_micro_usd must not exceed execution.max_budget_micro_usd",
+      });
+    }
   }
 });
 export const association = z
