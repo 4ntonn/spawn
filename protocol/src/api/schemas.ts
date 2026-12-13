@@ -129,7 +129,18 @@ export const run = z
             "error_code",
             "run.attempts error_code must contain visible text when present",
           ).nullable(),
-        }),
+        }).refine(
+          // A succeeded attempt names no failure: the run-level rule
+          // (succeeded run, no error) and the workflow-step rule both
+          // reject success beside an error_code, and every fixture
+          // succeeded attempt carries null.
+          (attempt) =>
+            attempt.state !== "succeeded" || attempt.error_code === null,
+          {
+            path: ["error_code"],
+            message: "A succeeded attempt must not carry an error_code",
+          },
+        ),
       )
       .refine(
         (items) =>
