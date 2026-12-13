@@ -163,6 +163,17 @@ export const historicalAttemptSchema = z.object({
   // the fill valuation pair before fill() runs, so a no_fill attempt
   // legitimately carries the hash of the fill that was attempted and
   // refused, with fill_at_ms still null.
+  // advanceCell builds balances from a Map keyed by asset, charges one
+  // row per kind (venue/native plus the four cost kinds), and cluster
+  // ids from a sorted Set. A duplicated balance row would be counted by
+  // equity() but collapsed by quantities() on the next advance, and a
+  // duplicated charge kind or cluster id double-counts cost/membership.
+  if (new Set(attempt.balances.map(balance => balance.asset_id)).size !==
+    attempt.balances.length) return false;
+  if (new Set(attempt.charges.map(charge => charge.kind)).size !==
+    attempt.charges.length) return false;
+  if (!attempt.cluster_ids.every((id, index) =>
+    index === 0 || attempt.cluster_ids[index - 1] < id)) return false;
   if ((attempt.day_opening_equity === null) !==
     (attempt.day_opening_input_hash === null)) return false;
   if ((attempt.actual_delay_ms === null) !==
