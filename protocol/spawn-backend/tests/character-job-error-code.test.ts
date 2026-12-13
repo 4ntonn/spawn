@@ -43,6 +43,42 @@ describe("characterJob error_code matches terminal state", () => {
     ).toBe(true);
   });
 
+  it("rejects a completed job with no artifacts", () => {
+    const parsed = characterJob.safeParse({
+      ...baseJob,
+      state: "completed" as const,
+      error_code: null,
+      artifact_ids: [],
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success)
+      expect(
+        parsed.error.issues.some(
+          (issue) =>
+            issue.path.join(".") === "artifact_ids" &&
+            issue.message ===
+              "completed character jobs must carry at least one artifact_id",
+        ),
+      ).toBe(true);
+    expect(
+      characterJob.safeParse({
+        ...baseJob,
+        state: "completed" as const,
+        error_code: null,
+      }).success,
+    ).toBe(true);
+    for (const state of ["in_progress", "cancelled", "expired"] as const) {
+      expect(
+        characterJob.safeParse({
+          ...baseJob,
+          state,
+          error_code: null,
+          artifact_ids: [],
+        }).success,
+      ).toBe(true);
+    }
+  });
+
   it("rejects a failed job without a visible error_code", () => {
     for (const error_code of [null, "", " ", "\u200b", "\u2800"]) {
       const parsed = characterJob.safeParse({
