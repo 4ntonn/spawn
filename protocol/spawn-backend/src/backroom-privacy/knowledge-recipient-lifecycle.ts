@@ -48,8 +48,48 @@ export interface KnowledgeRecipientPort {
 }
 const hex = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{64}$/.test(x);
 const opaque = (x: unknown): x is string => typeof x === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(x);
+function snapshotDataFields<K extends string>(value: unknown, keys: readonly K[]): Record<K, unknown> | null {
+  try {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Reflect.ownKeys(value).length !== keys.length) {
+      return null;
+    }
+    const out = Object.create(null) as Record<K, unknown>;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable || !("value" in desc)) return null;
+      out[key] = desc.value;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
 const pinKey = (x: SourcePin) => `${x.releaseDigest}:${x.revisionDigest}`;
-const validPin = (x: SourcePin) => !!x && typeof x === "object" && !Array.isArray(x) && hex(x.releaseDigest) && hex(x.revisionDigest);
+function snapshotPin(x: unknown): SourcePin | null {
+  const fields = snapshotDataFields(x, ["releaseDigest", "revisionDigest"]);
+  if (!fields || !hex(fields.releaseDigest) || !hex(fields.revisionDigest)) return null;
+  return { releaseDigest: fields.releaseDigest, revisionDigest: fields.revisionDigest };
+}
+const validPin = (x: SourcePin) => snapshotPin(x) !== null;
+function snapshotScope(x: unknown): RecipientScope | null {
+  const fields = snapshotDataFields(x, ["ownerId", "projectId", "childId"]);
+  if (!fields || !opaque(fields.ownerId) || !opaque(fields.projectId) || !opaque(fields.childId)) return null;
+  return { ownerId: fields.ownerId, projectId: fields.projectId, childId: fields.childId };
+}
+function snapshotSources(pins: unknown): SourcePin[] | null {
+  if (!Array.isArray(pins) || pins.length > 128) return null;
+  const out: SourcePin[] = [];
+  for (let i = 0; i < pins.length; i++) {
+    if (!Object.hasOwn(pins, i)) return null;
+    const desc = Object.getOwnPropertyDescriptor(pins, i);
+    if (!desc?.enumerable || !("value" in desc)) return null;
+    const pin = snapshotPin(desc.value);
+    if (!pin) return null;
+    if (i > 0 && !(pinKey(out[i - 1]!) < pinKey(pin))) return null;
+    out.push(pin);
+  }
+  return out;
+}
 const intersects = (a: readonly SourcePin[], b: readonly SourcePin[]) => {
   const keys = new Set(b.map(pinKey));
   return a.some(pin => keys.has(pinKey(pin)));
@@ -80,8 +120,8 @@ function safeClone<T>(value: T): { ok: true; value: T } | { ok: false } {
 }
 export function initialRecipientState(candidate: string, sources: readonly SourcePin[]): RecipientState {
   const clonedSources = safeClone(sources);
-  if (!hex(candidate) || !clonedSources.ok || !validSources(clonedSources.value) || clonedSources.value.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
-  const normalized = clonedSources.value.map(pin => ({ releaseDigest: pin.releaseDigest, revisionDigest: pin.revisionDigest }));
+  const normalized = clonedSources.ok ? snapshotSources(clonedSources.value) : null;
+  if (!hex(candidate) || !normalized || normalized.length === 0) throw Error("INVALID_RECIPIENT_GENESIS");
   return { initialCandidate: candidate, initialSources: normalized, epoch: 0, known: normalized.map(pin => ({ ...pin })), blocked: [], pending: null, accepted: null };
 }
 /** This is only the local correction gate. The canonical host must additionally
@@ -116,15 +156,83 @@ function commandIdentity(command: RecipientCommand): [string,string] {
   if (command.kind === "accept") return [`accept:${command.id}`, JSON.stringify([command.candidate,command.predecessor,command.epoch,command.reviewReceipt,command.revision,command.acceptanceReceipt,command.authorityReceipt])];
   return [`correction:${command.id}`, JSON.stringify([pinKey(command.target),command.noticeReceipt,command.authorityReceipt,command.correction,command.replacement && pinKey(command.replacement)])];
 }
-function validCommand(c: RecipientCommand): boolean {
-  if (!c || typeof c !== "object" || Array.isArray(c) || !opaque(c.id)) return false;
-  if (c.kind === "review") {
-    const r = c.review;
-    return !!r && typeof r === "object" && !Array.isArray(r) && hex(r.candidate) && (r.predecessor === null || hex(r.predecessor)) && validEpoch(r.epoch) && validSources(r.sources) && r.sources.length > 0 && hex(r.reviewReceipt) && ["supports","opposes","uncertain"].includes(r.verdict);
+function snapshotCommand(c: unknown): RecipientCommand | null {
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+  const kindDesc = Object.getOwnPropertyDescriptor(c, "kind");
+  if (!kindDesc?.enumerable || !("value" in kindDesc)) return null;
+  if (kindDesc.value === "review") {
+    const fields = snapshotDataFields(c, ["kind", "id", "review"]);
+    if (!fields || !opaque(fields.id)) return null;
+    const r = snapshotDataFields(fields.review, ["candidate", "predecessor", "epoch", "sources", "reviewReceipt", "verdict"]);
+    if (!r || !hex(r.candidate) || (r.predecessor !== null && !hex(r.predecessor)) ||
+        typeof r.epoch !== "number" || !validEpoch(r.epoch) || !hex(r.reviewReceipt) ||
+        (r.verdict !== "supports" && r.verdict !== "opposes" && r.verdict !== "uncertain")) return null;
+    const sources = snapshotSources(r.sources);
+    if (!sources || sources.length === 0) return null;
+    return {
+      kind: "review",
+      id: fields.id,
+      review: {
+        candidate: r.candidate,
+        predecessor: r.predecessor,
+        epoch: r.epoch,
+        sources,
+        reviewReceipt: r.reviewReceipt,
+        verdict: r.verdict,
+      },
+    };
   }
-  if (c.kind === "accept") return hex(c.candidate) && (c.predecessor === null || hex(c.predecessor)) && validEpoch(c.epoch) && hex(c.reviewReceipt) && hex(c.revision) && hex(c.acceptanceReceipt) && hex(c.authorityReceipt) && c.reviewReceipt !== c.acceptanceReceipt && c.acceptanceReceipt !== c.authorityReceipt && c.reviewReceipt !== c.authorityReceipt;
-  return c.kind === "correction" && validPin(c.target) && hex(c.noticeReceipt) && hex(c.authorityReceipt) && c.noticeReceipt !== c.authorityReceipt &&
-    (c.correction === "retracted" ? c.replacement === null : c.correction === "superseded" && c.replacement !== null && validPin(c.replacement) && pinKey(c.target) !== pinKey(c.replacement));
+  if (kindDesc.value === "accept") {
+    const fields = snapshotDataFields(c, ["kind", "id", "candidate", "predecessor", "epoch", "reviewReceipt", "revision", "acceptanceReceipt", "authorityReceipt"]);
+    if (!fields || !opaque(fields.id) || !hex(fields.candidate) || (fields.predecessor !== null && !hex(fields.predecessor)) ||
+        typeof fields.epoch !== "number" || !validEpoch(fields.epoch) ||
+        !hex(fields.reviewReceipt) || !hex(fields.revision) || !hex(fields.acceptanceReceipt) || !hex(fields.authorityReceipt) ||
+        fields.reviewReceipt === fields.acceptanceReceipt || fields.acceptanceReceipt === fields.authorityReceipt || fields.reviewReceipt === fields.authorityReceipt) return null;
+    return {
+      kind: "accept",
+      id: fields.id,
+      candidate: fields.candidate,
+      predecessor: fields.predecessor,
+      epoch: fields.epoch,
+      reviewReceipt: fields.reviewReceipt,
+      revision: fields.revision,
+      acceptanceReceipt: fields.acceptanceReceipt,
+      authorityReceipt: fields.authorityReceipt,
+    };
+  }
+  if (kindDesc.value === "correction") {
+    const fields = snapshotDataFields(c, ["kind", "id", "target", "noticeReceipt", "authorityReceipt", "correction", "replacement"]);
+    if (!fields || !opaque(fields.id) || !hex(fields.noticeReceipt) || !hex(fields.authorityReceipt) ||
+        fields.noticeReceipt === fields.authorityReceipt) return null;
+    const target = snapshotPin(fields.target);
+    if (!target) return null;
+    if (fields.correction === "retracted") {
+      if (fields.replacement !== null) return null;
+      return {
+        kind: "correction",
+        id: fields.id,
+        target,
+        noticeReceipt: fields.noticeReceipt,
+        authorityReceipt: fields.authorityReceipt,
+        correction: "retracted",
+        replacement: null,
+      };
+    }
+    if (fields.correction === "superseded") {
+      const replacement = snapshotPin(fields.replacement);
+      if (!replacement || pinKey(target) === pinKey(replacement)) return null;
+      return {
+        kind: "correction",
+        id: fields.id,
+        target,
+        noticeReceipt: fields.noticeReceipt,
+        authorityReceipt: fields.authorityReceipt,
+        correction: "superseded",
+        replacement,
+      };
+    }
+  }
+  return null;
 }
 function transition(state: RecipientState, c: RecipientCommand): RecipientTransition {
   const predecessor = state.accepted?.revision ?? null;
@@ -193,8 +301,9 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
 export async function applyRecipientCommand(port: KnowledgeRecipientPort, scope: RecipientScope, input: RecipientCommand): Promise<RecipientReply> {
   const clonedScope = safeClone(scope), clonedInput = safeClone(input);
   if (!clonedScope.ok || !clonedInput.ok) return { state: "refused", reason: "invalid" };
-  const s = clonedScope.value, c = clonedInput.value;
-  if (!s || typeof s !== "object" || Array.isArray(s) || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId) || !validCommand(c)) return { state: "refused", reason: "invalid" };
+  const s = snapshotScope(clonedScope.value);
+  const c = snapshotCommand(clonedInput.value);
+  if (!s || !c) return { state: "refused", reason: "invalid" };
   const [key,fingerprint] = commandIdentity(c);
-  return port.transact(s,structuredClone(c),key,fingerprint,state => transition(state,structuredClone(c)));
+  return port.transact(structuredClone(s),structuredClone(c),key,fingerprint,state => transition(state,structuredClone(c)));
 }

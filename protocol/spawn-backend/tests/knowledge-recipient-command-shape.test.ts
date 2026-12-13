@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRecipientCommand,
+  initialRecipientState,
   type KnowledgeRecipientPort,
   type RecipientCommand,
   type RecipientScope,
+  type SourcePin,
 } from "../src/backroom-privacy/knowledge-recipient-lifecycle";
 
 /** applyRecipientCommand answers an invalid scope or command with the typed
@@ -54,4 +56,85 @@ describe("applyRecipientCommand with a malformed command or scope", () => {
       expect(p.calls()).toBe(0);
     });
   }
+
+  it("refuses undeclared extra fields on scope, command, review, and source pins", async () => {
+    const H1 = "a".repeat(64);
+    const H2 = "b".repeat(64);
+    const H3 = "c".repeat(64);
+    const H4 = "d".repeat(64);
+    const H5 = "e".repeat(64);
+    const pin: SourcePin = { releaseDigest: H1, revisionDigest: H2 };
+    const validReview: RecipientCommand = {
+      kind: "review",
+      id: "review-1",
+      review: {
+        candidate: H3,
+        predecessor: null,
+        epoch: 0,
+        sources: [pin],
+        reviewReceipt: H4,
+        verdict: "supports",
+      },
+    };
+    const validAccept: RecipientCommand = {
+      kind: "accept",
+      id: "accept-1",
+      candidate: H3,
+      predecessor: null,
+      epoch: 0,
+      reviewReceipt: H4,
+      revision: H5,
+      acceptanceReceipt: "1".repeat(64),
+      authorityReceipt: "2".repeat(64),
+    };
+    const validCorrection: RecipientCommand = {
+      kind: "correction",
+      id: "corr-1",
+      target: pin,
+      noticeReceipt: H4,
+      authorityReceipt: H5,
+      correction: "retracted",
+      replacement: null,
+    };
+
+    // initialRecipientState rejects extra keys on SourcePin
+    expect(() =>
+      initialRecipientState(H3, [{ ...pin, extra: 1 } as unknown as SourcePin]),
+    ).toThrow("INVALID_RECIPIENT_GENESIS");
+
+    // Scope with extra key is refused before port.transact
+    const pScope = port();
+    await expect(
+      applyRecipientCommand(
+        pScope.port,
+        { ...scope, extra: "x" } as unknown as RecipientScope,
+        validReview,
+      ),
+    ).resolves.toEqual(invalid);
+    expect(pScope.calls()).toBe(0);
+
+    // Commands with extra fields on command, nested review, or source pin are refused
+    for (const badCommand of [
+      { ...validReview, extra: true },
+      { ...validReview, review: { ...validReview.review, injected: "evil" } },
+      { ...validReview, review: { ...validReview.review, sources: [{ ...pin, extra: 1 }] } },
+      { ...validAccept, extra: true },
+      { ...validCorrection, extra: true },
+      { ...validCorrection, target: { ...pin, extra: 1 } },
+    ]) {
+      const p = port();
+      await expect(
+        applyRecipientCommand(p.port, scope, badCommand as unknown as RecipientCommand),
+      ).resolves.toEqual(invalid);
+      expect(p.calls()).toBe(0);
+    }
+
+    // Valid control reaches port.transact
+    const p = port();
+    await expect(applyRecipientCommand(p.port, scope, validReview)).resolves.toEqual({
+      state: "reviewed",
+      candidate: "unexpected",
+    });
+    expect(p.calls()).toBe(1);
+  });
 });
