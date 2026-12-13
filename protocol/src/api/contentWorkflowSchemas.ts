@@ -486,6 +486,18 @@ export const comfyGraphInspection = z
         message: "Sum of class node counts cannot exceed node_count",
       });
     }
+    // The inspector only counts a link while walking the inputs of a
+    // node that passed validation, and every such node is accounted in
+    // classes. A report whose classes account for no node (an empty
+    // graph, or one whose nodes were all invalid) therefore cannot
+    // carry links, however many invalid nodes node_count names.
+    if (inspection.link_count > 0 && classNodeTotal === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["link_count"],
+        message: "link_count requires at least one valid node in classes",
+      });
+    }
     // Invalid nodes are counted in node_count but omitted from classes,
     // so a shortfall is legitimate only alongside the error that caused
     // it. A structurally valid report has no invalid nodes: its classes
