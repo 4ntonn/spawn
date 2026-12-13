@@ -586,6 +586,41 @@ export function validateConnectorManifest(manifest, allowedScopes) {
       'setup_command_invalid',
     );
     assertNoSecrets(setupCommand, 'setup_command_contains_secret');
+    // It is one setup command, not a shell script: an unquoted operator
+    // would let a manifest append a second, undeclared command after a
+    // conforming mcp-add (`... spawn <endpoint>; <anything>`), substitute
+    // one into an argument (`$(...)`, backticks, `${...}`), or redirect
+    // its output, and the endpoint/client/port scans below would still
+    // pass because they only inspect the declared parts. Every shipped
+    // setup_command is a single plain command, so refuse shell chaining,
+    // substitution and redirection instead of trying to parse shell.
+    // Operators inside single quotes are inert, and inside double quotes
+    // only substitution still runs, so a quoted argument such as
+    // --label "a;b" stays valid.
+    let quote = null;
+    for (let i = 0; i < setupCommand.length; i += 1) {
+      const ch = setupCommand[i];
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+        continue;
+      }
+      if (ch === '\\' && quote !== "'") {
+        i += 1;
+        continue;
+      }
+      if (quote === '"') {
+        if (ch === '"') quote = null;
+        else if (ch === '`' || ch === '$') {
+          throw new Error('setup_command_shell_operator_forbidden');
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (';|&<>()`$'.includes(ch)) {
+        throw new Error('setup_command_shell_operator_forbidden');
+      }
+    }
+    if (quote !== null) throw new Error('setup_command_shell_operator_forbidden');
     // setup_command is the copy-paste path users actually run, and the host
     // never reads connector.json: a command naming another endpoint, client
     // id, or callback port than the manifest registers would connect the
