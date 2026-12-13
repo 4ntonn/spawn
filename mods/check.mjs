@@ -318,6 +318,9 @@ async function main() {
       let pngPhysOk = true;
       let pngTimeCount = 0;
       let pngTimeOk = true;
+      let hasPngBadProfileChunk = false;
+      let hasPngEarlyIend = false;
+      const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -362,11 +365,13 @@ async function main() {
             while (offset + 8 <= size - 12) {
               const chunk = await readAt(offset, 8);
               if (chunk.length < 8) break;
-              const chunkLength = chunk.readUInt32BE(0);
+              const chunkLength = chunk.readUInt32BE(0); const chunkType = chunk.toString("ascii", 4, 8);
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
-              if (offset + 12 + chunkLength > size - 12) break;
-              const chunkType = chunk.toString("ascii", 4, 8);
+              if (offset + 12 + chunkLength > size - 12) {
+                if (Object.hasOwn(pngProfileChunkCounts, chunkType)) hasPngBadProfileChunk = true;
+                break;
+              }
               // PNG chunk types are four ASCII letters, and the case of the
               // first letter is the ancillary bit: an unknown chunk with an
               // uppercase first letter is critical, and a decoder that does
@@ -381,7 +386,7 @@ async function main() {
               // IEND ends the PNG datastream: an IDAT after it is outside
               // the image, so it cannot supply the image data required
               // above, however the file ends.
-              if (chunkType === "IEND") break;
+              if (chunkType === "IEND") { if (offset !== size - 12) hasPngEarlyIend = true; break; }
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
@@ -455,6 +460,36 @@ async function main() {
                   )
                     pngTimeOk = false;
                 }
+              }
+              if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
+                pngProfileChunkCounts[chunkType] += 1;
+                const data = await readAt(offset + 8, Math.min(chunkLength, 82));
+                const sbitLength = { 0: 1, 2: 3, 3: 3, 4: 2, 6: 4 }[header[25]];
+                const iccpNameEnd = data.indexOf(0);
+                const iccpOk =
+                  chunkType !== "iCCP" ||
+                  (iccpNameEnd >= 1 &&
+                    iccpNameEnd <= 79 &&
+                    chunkLength > iccpNameEnd + 2 &&
+                    data[iccpNameEnd + 1] === 0 &&
+                    [...data.subarray(0, iccpNameEnd)].every(
+                      (b, i, a) =>
+                        (b >= 32 && b <= 126 || b >= 161) &&
+                        !(b === 32 && (i === 0 || i === a.length - 1 || a[i - 1] === 32)),
+                    ));
+                const sbitOk =
+                  chunkType !== "sBIT" ||
+                  (chunkLength === sbitLength &&
+                    [...data].every((b) => b >= 1 && b <= (header[25] === 3 ? 8 : header[24])));
+                if (
+                  pngProfileChunkCounts[chunkType] > 1 ||
+                  pngPlteCount > 0 ||
+                  hasPngIdat ||
+                  sawPngIdat ||
+                  !iccpOk ||
+                  !sbitOk
+                )
+                  hasPngBadProfileChunk = true;
               }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
@@ -549,7 +584,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         pngCrc32(header.subarray(12, 29)) === header.readUInt32BE(29) &&
-        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngEarlyIend &&
         pngPhysCount <= 1 &&
         pngPhysOk &&
         pngTimeCount <= 1 &&
