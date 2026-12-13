@@ -178,10 +178,13 @@ const workflowTagKey = (tag: string): string =>
     .replace(/[\t\n\v\f\r\u0085]/gu, " ")
     // Remaining control characters render as nothing (or as a replacement glyph)
     // inside a label, so they are stripped like the invisible format
-    // characters; trimming happens after stripping and collapsing, so
+    // characters, including the interlinear annotation anchors and Egyptian
+    // format controls visibleText already treats as invisible (they are not
+    // Default_Ignorable, so the property alone misses them); trimming
+    // happens after stripping and collapsing, so
     // "hero \u200b" and "\u200b hero" key the same as "hero".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
       "",
     )
     .replace(/\s+/gu, " ")
@@ -620,7 +623,7 @@ export const contentWorkflowCatalog = z
         .normalize("NFC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
-          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
           "",
         )
         .replace(/\s+/gu, " ")
