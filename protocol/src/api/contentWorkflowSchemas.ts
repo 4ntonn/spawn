@@ -463,5 +463,44 @@ export const contentWorkflowCatalog = z
         path: ["modules"],
         message: "Duplicate module id",
       });
+    // The provider name and module title are the listing identities a
+    // reader picks by, so two authored entries whose names/titles render
+    // as one (a compatibility spelling, a whitespace run, an embedded
+    // invisible format character) are one entry listed twice, even when
+    // their ids differ. Fold like the catalogue ids; stored values are
+    // unchanged.
+    const listingKey = (value: string): string =>
+      value
+        .normalize("NFKC")
+        // Blank-width fillers (braille blank, Hangul fillers) render as
+        // a space, unlike the zero-width format characters stripped
+        // below: "Inspect\u2800graphs" reads as "Inspect graphs".
+        .replace(/[\t\n\v\f\r\u0085\u2800\u115f\u1160\u3164\uffa0]/gu, " ")
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
+          "",
+        )
+        .replace(/\s+/gu, " ")
+        .trim()
+        .normalize("NFKC")
+        .replaceAll("\u2044", "/");
+    if (
+      new Set(catalog.providers.map((provider) => listingKey(provider.name)))
+        .size !== catalog.providers.length
+    )
+      issue.addIssue({
+        code: "custom",
+        path: ["providers"],
+        message: "Duplicate provider name",
+      });
+    if (
+      new Set(catalog.modules.map((module) => listingKey(module.title)))
+        .size !== catalog.modules.length
+    )
+      issue.addIssue({
+        code: "custom",
+        path: ["modules"],
+        message: "Duplicate module title",
+      });
   });
 export type ContentWorkflowCatalog = z.infer<typeof contentWorkflowCatalog>;
