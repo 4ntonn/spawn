@@ -28,7 +28,25 @@ test("canonically equivalent room names share a key", () => {
 
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
-  assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
+    assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
+});
+
+test("room names that differ only by invisible format characters share a key", () => {
+  // Braille blank, Hangul fillers, interlinear annotation anchors and
+  // Egyptian format controls render as nothing, so "Neon<invisible>Room"
+  // displays as the catalogue name "NeonRoom" — the same spoof the
+  // checker already rejects for U+00AD in names, except these characters
+  // were never stripped from the key, so the two names passed as distinct.
+  for (const invisible of ["\u2800", "\u115f", "\u1160", "\u3164", "\uffa0", "\uFFF9", "\u{13430}"]) {
+    assert.equal(roomNameKey("Neon" + invisible + "Room"), roomNameKey("NeonRoom"));
+    assert.equal(roomNameKey("Neon " + invisible + " Room"), roomNameKey("Neon Room"));
+  }
+  // Joiners stay meaningful: the family emoji and the same people without
+  // joiners render differently, so they must not share a key.
+  assert.notEqual(
+    roomNameKey("Family \u{1F468}\u200d\u{1F469} Room"),
+    roomNameKey("Family \u{1F468}\u{1F469} Room"),
+  );
 });
 
 // The catalogue is the room store's list: two entries under one seed_id or
@@ -349,6 +367,26 @@ test("template text must contain visible text, not only blank-rendering characte
   const template = researchTemplate(["Only one question?"]);
   template.name = "Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Room";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
+test("template text made only of interlinear annotation or Egyptian format controls must contain visible text", () => {
+  // U+FFF9–U+FFFB and U+13430–U+1343F are invisible format characters
+  // outside Default_Ignorable_Code_Point, so the visible-text rule let a
+  // name, question or shot id made only of them pass while rendering as
+  // nothing. (The same set the model reason guard already covers since #1808.)
+  for (const value of ["\uFFF9", "\uFFFA", "\uFFFB", "\u{13430}", "\u{1343F}"]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const questions = researchTemplate(["\uFFF9"]);
+  assert.ok(checkTemplate(questions, "test", "proposed").some((error) => error.includes(".config.questions[0]:") && error.includes("visible text")));
+  const shots = videoTemplate([{ shot_id: "\u{13430}", description: "Open.", duration_seconds: 5 }]);
+  assert.ok(checkTemplate(shots, "test", "proposed").some((error) => error.includes(".config.shots[0].shot_id:") && error.includes("visible text")));
 });
 
 test("template text rejects bidi embedding, override and isolate controls", () => {
@@ -1323,9 +1361,29 @@ for (const invisible of ["\u00ad", "\u034f", "\u180e"]) {
     ]);
     const result = runChecker((catalogue) => { catalogue.catalogue_id = "spawn" + invisible + "-demo"; });
     assert.equal(result.status, 1, result.stdout);
-    assert.match(result.stderr, /catalogue_id: must not contain invisible format characters/);
+        assert.match(result.stderr, /catalogue_id: must not contain invisible format characters/);
   });
 }
+
+test("headings, questions and shot ids differing only by invisible format characters are duplicates", () => {
+  // The duplicate keys compare after trimming, NFC and whitespace
+  // collapsing, but invisible format characters were never stripped from
+  // them — so "Summary" and "Summary<braille blank>" passed as two
+  // different sections, and likewise for questions and shot ids.
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["Summary", "Summary\u2800"];
+  assert.deepEqual(checkTemplate(sections, "test", "proposed"),
+    ["test.output_sections[1]: must not repeat a section heading"]);
+  const questions = researchTemplate(["What is X?", "What is X?\uFFF9"]);
+  assert.deepEqual(checkTemplate(questions, "test", "proposed"),
+    ["test.config.questions: must be a list without duplicates"]);
+  const shots = videoTemplate([
+    { shot_id: "intro", description: "Open.", duration_seconds: 5 },
+    { shot_id: "intro\u{13430}", description: "Open.", duration_seconds: 5 },
+  ]);
+  assert.deepEqual(checkTemplate(shots, "test", "proposed"),
+    ["test.config.shots[1].shot_id: must be unique"]);
+});
 
 test("joiners inside a visible room name stay allowed", () => {
   const room = researchTemplate(["Explain the notation."]);
