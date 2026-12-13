@@ -175,6 +175,20 @@ export function checkManifest(m, at = "mod.json") {
   return errors;
 }
 
+// The chunk type alone is not image data: a VP8L chunk must start with
+// the 0x2f lossless signature byte, and a VP8 chunk must start with a
+// keyframe header (frame-type bit clear, the 9d 01 2a start code, and
+// non-zero 14-bit width/height). Anything else is a payload no WebP
+// decoder can render, however well-formed the RIFF framing around it is.
+function webpImageChunkOk(type, data, length) {
+  if (type === "VP8L") return length >= 1 && data[0] === 0x2f;
+  if (type !== "VP8 " || length < 10 || data.length < 10) return false;
+  return (data[0] & 1) === 0 &&
+    data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
+    (data.readUInt16LE(6) & 0x3fff) > 0 &&
+    (data.readUInt16LE(8) & 0x3fff) > 0;
+}
+
 async function manifests(errors) {
   const out = [];
   for (const entry of await readdir(here, { withFileTypes: true })) {
@@ -302,9 +316,13 @@ async function main() {
               const chunkLength = chunk.readUInt32LE(4);
               if (offset + 8 + chunkLength > size) break;
               const chunkType = chunk.toString("ascii", 0, 4);
-              if (chunkLength > 0 && ["VP8 ", "VP8L"].includes(chunkType)) {
-                hasWebpImageChunk = true;
-                break;
+              if (["VP8 ", "VP8L"].includes(chunkType)) {
+                const head = Buffer.alloc(10);
+                const headRead = await handle.read(head, 0, Math.min(10, chunkLength), offset + 8);
+                if (webpImageChunkOk(chunkType, head.subarray(0, headRead.bytesRead), chunkLength)) {
+                  hasWebpImageChunk = true;
+                  break;
+                }
               }
               if (chunkType === "ANMF" && chunkLength >= 16) {
                 const frameEnd = offset + 8 + chunkLength;
@@ -315,12 +333,14 @@ async function main() {
                   if (subRead.bytesRead < 8) break;
                   const subLength = subChunk.readUInt32LE(4);
                   if (subOffset + 8 + subLength > frameEnd) break;
-                  if (
-                    subLength > 0 &&
-                    ["VP8 ", "VP8L"].includes(subChunk.toString("ascii", 0, 4))
-                  ) {
-                    hasWebpImageChunk = true;
-                    break;
+                  const subType = subChunk.toString("ascii", 0, 4);
+                  if (["VP8 ", "VP8L"].includes(subType)) {
+                    const head = Buffer.alloc(10);
+                    const headRead = await handle.read(head, 0, Math.min(10, subLength), subOffset + 8);
+                    if (webpImageChunkOk(subType, head.subarray(0, headRead.bytesRead), subLength)) {
+                      hasWebpImageChunk = true;
+                      break;
+                    }
                   }
                   subOffset += 8 + subLength + (subLength % 2);
                 }
@@ -356,7 +376,7 @@ async function main() {
         header.readUInt32LE(4) === size - 8 &&
         header.readUInt32LE(16) > 0 &&
         20 + header.readUInt32LE(16) <= size &&
-        (["VP8 ", "VP8L"].includes(header.toString("ascii", 12, 16)) ||
+        (webpImageChunkOk(header.toString("ascii", 12, 16), header.subarray(20), header.readUInt32LE(16)) ||
           (header.toString("ascii", 12, 16) === "VP8X" && hasWebpImageChunk));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
