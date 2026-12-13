@@ -219,7 +219,13 @@ export const diagnosticSchema = z
     action_schema_issues: z.array(actionIssueSchema).max(4).optional(),
     structured_output_rejection: z.enum(["raw_json", "schema", "contract"]).optional(),
   })
-  .strict();
+  .strict()
+  // A gateway response cannot have been observed if the gateway was never
+  // invoked; legacy diagnostics keep both facts null instead.
+  .refine(
+    (value) =>
+      !(value.gateway_invoked === false && value.gateway_response_observed === true),
+  );
 export type ModelDiagnostic = z.infer<typeof diagnosticSchema>;
 export type DiagnosticUpdate = Partial<ModelDiagnostic>;
 export function projectActionIssues(
