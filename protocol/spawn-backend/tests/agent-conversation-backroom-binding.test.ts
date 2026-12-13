@@ -26,6 +26,17 @@ function fixture() {
   return { sql, store };
 }
 
+// Durable Object SQLite refuses more than 100 bound parameters per query;
+// TestSql (node:sqlite) does not, so enforce the limit here.
+function enforceBindingLimit(sql: TestSql) {
+  const exec = sql.exec.bind(sql);
+  sql.exec = (query: string, ...params: unknown[]) => {
+    if (params.length > 100)
+      throw new Error(`too many SQL bindings: ${params.length} > 100`);
+    return exec(query, ...params);
+  };
+}
+
 describe("backroom conversation room binding", () => {
   it("binds an existing alias-only thread when the directory later resolves its room", () => {
     const { sql, store } = fixture();
@@ -121,6 +132,94 @@ describe("backroom conversation room binding", () => {
       expect(
         store.list(manyRooms).conversations.map((item) => item.conversation_id),
       ).toEqual([opened.conversation_id]);
+    } finally {
+      sql.db.close();
+    }
+  });
+
+  it.each([97, 111])(
+    "lists a later-chunk room thread for %i distinct rooms within the DO SQLite binding limit",
+    (roomCount) => {
+      const { sql, store } = fixture();
+      try {
+        const opened = store.open(
+          alice,
+          { target, idempotency_key: "open-" + roomCount, message: "Hello VESPER-04" },
+          { directory },
+        );
+        enforceBindingLimit(sql);
+        const manyRooms = {
+          ...roomAgent,
+          room_ids: [
+            ...Array.from({ length: roomCount - 1 }, (_, i) => "room_" + i),
+            "room_vesper",
+          ],
+        };
+        expect(
+          store.list(manyRooms).conversations.map((item) => item.conversation_id),
+        ).toEqual([opened.conversation_id]);
+      } finally {
+        sql.db.close();
+      }
+    },
+  );
+
+  it("pages same-timestamp threads with no gaps or duplicates when a member thread also matches a room", () => {
+    const sql = new TestSql();
+    try {
+      const store = new AgentConversationStore(
+        sql,
+        (fn) => sql.transaction(fn),
+        () => 1_800_000_000_000,
+      );
+      // Alice is a direct member of 60 peer threads plus the room thread,
+      // so the room thread matches both the member and room predicates.
+      const roomThread = store.open(
+        alice,
+        { target, idempotency_key: "open-room", message: "Hello VESPER-04" },
+        { directory },
+      );
+      for (let i = 0; i < 60; i++)
+        store.open(
+          {
+            installation_id: "peer-" + String(i).padStart(2, "0"),
+            bot_name: "Peer " + i,
+            room_ids: [],
+          },
+          {
+            idempotency_key: "open",
+            target: { kind: "installation", installation_id: "alice" },
+            message: "Hello from peer " + i,
+          },
+          {
+            participant: {
+              installation_id: "alice",
+              bot_name: "Alice",
+              active: true,
+              can_read: true,
+              can_write: true,
+            },
+          },
+        );
+      enforceBindingLimit(sql);
+      const actor = {
+        ...alice,
+        room_ids: [
+          ...Array.from({ length: 110 }, (_, i) => "room_" + i),
+          "room_vesper",
+        ],
+      };
+      const seen: string[] = [];
+      let page = store.list(actor);
+      for (let i = 0; i < 3 && page.next_cursor !== null; i++) {
+        seen.push(...page.conversations.map((item) => item.conversation_id));
+        page = store.list(actor, page.next_cursor);
+      }
+      seen.push(...page.conversations.map((item) => item.conversation_id));
+      expect(page.next_cursor).toBeNull();
+      expect(seen).toHaveLength(61);
+      expect(new Set(seen).size).toBe(61);
+      expect(seen).toContain(roomThread.conversation_id);
     } finally {
       sql.db.close();
     }
