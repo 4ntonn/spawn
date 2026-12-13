@@ -105,5 +105,24 @@ describe("Monid external-tool port (M01)", () => {
     expect(
       externalToolPort.safeParse(port({ supported_versions: ["   "] })).success,
     ).toBe(false);
+    expect(
+      externalToolPort.safeParse(
+        port({ requested_version: `\u200d${monidExternalToolPortVersion}` }),
+      ).success,
+    ).toBe(false);
+    expect(
+      externalToolPort.safeParse(port({ supported_versions: ["\u200d"] }))
+        .success,
+    ).toBe(false);
+    expect(
+      externalToolPort.safeParse(
+        port({
+          supported_versions: [
+            monidExternalToolPortVersion,
+            `\u200d${monidExternalToolPortVersion}`,
+          ],
+        }),
+      ).success,
+    ).toBe(false);
   });
 });
