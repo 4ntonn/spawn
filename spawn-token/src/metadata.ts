@@ -163,19 +163,50 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
 // count alone does not bound the output either: an array repeating one
 // long string visits few nodes but expands to the string length times
 // the repeat count, so charge string and key characters against a
-// second budget before materializing the expansion.
+// second budget before materializing the expansion. Charge the encoded
+// form, not the raw length: a control character encodes as six
+// characters (\u0000), so raw charging let an escaped payload
+// materialize roughly six times the budget, and a number leaf encodes
+// to up to 16 characters while visiting one node.
+// Encoded JSON string length (quotes included) without materializing the
+// escaped form first, as agents/backroom-runtime's canonicalJson counts it.
+function jsonStringLength(value: string): number {
+  let length = 2;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 ||
+        code === 0x0a || code === 0x0c || code === 0x0d) length += 2;
+    else if (code < 0x20) length += 6;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { length += 2; i++; }
+      else length += 6; // a lone surrogate encodes as \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) length += 6;
+    else length += 1;
+  }
+  return length;
+}
 const CANONICAL_NODE_BUDGET = 200_000;
 const CANONICAL_CHAR_BUDGET = 1_000_000;
 function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: number; chars: number }): string {
   requireCondition(--budget.nodes >= 0, 'NON_CANONICAL_VALUE');
   if (typeof value === 'string') {
-    budget.chars -= value.length;
+    budget.chars -= jsonStringLength(value);
     requireCondition(budget.chars >= 0, 'NON_CANONICAL_VALUE');
+    return JSON.stringify(value);
   }
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
+  if (value === null || typeof value === 'boolean') {
+    const encoded = JSON.stringify(value);
+    budget.chars -= encoded.length;
+    requireCondition(budget.chars >= 0, 'NON_CANONICAL_VALUE');
+    return encoded;
+  }
   if (typeof value === 'number') {
     requireCondition(Number.isSafeInteger(value) && !Object.is(value, -0), 'NON_CANONICAL_NUMBER');
-    return JSON.stringify(value);
+    const encoded = JSON.stringify(value);
+    budget.chars -= encoded.length;
+    requireCondition(budget.chars >= 0, 'NON_CANONICAL_VALUE');
+    return encoded;
   }
   requireCondition(typeof value === 'object' && !seen.has(value), 'NON_CANONICAL_VALUE');
   seen.add(value);
@@ -221,7 +252,7 @@ function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: 
     const entries: [string, unknown][] = [];
     for (const key of ownKeys) {
       requireCondition(typeof key === 'string', 'NON_CANONICAL_VALUE');
-      budget.chars -= key.length;
+      budget.chars -= jsonStringLength(key) + 1; // encoded key plus its colon
       requireCondition(budget.chars >= 0, 'NON_CANONICAL_VALUE');
       let descriptor: PropertyDescriptor | undefined;
       try {
