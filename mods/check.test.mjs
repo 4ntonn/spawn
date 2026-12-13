@@ -1322,6 +1322,25 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
         0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
         0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       ]),
+      // A VP8 frame tag (RFC 6386 section 9.1) whose show_frame bit is
+      // clear, whose version is reserved (4-7), or whose first-partition
+      // size runs past the chunk: libwebp refuses all three, and the
+      // social media validator already requires the same fields.
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x00, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x1e, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x10, 0xff, 0xff, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
     ]) {
       writeFileSync(join(modDir, "preview.webp"), garbage);
       const rejected = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {

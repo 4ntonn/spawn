@@ -196,8 +196,10 @@ const pngCrc32Final = (state) => (state ^ 0xffffffff) >>> 0;
 
 // The chunk type alone is not image data: a VP8L chunk must start with
 // the 0x2f lossless signature byte, and a VP8 chunk must start with a
-// keyframe header (frame-type bit clear, the 9d 01 2a start code, and
-// non-zero 14-bit width/height). Anything else is a payload no WebP
+// keyframe header (frame-type bit clear, show_frame set, a defined
+// version, a first-partition size inside the chunk, the 9d 01 2a start
+// code, and non-zero 14-bit width/height -- the frame-tag fields the
+// social media validator already requires). Anything else is a payload no WebP
 // decoder can render, however well-formed the RIFF framing around it is.
 function webpImageChunkOk(type, data, length) {
   // The VP8L header is 5 bytes: the 0x2f signature, 14-bit width-1 and
@@ -208,7 +210,15 @@ function webpImageChunkOk(type, data, length) {
   if (type === "VP8L")
     return length >= 5 && data.length >= 5 && data[0] === 0x2f && (data[4] & 0xe0) === 0;
   if (type !== "VP8 " || length < 10 || data.length < 10) return false;
-  return (data[0] & 1) === 0 &&
+  // Frame tag (RFC 6386 section 9.1): 1 bit frame type, 3 bits
+  // version (0-3 defined), 1 bit show_frame, 19 bits first-partition
+  // size. A hidden frame, a reserved version or a partition running
+  // past the chunk is a bitstream libwebp refuses to decode.
+  const tag = data[0] | (data[1] << 8) | (data[2] << 16);
+  return (tag & 1) === 0 &&
+    (tag & 0x10) !== 0 &&
+    ((tag >>> 1) & 7) <= 3 &&
+    tag >>> 5 <= length - 10 &&
     data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
     (data.readUInt16LE(6) & 0x3fff) > 0 &&
     (data.readUInt16LE(8) & 0x3fff) > 0;
