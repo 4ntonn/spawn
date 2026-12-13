@@ -47,7 +47,12 @@ const identifier = z
   .refine(noSecrets);
 const text = (limit: number) =>
   z.string().refine((value) => bytes(value) <= limit && noSecrets(value));
-export const planSchema = z
+// The plan shape without the reference refine below, for the
+// structured-output paths: they parse this shape so a reference
+// violation keeps its contract classification (INVALID_MODEL_OUTPUT,
+// structured_output_rejection: "contract") instead of surfacing as a
+// schema rejection.
+const planBaseSchema = z
   .object({
     summary: text(2048).trim().min(1),
     specialists: z
@@ -89,8 +94,9 @@ export const planSchema = z
       .min(1)
       .max(maxSteps),
   })
-  .strict()
-  .superRefine((plan, ctx) => {
+  .strict();
+
+export const planSchema = planBaseSchema.superRefine((plan, ctx) => {
     // planReferencesValid refuses these before execution: a repeated
     // specialist key or step id, a reserved step id, a step naming a
     // specialist outside the plan, a specialist no step uses, a
@@ -134,7 +140,7 @@ export const planSchema = z
     };
     if (!plan.steps.every((step) => visit(step.step_id)))
       ctx.addIssue({ code: "custom", path: ["steps"], message: "Plan dependencies must be acyclic" });
-  });
+});
 
 export function allowedRoles(roomKind: RoomKind): readonly RoomRoleName[] {
   assert(roomKind !== "trading", "TRADING_PAPER_HOST_REQUIRED", 409);
@@ -178,7 +184,7 @@ export type CoordinatorWorkDecisionOutputContract = z.infer<
 export const coordinatorWorkDecisionOutputSchema = z
   .object({
     assessment: nativeWorkRequirementAnalysis,
-    plan: planSchema.nullable(),
+    plan: planBaseSchema.nullable(),
   })
   .strict();
 export const coordinatorReviewOutputContractSchema = z
@@ -550,7 +556,7 @@ export function coordinatorPlanningSchemaSize(
  * acyclic graph. Counts and roles alone cannot project a plan that breaks
  * any of those: a dangling reference has no target and a cycle has no order.
  */
-function planReferencesValid(plan: z.infer<typeof planSchema>): boolean {
+function planReferencesValid(plan: z.infer<typeof planBaseSchema>): boolean {
   const stepIds = plan.steps.map((step) => step.step_id);
   const specialistKeys = plan.specialists.map((entry) => entry.key);
   if (new Set(stepIds).size !== stepIds.length) return false;
@@ -594,7 +600,7 @@ export function coordinatorPlanOutput(
 ): unknown {
   const contract = checkedOutputContract(coordinatorPlanOutputContractSchema, value);
   const original = parseStructuredOutput(source, diagnostic);
-  const parsed = planSchema.safeParse(original);
+  const parsed = planBaseSchema.safeParse(original);
   const validContract =
     parsed.success &&
     parsed.data.steps.length <= contract.max_steps &&
