@@ -305,6 +305,39 @@ function isTranslatedNonPublicIpv4(host) {
     isSpecialUseIpv4(first, second, low >> 8, low & 0xff);
 }
 
+// An ISATAP interface identifier (0000:5efe:a.b.c.d, RFC 5214) embeds its
+// IPv4 address in the last 32 bits under any unicast prefix, so a global
+// prefix does not make the address public when the embedded address is
+// not: [2001:4860::5efe:7f00:1] names 127.0.0.1 through an ISATAP router,
+// not a public host. The prefix-anchored embedding patterns above never
+// see it, because the marker sits in the interface identifier, not the
+// prefix. The embedded address gets the same non-public ranges as the
+// NAT64 and translated forms; an embedded public address stays valid,
+// like the mapped, compatible, NAT64 and translated forms. Expand the
+// compressed form first, as isSpecialUseIpv6Host does, so the marker is
+// compared at its fixed hextet positions.
+function isIsatapEmbeddedNonPublicIpv4(host) {
+  const match = /^\[([0-9a-f:]+)\]$/.exec(host);
+  if (!match) return false;
+  const [head, tail] = match[1].split('::');
+  const headParts = head === '' ? [] : head.split(':');
+  let parts;
+  if (tail === undefined) {
+    if (headParts.length !== 8) return false;
+    parts = headParts;
+  } else {
+    const tailParts = tail === '' ? [] : tail.split(':');
+    const missing = 8 - headParts.length - tailParts.length;
+    if (missing < 1) return false;
+    parts = [...headParts, ...Array(missing).fill('0'), ...tailParts];
+  }
+  const n = parts.map((h) => Number.parseInt(h, 16));
+  if (n[4] !== 0 || n[5] !== 0x5efe) return false;
+  const first = n[6] >> 8, second = n[6] & 0xff;
+  return first === 0 || first === 127 || isPrivateIpv4(first, second) ||
+    isSpecialUseIpv4(first, second, n[7] >> 8, n[7] & 0xff);
+}
+
 // Registry source: https://www.iana.org/assignments/iana-ipv6-special-registry/
 // Use the more-specific assignment when a globally reachable entry lies
 // within a non-global block.
@@ -426,6 +459,7 @@ function isReservedHttpsHost(hostname) {
     isCompatibleNonPublicIpv4(host) ||
     isNat64EmbeddedNonPublicIpv4(host) ||
     isTranslatedNonPublicIpv4(host) ||
+    isIsatapEmbeddedNonPublicIpv4(host) ||
     isPrivateIpv6Host(host) ||
     isSpecialUseIpv6Host(host) ||
     isReservedIpv6Host(host) ||
