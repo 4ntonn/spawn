@@ -5,7 +5,8 @@ ignored the captured bytes. A crafted source can make ffmpeg emit error
 output for the whole encode (the importer allows 35 minutes), and
 ``capture_output`` buffers all of it in the worker's memory before the
 result is thrown away. The encodes now send stdout/stderr to DEVNULL;
-ffprobe calls, whose output is parsed, keep capturing.
+ffprobe calls keep capturing only the stdout they parse (see
+test_import_probe_bounded.py).
 """
 
 import subprocess

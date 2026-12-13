@@ -339,7 +339,7 @@ def _sample_aspect_ratio(source: Path) -> float:
                 "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
                 "-protocol_whitelist", "file,pipe", str(source),
             ],
-            capture_output=True, text=True, check=False, timeout=30,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=30,
         )
     except subprocess.TimeoutExpired:
         return 1.0
@@ -664,7 +664,7 @@ def _probe_size(source: Path) -> tuple[int, int]:
                 "-show_entries", "stream=width,height:stream_side_data_list",
                 "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
             ],
-            capture_output=True, text=True, check=False, timeout=30,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=30,
         )
     except subprocess.TimeoutExpired as error:
         raise PolicyError("RENDER_FAILED") from error
