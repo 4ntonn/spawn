@@ -85,7 +85,13 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
     // holdout overlap, endpoint comparisons last -- exactly as the
     // base validator did for mixed-defect preregistrations. Every
     // tagged code is refused by a check below before this can return.
-    const taggedCodes = ["RESEARCH_COMPONENT_REFERENCE", "RESEARCH_CONTROL_REFERENCE", "RESEARCH_CONTROL_DISPOSITION"];
+    const taggedCodes = [
+      "RESEARCH_COMPONENT_REFERENCE",
+      "RESEARCH_CONTROL_REFERENCE",
+      "RESEARCH_CONTROL_DISPOSITION",
+      "RESEARCH_MATCHED_COMPONENTS_DIFFER",
+      "RESEARCH_HOLDOUT_OVERLAP",
+    ];
     const taggedOnly =
       issues.length > 0 &&
       issues.every((issue, i) => {
@@ -307,6 +313,8 @@ export function validateResearchExperimentRecord(
       RESEARCH_COMPONENT_REFERENCE: [0, 1],
       RESEARCH_CONTROL_REFERENCE: [0, 1],
       RESEARCH_CONTROL_DISPOSITION: [0, 1],
+      RESEARCH_MATCHED_COMPONENTS_DIFFER: [0, 1],
+      RESEARCH_HOLDOUT_OVERLAP: [0, 1],
       RESEARCH_ATTEMPT_LEDGER_INCOMPLETE: [1, 0],
       RESEARCH_ASSIGNMENT_CONDITION: [2, 0],
       RESEARCH_ATTEMPT_ASSIGNMENT: [3, 0],

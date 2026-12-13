@@ -298,6 +298,50 @@ export const researchPreregistration = z.object({
         });
       }
     }
+    // A matching dimension declared "matched" is a promise that every
+    // condition runs the same components, and a heldout task must not be
+    // the practice task under another id: the domain validator refuses
+    // both (RESEARCH_MATCHED_COMPONENTS_DIFFER / RESEARCH_HOLDOUT_OVERLAP),
+    // so a preregistration parsed through the schema alone must not
+    // accept a matched claim its conditions contradict, or a heldout
+    // artifact already exposed as practice. Tag each issue with the
+    // domain code so the parse boundary keeps the typed refusal.
+    for (const [dimension, field] of [
+      ["model_versions", "model_ids"],
+      ["tool_versions", "tool_ids"],
+    ] as const) {
+      if (
+        value.matching.find((item) => item.dimension === dimension)
+          ?.status !== "matched"
+      )
+        continue;
+      const first = value.conditions[0]![field];
+      for (let i = 1; i < value.conditions.length; i++) {
+        const ids = value.conditions[i]![field];
+        if (ids.length !== first.length || ids.some((id) => !first.includes(id)))
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, field],
+            message: `Conditions must use the same ${field} when ${dimension} is matched`,
+            params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
+          });
+      }
+    }
+    const practiceHashes = new Set(
+      value.tasks
+        .filter((task) => task.split === "practice")
+        .map((task) => task.artifact.sha256),
+    );
+    for (let i = 0; i < value.tasks.length; i++) {
+      const task = value.tasks[i]!;
+      if (task.split === "heldout" && practiceHashes.has(task.artifact.sha256))
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "artifact", "sha256"],
+          message: "Heldout task artifact must not also be a practice task",
+          params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
+        });
+    }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 
