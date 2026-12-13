@@ -71,6 +71,13 @@ describe("autonomous snapshot causal ordering", () => {
     expect(autonomousSnapshotSchema.safeParse(value).success).toBe(false);
   });
 
+  it("rejects a quote that was only observed after the decision", () => {
+    const value = snapshot();
+    value.quote_observed_at_ms = value.decision_at_ms + 1;
+    value.quote_expires_at_ms = value.quote_observed_at_ms + 1000;
+    expect(autonomousSnapshotSchema.safeParse(value).success).toBe(false);
+  });
+
   it("rejects base and quote marks naming the same asset", () => {
     const value = snapshot();
     value.quote_mark = mark("base-asset");
