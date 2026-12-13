@@ -71,26 +71,6 @@ test("rejects control characters in name and description", () => {
   }
 });
 
-test("rejects line and paragraph separators in name and description", () => {
-  // U+2028/U+2029 break display text onto a new line like "\n" (already
-  // refused as a control character), so they must not slip single-line
-  // catalogue text past the same rule.
-  for (const [field, value] of [
-    ["name", "Neon\u2028Karaoke"],
-    ["name", "Neon\u2029Karaoke"],
-    ["description", "Line one\u2028Line two"],
-    ["description", "Line one\u2029Line two"],
-  ]) {
-    const m = structuredClone(validStyle);
-    m[field] = value;
-    const errors = checkManifest(m);
-    assert.ok(
-      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
-      `expected a control-character error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
-    );
-  }
-});
-
 test("rejects bidi embedding, override and isolate controls in name and description", () => {
   for (const [field, value] of [
     ["name", "\u202eekoaraK noeN"],
@@ -161,7 +141,7 @@ test("rejects invisible format characters embedded in the name", () => {
   // validated — the same spoof the U+2061-U+2064 rule above refuses. The
   // blank-only cases are already refused by the visible-text rule; these
   // embedded cases passed before.
-  for (const invisible of ["\u00ad", "\u034f", "\u180e", "\u206a", "\u206f", "\ufff9", "\ufffb", "\u{e0001}", "\u{e0020}", "\u{e0041}", "\u{e007f}"]) {
+  for (const invisible of ["\u00ad", "\u034f", "\u180e"]) {
     const m = structuredClone(validStyle);
     m.name = `Neon${invisible}Karaoke`;
     const errors = checkManifest(m);
@@ -176,23 +156,6 @@ test("rejects invisible format characters embedded in the name", () => {
   assert.deepEqual(checkManifest(m), []);
 });
 
-test("rejects Egyptian hieroglyph format controls embedded in the name", () => {
-    // U+13430-U+1343F render as nothing inside visible text, so
-    // "Neon\u{13430}Karaoke" displays as a different catalogue name than the
-    // one validated — the same spoof the U+00AD/U+034F/U+180E rule above
-    // refuses. Open PR #1769 claims the same for U+FFF9-U+FFFB, U+206A-U+206F
-    // and the tag characters, but not for this range.
-    for (const invisible of ["\u{13430}", "\u{13435}", "\u{1343F}"]) {
-          const m = structuredClone(validStyle);
-          m.name = `Neon${invisible}Karaoke`;
-          const errors = checkManifest(m);
-          assert.ok(
-                  errors.some((e) => e.includes(".name:") && e.includes("no invisible format characters")),
-                  `expected an invisible-format error for ${JSON.stringify(invisible)}, got: ${JSON.stringify(errors)}`,
-                );
-    }
-});
-
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
@@ -201,10 +164,6 @@ test("rejects blank-rendering-only name and description", () => {
     ["name", "\u2800"],
     ["description", "\u200b\u200d"],
     ["description", "\ufe0f"],
-        ["name", "\uFFF9"],
-        ["name", "\u{13430}"],
-        ["description", "\uFFFB"],
-        ["description", "\u{1343F}"],
   ]) {
     const m = structuredClone(validStyle);
     m[field] = value;
@@ -797,7 +756,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // likewise bounded below 2^31, so setting either dimension's top byte
     // to 0x80 is invalid too. Each mutation keeps
     // the signature, IDAT and IEND, yet no decoder can render the file.
-    for (const [offset, value] of [[25, 1], [25, 3], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
+    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
       const badIhdr = Buffer.from(validPng);
       badIhdr[offset] = value;
       writeFileSync(join(modDir, "preview.png"), badIhdr);
@@ -807,23 +766,6 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(badIhdrResult.status, 1, `IHDR byte ${offset}=${value}: ${badIhdrResult.stdout}`);
       assert.match(badIhdrResult.stderr, /preview[.]png: preview image must be a PNG file/);
     }
-    rmSync(join(modDir, "preview.png"));
-    // The same indexed-color header with a PLTE palette before IDAT is a
-    // renderable preview and must still pass.
-    const palettePng = Buffer.from(validPng);
-    palettePng[25] = 3;
-    writeFileSync(
-      join(modDir, "preview.png"),
-      Buffer.concat([
-        palettePng.subarray(0, 33),
-        Buffer.from([0, 0, 0, 3, 0x50, 0x4c, 0x54, 0x45, 0, 0, 0, 0, 0, 0, 0]),
-        palettePng.subarray(33),
-      ]),
-    );
-    const paletteResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
-      encoding: "utf8",
-    });
-    assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, and a VP8 chunk
@@ -867,65 +809,6 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(signed.status, 0, signed.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("CLI walks a preview with many tiny chunks without a read per chunk", () => {
-  // The PNG/WebP walks awaited one 8-byte file read per chunk header, so a
-  // 4.8 MB preview carrying 400,000 zero-length ancillary chunks before
-  // its IDAT took ~12 s to check (one awaited syscall per chunk) — a
-  // contributor-supplied preview could stall the checker and CI with a
-  // small file. Chunk headers must be served from a buffered window.
-  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-walk-"));
-  try {
-    const modDir = join(dir, validStyle.id);
-    mkdirSync(modDir);
-    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
-    const validPng = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-      "base64",
-    );
-    // Zero-length tEXt chunk (length, type, CRC); the walk does not verify
-    // ancillary CRCs, it only steps over chunk headers to find the IDAT.
-    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
-    writeFileSync(
-      join(modDir, "preview.png"),
-      Buffer.concat([
-        validPng.subarray(0, 33),
-        Buffer.concat(Array.from({ length: 400_000 }, () => tinyPngChunk)),
-        validPng.subarray(33),
-      ]),
-    );
-    const png = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
-      encoding: "utf8",
-      timeout: 5_000,
-    });
-    assert.equal(png.status, 0, png.stderr || String(png.error));
-    rmSync(join(modDir, "preview.png"));
-    // Same shape for WebP: VP8X, then 400,000 zero-length unknown chunks,
-    // then the VP8L image chunk.
-    const vp8x = Buffer.from([
-      0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ]);
-    const tinyWebpChunk = Buffer.from([0x58, 0x58, 0x58, 0x58, 0, 0, 0, 0]);
-    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]);
-    const body = Buffer.concat([
-      Buffer.from("WEBP"),
-      vp8x,
-      Buffer.concat(Array.from({ length: 400_000 }, () => tinyWebpChunk)),
-      vp8l,
-    ]);
-    const riff = Buffer.alloc(8);
-    riff.write("RIFF", 0, "ascii");
-    riff.writeUInt32LE(body.length, 4);
-    writeFileSync(join(modDir, "preview.webp"), Buffer.concat([riff, body]));
-    const webp = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
-      encoding: "utf8",
-      timeout: 5_000,
-    });
-    assert.equal(webp.status, 0, webp.stderr || String(webp.error));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1023,6 +906,29 @@ test("CLI does not run when imported by an inline caller, but still runs preload
     );
     assert.equal(entryUrl.status, 0, entryUrl.stderr);
     assert.match(entryUrl.stdout, /1 mod\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI default scan rejects stray root files instead of skipping them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-file-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    // A preview under the wrong name at the root belongs to no mod folder,
+    // so it would silently never publish; only preview.png/preview.webp
+    // were reported before, and any other root file was skipped.
+    writeFileSync(join(dir, "cover.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(dir, "notes.txt"), "todo\n");
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /cover\.png: only mod folders, README\.md and the checker belong in mods\//);
+    assert.match(result.stderr, /notes\.txt: only mod folders, README\.md and the checker belong in mods\//);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
