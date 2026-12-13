@@ -17,7 +17,12 @@ describe("offline markets authority boundary", () => {
       // and bare Function(code) compiles code like new Function(code).
       'fetch?.("https://example.invalid");','fetch ?. ("https://example.invalid");','eval?.("1");',
       'require?.("node:net");','process?.env.LIVE_KEY;','sendTransaction?.({});',
-      'Function("return 1")();','Function?.("return 1")();']) {
+      'Function("return 1")();','Function?.("return 1")();',
+      '(0,eval)("1");','(fetch)("https://example.invalid");',
+      'fetch.call(null,"https://example.invalid");','eval.apply(null,["1"]);',
+      'sendTransaction.call(null,{});','process["env"].LIVE_KEY;',
+      "process['env'].LIVE_KEY;",'Function.call(null,"return 1")();',
+      'require.call(null,"node:net");']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).toThrow();
     }
   });
