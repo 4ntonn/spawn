@@ -290,11 +290,20 @@ const tailConsistent = (tail: HistoricalTails, replicate: number) =>
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
 type Ratio = { numerator: string; denominator: string };
+// The ratio refinements are continuable, so this refinement can run on
+// operands the ratio schema already refused (a zero or negative
+// denominator, say): guard the arithmetic so an invalid ratio is a
+// validation failure, never a thrown RangeError from safeParse.
+const validRatio = (value: Ratio) =>
+  /^(0|-?[1-9][0-9]{0,617})$/.test(value.numerator) &&
+  /^[1-9][0-9]{0,617}$/.test(value.denominator);
 // intervals() reflects the percentile interval around the observed
 // mean for the basic interval: basic = [2*observed - percentile.high,
 // 2*observed - percentile.low], exactly, in rational arithmetic.
 const basicReflects = (percentile: { low: Ratio; high: Ratio },
   basic: { low: Ratio; high: Ratio }, observed: Ratio) => {
+  if (![percentile.low, percentile.high, basic.low, basic.high, observed]
+    .every(validRatio)) return false;
   const sumsToTwiceObserved = (a: Ratio, b: Ratio) =>
     (BigInt(a.numerator) * BigInt(b.denominator) +
       BigInt(b.numerator) * BigInt(a.denominator)) *
@@ -304,10 +313,11 @@ const basicReflects = (percentile: { low: Ratio; high: Ratio },
   return sumsToTwiceObserved(basic.low, percentile.high) &&
     sumsToTwiceObserved(basic.high, percentile.low);
 };
-// intervals() emits p = (exceedances + 1) / (replicates + 1), and
-// Holm adjustment only multiplies such a p by an integer and caps
-// at one: every emitted p is a positive multiple of 1/2000.
-const onPGrid = (p: Ratio) =>
+// intervals() emits p = (exceedances + 1) / (replicates + 1), the
+// conservative p is the max of two such values, and Holm adjustment
+// only multiplies such a p by an integer and caps at one: every
+// emitted p is a positive multiple of 1/2000.
+const onPGrid = (p: Ratio) => validRatio(p) &&
   BigInt(p.numerator) > 0n &&
   (BigInt(p.numerator) * BigInt(HISTORICAL_LIMITS.replicates + 1)) %
     BigInt(p.denominator) === 0n;
@@ -323,6 +333,7 @@ const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) =
       basicReflects(result.cluster_percentile!, result.cluster_basic!,
         result.observed_mean) &&
       onPGrid(result.block_p!) && onPGrid(result.cluster_p!) &&
+      onPGrid(result.conservative_p!) &&
       (terminal
         ? result.holm_adjusted_p !== null && onPGrid(result.holm_adjusted_p)
         : result.holm_adjusted_p === null)

@@ -46,11 +46,28 @@ describe("historical contrast basic interval and p-value grid", () => {
   });
 
   it("refuses p-values off the (exceedances + 1) / 2000 grid", () => {
-    for (const field of ["block_p", "cluster_p"]) {
+    for (const field of ["block_p", "cluster_p", "conservative_p"]) {
       for (const bad of [ratio("0"), ratio("1", "3"), ratio("1", "4000")]) {
         expect(historicalInferenceSchema.safeParse(
           inference({ ...result, [field]: bad })).success).toBe(false);
       }
+    }
+  });
+
+  it("refuses invalid ratios without throwing", () => {
+    // The ratio refinements are continuable: a zero denominator must
+    // surface as a validation failure, not a RangeError from the
+    // grid/reflection arithmetic.
+    for (const bad of [ratio("1", "0"), ratio("1", "-2000")]) {
+      expect(() => historicalInferenceSchema.safeParse(
+        inference({ ...result, block_p: bad }))).not.toThrow();
+      expect(historicalInferenceSchema.safeParse(
+        inference({ ...result, block_p: bad })).success).toBe(false);
+      expect(historicalInferenceSchema.safeParse(inference({
+        ...result, block_basic: { low: bad, high: ratio("1", "500") },
+      })).success).toBe(false);
+      expect(historicalInferenceSchema.safeParse(
+        inference({ ...result, observed_mean: bad })).success).toBe(false);
     }
   });
 });
