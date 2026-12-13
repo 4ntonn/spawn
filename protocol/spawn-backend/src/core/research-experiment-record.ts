@@ -52,42 +52,28 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
   const snapshot = snapshotBounded(value, "RESEARCH_PREREGISTRATION_INVALID");
   const parsed = researchPreregistration.safeParse(snapshot);
   if (!parsed.success) {
-    // Duplicate references, endpoint comparisons and the cross-field
-    // domain invariants are now also schema issues, but their public
-    // typed codes predate that: when they are the only failure, fall
-    // through to the domain checks below, which refuse the plan in the
-    // domain's own order with the specific code instead of the generic
-    // invalid code. Any other issue keeps the generic code. A duplicate
-    // reference issue carries no params; a dangling reference at the
-    // same path is tagged with params.researchCode instead.
-    const referenceDuplicate = (issue: (typeof parsed.error.issues)[number]) => {
-      const path = issue.path;
-      return (
-        issue.code === "custom" &&
-        (issue as { params?: unknown }).params === undefined &&
-        path.length === 4 &&
-        typeof path[1] === "number" &&
-        typeof path[3] === "number" &&
-        ((path[0] === "conditions" &&
-          (path[2] === "model_ids" || path[2] === "tool_ids")) ||
-          (path[0] === "controls" && path[2] === "condition_ids"))
-      );
+    // Duplicate references are now also schema issues, but their public
+    // typed codes predate that: when they are the only failure, keep
+    // reporting RESEARCH_DUPLICATE_*_REFERENCE instead of the generic
+    // invalid code. Any other issue keeps the generic code.
+    const referenceCode = (path: readonly PropertyKey[]): string | null => {
+      if (path.length !== 4 || typeof path[1] !== "number" || typeof path[3] !== "number")
+        return null;
+      if (path[0] === "conditions" && path[2] === "model_ids")
+        return "RESEARCH_DUPLICATE_MODEL_REFERENCE";
+      if (path[0] === "conditions" && path[2] === "tool_ids")
+        return "RESEARCH_DUPLICATE_TOOL_REFERENCE";
+      if (path[0] === "controls" && path[2] === "condition_ids")
+        return "RESEARCH_DUPLICATE_CONTROL_REFERENCE";
+      return null;
     };
-    const tagged = (issue: (typeof parsed.error.issues)[number]) => {
-      const params = (
-        issue as {
-          params?: {
-            researchCode?: unknown;
-            research_endpoint_comparison?: unknown;
-          };
-        }
-      ).params;
-      return (
-        issue.code === "custom" &&
-        (typeof params?.researchCode === "string" ||
-          params?.research_endpoint_comparison === true)
-      );
-    };
+    // Endpoint comparisons are schema issues too, tagged with
+    // params.research_endpoint_comparison, and keep their own code. The
+    // domain checks reference lists first, so a reference code wins.
+    const endpointComparison = (issue: (typeof parsed.error.issues)[number]) =>
+      issue.code === "custom" &&
+      (issue as { params?: { research_endpoint_comparison?: unknown } }).params
+        ?.research_endpoint_comparison === true;
     const issues = parsed.error.issues;
     const codes = issues.map((issue) => referenceCode(issue.path));
     // The tagged schema refusals added by this change must not jump
@@ -329,20 +315,6 @@ export function validateResearchExperimentRecord(
     // records. Every tagged code below is refused by a check below
     // before this function can return. Preserve the owned snapshot.
     const order: Record<string, readonly [number, number]> = {
-      // Preregistration cross-field refusals fall through too:
-      // validateResearchPreregistration below refuses them with their
-      // specific code before the hash checks.
-      RESEARCH_COMPONENT_REFERENCE: [0, 0],
-      RESEARCH_CONTROL_REFERENCE: [0, 0],
-      RESEARCH_CONTROL_DISPOSITION: [0, 0],
-      RESEARCH_MATCHED_COMPONENTS_DIFFER: [0, 0],
-      RESEARCH_MATCHING_COVERAGE: [0, 0],
-      RESEARCH_ANALYSIS_UNIT_MISMATCH: [0, 0],
-      RESEARCH_SHARING_REQUIRES_CLUSTER: [0, 0],
-      RESEARCH_HOLDOUT_OVERLAP: [0, 0],
-      RESEARCH_PHASE_SAMPLING_MISMATCH: [0, 0],
-      RESEARCH_SAMPLE_SIZE_NOT_FROZEN: [0, 0],
-      RESEARCH_HOLDOUT_REQUIRED: [0, 0],
       RESEARCH_RECORD_BEFORE_REGISTRATION: [0, 0],
       RESEARCH_COMPONENT_REFERENCE: [0, 1],
       RESEARCH_CONTROL_REFERENCE: [0, 1],
