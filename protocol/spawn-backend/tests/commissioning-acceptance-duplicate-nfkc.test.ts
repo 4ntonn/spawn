@@ -62,6 +62,14 @@ describe("acceptance test duplicate key folds compatibility spellings", () => {
       ["covers part 1", "covers part 1️⃣"],
       ["covers part 1", "covers part ①"],
       ["cafe\u0301 check", "café check"],
+      // A circled or keycap whole digit is still a mixed number, the
+      // division slash U+2215 reads as the plain slash, and a
+      // word-internal U+FEFF/U+034F renders as nothing.
+      ["finishes within 1\u00BD hours", "finishes within \u2460\u00BD hours"],
+      ["finishes within 1\u00BD hours", "finishes within 1\ufe0f\u20e3\u00BD hours"],
+      ["covers part 1/2", "covers part 1\u22152"],
+      ["includes methodology", "incl\ufeffudes methodology"],
+      ["includes methodology", "incl\u034fudes methodology"],
     ]) {
       const result = termsSchema.safeParse({ ...baseTerms, acceptance_tests });
       expect(result.success, JSON.stringify(acceptance_tests)).toBe(false);
@@ -101,6 +109,15 @@ describe("acceptance test duplicate key folds compatibility spellings", () => {
           "finishes within 11/2 hours",
           "area is x\u00B2",
           "area is x\u2082",
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: [
+          "finishes within \u2460\u00BD hours",
+          "finishes within 11/2 hours",
         ],
       }).success,
     ).toBe(true);
