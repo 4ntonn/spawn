@@ -14,9 +14,17 @@ const exists = (sql:SqlLike,name:string) =>
 const hash = /^0x[0-9a-f]{64}$/;
 const agreement = /^[1-9][0-9]{0,77}$/;
 type Lock = { fundingTx:string|null; agreementId:string|null };
-function valid(lock:Lock){
-  return (lock.fundingTx===null||hash.test(lock.fundingTx)) &&
-    (lock.agreementId===null||(agreement.test(lock.agreementId)&&BigInt(lock.agreementId)<(1n<<256n)&&lock.fundingTx!==null));
+function snapshotLock(value:unknown):Lock|null{
+  try{
+    if(!value||typeof value!=="object"||Array.isArray(value)||Reflect.ownKeys(value).length!==2)return null;
+    const fundingDesc=Object.getOwnPropertyDescriptor(value,"fundingTx");
+    const agreementDesc=Object.getOwnPropertyDescriptor(value,"agreementId");
+    if(!fundingDesc?.enumerable||!("value" in fundingDesc)||!agreementDesc?.enumerable||!("value" in agreementDesc))return null;
+    const fundingTx=fundingDesc.value,agreementId=agreementDesc.value;
+    if(fundingTx!==null&&(typeof fundingTx!=="string"||!hash.test(fundingTx)))return null;
+    if(agreementId!==null&&(typeof agreementId!=="string"||!agreement.test(agreementId)||BigInt(agreementId)>=(1n<<256n)||fundingTx===null))return null;
+    return {fundingTx,agreementId};
+  }catch{return null;}
 }
 
 /** Host-side check, not an authorization or proof of funding. Invoke inside
@@ -24,14 +32,16 @@ function valid(lock:Lock){
  * and before work/serving admission. Never release a retained lock on expiry,
  * verifier failure, revocation, refund or terminal settlement. */
 export function requireBaseBullCrossRailExclusive(sql:SqlLike,rail:Rail,lock:Lock){
+  assert(rail==="funded-order"||rail==="x402","BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
   const opposite=rail==="funded-order"?x402Table:orderTable;
   if(!exists(sql,opposite))return;
-  assert(valid(lock),"BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
-  if(lock.fundingTx===null&&lock.agreementId===null)return;
+  const snap=snapshotLock(lock);
+  assert(snap!==null,"BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
+  if(snap.fundingTx===null&&snap.agreementId===null)return;
   const query=rail==="funded-order"
     ?"SELECT 1 FROM bull_x402_nonce_journal WHERE funding_tx=? OR agreement_id=? LIMIT 1"
     :"SELECT 1 FROM bull_funded_orders WHERE chain='base' AND (funding_tx=? OR agreement_id=?) LIMIT 1";
-  assert(!rows(sql,query,lock.fundingTx,lock.agreementId).length,"BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT",409);
+  assert(!rows(sql,query,snap.fundingTx,snap.agreementId).length,"BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT",409);
 }
 
 /** When co-located, refuse a legacy order with a hidden/mismatched original
