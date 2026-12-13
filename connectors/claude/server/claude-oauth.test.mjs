@@ -539,6 +539,50 @@ test("the cache ignores s-maxage and honours the max-age directive", async () =>
   }
 });
 
+test("the cache never outlives the shortest or a malformed max-age", async () => {
+  // max-age is delta-seconds: bare digits (RFC 9111 §5.2.2.1). A regex
+  // that reads the digit prefix of "86400junk", keeps the first of two
+  // conflicting directives, or finds a directive inside another
+  // directive's quoted-string caches the metadata — redirect_uris
+  // included — for up to a day the origin never granted.
+  const doc = hostedDoc();
+  const resolveTwice = async (cacheControl, secondAt) => {
+    let clock = 0;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(doc), {
+        headers: { "content-type": "application/json", "cache-control": cacheControl },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  // Conflicting duplicates: the shortest stated lifetime wins, so a
+  // later max-age=0 is not overridden by an earlier day.
+  assert.equal(await resolveTwice("max-age=86400, max-age=0", 0), 2);
+  // Identical duplicates (combined Cache-Control fields) still cache.
+  assert.equal(await resolveTwice("max-age=600, max-age=600", 0), 1);
+  assert.equal(await resolveTwice("max-age=600, max-age=600", 601_000), 2);
+  // A malformed delta-seconds is not a lifetime at all: refetch rather
+  // than trust the digit prefix or fall back to the one-hour default.
+  for (const cacheControl of ["max-age=86400junk", "max-age=86400.5", "max-age=", "max-age", 'max-age="86400"']) {
+    assert.equal(await resolveTwice(cacheControl, 0), 2, cacheControl);
+  }
+  // Directives inside a quoted-string are that directive's value, not
+  // cache directives: no max-age here, so the one-hour default applies,
+  // and a quoted no-store does not force a refetch.
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400"', 0), 1);
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400"', 3_601_000), 2);
+  assert.equal(await resolveTwice('x-note="no-store", max-age=120', 0), 1);
+  assert.equal(await resolveTwice('x-note="no-store", max-age=120', 121_000), 2);
+  // An unterminated quoted-string makes the directive list ambiguous.
+  assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400', 0), 2);
+});
+
 test("concurrent resolutions share one in-flight metadata fetch", async () => {
   // The authorize and token endpoints are reachable without a session, and
   // resolving a CIMD client_id fetches claude.ai. Without single-flight, a
