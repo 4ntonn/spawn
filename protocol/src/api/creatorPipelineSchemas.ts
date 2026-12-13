@@ -110,10 +110,12 @@ export const creatorClipNode = z
     captions: z
       .array(
         z
-          .object({
+                    .object({
             from_ms: z.number().int().min(0),
             to_ms: z.number().int().positive(),
-            text: z.string().trim().min(1).max(240),
+            // A caption is burned into the clip: blank-rendering text
+            // would occupy its caption-track slot and show nothing.
+            text: visibleText(240),
           })
           .strict()
           .refine((caption) => caption.to_ms > caption.from_ms, {
@@ -195,7 +197,9 @@ export function creatorGenerationInputMode(node: CreatorGenerationNode) {
 export const creatorDefinition = z
   .object({
     version: z.literal(1),
-    name: z.string().trim().min(1).max(100),
+    // The definition name is the pipeline's display name in listings;
+    // a blank-rendering one is unidentifiable there.
+    name: visibleText(100),
     preset_id: id.nullable(),
     sources: z.array(creatorLocalSource).max(4),
     nodes: z
@@ -682,7 +686,10 @@ export const creatorRunWrite = creatorRun.superRefine((value, ctx) => {
 export const creatorProposal = z
   .object({
     proposal_id: externalId,
-    instruction: z.string().trim().min(1).max(4000),
+    // The instruction is what the coordinator is asked to do; a
+    // blank-rendering one asks for nothing visible, like the blank
+    // phase/model_route_id/error fields refused below.
+    instruction: visibleText(4000),
     pipeline_id: externalId,
     room_id: externalId,
     source_revision: revision,
