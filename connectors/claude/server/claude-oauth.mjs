@@ -409,7 +409,7 @@ export function createClaudeOAuth(config = {}) {
     if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
       throw new OAuthError("invalid_client", "Client must use response_type code");
     }
-    if (doc.scope != null && typeof doc.scope !== "string") {
+    if ("scope" in doc && typeof doc.scope !== "string") {
       throw new OAuthError("invalid_client", "Client scope must be a string");
     }
     const declaredScopes = parseScope(doc.scope);

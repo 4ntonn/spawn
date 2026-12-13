@@ -393,6 +393,8 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     // read as an absent scope and widened to the full ceiling.
     hostedDoc({ scope: "" }),
     hostedDoc({ scope: "   " }),
+    // Present-but-null is a declared non-string scope, not an absent one.
+    hostedDoc({ scope: null }),
     hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],
