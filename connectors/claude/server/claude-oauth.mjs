@@ -618,8 +618,21 @@ export function createClaudeOAuth(config = {}) {
     if (!client.grantTypes.includes(grantType ?? "")) {
       throw new OAuthError("unauthorized_client", "Grant type not allowed for this client");
     }
-    if (grantType === "authorization_code" && !params.get("code_verifier")) {
-      throw new OAuthError("invalid_grant", "code_verifier is required");
+    if (grantType === "authorization_code") {
+      // RFC 7636 section 4.1: the verifier is 43-128 unreserved
+      // characters. Presence alone is not enough: a guessable verifier
+      // still hashes to a canonical S256 challenge, so the authorize
+      // step cannot tell it apart, and a host comparing only the digest
+      // would redeem the code for whoever guesses it. This is the one
+      // step that sees the verifier itself, so refuse a non-conforming
+      // shape here, like the challenge shape at authorize.
+      const verifier = params.get("code_verifier");
+      if (!verifier) {
+        throw new OAuthError("invalid_grant", "code_verifier is required");
+      }
+      if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {
+        throw new OAuthError("invalid_grant", "code_verifier must be 43-128 unreserved characters");
+      }
     }
     const resource = params.get("resource");
     if (resource != null && !isAcceptedResource(resource)) {
