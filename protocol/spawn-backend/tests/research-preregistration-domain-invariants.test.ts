@@ -117,6 +117,13 @@ const violations: [
     "RESEARCH_SAMPLE_SIZE_NOT_FROZEN",
   ],
   [
+    "duplicated matching dimension hiding another dimension",
+    (plan) => {
+      plan.matching[1]!.dimension = plan.matching[0]!.dimension;
+    },
+    "RESEARCH_MATCHING_COVERAGE",
+  ],
+  [
     "confirmatory plan with no heldout task",
     (plan) => {
       for (const task of plan.tasks) task.split = "practice";
@@ -167,6 +174,28 @@ describe("validateResearchPreregistration domain invariants (boundary)", () => {
     record.preregistration.conditions[0]!.model_ids = ["no-such-model"];
     expect(refusalCode(() => validateResearchExperimentRecord(record))).toBe(
       "RESEARCH_COMPONENT_REFERENCE",
+    );
+  });
+
+  it("keeps duplicate-reference precedence over cross-field invariants", () => {
+    const plan = fixture().preregistration;
+    plan.conditions[0]!.model_ids = [
+      plan.conditions[0]!.model_ids[0]!,
+      plan.conditions[0]!.model_ids[0]!,
+    ];
+    plan.controls[5]!.condition_ids = ["no-such-condition"];
+    expect(refusalCode(() => validateResearchPreregistration(plan))).toBe(
+      "RESEARCH_DUPLICATE_MODEL_REFERENCE",
+    );
+  });
+
+  it("keeps endpoint-comparison precedence over cross-field invariants", () => {
+    const plan = fixture().preregistration;
+    plan.endpoints[0]!.treatment_condition_id =
+      plan.endpoints[0]!.control_condition_id;
+    plan.controls[5]!.condition_ids = ["no-such-condition"];
+    expect(refusalCode(() => validateResearchPreregistration(plan))).toBe(
+      "RESEARCH_ENDPOINT_COMPARISON",
     );
   });
 
