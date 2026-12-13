@@ -291,6 +291,20 @@ export function creatorDefinitionRequiresV2(definition: CreatorDefinition) {
 }
 export type CreatorClipNode = z.infer<typeof creatorClipNode>;
 export type CreatorLocalSource = z.infer<typeof creatorLocalSource>;
+// A timestamp or cursor that renders as nothing names no moment and no
+// next page; null already spells "none" where the field is nullable.
+// Validation only: the stored value is unchanged (no trim).
+const visibleField = (message: string) =>
+  z.string().refine(
+    (v) =>
+      v
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          "",
+        )
+        .trim().length > 0,
+    message,
+  );
 export const creatorDraft = z
   .object({
     affiliate: affiliateCreatorContext.optional(),
@@ -299,8 +313,8 @@ export const creatorDraft = z
     revision,
     definition_hash: digest,
     definition: creatorDefinition,
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: visibleField("creatorDraft.created_at must contain visible text"),
+    updated_at: visibleField("creatorDraft.updated_at must contain visible text"),
   })
   .strict();
 export type CreatorDraft = z.infer<typeof creatorDraft>;
@@ -517,7 +531,11 @@ export const creatorRun = z
       })
       .strict()
       .default({ state: "finished", next_attempt_at: null }),
-    archived_at: z.string().nullable().default(null),
+    archived_at: visibleField(
+      "creatorRun.archived_at must contain visible text when present",
+    )
+      .nullable()
+      .default(null),
     nodes: z
       .array(creatorNodeState)
       .max(8)
@@ -525,8 +543,8 @@ export const creatorRun = z
         (items) => new Set(items.map((item) => item.node_id)).size === items.length,
         "Duplicate run node ID",
       ),
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: visibleField("creatorRun.created_at must contain visible text"),
+    updated_at: visibleField("creatorRun.updated_at must contain visible text"),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -612,7 +630,11 @@ export const creatorRunPage = z
         (items) => new Set(items.map((item) => item.run_id)).size === items.length,
         "Duplicate run ID",
       ),
-    next_cursor: z.string().max(80).nullable(),
+    next_cursor: visibleField(
+      "creatorRunPage.next_cursor must contain visible text when present",
+    )
+      .max(80)
+      .nullable(),
   })
   .strict();
 export type CreatorRunPage = z.infer<typeof creatorRunPage>;
