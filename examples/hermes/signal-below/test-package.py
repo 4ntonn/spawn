@@ -49,6 +49,15 @@ with tempfile.TemporaryDirectory() as tmp:
         refused=subprocess.run(['python3',str(root/'build.py'),'--mode','candidate','--art',str(root/'fixture-art.json'),'--art-receipt',str(arp),'--qa-receipt',str(qrp),'--output',str(output)],capture_output=True,text=True)
         assert refused.returncode!=0 and 'must not overwrite' in refused.stderr,refused.stderr
         assert arp.read_bytes()==receipt_bytes
+    # Checked-in build/test inputs must refuse as --output even when
+    # candidate mode is given custom art/receipt inputs.
+    for name in ("CONTROLS.txt","test.mjs","test-runtime.mjs","package.json",
+                 "fixture-art.json","fixture-art-receipt.json",
+                 "fixture-qa-receipt.json"):
+        refused=subprocess.run(["python3",str(root/"build.py"),"--mode","candidate",
+            "--art",str(arp),"--art-receipt",str(arp),"--qa-receipt",str(qrp),
+            "--output",str(root/name)],capture_output=True,text=True)
+        assert refused.returncode!=0 and "must not overwrite" in refused.stderr,(name,refused.stderr)
     if args.output_dir:(args.output_dir/'exact-final-source.zip').write_bytes(candidate.read_bytes())
     cases=[]
     v=copy.deepcopy(qr);v['children'][0]['state']='awaiting_result_review';cases.append(v)
