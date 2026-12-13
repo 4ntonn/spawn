@@ -240,7 +240,8 @@ export function noSecrets(s: string): boolean {
   // AWS credential cannot pass here just because no "api_key=" label or
   // Bearer prefix precedes it. The labeled alternative also covers the other
   // canonical config labels (client_secret, auth/refresh token, private_key,
-  // a bare secret): a generic value under those labels has no recognizable
+  // a bare secret, and the AWS config labels secret_access_key /
+  // session_token): a generic value under those labels has no recognizable
   // shape either. The label may be quoted (pasted JSON/YAML) and `secret` may
   // carry a word prefix (webhook_secret, app_secret) or a _key suffix, since
   // \b cannot match after an underscore. A value that is exactly a redacted /
@@ -255,7 +256,7 @@ export function noSecrets(s: string): boolean {
   // matched case-sensitively, as in those checkers: under the i flag any
   // 20-letter word starting "asia" (asianamericanstudies.cornell.edu) matched.
   return (
-    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
+    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|(?:[A-Za-z0-9]+[_-])?session[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret[_ -]access[_ -]key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
       s,
     ) &&
     !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s) &&
