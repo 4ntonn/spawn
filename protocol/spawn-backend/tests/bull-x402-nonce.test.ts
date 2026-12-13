@@ -220,4 +220,52 @@ describe("Bull Base x402 durable nonce fence (no funding proof)",()=>{
       f.sql.db.close();
     }
   });
+
+  it("fails closed with typed DomainError on throwing/non-number clocks and revoked-Proxy authorities", async () => {
+    const sql = new TestSql();
+    try {
+      const throwingClock = new BullX402NonceJournal(sql, fn => sql.transaction(fn), () => {
+        throw new Error("clock offline");
+      });
+      expect(() => throwingClock.issue(offer(), auth)).toThrow(
+        expect.objectContaining({ code: "BULL_X402_INVALID_INPUT", status: 409 }),
+      );
+
+      const stringClock = new BullX402NonceJournal(
+        sql,
+        fn => sql.transaction(fn),
+        () => String(initial * 1000) as unknown as number,
+      );
+      expect(() => stringClock.issue(offer(), auth)).toThrow(
+        expect.objectContaining({ code: "BULL_X402_INVALID_INPUT", status: 409 }),
+      );
+
+      const okJournal = new BullX402NonceJournal(sql, fn => sql.transaction(fn), () => initial * 1000);
+      const issued = okJournal.issue(offer(), auth);
+      okJournal.reserve(reservation(issued.offer_digest), auth);
+
+      const revokedAdmission = Proxy.revocable({ allows: () => true, admits: () => true }, {});
+      revokedAdmission.revoke();
+      const verify = vi.fn(async () => ({}));
+      const enqueue = vi.fn(() => "job-1");
+      await expect(
+        okJournal.admitWork(n, revokedAdmission.proxy as unknown as BullX402AdmissionAuthority, verify, enqueue),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ADMISSION_AUTHORITY_REQUIRED" && e.status === 409,
+      );
+
+      const revokedDisposition = Proxy.revocable({ allows: () => true, qualifyDisposition: () => null }, {});
+      revokedDisposition.revoke();
+      await expect(
+        okJournal.retainDisposition(n, revokedDisposition.proxy as unknown as BullX402DispositionAuthority, verify),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_HOST_AUTHORITY_REQUIRED" && e.status === 409,
+      );
+      expect(verify).not.toHaveBeenCalled();
+    } finally {
+      sql.db.close();
+    }
+  });
 });
