@@ -26,6 +26,12 @@ test("canonically equivalent room names share a key", () => {
   assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
 });
 
+test("compatibility spellings of a room name share a key", () => {
+  assert.equal(roomNameKey("VESPER-04"), roomNameKey("\uFF36\uFF25\uFF33\uFF30\uFF25\uFF32-04"));
+  assert.equal(roomNameKey("Room 1"), roomNameKey("Room \u2460"));
+  assert.equal(roomNameKey("Caf\u00e9-04"), roomNameKey("Cafe\u0301-04"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
