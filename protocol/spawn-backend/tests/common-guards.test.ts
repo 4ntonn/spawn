@@ -108,6 +108,20 @@ describe("common.ts guards", () => {
     expect(noSecrets('"password": "placeholder')).toBe(true);
   });
 
+  it("noSecrets refuses a quoted value split by an escaped quote under a secret label", () => {
+    // An escaped quote inside the value is one escaped character, not the
+    // end of the value: the whole value is still measured against the
+    // 8-character threshold, in both quote styles.
+    expect(noSecrets("\"password\": \"abcd\\\"efghij\"")).toBe(false);
+    expect(noSecrets("'password': 'abcd\\'efghij'")).toBe(false);
+    // A first segment under 8 characters is still refused once the escaped
+    // remainder pushes the whole value past the threshold.
+    expect(noSecrets("\"password\": \"abc\\\"defghij\"")).toBe(false);
+    // Below the threshold in total, a value with an escaped quote still passes.
+    expect(noSecrets("\"password\": \"ab\\\"cd\"")).toBe(true);
+    expect(noSecrets("'password': 'ab\\'cd'")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
