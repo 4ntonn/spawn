@@ -16,10 +16,12 @@ const amount = z.string().regex(AMOUNT_PATTERN);
 // \p{White_Space} is also stripped in this validation-only check because
 // JavaScript trim() does not remove U+0085 (NEXT LINE): a disclosure of
 // only U+2800 + U+0085 otherwise survived the guard (DasRasyo review #1157).
+// \p{Cc} is stripped too: a control-only disclosure (e.g. U+0007) renders
+// as nothing and trim() does not remove it.
 // U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const text = (max: number) =>
   z
     .string()
