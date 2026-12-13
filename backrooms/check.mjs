@@ -160,15 +160,18 @@ function checkIdentifierOperators(errors, where, value) {
 }
 // The same display-spoof applies to the other purely invisible format
 // characters with no shaping or bidi role in an identifier: U+00AD soft
-// hyphen, U+034F combining grapheme joiner and U+180E Mongolian vowel
-// separator render as nothing inside visible text, so "Neon\u00adRoom"
-// displays as the catalogue name "NeonRoom" while roomNameKey keeps it a
-// different key — two rooms would pass the uniqueness rule under one
-// rendered name. Same rule mods/check.mjs applies to mod names.
+// hyphen, U+034F combining grapheme joiner, U+180E Mongolian vowel
+// separator, the deprecated U+206A-U+206F format controls, U+FFF9-U+FFFB
+// interlinear annotation anchors, U+13430-U+1343F Egyptian hieroglyph
+// format controls and the tag characters U+E0001/U+E0020-U+E007F render
+// as nothing inside visible text, so "Neon\u00adRoom" displays as the
+// catalogue name "NeonRoom" while roomNameKey keeps it a different key —
+// two rooms would pass the uniqueness rule under one rendered name. Same
+// set mods/check.mjs refuses in mod names.
 // (U+200C/U+200D stay allowed: real scripts and emoji sequences need them.)
 function checkInvisibleFormatCharacters(errors, where, value) {
   if (typeof value === "string")
-    check(errors, where, !/[\u00ad\u034f\u180e]/u.test(value), "must not contain invisible format characters");
+    check(errors, where, !/[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(value), "must not contain invisible format characters");
 }
 function text(errors, where, value, max, { required = true, allowWordBreak = false } = {}) {
   if (!check(errors, where, typeof value === "string", "must be a string")) return;
@@ -197,8 +200,10 @@ function checkConfig(errors, where, kind, config) {
       if (!exactKeys(errors, where, config, ["kind", "language", "repository_label"])) return;
       nullableText(errors, where + ".language", config.language, 100);
       checkIdentifierOperators(errors, where + ".language", config.language);
+      checkInvisibleFormatCharacters(errors, where + ".language", config.language);
       nullableText(errors, where + ".repository_label", config.repository_label, 200);
       checkIdentifierOperators(errors, where + ".repository_label", config.repository_label);
+      checkInvisibleFormatCharacters(errors, where + ".repository_label", config.repository_label);
       break;
     case "research":
       if (!exactKeys(errors, where, config, ["kind", "questions", "citation_policy"])) return;
@@ -334,6 +339,7 @@ export function checkTemplate(template, where, status) {
       // while the duplicate check below keeps them distinct, like the
       // room-name and shot-id guards.
       checkIdentifierOperators(errors, `${where}.output_sections[${i}]`, section);
+      checkInvisibleFormatCharacters(errors, `${where}.output_sections[${i}]`, section);
       if (typeof section !== "string") continue;
       const sectionKey = duplicateTextKey(section);
       check(errors, `${where}.output_sections[${i}]`, !seenSections.has(sectionKey), "must not repeat a section heading");
@@ -494,6 +500,7 @@ async function main() {
       // The pin is an identifier like catalogue_id: an invisible operator
       // would make it render as a different path than the one validated.
       checkIdentifierOperators(errors, `${catalogueWhere}.source.path`, catalogue.source.path);
+      checkInvisibleFormatCharacters(errors, `${catalogueWhere}.source.path`, catalogue.source.path);
       // The pin names a file in the source repository. An absolute path, a
       // ".." escape, a backslash spelling or a URL does not identify that
       // file, so the catalogue would claim a provenance nobody can check.
