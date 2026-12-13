@@ -492,6 +492,15 @@ def _ffmpeg(args: list[str]) -> None:
 
 def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path:
     """Remux when the streams already fit; otherwise re-encode to a bitrate that fits the cap."""
+    # ffprobe reports the container headers' duration, but ffmpeg copies
+    # and encodes every sample: headers claiming one second on a file
+    # whose samples run far past the cap would otherwise drive a
+    # full-length encode at a short clip's bitrate before run_import's
+    # final probe refused it. Cap every ffmpeg pass at one second past
+    # the limit (a source at the limit is never truncated) and probe
+    # each output, whose headers ffmpeg writes from the samples it
+    # actually processed, so an over-cap source is refused here.
+    limit = f"{(max_duration_ms + 1000) / 1000:.3f}"
     probe = _probe(source)
     fmt = probe.get("format") if isinstance(probe, dict) else None
     if isinstance(fmt, dict) and fmt.get("duration") is None:
@@ -499,7 +508,7 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
         # has no Duration element and no index, so ffprobe reports none. A
         # stream copy into a seekable Matroska file writes both; probe that.
         indexed = root / "indexed.mkv"
-        _ffmpeg(["-i", str(source), "-map", "0:V", "-map", "0:a?", "-c", "copy", "-f", "matroska", str(indexed)])
+        _ffmpeg(["-i", str(source), "-t", limit, "-map", "0:V", "-map", "0:a?", "-c", "copy", "-f", "matroska", str(indexed)])
         source = indexed
         probe = _probe(source)
     duration_ms = _duration_ms(probe)
@@ -524,7 +533,9 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
         and (not audio or audio.get("codec_name") == "aac")
         and source.stat().st_size <= max_bytes
     ):
-        _ffmpeg(["-i", str(source), *maps, "-c", "copy", *common, str(copied)])
+        _ffmpeg(["-i", str(source), "-t", limit, *maps, "-c", "copy", *common, str(copied)])
+        if _duration_ms(_probe(copied)) > max_duration_ms:
+            raise PolicyError("IMPORT_TOO_LONG")
         if copied.stat().st_size <= max_bytes:
             return copied
     rate = video_bitrate_kbps(max_bytes, duration_ms, bool(audio))
@@ -535,7 +546,7 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
             break
         _ffmpeg(
             [
-                "-i", str(source), *maps,
+                "-i", str(source), "-t", limit, *maps,
                 # The tier caps the short side, so a portrait recording keeps 720x1280
                 # rather than 406x720. libx264 with yuv420p needs even sides: round an
                 # odd one down one row, and derive the other with -2. A one-pixel side
@@ -551,6 +562,8 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 *common, str(encoded),
             ]
         )
+        if _duration_ms(_probe(encoded)) > max_duration_ms:
+            raise PolicyError("IMPORT_TOO_LONG")
         if encoded.stat().st_size <= max_bytes:
             return encoded
     raise PolicyError("IMPORT_TOO_LARGE")
