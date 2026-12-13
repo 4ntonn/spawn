@@ -318,7 +318,21 @@ export const artifactManifestSchema = z
       .min(1)
       .max(32),
   })
-  .strict();
+  .strict()
+  .refine(
+    // validateCandidateManifest refuses these as MANIFEST_DUPLICATE /
+    // CHECK_DUPLICATE: one deliverable delivered twice, one artifact
+    // delivering two deliverables, or one acceptance test checked
+    // twice leaves which entry the review judged ambiguous, so the
+    // schema alone must not accept them either.
+    (manifest) =>
+      new Set(manifest.items.map((item) => item.deliverable_name)).size ===
+        manifest.items.length &&
+      new Set(manifest.items.map((item) => item.artifact_id)).size ===
+        manifest.items.length &&
+      new Set(manifest.checks.map((check) => check.acceptance_test)).size ===
+        manifest.checks.length,
+  );
 
 export const reviewSchema = z
   .object({
