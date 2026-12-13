@@ -200,7 +200,6 @@ async function collectPages<T extends Offer | InstalledOffer>(
     const page = await pageFor(after);
     for (const offer of page.offers) {
       if (!budget.take("maxOffers")) return { offers, complete: false };
-      if (seen.has(offer.card.service_id)) throw new Error("Invalid Bull discovery response"); seen.add(offer.card.service_id);
       const slots = offer.available_slots;
       if (!belongs(offer))
         throw new Error("Invalid Bull discovery response");
@@ -212,6 +211,10 @@ async function collectPages<T extends Offer | InstalledOffer>(
       if (offer.card.availability === "unavailable") continue;
       if (offer.card.availability !== "available")
         throw new Error("Invalid Bull discovery response");
+      // Only candidate (available) offers count for uniqueness: an
+      // unavailable listing skipped above must not make a later
+      // available listing of the same service a duplicate.
+      if (seen.has(offer.card.service_id)) throw new Error("Invalid Bull discovery response"); seen.add(offer.card.service_id);
       if (
         (slots !== null && (!Number.isSafeInteger(slots) || slots < 0)) ||
         offer.currency !== "USDC" ||
