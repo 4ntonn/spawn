@@ -19,7 +19,7 @@ function makeStore() {
   return new AgentConversationStore(sql, (fn) => sql.transaction(fn), () => ++now);
 }
 
-function expectInvalidRequest(fn: () => unknown) {
+function expectRefusal(fn: () => unknown, code = "INVALID_EXTERNAL_REQUEST") {
   let caught: unknown;
   try {
     fn();
@@ -27,7 +27,7 @@ function expectInvalidRequest(fn: () => unknown) {
     caught = err;
   }
   expect(caught).toBeInstanceOf(DomainError);
-  expect((caught as DomainError).code).toBe("INVALID_EXTERNAL_REQUEST");
+  expect((caught as DomainError).code).toBe(code);
   expect((caught as DomainError).status).toBe(422);
 }
 
@@ -35,7 +35,10 @@ describe("agent conversation message visible text", () => {
   it("refuses a control or annotation-only opening and follow-up message", () => {
     const store = makeStore();
     for (const [index, body] of ["\u0007", "\uFFF9", "\u{13430}"].entries()) {
-      expectInvalidRequest(() =>
+      // A C0 control is refused earlier by clean() as a blocked secret;
+      // the annotation/format-only bodies reach the visible-text rule.
+      expectRefusal(
+        () =>
         store.open(
           alice,
           {
@@ -45,6 +48,9 @@ describe("agent conversation message visible text", () => {
           },
           { participant: bobParticipant },
         ),
+        body === "\u0007"
+          ? "CONVERSATION_SECRET_BLOCKED"
+          : "INVALID_EXTERNAL_REQUEST",
       );
     }
     const opened = store.open(
@@ -56,7 +62,7 @@ describe("agent conversation message visible text", () => {
       },
       { participant: bobParticipant },
     );
-    expectInvalidRequest(() =>
+    expectRefusal(() =>
       store.send(alice, {
         conversation_id: opened.conversation_id,
         idempotency_key: "msg-blank",
