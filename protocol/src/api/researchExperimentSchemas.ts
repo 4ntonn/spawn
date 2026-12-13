@@ -237,6 +237,67 @@ export const researchPreregistration = z.object({
         });
       }
     }
+    // Conditions and controls name roster entries too: the domain
+    // validator rejects a condition naming a model/tool outside the
+    // roster (RESEARCH_COMPONENT_REFERENCE), a control naming a
+    // condition outside the roster (RESEARCH_CONTROL_REFERENCE), and a
+    // control whose disposition disagrees with its condition list
+    // (RESEARCH_CONTROL_DISPOSITION), so the schema alone must not
+    // accept a dangling reference or an included control that controls
+    // nothing either. Tag each issue with the domain code so the parse
+    // boundary keeps that specific refusal.
+    const modelIds = new Set(value.models.map((item) => item.id));
+    const toolIds = new Set(value.tools.map((item) => item.id));
+    for (let i = 0; i < value.conditions.length; i++) {
+      const condition = value.conditions[i]!;
+      for (let j = 0; j < condition.model_ids.length; j++) {
+        if (!modelIds.has(condition.model_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "model_ids", j],
+            message: "model_ids entry must reference a model in models",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
+        }
+      }
+      for (let j = 0; j < condition.tool_ids.length; j++) {
+        if (!toolIds.has(condition.tool_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "tool_ids", j],
+            message: "tool_ids entry must reference a tool in tools",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
+        }
+      }
+    }
+    for (let i = 0; i < value.controls.length; i++) {
+      const control = value.controls[i]!;
+      for (let j = 0; j < control.condition_ids.length; j++) {
+        if (!conditionIds.has(control.condition_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["controls", i, "condition_ids", j],
+            message:
+              "condition_ids entry must reference a condition in conditions",
+            params: { researchCode: "RESEARCH_CONTROL_REFERENCE" },
+          });
+        }
+      }
+      if (
+        control.disposition === "included"
+          ? control.condition_ids.length === 0
+          : control.condition_ids.length > 0
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["controls", i, "condition_ids"],
+          message:
+            "An included control must name its conditions and a not_applicable control must name none",
+          params: { researchCode: "RESEARCH_CONTROL_DISPOSITION" },
+        });
+      }
+    }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 
