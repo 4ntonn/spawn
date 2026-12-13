@@ -115,7 +115,20 @@ export const researchCorpusPartSchema = z.object({
   version: z.literal("spawn.research-fixture-corpus.v1"), fixture_id: z.literal("paired-revision-v1"),
   corpus_id: z.literal("authored-paired-corpus-v1"), partition: researchPartition,
   records: z.array(researchWireRecordSchema).min(1).max(128),
-}).strict();
+}).strict().refine(part => {
+  // One corpus part is one partition's revision chains: a repeated id or
+  // lineage revision, or a parent naming no record in the part (or a
+  // record of another lineage, or not the immediately prior revision),
+  // breaks the chain the resolver later walks revision by revision.
+  const byId = new Map(part.records.map(record => [record.id, record]));
+  return byId.size === part.records.length &&
+    new Set(part.records.map(record => `${record.lineage}:${record.revision}`))
+      .size === part.records.length &&
+    part.records.every(record => record.parent_id === null ||
+      (byId.has(record.parent_id) &&
+        byId.get(record.parent_id)!.lineage === record.lineage &&
+        byId.get(record.parent_id)!.revision === record.revision - 1));
+});
 export type ResearchCorpusPart = z.infer<typeof researchCorpusPartSchema>;
 export const researchSourceSchema = z.object({
   provider_id: z.literal("authored_observation_fixture"), account_ref: z.literal("fixture_account"),
