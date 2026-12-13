@@ -200,4 +200,61 @@ describe("BullBaseSettlementWalletJournal strict boolean mandate enforcement", (
     expect(await journal.submit(id, okMandate, rpc)).toBe(txHash);
     expect(seen.has(txHash)).toBe(true);
   });
+
+  it("snapshots gas own data properties once in prepare and rejects getter TOCTOU, null/undefined, extra keys, and hidden/symbol keys", async () => {
+    await fund();
+
+    // Mutating gas.nonce getter: on unpatched code, prepareBaseBullSettlementRequest reads
+    // gas.nonce to build the unsigned tx while BullBaseSettlementWalletJournal.prepare re-reads
+    // gas.nonce for requireUnusedBullWalletNonce and SQL INSERT, corrupting the persisted row.
+    let reads = 0;
+    const toctouGas = {
+      gas_limit: terminalGas.gas_limit,
+      max_fee_per_gas_wei: terminalGas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: terminalGas.max_priority_fee_per_gas_wei,
+      get nonce() {
+        reads++;
+        return reads <= 4 ? terminalGas.nonce : terminalGas.nonce + 1;
+      },
+    };
+    expect(() => journal.prepare(id, "refund", toctouGas, "7000", okMandate)).toThrow(DomainError);
+    expect(() => journal.prepare(id, "refund", toctouGas, "7000", okMandate)).toThrow(
+      /^BULL_SETTLEMENT_SIGNING_MISMATCH$/,
+    );
+    expect(reads).toBe(0);
+    expect(journal.read(id)).toBeNull();
+
+    // Throwing getter must be rejected without invoking it.
+    let threw = false;
+    const throwingGas = {
+      gas_limit: terminalGas.gas_limit,
+      max_fee_per_gas_wei: terminalGas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: terminalGas.max_priority_fee_per_gas_wei,
+      get nonce(): number {
+        threw = true;
+        throw new Error("getter exploded");
+      },
+    };
+    expect(() => journal.prepare(id, "refund", throwingGas, "7000", okMandate)).toThrow(
+      /^BULL_SETTLEMENT_SIGNING_MISMATCH$/,
+    );
+    expect(threw).toBe(false);
+
+    // Null/undefined, arrays, extra keys, non-enumerable keys, and symbol keys must fail closed.
+    const extraGas = { ...terminalGas, extra: 1 };
+    const hiddenGas = { ...terminalGas };
+    Object.defineProperty(hiddenGas, "hidden", { value: 1, enumerable: false });
+    const symGas = { ...terminalGas, [Symbol("s")]: 1 };
+
+    for (const badGas of [null, undefined, [], extraGas, hiddenGas, symGas]) {
+      expect(() =>
+        journal.prepare(id, "refund", badGas as unknown as typeof terminalGas, "7000", okMandate),
+      ).toThrow(/^BULL_SETTLEMENT_SIGNING_MISMATCH$/);
+      expect(journal.read(id)).toBeNull();
+    }
+
+    // Valid plain gas control succeeds cleanly.
+    const req = journal.prepare(id, "refund", { ...terminalGas }, "7000", okMandate);
+    expect(journal.read(id)?.request.request_id).toBe(req.request_id);
+  });
 });
