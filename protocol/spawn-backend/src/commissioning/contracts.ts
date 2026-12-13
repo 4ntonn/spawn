@@ -114,16 +114,23 @@ export const inputReferenceSchema = z
   })
   .strict();
 
-// One acceptance test listed twice is one test, however its edges are
-// padded: the duplicate key strips blank-rendering padding (the allowed
-// joiners, Hangul/Braille fillers, whitespace and format controls) at
-// the edges only, so interior joiners in Persian/Arabic text keep two
-// genuinely different tests distinct. Stored text is unchanged.
+// One acceptance test listed twice is one test, however it is padded
+// with blank rendering: the duplicate key strips blank-rendering
+// padding (the allowed joiners, Hangul/Braille fillers, whitespace and
+// format controls) at the edges and beside interior whitespace, where
+// it joins and renders nothing. A joiner between two letters (as in
+// Persian/Arabic text) is kept, so genuinely different tests stay
+// distinct. Stored text is unchanged.
+const BLANK_RENDERING =
+  "[\\p{Default_Ignorable_Code_Point}\\u2800\\p{Cc}\\uFFF9-\\uFFFB\\u{13430}-\\u{1343F}]";
 const acceptanceTestKey = (value: string): string =>
-  value.replace(
-    /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
-    "",
-  );
+  value
+    .replace(new RegExp(`${BLANK_RENDERING}+(?=\\p{White_Space})`, "gu"), "")
+    .replace(new RegExp(`(?<=\\p{White_Space})${BLANK_RENDERING}+`, "gu"), "")
+    .replace(
+      /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
+      "",
+    );
 
 // A term field's text rule depends on which side of the new-write boundary
 // the value crosses: new work orders go through `boundedText` (visible

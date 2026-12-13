@@ -89,6 +89,22 @@ describe("commissioning contracts trimmed acceptance_tests and protocol error-co
     if (!dupPadded.success) {
       expect(dupPadded.error.issues[0]?.path).toEqual(["acceptance_tests"]);
     }
+    for (const padded of [
+      "includes\u200b methodology",
+      "includes \u200bmethodology",
+      "includes\u200c methodology",
+    ]) {
+      const dupBesideSpace = termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: ["includes methodology", padded],
+      });
+      expect(dupBesideSpace.success).toBe(false);
+      if (!dupBesideSpace.success) {
+        expect(dupBesideSpace.error.issues[0]?.path).toEqual([
+          "acceptance_tests",
+        ]);
+      }
+    }
     expect(
       termsSchema.safeParse({
         ...baseTerms,
