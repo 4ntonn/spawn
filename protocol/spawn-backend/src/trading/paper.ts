@@ -180,8 +180,9 @@ export function prepareDecision(
         );
         state.benchmark.initialized_at_ms = at;
         if (
-          BigInt(raw) === MAX_STOCK_RAW_UNITS &&
-          ceilRatio(markedValue(raw, snapshot.mark)) < allocation
+          BigInt(raw) === 0n ||
+          (BigInt(raw) === MAX_STOCK_RAW_UNITS &&
+            ceilRatio(markedValue(raw, snapshot.mark)) < allocation)
         ) {
           state.benchmark.initialized_at_ms = null;
           state.benchmark.unavailable_reason = "BENCHMARK_RAW_CAPACITY";
