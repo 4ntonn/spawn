@@ -143,15 +143,22 @@ function canonicalValue(
     chargeCanonical(budget, encoded.length);
     return encoded;
   }
-  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (v === null || typeof v !== "object") {
+    // Charge the encoded form like strings and keys: a number leaf is
+    // charged one unit per visit but encodes to up to 23 characters, so
+    // an array DAG of maximum-length numbers (20 shared arrays, about
+    // 2.1M visits) materialized roughly 27M characters under the
+    // 2,097,152 budget. Booleans and null encode to 4-5 characters.
+    // JSON.stringify still throws for a BigInt before any charge.
+    const encoded = JSON.stringify(v);
+    chargeCanonical(budget, encoded.length);
+    return encoded;
+  }
   if (v instanceof Number || v instanceof Boolean || v instanceof String) {
-    // A boxed string serializes to its full contents; charge them too.
-    if (v instanceof String) {
-      const encoded = JSON.stringify(v.valueOf());
-      chargeCanonical(budget, encoded.length);
-      return encoded;
-    }
-    return JSON.stringify(v.valueOf());
+    // A boxed primitive serializes to its full contents; charge them too.
+    const encoded = JSON.stringify(v.valueOf());
+    chargeCanonical(budget, encoded.length);
+    return encoded;
   }
   if (isWrapperObj) seen.add(raw);
   try {
