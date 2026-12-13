@@ -550,6 +550,75 @@ export const characterRecipe = z
           "Recipe reference_types must include its reference_mode when specified",
       });
     }
+    // The request refinement is prompt-only for reviewed Recraft image
+    // models and native (no-slash) starter models, and allows
+    // runway/gen-4.5 at most one first_frame keyframe with no
+    // input_references: a recipe for one of those models must not
+    // advertise a reference budget its request cannot take. (With
+    // max_references at zero, the guards above already refuse a
+    // non-prompt mode, reference types and frame images.)
+    const promptOnlyModel =
+      isReviewedImage(value.request.model) ||
+      !value.request.model.includes("/");
+    if (promptOnlyModel && value.max_references > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Prompt-only model recipe must not advertise references",
+      });
+    }
+    // That one Gen-4.5 reference is a first-frame image, so a video
+    // reference mode/type would advertise a motion-video input the
+    // request rejects even when both counts stay within budget.
+    if (
+      value.request.model === "runway/gen-4.5" &&
+      value.reference_mode === "video"
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_mode"],
+        message:
+          "Runway Gen-4.5 recipe must not use a video reference mode",
+      });
+    }
+    if (
+      value.request.model === "runway/gen-4.5" &&
+      value.reference_types?.includes("video")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message:
+          "Runway Gen-4.5 recipe must not advertise video references",
+      });
+    }
+    // The keyframe is the only reference Gen-4.5 can take
+    // (input_references must be empty), so a reference budget larger
+    // than the frame budget promises a reference no request can supply.
+    if (
+      value.request.model === "runway/gen-4.5" &&
+      value.max_references > value.max_frame_images
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message:
+          "Runway Gen-4.5 recipe reference budget must not exceed its frame image budget",
+      });
+    }
+    if (
+      value.request.model === "runway/gen-4.5" &&
+      (value.max_references > 1 || value.max_frame_images > 1)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: [
+          value.max_frame_images > 1 ? "max_frame_images" : "max_references",
+        ],
+        message:
+          "Runway Gen-4.5 recipe must not advertise more than one keyframe reference",
+      });
+    }
   });
 export const characterCapabilities = z
   .object({
