@@ -110,7 +110,23 @@ export const researchWireRecordSchema = z.object({
     historical_first_available_at_ms: researchClock.nullable(), available_at_ms: researchClock.nullable(),
     effective_from_ms: researchClock, expires_at_ms: researchClock,
   }).strict(), payload: researchPayloadSchema,
-}).strict();
+}).strict().refine(v => {
+  // The wire clocks are the researchClocksSchema fields without its
+  // causal refine: a record available before it was first available, or
+  // asserted seen before its event, is lookahead in serialized form.
+  // A first revision has no parent; every later revision names one.
+  const c = v.clocks;
+  return c.event_at_ms < c.expires_at_ms && c.effective_from_ms < c.expires_at_ms &&
+    (c.historical_first_available_at_ms === null ||
+      c.historical_first_available_at_ms >= c.event_at_ms) &&
+    (c.available_at_ms === null ||
+      (c.historical_first_available_at_ms !== null &&
+        c.available_at_ms >= c.historical_first_available_at_ms)) &&
+    (c.asserted_first_seen_at_ms === null ||
+      c.asserted_first_seen_at_ms >= c.event_at_ms) &&
+    (v.revision === 1) === (v.parent_id === null) &&
+    v.parent_id !== v.id;
+});
 export const researchCorpusPartSchema = z.object({
   version: z.literal("spawn.research-fixture-corpus.v1"), fixture_id: z.literal("paired-revision-v1"),
   corpus_id: z.literal("authored-paired-corpus-v1"), partition: researchPartition,
