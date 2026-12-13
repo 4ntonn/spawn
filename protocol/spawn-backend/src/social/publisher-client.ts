@@ -1,3 +1,5 @@
+import { parseCommissioningJson } from "../commissioning/raw-json";
+
 /** Only the existing Go publisher owns OAuth grants, dispatch, throttling and retries. */
 export interface SocialScope {
   owner_id: string;
@@ -96,6 +98,7 @@ function uncertainRequest() {
     "Request outcome is uncertain. Keep this review and retry its unchanged submission.",
   );
 }
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 export async function boundedJSON(
   response: Response,
   signal?: AbortSignal,
@@ -128,7 +131,7 @@ export async function boundedJSON(
       // The byte cap alone never trips on empty chunks, so a stream of
       // them would be read without bound. Bound chunk count as the
       // peer-artifact reader does (65,536 chunks).
-      if (size > 2 * 1024 * 1024 || parts.length >= 65_536) {
+      if (size > MAX_RESPONSE_BYTES || parts.length >= 65_536) {
         cancel();
         throw new PublisherFailure("PUBLISHER_RESPONSE_TOO_LARGE", 502);
       }
@@ -149,7 +152,14 @@ export async function boundedJSON(
   }
   try {
     // Fatal: a lossy decode would hand U+FFFD-substituted ids and URLs to callers as valid data.
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    // JSON.parse alone discards duplicate members (last value wins) and
+    // turns 1e999 into Infinity; parse with the strict raw-JSON reader the
+    // other external boundaries use, at this reader's own 2 MiB cap, so a
+    // publisher reply cannot carry two values for one field.
+    return parseCommissioningJson(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      MAX_RESPONSE_BYTES,
+    );
   } catch {
     throw new PublisherFailure("PUBLISHER_INVALID_RESPONSE", 502);
   }

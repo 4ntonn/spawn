@@ -3,10 +3,15 @@ import { bytes, DomainError } from "../common";
 const MAX_BYTES = 131072;
 const MAX_DEPTH = 64;
 
-/** Validate raw JSON before JSON.parse can discard duplicate object members. */
-export function parseCommissioningJson(source: string): unknown {
+/** Validate raw JSON before JSON.parse can discard duplicate object members.
+ * Callers that already bound a larger body (the publisher response reader)
+ * pass their own cap; the commissioning default stays MAX_BYTES. */
+export function parseCommissioningJson(
+  source: string,
+  maxBytes: number = MAX_BYTES,
+): unknown {
   if (typeof source !== "string") throw new DomainError("INVALID_JSON", 400);
-  if (bytes(source) > MAX_BYTES) throw new DomainError("BODY_TOO_LARGE", 413);
+  if (bytes(source) > maxBytes) throw new DomainError("BODY_TOO_LARGE", 413);
   let offset = 0;
   const invalid = (): never => {
     throw new DomainError("INVALID_JSON", 400);
