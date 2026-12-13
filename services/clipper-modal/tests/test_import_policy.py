@@ -128,6 +128,7 @@ class ImportPolicyTest(unittest.TestCase):
             # reports the whole address as global, so only judging the
             # embedded address refuses loopback/metadata/private embeds.
             ["2001:4860::5efe:7f00:1"],
+            ["2001:4860::200:5efe:7f00:1"],
             ["93.184.216.34", "2001:4860::5efe:a9fe:a9fe"],
             ["2001:4860::5efe:c0a8:101"],
             ["not-an-ip"],
@@ -141,6 +142,7 @@ class ImportPolicyTest(unittest.TestCase):
         # An ISATAP identifier embedding a public IPv4 address stays
         # accepted, like the IPv4-mapped form of a public address.
         assert_public_addresses(["2001:4860::5efe:808:808"])
+        assert_public_addresses(["2001:4860::200:5efe:808:808"])
 
     def test_import_request_is_exact_and_bounded(self):
         self.assertEqual(parse_import_request(_import())["job_id"], "srcimport_abc")

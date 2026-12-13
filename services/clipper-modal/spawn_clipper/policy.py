@@ -278,7 +278,7 @@ def assert_public_addresses(addresses: list[str]) -> None:
         mapped = getattr(address, "ipv4_mapped", None)
         if mapped is not None:
             address = mapped
-        # An ISATAP interface identifier (0000:5efe:a.b.c.d, RFC 5214)
+        # An ISATAP interface identifier (0000:5efe:a.b.c.d or 0200:5efe:a.b.c.d (u=1), RFC 5214)
         # embeds an IPv4 address in the low 32 bits under any unicast
         # prefix, so ipaddress reports e.g. 2001:4860::5efe:7f00:1 as
         # global even though it names 127.0.0.1 through an ISATAP router.
@@ -289,7 +289,7 @@ def assert_public_addresses(addresses: list[str]) -> None:
         # to ipaddress, so they need no unwrapping here.)
         if isinstance(address, ipaddress.IPv6Address) and (
             int(address) >> 32
-        ) & 0xFFFF_FFFF == 0x0000_5EFE:
+        ) & 0xFDFF_FFFF == 0x0000_5EFE:
             embedded = ipaddress.IPv4Address(int(address) & 0xFFFF_FFFF)
             if (
                 not embedded.is_global
