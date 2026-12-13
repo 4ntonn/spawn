@@ -71,6 +71,26 @@ test("rejects control characters in name and description", () => {
   }
 });
 
+test("rejects line and paragraph separators in name and description", () => {
+  // U+2028/U+2029 break display text onto a new line like "\n" (already
+  // refused as a control character), so they must not slip single-line
+  // catalogue text past the same rule.
+  for (const [field, value] of [
+    ["name", "Neon\u2028Karaoke"],
+    ["name", "Neon\u2029Karaoke"],
+    ["description", "Line one\u2028Line two"],
+    ["description", "Line one\u2029Line two"],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("no control characters")),
+      `expected a control-character error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
 test("rejects bidi embedding, override and isolate controls in name and description", () => {
   for (const [field, value] of [
     ["name", "\u202eekoaraK noeN"],
