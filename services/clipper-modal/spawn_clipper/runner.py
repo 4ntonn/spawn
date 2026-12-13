@@ -373,12 +373,26 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         # be rendered and only consumes a max_clips slot.
         if start < 0 or end - start < 1000:
             continue
-        title = short.get("title") or short.get("hook")
+        # The upstream title/hook are display text, not arbitrary values:
+        # a non-string title was stringified ("True", "{'x': 1}") and a
+        # whitespace- or blank-rendering-only title blocked the hook
+        # fallback while displaying as nothing. Take the first candidate
+        # whose retained (stripped, 120-character) form has visible text,
+        # like the malformed-row handling above; otherwise no title.
+        title = next(
+            (
+                candidate.strip()[:120]
+                for candidate in (short.get("title"), short.get("hook"))
+                if isinstance(candidate, str)
+                and has_visible_text(candidate.strip()[:120])
+            ),
+            None,
+        )
         clips.append(
             {
                 "in_ms": start,
                 "out_ms": end,
-                "title": str(title)[:120] if title else None,
+                "title": title,
                 "captions": _captions_between(transcript, start, end),
                 "crop": _center_crop(frame, job["aspect"]),
                 "face_track": None,
