@@ -40,6 +40,29 @@ export const role = z.object({
   agent_version: pos,
   assigned_at: s,
 });
+// Duplicate key for research questions and shot ids, mirroring
+// duplicateTextKey in backrooms/check.mjs: trimming, NFKC folding of
+// compatibility respellings and internal-whitespace collapsing, with
+// case distinct. The fold is narrowed so different quantities stay
+// different entries: a vulgar fraction directly after a digit is a
+// mixed number (1\u00BD is one and a half, not 11/2), so the
+// whole-number boundary NFKC would erase is marked first, and a
+// superscript or subscript is not its baseline character (x\u00B2 is
+// not x\u2082 or x2), so its position is marked too. The private-use
+// marks are stripped from the input first so literal text cannot
+// forge them. A standalone fraction still folds to 1/2.
+const duplicateTextKey = (value: string) =>
+  value
+    .trim()
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/([0-9\uff10-\uff19])(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC")
+    .replaceAll("\u2044", "/")
+    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/\s+/gu, " ");
+
 export const config = z.discriminatedUnion("kind", [
   z
     .object({
@@ -92,12 +115,7 @@ export const config = z.discriminatedUnion("kind", [
           // "intro" and " intro " (or composed / decomposed spellings, a
           // fullwidth or circled respelling, or "my shot" and "my  shot")
           // are one id; case stays distinct.
-          const shotId = shots[i]!.shot_id
-            .trim()
-            .normalize("NFKC")
-            .replaceAll("\u2044", "/")
-            .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
-            .replace(/\s+/gu, " ");
+          const shotId = duplicateTextKey(shots[i]!.shot_id);
           if (seen.has(shotId)) {
             ctx.addIssue({
               code: "custom",
@@ -139,12 +157,7 @@ export const config = z.discriminatedUnion("kind", [
         // both duplicates in templates too.
         const seen = new Set<string>();
         for (let i = 0; i < questions.length; i++) {
-          const key = questions[i]!
-            .trim()
-            .normalize("NFKC")
-            .replaceAll("\u2044", "/")
-            .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
-            .replace(/\s+/gu, " ");
+          const key = duplicateTextKey(questions[i]!);
           if (seen.has(key)) {
             ctx.addIssue({
               code: "custom",

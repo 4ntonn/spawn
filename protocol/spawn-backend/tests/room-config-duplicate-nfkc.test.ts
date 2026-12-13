@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { config } from "../../src/api/roomSchemas";
+import { config, room } from "../../src/api/roomSchemas";
 
 // A compatibility respelling (fullwidth letters, a circled digit, a
 // vulgar fraction, a keycap) renders as the plain entry, like the
@@ -59,6 +59,64 @@ describe("room config duplicate keys fold compatibility spellings", () => {
           "Duplicate shot_id in shots",
         );
     }
+  });
+
+  it("keeps a mixed number, a superscript and a subscript distinct", () => {
+    // NFKC alone expands the mixed number 1\u00BD to 11\u20442, losing
+    // the whole-number boundary, and folds both x\u00B2 and x\u2082 to
+    // x2. Those are different quantities, so a retained room holding
+    // both spellings must stay readable; only the standalone fraction
+    // and the intended respellings above fold onto the plain entry.
+    const questions = [
+      "What happens after 1\u00BD hours?",
+      "What happens after 11/2 hours?",
+      "Is the area x\u00B2?",
+      "Is the area x\u2082?",
+    ];
+    expect(
+      config.safeParse({
+        kind: "research",
+        questions,
+        citation_policy: "provided_sources_only",
+      }).success,
+    ).toBe(true);
+    const shot = (shot_id: string) => ({
+      shot_id,
+      description: "Shot.",
+      duration_seconds: null,
+    });
+    expect(
+      config.safeParse({
+        kind: "video",
+        storyboard: "Board.",
+        shots: [shot("part 1\u00BD"), shot("part 11/2"), shot("x\u00B2"), shot("x\u2082")],
+      }).success,
+    ).toBe(true);
+    expect(
+      room.safeParse({
+        room_id: "room-1",
+        project_id: "proj-1",
+        revision: 3,
+        kind: "research",
+        name: "Retained room",
+        description: "",
+        visibility: "private",
+        brief: "",
+        config: {
+          kind: "research",
+          questions,
+          citation_policy: "provided_sources_only",
+        },
+        roles: [],
+        context: [],
+        linked_tasks: [],
+        artifacts: [],
+        capabilities: [],
+        session: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      }).success,
+    ).toBe(true);
   });
 
   it("keeps case-distinct entries distinct", () => {

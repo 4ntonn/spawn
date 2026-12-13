@@ -133,7 +133,20 @@ export function roomNameKey(name) {
  * room-name, workflow-tag and look-name keys, so NFKC folds it onto
  * the plain spelling; case stays distinct. */
 function duplicateTextKey(value) {
-  return value.trim().normalize("NFKC")
+  return value.trim()
+    // Narrow the NFKC fold so different quantities stay different
+    // entries: a vulgar fraction directly after a digit is a mixed
+    // number (1\u00BD is one and a half, not 11/2), so mark the
+    // whole-number boundary NFKC would erase; a superscript or
+    // subscript is not its baseline character (x\u00B2 is not x\u2082
+    // or x2), so mark which position it came from. The private-use
+    // marks are stripped from the input first so literal text cannot
+    // forge them. A standalone fraction still folds to 1/2.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/([0-9\uff10-\uff19])(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC")
     .replaceAll("\u2044", "/")
     .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
     .replace(/\s+/gu, " ");

@@ -514,6 +514,34 @@ test("duplicate keys respelled with compatibility characters are one key", () =>
   );
   // Case stays distinct: these keys are not case-folded.
   assert.deepEqual(checkTemplate(researchTemplate(["What is X?", "what is x?"]), "test", "proposed"), []);
+  // A mixed number keeps its whole-number boundary and a superscript
+  // is not a subscript: NFKC alone would expand 1\u00BD to 11\u20442
+  // and fold x\u00B2 and x\u2082 both to x2, rejecting different
+  // quantities as duplicates.
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate([
+        "What happens after 1\u00BD hours?",
+        "What happens after 11/2 hours?",
+        "Is the area x\u00B2?",
+        "Is the area x\u2082?",
+      ]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  const mixedSections = researchTemplate(["Only one question?"]);
+  mixedSections.output_sections = ["After 1\u00BD hours", "After 11/2 hours", "Area x\u00B2", "Area x\u2082"];
+  assert.deepEqual(checkTemplate(mixedSections, "test", "proposed"), []);
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([shot("part 1\u00BD"), shot("part 11/2"), shot("x\u00B2"), shot("x\u2082")]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
 });
 
 test("sparse template lists are reported, not skipped", () => {
