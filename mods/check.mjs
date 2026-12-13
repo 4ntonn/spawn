@@ -260,6 +260,7 @@ async function main() {
       // header too, and for PNG the closing IEND chunk at the end of file.
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
+      let hasPngPlte = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -289,6 +290,13 @@ async function main() {
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) break;
+              // Indexed color (type 3) is meaningless without its palette:
+              // PLTE must precede IDAT, hold whole RGB triples, and name at
+              // most 256 entries.
+              if (chunk.toString("ascii", 4, 8) === "PLTE" &&
+                  chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
+                hasPngPlte = true;
+              }
               if (chunkLength > 0 && chunk.toString("ascii", 4, 8) === "IDAT") {
                 hasPngIdat = true;
                 break;
@@ -365,6 +373,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         hasPngIdat &&
+        (header[25] !== 3 || hasPngPlte) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&

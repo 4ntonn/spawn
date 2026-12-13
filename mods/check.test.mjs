@@ -756,7 +756,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // likewise bounded below 2^31, so setting either dimension's top byte
     // to 0x80 is invalid too. Each mutation keeps
     // the signature, IDAT and IEND, yet no decoder can render the file.
-    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
+    for (const [offset, value] of [[25, 1], [25, 3], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
       const badIhdr = Buffer.from(validPng);
       badIhdr[offset] = value;
       writeFileSync(join(modDir, "preview.png"), badIhdr);
@@ -766,6 +766,23 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(badIhdrResult.status, 1, `IHDR byte ${offset}=${value}: ${badIhdrResult.stdout}`);
       assert.match(badIhdrResult.stderr, /preview[.]png: preview image must be a PNG file/);
     }
+    rmSync(join(modDir, "preview.png"));
+    // The same indexed-color header with a PLTE palette before IDAT is a
+    // renderable preview and must still pass.
+    const palettePng = Buffer.from(validPng);
+    palettePng[25] = 3;
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        palettePng.subarray(0, 33),
+        Buffer.from([0, 0, 0, 3, 0x50, 0x4c, 0x54, 0x45, 0, 0, 0, 0, 0, 0, 0]),
+        palettePng.subarray(33),
+      ]),
+    );
+    const paletteResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, and a VP8 chunk
