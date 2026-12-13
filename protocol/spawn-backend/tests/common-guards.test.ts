@@ -84,6 +84,23 @@ describe("common.ts guards", () => {
     expect(noSecrets("'password': 'say\"hi123456'")).toBe(false);
   });
 
+  it("noSecrets refuses a quoted multi-word passphrase under a secret label", () => {
+    // A quoted value is one pasted config value, so the whole quoted
+    // string — spaces included — is measured against the 8-character
+    // threshold, not just its first whitespace-free run.
+    expect(noSecrets('"password": "correct horse battery staple"')).toBe(false);
+    expect(noSecrets("'client_secret': 'my secret phrase here'")).toBe(false);
+    expect(noSecrets('"password": "ab cd ef"')).toBe(false);
+    expect(noSecrets('"password": "abcdefgh"')).toBe(false);
+    expect(noSecrets("\"password\": \"o'brien has a horse\"")).toBe(false);
+    expect(noSecrets("'password': 'say \"hi\" to me now'")).toBe(false);
+    // Below the threshold in total, an exact placeholder marker, and a
+    // short quoted value next to a long quoted string still pass.
+    expect(noSecrets('"password": "ab cd"')).toBe(true);
+    expect(noSecrets('"password": "placeholder"')).toBe(true);
+    expect(noSecrets('"password": "short", "note": "some long prose here"')).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
