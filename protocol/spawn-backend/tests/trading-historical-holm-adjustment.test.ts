@@ -88,5 +88,24 @@ describe("historical Holm adjustment", () => {
       terminal("complete", bad))).not.toThrow();
     expect(historicalInferenceSchema.safeParse(
       terminal("complete", bad)).success).toBe(false);
+    // Decimal-form text in either component of conservative_p or
+    // holm_adjusted_p is refused by the ratio regex; the continuable
+    // refinements must not convert it with BigInt and throw.
+    for (const forged of [ratio("0.5", "1"), ratio("1", "2.0")]) {
+      const badConservative = HISTORICAL_FAMILY.map((_, index) =>
+        descriptive(index, ratio("1", "1000"), ratio("1", "100")));
+      badConservative[0] = { ...badConservative[0], conservative_p: forged };
+      expect(() => historicalInferenceSchema.safeParse(
+        terminal("complete", badConservative))).not.toThrow();
+      expect(historicalInferenceSchema.safeParse(
+        terminal("complete", badConservative)).success).toBe(false);
+      const badHolm = HISTORICAL_FAMILY.map((_, index) =>
+        descriptive(index, ratio("1", "1000"),
+          index === 0 ? forged : ratio("1", "100")));
+      expect(() => historicalInferenceSchema.safeParse(
+        terminal("complete", badHolm))).not.toThrow();
+      expect(historicalInferenceSchema.safeParse(
+        terminal("complete", badHolm)).success).toBe(false);
+    }
   });
 });

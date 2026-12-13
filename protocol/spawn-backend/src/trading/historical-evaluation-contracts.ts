@@ -32,6 +32,13 @@ export const HISTORICAL_FIXED_SUCCESS = {
 export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
   HISTORICAL_ARMS.slice(1).map(control => `${stress.id}:sentiment-flow-minus-${control}`));
 
+// Refinements are continuable: a component the regex already refused
+// (decimal-form text, a zero denominator) still reaches the arithmetic
+// below, so every BigInt conversion is gated on the lexical shape first
+// and an invalid ratio is a validation failure, never a thrown error.
+const ratioLexical = (value: { numerator: string; denominator: string }) =>
+  /^(0|-?[1-9][0-9]{0,617})$/.test(value.numerator) &&
+  /^[1-9][0-9]{0,617}$/.test(value.denominator);
 export const historicalRatioSchema = z.object({
   numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,617})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
@@ -40,6 +47,7 @@ export const historicalRatioSchema = z.object({
   // and these ratios are hashed into attempt/cell/report identities: a
   // non-reduced spelling of the same value would hash as a different
   // attempt while comparing equal everywhere else.
+  if (!ratioLexical(v)) return false;
   const numerator = BigInt(v.numerator), denominator = BigInt(v.denominator);
   let a = numerator < 0n ? -numerator : numerator, b = denominator;
   while (b) { const rest = a % b; a = b; b = rest; }
@@ -258,11 +266,12 @@ export const historicalFitSchema = z.object({
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
 const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
-  .refine(v => BigInt(v.low.numerator) * BigInt(v.high.denominator) <=
+  .refine(v => ratioLexical(v.low) && ratioLexical(v.high) &&
+    BigInt(v.low.numerator) * BigInt(v.high.denominator) <=
     BigInt(v.high.numerator) * BigInt(v.low.denominator));
 // A p-value is a probability: the kernel only ever emits
 // (exceedances + 1) / (replicates + 1) and Holm adjustments capped at one.
-const probability = historicalRatioSchema.refine(v =>
+const probability = historicalRatioSchema.refine(v => ratioLexical(v) &&
   BigInt(v.numerator) >= 0n && BigInt(v.numerator) <= BigInt(v.denominator));
 const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive", "unavailable"]), reason: reason.nullable(),
   pair_hash: researchHash, observations: z.number().int().min(0).max(64), blocks: z.number().int().min(0).max(64),
@@ -294,9 +303,7 @@ type Ratio = { numerator: string; denominator: string };
 // operands the ratio schema already refused (a zero or negative
 // denominator, say): guard the arithmetic so an invalid ratio is a
 // validation failure, never a thrown RangeError from safeParse.
-const validRatio = (value: Ratio) =>
-  /^(0|-?[1-9][0-9]{0,617})$/.test(value.numerator) &&
-  /^[1-9][0-9]{0,617}$/.test(value.denominator);
+const validRatio = ratioLexical;
 // holm() sorts the conservative p-values (unavailable counting as
 // one), multiplies the i-th smallest by the remaining family size,
 // caps at one and takes the running maximum; descriptive results
