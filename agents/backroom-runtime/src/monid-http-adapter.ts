@@ -227,7 +227,7 @@ export interface MonidHttpResponse {
 export type MonidTransport = (request: MonidHttpRequest) => Promise<MonidHttpResponse>;
 
 /** A Monid price, normalized for SPAWN. The original is kept in `rawPrice`. */
-export const monidPriceInterpretationSchema = v.strictObject({
+const monidPriceInterpretationObject = v.strictObject({
   pricing: monidPriceKindSchema,
   amountMinor: moneyMinor,
   currency: v.literal('USD'),
@@ -236,6 +236,17 @@ export const monidPriceInterpretationSchema = v.strictObject({
   pricingType: monidPricingTypeSchema,
   rawPrice: v.unknown(),
 });
+export const monidPriceInterpretationSchema = v.pipe(
+  monidPriceInterpretationObject,
+  v.check(
+    (price) =>
+      price.pricing ===
+      (price.pricingType === 'METERED' || price.pricingType === 'PER_UNIT'
+        ? 'metered'
+        : 'fixed'),
+    'MONID_PRICE_KIND_MISMATCH',
+  ),
+);
 export type MonidPriceInterpretation = v.InferOutput<typeof monidPriceInterpretationSchema>;
 
 /**
