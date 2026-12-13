@@ -304,6 +304,38 @@ describe("leased social media serve: If-Match / If-None-Match", () => {
     expect(await fetchConditional({ "If-None-Match": '"etag-1"' })).toEqual({ status: 200, body: [...BYTES] });
   });
 
+  it("answers 405, not 304, to If-None-Match: * on other methods", async () => {
+    // RFC 9110 section 13.1.2 would require 412 for If-None-Match: *
+    // outside GET/HEAD, but serve() only allows GET/HEAD at all: the
+    // method gate answers 405 before any precondition is evaluated,
+    // so the 304 branch is unreachable for other methods.
+    for (const method of ["POST", "PUT", "DELETE"]) {
+      const response = await exporter().serve(
+        new Request(`${ORIGIN}/_social/media/${TOKEN}`, {
+          method,
+          headers: { "If-None-Match": "*" },
+        }),
+      );
+      expect(response.status).toBe(405);
+      expect(response.headers.get("Allow")).toBe("GET, HEAD");
+    }
+  });
+
+  it("answers 412 to an empty If-Match and serves an empty If-None-Match", async () => {
+    // RFC 9110 section 13.1.1: If-Match is "*" / #entity-tag, and the
+    // # list rule admits an empty list; evaluation step 3 makes any
+    // value that is neither "*" nor a matching tag list false, with no
+    // ignore-invalid rule like the date preconditions have, so an
+    // empty If-Match is a failed precondition. Section 13.1.2 step 3
+    // is the mirror image: an empty If-None-Match is true, so the
+    // snapshot serves.
+    expect(await fetchConditional({ "If-Match": "" })).toEqual({ status: 412, body: [] });
+    expect(await fetchConditional({ "If-None-Match": "" })).toEqual({
+      status: 200,
+      body: [...BYTES],
+    });
+  });
+
   it("evaluates If-Match before Range and If-None-Match", async () => {
     expect(
       await fetchConditional({ "If-Match": '"etag-1"', "If-None-Match": "*", Range: "bytes=2-5" }),
