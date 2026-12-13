@@ -203,14 +203,14 @@ function collect(pages) {
       requireOnlyKeys(tool, ['name', 'inputSchema'], 'tool_extra_fields');
       const name = readOwnData(tool, 'name', 'tool_invalid');
       const inputSchema = readOwnData(tool, 'inputSchema', 'tool_invalid');
-      requireCondition(string(name) && object(inputSchema), 'tool_invalid');
+      requireCondition(visibleString(name) && object(inputSchema), 'tool_invalid');
       requireCondition(!tools.has(name), 'duplicate_tool');
       tools.set(name, canonical(inputSchema));
       requireCondition(tools.size <= MAX_TOOLS, 'tool_bound');
     }
     const nextCursor = readOwnData(page, 'nextCursor', 'cursor_invalid');
     cursor = nextCursor ?? null;
-    if (cursor !== null) requireCondition(string(cursor), 'cursor_invalid');
+    if (cursor !== null) requireCondition(visibleString(cursor), 'cursor_invalid');
     if (i === densePages.length - 1) requireCondition(cursor === null, 'incomplete_catalog');
     else {
       requireCondition(cursor !== null && !cursors.has(cursor), 'cursor_invalid');
@@ -241,11 +241,11 @@ export function checkCatalog(capture, contract) {
     const name = readOwnData(tool, 'name', 'contract_invalid');
     const rawRequiredScopes = readOwnData(tool, 'required_scopes', 'contract_invalid');
     const inputSchema = readOwnData(tool, 'inputSchema', 'contract_invalid');
-    requireCondition(string(name) && object(inputSchema), 'contract_invalid');
+    requireCondition(visibleString(name) && object(inputSchema), 'contract_invalid');
     const requiredScopes = readStrings(rawRequiredScopes, 'contract_invalid', 32);
     requireCondition(!expected.has(name), 'contract_duplicate_tool');
     const capability = readOwnData(tool, 'required_host_capability', 'contract_invalid');
-    requireCondition(capability === undefined || string(capability), 'contract_invalid');
+    requireCondition(capability === undefined || visibleString(capability), 'contract_invalid');
     expected.set(name, { name, required_scopes: requiredScopes, capability, inputSchema: canonical(inputSchema) });
   }
   // The public contract is a snapshot, not a complete live feature inventory.
