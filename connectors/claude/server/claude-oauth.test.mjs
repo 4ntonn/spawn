@@ -429,6 +429,24 @@ test("fetch failures, non-JSON, oversize and HTTP errors are refused", async () 
   await rejects(throwing.resolveMetadataClient(HOSTED_ID), "invalid_client");
 });
 
+test("a metadata document with duplicate JSON keys is refused", async () => {
+  // JSON.parse keeps only the last duplicate, so a document carrying two
+  // client_id (or redirect_uris) values would be validated as the second
+  // while a reader that keeps the first sees a different client — the
+  // same parser differential rejectDuplicateParams refuses for request
+  // parameters. The valid value is second in both bodies, so plain
+  // JSON.parse would resolve them.
+  const bodies = [
+    '{"client_id":"https://claude.ai/other",' + JSON.stringify(hostedDoc()).slice(1),
+    '{"redirect_uris":["https://evil.example/cb"],' + JSON.stringify(hostedDoc()).slice(1),
+  ];
+  for (const body of bodies) {
+    const res = new Response(body, { headers: { "content-type": "application/json" } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+});
+
 test("a metadata body of unbounded empty chunks is refused as too large", async () => {
   const stream = new ReadableStream({
     start(controller) {
