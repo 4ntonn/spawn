@@ -593,6 +593,29 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       'example-agent mcp add spawn --url HtTpS://evil.example.com/mcp',
       /setup_command_endpoint_mismatch/,
     ],
+    // Shell spelling must not hide the joined word from the scans: a
+    // backslash escape or quote concatenation still passes the drifted
+    // endpoint, client id, or callback port to the host.
+    [
+      'example-agent mcp add spawn --url https\\://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      'example-agent mcp add spawn --url "https"://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      `example-agent mcp add --client\\-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_client_id_mismatch/,
+    ],
+    [
+      `example-agent mcp add --callback\\-port 9999 spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_callback_port_mismatch/,
+    ],
+    [
+      `example-agent mcp add --callback-port="27950"junk spawn ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_callback_port_mismatch/,
+    ],
     [
       `example-agent mcp add --client-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_client_id_mismatch/,
@@ -665,6 +688,7 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
   for (const setupCommand of [
     `example-agent mcp add --client-id example-agent --callback-port 27950 spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT} --oauth-client-id=example-agent`,
+    'example-agent mcp add spawn --url https\\://spawnbackrooms.com/api/v1/external-work/mcp --client\\-id example-agent',
     `example-agent mcp add --callback-port "27950" spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add --callback-port='27950' spawn ${SPAWN_MCP_ENDPOINT}`,
     // The declared endpoint itself in uppercase scheme/host spelling is
