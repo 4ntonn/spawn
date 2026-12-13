@@ -222,6 +222,7 @@ export const autonomousSnapshotSchema = autonomousSnapshotObject.refine(
     v.available_at_ms <= v.decision_at_ms &&
     v.signal_observed_at_ms <= v.signal_available_at_ms &&
     v.signal_available_at_ms <= v.decision_at_ms &&
+    v.quote_observed_at_ms <= v.decision_at_ms &&
     (v.base_mark === null || v.base_mark.available_at_ms <= v.decision_at_ms) &&
     (v.quote_mark === null ||
       v.quote_mark.available_at_ms <= v.decision_at_ms) &&
