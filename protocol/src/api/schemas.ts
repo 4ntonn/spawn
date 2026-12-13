@@ -249,6 +249,22 @@ export const run = z
           message: "run.error.code must match the latest attempt error_code",
         });
       }
+      if (
+        attempt &&
+        (value.state === "succeeded" ||
+          value.state === "failed" ||
+          value.state === "cancelled") &&
+        (attempt.state === "succeeded" ||
+          attempt.state === "failed" ||
+          attempt.state === "cancelled") &&
+        attempt.state !== value.state
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["state"],
+          message: "run.state must match the latest attempt state",
+        });
+      }
     }
     const error =
       value.error ??
