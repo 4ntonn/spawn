@@ -137,14 +137,20 @@ export const historicalFitSchema = z.object({
 }).strict();
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
-const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict();
+const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
+  .refine(v => BigInt(v.low.numerator) * BigInt(v.high.denominator) <=
+    BigInt(v.high.numerator) * BigInt(v.low.denominator));
+// A p-value is a probability: the kernel only ever emits
+// (exceedances + 1) / (replicates + 1) and Holm adjustments capped at one.
+const probability = historicalRatioSchema.refine(v =>
+  BigInt(v.numerator) >= 0n && BigInt(v.numerator) <= BigInt(v.denominator));
 const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive", "unavailable"]), reason: reason.nullable(),
   pair_hash: researchHash, observations: z.number().int().min(0).max(64), blocks: z.number().int().min(0).max(64),
   clusters: z.number().int().min(0).max(64), observed_mean: historicalRatioSchema.nullable(),
   block_percentile: interval.nullable(), block_basic: interval.nullable(),
   cluster_percentile: interval.nullable(), cluster_basic: interval.nullable(), conservative_union: interval.nullable(),
-  block_p: historicalRatioSchema.nullable(), cluster_p: historicalRatioSchema.nullable(),
-  conservative_p: historicalRatioSchema.nullable(), holm_adjusted_p: historicalRatioSchema.nullable(),
+  block_p: probability.nullable(), cluster_p: probability.nullable(),
+  conservative_p: probability.nullable(), holm_adjusted_p: probability.nullable(),
   inference_qualification: z.literal("unavailable"), economic_claim: z.literal("unavailable") }).strict();
 export type HistoricalContrastResult = z.infer<typeof contrastResult>;
 const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z.array(historicalRatioSchema).max(52),
