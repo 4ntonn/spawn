@@ -41,6 +41,9 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       // creative guard).
       "\u2800\u0085",
       "\u0085",
+      "\u0007",
+      "\uFFF9",
+      "\u{13430}",
     ];
     for (const bad of blankOnly) {
       expect(

@@ -20,7 +20,7 @@ export type MemeProduct = z.infer<typeof memeProduct>;
 // U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
