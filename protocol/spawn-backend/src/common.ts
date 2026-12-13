@@ -42,6 +42,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
+// Same blank-rendering set the publisher client falls back on: trim()
+// alone lets a code or message of only zero-width, Braille-blank, control
+// or format characters through as an invisible value, and an invisible
+// suffix on a real code ("BETA_TOKEN_REQUIRED\u200b") renders identically
+// while evading the exact-code rule below. A code is an identifier, so
+// those characters are stripped from it; a message keeps its visible
+// script shaping and is only refused when nothing visible remains.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+// White_Space stays out of the code strip: an internal space is a visible
+// separator, not an invisible disguise, and trim() already handles padding.
+const INVISIBLE_IN_CODE =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+
 /** Rebuild a remote error (internal hop) without losing its public envelope. */
 export function remoteDomainError(
   status: number,
@@ -50,10 +66,12 @@ export function remoteDomainError(
 ): DomainError {
   const details = isPlainObject(error?.details) ? error.details : undefined;
   const trimmedCode =
-    typeof error?.code === "string" ? error.code.trim() : "";
+    typeof error?.code === "string"
+      ? error.code.replace(INVISIBLE_IN_CODE, "").trim()
+      : "";
   const code = trimmedCode.length > 0 ? trimmedCode : fallbackCode;
   const message =
-    typeof error?.message === "string" && error.message.trim().length > 0
+    typeof error?.message === "string" && hasVisibleText(error.message)
       ? error.message
       : undefined;
   const retryable =
