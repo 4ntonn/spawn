@@ -92,6 +92,28 @@ class FaceSafeCameraTests(unittest.TestCase):
         self.assertEqual(camera._safe_face, (1200.0, 100.0, 200.0, 200.0))
         self.assertEqual(camera.forwarded_boxes, [None, None, (1200.0, 100.0, 200.0, 200.0)])
 
+    def test_missing_detection_clears_stale_safe_face(self):
+        camera = _face_safe_camera(_StubCamera)()
+        camera.begin_scene()
+        camera.update_target((1200, 100, 200, 200))
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces, [(1200.0, 100.0, 200.0, 200.0)])
+
+        # The face is lost: this frame has no detection, so the old box
+        # must not be recorded as its evidence or constrain its crop.
+        camera.update_target(None)
+        self.assertIsNone(camera._safe_face)
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces[-1], None)
+
+        # An invalid detection is likewise missing data, not the old face.
+        camera.update_target((1200, 100, 200, 200))
+        self.assertEqual(camera._safe_face, (1200.0, 100.0, 200.0, 200.0))
+        camera.update_target((1200, 100, 0, 200))
+        self.assertIsNone(camera._safe_face)
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces[-1], None)
+
 
 if __name__ == "__main__":
     unittest.main()
