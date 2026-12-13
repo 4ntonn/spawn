@@ -87,6 +87,13 @@ describe("historical report verdicts", () => {
       ...weak.inference.results[0], holm_adjusted_p: ratio("1", "10"),
     };
     expect(historicalReportSchema.safeParse(weak).success).toBe(false);
+    const duplicated = report();
+    duplicated.inference.results = duplicated.inference.results.map(() =>
+      result(HISTORICAL_FAMILY[0]));
+    expect(historicalReportSchema.safeParse(duplicated).success).toBe(false);
+    const foreign = report();
+    foreign.inference.results[9] = result("not-a-family-contrast");
+    expect(historicalReportSchema.safeParse(foreign).success).toBe(false);
     const beaten = cells().map(cell =>
       cell.partition === "final" && cell.arm === "sentiment-flow"
         ? { ...cell, net_equity: ratio("900") } : cell);

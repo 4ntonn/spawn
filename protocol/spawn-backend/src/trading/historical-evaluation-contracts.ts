@@ -207,8 +207,11 @@ export const historicalReportSchema = z.object({
       BigInt(b.numerator) * BigInt(a.denominator);
   const greater = (a: { numerator: string; denominator: string },
     b: { numerator: string; denominator: string }) => !atMost(a, b);
+  const contrastIds = new Set(report.inference.results.map(result => result.id));
   const statisticsPass =
     report.inference.results.length === HISTORICAL_FAMILY.length &&
+    contrastIds.size === HISTORICAL_FAMILY.length &&
+    report.inference.results.every(result => HISTORICAL_FAMILY.includes(result.id)) &&
     report.inference.results.every(result =>
       result.conservative_union !== null && result.holm_adjusted_p !== null &&
       greater(result.conservative_union.low,
