@@ -557,5 +557,154 @@ export const researchExperimentRecord = z.object({
     checkUnique(value.resources.entries, (item) => item.entry_id, ["resources", "entries"], "entry_id", "RESEARCH_DUPLICATE_RESOURCE_ENTRY");
     checkUnique(value.resources.entries, (item) => item.economic_fact_id, ["resources", "entries"], "economic_fact_id", "RESEARCH_DUPLICATE_ECONOMIC_FACT");
     checkUnique(value.analyses, (item) => item.endpoint_id, ["analyses"], "endpoint_id", "RESEARCH_DUPLICATE_ANALYSIS");
+    // The record is a ledger against its preregistration roster: the
+    // domain validator refuses a record recorded before registration, an
+    // assignment naming a condition outside the roster, an attempt
+    // ledger that does not match the assignments, an attempt naming an
+    // assignment or task outside the roster, measurements that do not
+    // cover every endpoint, evidence that contradicts the evidence mode
+    // or a terminal status, an observed measurement on an attempt that
+    // never ran, a planned attempt in a closed record, and attempt
+    // timestamps outside the registration window. A record parsed
+    // through the schema alone must not accept any of those either; each
+    // issue is tagged with the domain code so the parse boundary keeps
+    // the typed refusal.
+    const plan = value.preregistration;
+    const registeredAt = Date.parse(plan.registered_at);
+    const recordedAt = Date.parse(value.recorded_at);
+    if (recordedAt < registeredAt)
+      ctx.addIssue({
+        code: "custom",
+        path: ["recorded_at"],
+        message: "recorded_at must not precede preregistration registered_at",
+        params: { researchCode: "RESEARCH_RECORD_BEFORE_REGISTRATION" },
+      });
+    const conditionIds = new Set(plan.conditions.map((item) => item.condition_id));
+    const taskIds = new Set(plan.tasks.map((item) => item.task_id));
+    const endpointIds = plan.endpoints.map((item) => item.endpoint_id);
+    const assignmentsById = new Map(
+      value.assignments.map((item) => [item.assignment_id, item] as const),
+    );
+    const assignedAttemptIds = value.assignments.flatMap((item) => item.attempt_ids);
+    const attemptIds = value.attempts.map((item) => item.attempt_id);
+    if (
+      assignedAttemptIds.length !== attemptIds.length ||
+      new Set(assignedAttemptIds).size !== assignedAttemptIds.length ||
+      assignedAttemptIds.some((id) => !attemptIds.includes(id))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["attempts"],
+        message: "Attempts must match the assignments' attempt_ids exactly",
+        params: { researchCode: "RESEARCH_ATTEMPT_LEDGER_INCOMPLETE" },
+      });
+    for (let i = 0; i < value.assignments.length; i++) {
+      const assignment = value.assignments[i]!;
+      if (!conditionIds.has(assignment.condition_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["assignments", i, "condition_id"],
+          message: "assignment condition_id must reference a preregistration condition",
+          params: { researchCode: "RESEARCH_ASSIGNMENT_CONDITION" },
+        });
+    }
+    for (let i = 0; i < value.attempts.length; i++) {
+      const attempt = value.attempts[i]!;
+      const assignment = assignmentsById.get(attempt.assignment_id);
+      if (!assignment?.attempt_ids.includes(attempt.attempt_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "assignment_id"],
+          message: "attempt assignment_id must name the assignment listing it",
+          params: { researchCode: "RESEARCH_ATTEMPT_ASSIGNMENT" },
+        });
+      if (!taskIds.has(attempt.task_id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "task_id"],
+          message: "attempt task_id must reference a preregistration task",
+          params: { researchCode: "RESEARCH_ATTEMPT_TASK" },
+        });
+      const measuredIds = attempt.measurements.map((item) => item.endpoint_id);
+      if (
+        measuredIds.length !== endpointIds.length ||
+        new Set(measuredIds).size !== measuredIds.length ||
+        measuredIds.some((id) => !endpointIds.includes(id))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "measurements"],
+          message: "attempt measurements must cover every endpoint exactly once",
+          params: { researchCode: "RESEARCH_MEASUREMENT_COVERAGE" },
+        });
+      if (
+        value.evidence_mode === "synthetic"
+          ? attempt.evidence_classes.some((item) => item !== "synthetic")
+          : attempt.evidence_classes.includes("synthetic")
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "evidence_classes"],
+          message: "attempt evidence_classes must match the record evidence_mode",
+          params: { researchCode: "RESEARCH_EVIDENCE_MODE_MISMATCH" },
+        });
+      const notStarted =
+        attempt.status === "planned" || attempt.status === "not_started";
+      if (
+        (notStarted || attempt.status === "unknown") &&
+        attempt.measurements.some(
+          (item) => item.observation.status === "observed",
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "measurements"],
+          message: "A not-started or unknown attempt must not carry observed measurements",
+          params: { researchCode: "RESEARCH_UNKNOWN_IS_NOT_OBSERVED" },
+        });
+      if (
+        (attempt.status === "completed" ||
+          attempt.status === "failed" ||
+          attempt.status === "abandoned") &&
+        (attempt.evidence_classes.length === 0 || attempt.evidence.length === 0)
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: [
+            "attempts",
+            i,
+            attempt.evidence_classes.length === 0 ? "evidence_classes" : "evidence",
+          ],
+          message: "A terminal attempt must carry evidence classes and evidence",
+          params: { researchCode: "RESEARCH_TERMINAL_EVIDENCE_MISSING" },
+        });
+      if (value.record_status === "closed" && attempt.status === "planned")
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "status"],
+          message: "A closed record must not carry planned attempts",
+          params: { researchCode: "RESEARCH_CLOSED_WITH_PLANNED_ATTEMPTS" },
+        });
+      if (attempt.started_at !== null) {
+        const started = Date.parse(attempt.started_at);
+        if (started < registeredAt || started > recordedAt)
+          ctx.addIssue({
+            code: "custom",
+            path: ["attempts", i, "started_at"],
+            message: "attempt started_at must lie within the registration window",
+            params: { researchCode: "RESEARCH_ATTEMPT_OUTSIDE_REGISTRATION" },
+          });
+      }
+      if (
+        attempt.ended_at !== null &&
+        Date.parse(attempt.ended_at) > recordedAt
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["attempts", i, "ended_at"],
+          message: "attempt ended_at must not follow recorded_at",
+          params: { researchCode: "RESEARCH_ATTEMPT_TIME_ORDER" },
+        });
+    }
   });
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;

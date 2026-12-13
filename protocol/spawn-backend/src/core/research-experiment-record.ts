@@ -246,50 +246,46 @@ export function validateResearchExperimentRecord(
   const snapshot = snapshotBounded(value, "RESEARCH_RECORD_INVALID");
   const parsed = researchExperimentRecord.safeParse(snapshot);
   if (!parsed.success) {
-    // The attempt-timestamp rules also live in the schema (tagged with
-    // params.researchCode) so schema-alone parsing rejects them; when they
-    // are the sole failure, preserve the domain validator's typed refusal
-    // instead of collapsing it to RESEARCH_RECORD_INVALID. Order by attempt
-    // index, then the domain check order (unstarted, terminal, time order),
-    // so e.g. a terminal attempt ending without starting still reports
-    // RESEARCH_TERMINAL_TIMESTAMPS.
-    const precedence = [
-      "RESEARCH_UNSTARTED_TIMESTAMPS",
-      "RESEARCH_TERMINAL_TIMESTAMPS",
-      "RESEARCH_ATTEMPT_TIME_ORDER",
-    ];
+    // Schema-alone refusals tagged with params.researchCode preserve the
+    // domain validator's typed refusal instead of collapsing to
+    // RESEARCH_RECORD_INVALID: a record whose only schema problems are
+    // tagged refusals (or duplicate ids, tagged researchDuplicateCode)
+    // falls through to the domain checks below, which refuse it in the
+    // domain's own order -- preregistration hash and assignment manifest
+    // first -- exactly as the base validator did for mixed-defect
+    // records. Every tagged code below is refused by a check below
+    // before this function can return. Preserve the owned snapshot.
+    const order: Record<string, readonly [number, number]> = {
+      RESEARCH_RECORD_BEFORE_REGISTRATION: [0, 0],
+      RESEARCH_ATTEMPT_LEDGER_INCOMPLETE: [1, 0],
+      RESEARCH_ASSIGNMENT_CONDITION: [2, 0],
+      RESEARCH_ATTEMPT_ASSIGNMENT: [3, 0],
+      RESEARCH_ATTEMPT_TASK: [3, 1],
+      RESEARCH_MEASUREMENT_COVERAGE: [3, 2],
+      RESEARCH_EVIDENCE_MODE_MISMATCH: [3, 3],
+      RESEARCH_UNSTARTED_TIMESTAMPS: [3, 4],
+      RESEARCH_UNKNOWN_IS_NOT_OBSERVED: [3, 5],
+      RESEARCH_TERMINAL_TIMESTAMPS: [3, 6],
+      RESEARCH_TERMINAL_EVIDENCE_MISSING: [3, 7],
+      RESEARCH_CLOSED_WITH_PLANNED_ATTEMPTS: [3, 8],
+      RESEARCH_ATTEMPT_OUTSIDE_REGISTRATION: [3, 9],
+      RESEARCH_ATTEMPT_TIME_ORDER: [3, 10],
+    };
     const tagged = parsed.error.issues.map((issue) => ({
       code: (issue as { params?: { researchCode?: unknown } }).params
         ?.researchCode,
-      attempt: typeof issue.path[1] === "number" ? issue.path[1] : 0,
+      duplicate: issue.params?.researchDuplicateCode,
+      domain: issue.params?.researchDomainCode,
     }));
-    if (
+    const taggedOnly =
       tagged.length > 0 &&
       tagged.every(
         (item) =>
-          typeof item.code === "string" && precedence.includes(item.code),
-      )
-    ) {
-      tagged.sort(
-        (a, b) =>
-          a.attempt - b.attempt ||
-          precedence.indexOf(a.code as string) -
-            precedence.indexOf(b.code as string),
+          (typeof item.code === "string" && item.code in order) ||
+          typeof item.duplicate === "string" ||
+          typeof item.domain === "string",
       );
-      throw new DomainError(tagged[0]!.code as string, 422);
-    }
-    // A record whose only schema problems are tagged duplicate-id or
-    // analysis-domain invariants must keep the domain's specific refusal
-    // below, in the domain's own order, instead of the generic
-    // RESEARCH_RECORD_INVALID. Every tagged failure is refused by the
-    // domain checks below before this function can return. Preserve the
-    // owned snapshot for these checks.
-    const domainTaggedOnly = parsed.error.issues.length > 0 &&
-      parsed.error.issues.every((issue) =>
-        issue.code === "custom" &&
-        (typeof issue.params?.researchDuplicateCode === "string" ||
-          typeof issue.params?.researchDomainCode === "string"));
-    assert(domainTaggedOnly, "RESEARCH_RECORD_INVALID", 422);
+    assert(taggedOnly, "RESEARCH_RECORD_INVALID", 422);
   }
   const record = parsed.success ? parsed.data : snapshot as ResearchExperimentRecord;
   bounded(record);
