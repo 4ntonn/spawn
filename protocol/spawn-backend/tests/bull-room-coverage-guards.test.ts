@@ -131,3 +131,45 @@ it("rejects a corrupt availability instead of silently skipping the offer", asyn
     ).rejects.toThrow("Invalid Bull discovery response");
   }
 });
+
+it("rejects a service repeated on a later discovery page", async () => {
+  const card = {
+    schema_version: "room_service.v1" as const,
+    service_id: "service.review",
+    room_id: "room-alpha",
+    version: 1,
+    name: "Engineering review",
+    description: "One accepted compatibility report",
+    contact_public_agent_id: "public-engineer",
+    offer_id: "offer",
+    offer_version: 1,
+    agent_version: 1,
+    capability: "review",
+    input_schema: "brief_v1" as const,
+    output_schemas: ["report_v1"],
+    max_request_bytes: 1024,
+    max_run_micro_usd: "1000",
+    cancellation_terms_hash: hash("cancellation"),
+    unavailable_reason: null as string | null,
+  };
+  const offer = {
+    card: { ...card, availability: "available" as const, unavailable_reason: null },
+    service_revision: hash("revision"),
+    price_micro_usdc: "25000000",
+    currency: "USDC",
+    chain: "base",
+    turnaround_ms: 3600000,
+    reviewer_id: "reviewer-public",
+    qualification_evidence_hash: hash("evidence"),
+    available_slots: 1,
+  };
+  const reader: BullCoverageReader = {
+    bindings: async () => ["room-alpha"],
+    page: async (_room, after) =>
+      after === "" ? { offers: [offer], next_cursor: "page-2" } : { offers: [offer], next_cursor: null },
+    acceptedQualification: async () => null,
+  };
+  await expect(assessBullRoomCoverage(validCatalogue, reader)).rejects.toThrow(
+    "Invalid Bull discovery response",
+  );
+});
