@@ -1806,6 +1806,24 @@ export class ImmutableMediaExporter {
     if (!head || !this.validObject(head)) return missing();
     headers.set("Content-Type", head.httpMetadata!.contentType!);
     headers.set("Accept-Ranges", "bytes");
+    // RFC 9110 sections 13.1.1-13.1.2 and 13.2.2: If-Match and
+    // If-None-Match MUST be evaluated before the method, ahead of Range.
+    // This route issues no ETag, so a specific entity-tag can never
+    // match, while "*" matches this existing snapshot: an If-Match tag
+    // list without "*" is a failed precondition, and If-None-Match: *
+    // on GET/HEAD means the client's copy is current. A specific
+    // If-None-Match tag never matches, so the snapshot is served.
+    const entityTagList = (field: string) =>
+      request.headers
+        .get(field)
+        ?.split(",")
+        .map((tag) => tag.trim());
+    const ifMatch = entityTagList("If-Match");
+    if (ifMatch && !ifMatch.includes("*"))
+      return new Response(null, { status: 412, headers });
+    const ifNoneMatch = entityTagList("If-None-Match");
+    if (ifNoneMatch?.includes("*"))
+      return new Response(null, { status: 304, headers });
     // RFC 9110 section 14.2: range handling is defined only for GET; a server
     // MUST ignore Range on other methods, so HEAD describes the whole snapshot.
     // Section 13.1.5 likewise requires ignoring Range when the If-Range

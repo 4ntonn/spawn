@@ -266,3 +266,50 @@ describe("leased social media serve: If-Range", () => {
     expect(await fetchMedia("bytes=16-")).toMatchObject({ status: 416 });
   });
 });
+
+describe("leased social media serve: If-Match / If-None-Match", () => {
+  // RFC 9110 sections 13.1.1-13.1.2 and 13.2.2: a server MUST evaluate
+  // If-Match and If-None-Match before performing the method. This route
+  // issues no ETag, so a specific entity-tag can never match, while "*"
+  // matches the existing snapshot: If-Match with a tag is a failed
+  // precondition (412), and If-None-Match: * on GET/HEAD is 304.
+  async function fetchConditional(headers: Record<string, string>, method = "GET") {
+    const response = await exporter().serve(
+      new Request(`${ORIGIN}/_social/media/${TOKEN}`, { method, headers }),
+    );
+    return {
+      status: response.status,
+      body: response.status < 300 && method !== "HEAD"
+        ? [...new Uint8Array(await response.arrayBuffer())]
+        : [],
+    };
+  }
+
+  it("answers 412 when If-Match carries a specific entity-tag", async () => {
+    expect(await fetchConditional({ "If-Match": '"etag-1"' })).toEqual({ status: 412, body: [] });
+    expect(await fetchConditional({ "If-Match": 'W/"etag-1"' })).toEqual({ status: 412, body: [] });
+    expect(await fetchConditional({ "If-Match": '"a", "b"' })).toEqual({ status: 412, body: [] });
+  });
+
+  it("serves normally when If-Match is *", async () => {
+    expect(await fetchConditional({ "If-Match": "*" })).toEqual({ status: 200, body: [...BYTES] });
+  });
+
+  it("answers 304 when If-None-Match is *", async () => {
+    expect(await fetchConditional({ "If-None-Match": "*" })).toEqual({ status: 304, body: [] });
+    expect(await fetchConditional({ "If-None-Match": "*" }, "HEAD")).toEqual({ status: 304, body: [] });
+  });
+
+  it("serves normally when If-None-Match carries a specific entity-tag", async () => {
+    expect(await fetchConditional({ "If-None-Match": '"etag-1"' })).toEqual({ status: 200, body: [...BYTES] });
+  });
+
+  it("evaluates If-Match before Range and If-None-Match", async () => {
+    expect(
+      await fetchConditional({ "If-Match": '"etag-1"', "If-None-Match": "*", Range: "bytes=2-5" }),
+    ).toEqual({ status: 412, body: [] });
+    expect(
+      await fetchConditional({ "If-None-Match": "*", Range: "bytes=2-5" }),
+    ).toEqual({ status: 304, body: [] });
+  });
+});
