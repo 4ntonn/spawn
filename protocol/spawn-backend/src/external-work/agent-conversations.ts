@@ -565,6 +565,15 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      // Creating a new draft: its proposal must render visibly. (Exact
+      // retries of an already-saved draft returned above.)
+      for (const value of [
+        input.proposal.title,
+        input.proposal.summary,
+        input.proposal.deliverable,
+        ...input.proposal.acceptance_criteria,
+      ])
+        assertVisibleText(value);
       const current = transcriptHash(conversation);
       assert(
         current === input.transcript_hash,
