@@ -373,6 +373,21 @@ export class WorkspaceSessionFence {
     );
     const prior = this.read(intent.binding.session_ref);
     if (prior) {
+      // An exact recorded replay stays idempotent after the successor
+      // generation enrolls: the fence then names the successor binding, but
+      // the ledger already proved this intent, and its ack (this epoch is
+      // revoked) remains true. Compare the enrolled binding's epoch, not
+      // prior.epoch: a revoked row already stores the reserved successor
+      // epoch there before any successor enrolls, and that same-generation
+      // replay must fall through to the revocation comparison below. A
+      // fence still showing this epoch active likewise falls through to
+      // the corrupt check.
+      if (
+        replay &&
+        prior.binding.session_epoch > intent.binding.session_epoch &&
+        hash(prior.binding.scope) === hash(intent.binding.scope)
+      )
+        return ack;
       assert(
         hash(prior.binding) === hash(intent.binding),
         "SESSION_REVOCATION_CONFLICT",
