@@ -158,7 +158,14 @@ export const run = z
     helpers_used: nonneg.optional(),
     spent_micro_usd: decimal.optional(),
     held_micro_usd: decimal.optional(),
-    output: str.nullable().optional(),
+    // Null/absent output means no result yet; a present output that
+    // renders as nothing is not a result (same rule task.output follows).
+    output: requiredRunIdentifier(
+      "output",
+      "run.output must contain visible text when present",
+    )
+      .nullable()
+      .optional(),
     error: z
       .object({
         // An error whose code renders as nothing names no failure.
@@ -166,7 +173,12 @@ export const run = z
           "error.code",
           "run.error.code must contain visible text",
         ),
-        message: str,
+        // A message that renders as nothing explains no failure, even
+        // though its code must already carry visible text.
+        message: requiredRunIdentifier(
+          "error.message",
+          "run.error.message must contain visible text",
+        ),
       })
       .nullable()
       .optional(),
