@@ -469,9 +469,13 @@ export class AgentConversationStore {
     // Query room membership in chunks so an actor in more than a hundred
     // rooms still lists every thread read() would allow, without one
     // unbounded IN list. Member threads repeat per chunk; dedupe by id.
+    // Each query also binds four fixed values (the cursor timestamp twice,
+    // the cursor id and the installation id), and Durable Object SQLite
+    // allows at most 100 bound parameters per query, so a chunk holds at
+    // most 96 room ids.    
     const chunks: string[][] = [];
-    for (let at = 0; at < ids.length; at += 100)
-      chunks.push(ids.slice(at, at + 100));
+    for (let at = 0; at < ids.length; at += 96)
+      chunks.push(ids.slice(at, at + 96));
     if (!chunks.length) chunks.push([]);
     const byId = new Map<string, { id: string; updated: number; body: string }>();
     for (const chunk of chunks) {
