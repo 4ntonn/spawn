@@ -450,3 +450,46 @@ test('run input parts must be plain objects (fritzyy review on PR #1282)', async
   );
   assert.equal(calls.length, 0);
 });
+
+test('canonicalJson refuses values nested past the depth bound', () => {
+  const nest = (depth: number): unknown => {
+    let value: unknown = { leaf: 1 };
+    for (let i = 0; i < depth; i++) value = { nest: value };
+    return value;
+  };
+  // Shallow values still canonicalize exactly as before.
+  assert.equal(canonicalJson({ b: 1, a: { d: 4, c: 3 } }), '{"a":{"c":3,"d":4},"b":1}');
+  assert.equal(canonicalJson(nest(10)), '{"nest":'.repeat(10) + '{"leaf":1}' + '}'.repeat(10));
+  // A provider value nested thousands deep used to throw a raw RangeError
+  // out of the digest path; it must fail closed as a typed adapter error.
+  assert.throws(
+    () => canonicalJson(nest(5000)),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+});
+
+test('inspect maps a deeply nested provider input schema to a typed error, not a RangeError', async () => {
+  // The response text is built by concatenation, as it arrives over the
+  // wire: no in-process stringify of the deep value happens first.
+  const deepJson = '{"nest":'.repeat(5000) + '{"leaf":1}' + '}'.repeat(5000);
+  const head = JSON.stringify({
+    provider: 'acme',
+    endpoint: '/search',
+    method: 'GET',
+    description: 'd',
+    price: { amount: { currency: 'USD', value: 0 }, default: { type: 'PER_CALL' } },
+    notes: [],
+    tags: [],
+    categories: [],
+  }).slice(0, -1);
+  const transport: MonidTransport = async () => ({
+    status: 200,
+    headers: {},
+    text: `${head},"input":{"body":${deepJson}}}`,
+  });
+  const adapter = new MonidHttpAdapter(transport);
+  await assert.rejects(
+    () => adapter.inspect('acme', '/search'),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+});

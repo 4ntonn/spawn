@@ -129,13 +129,38 @@ function requirePlainObject(raw: unknown, code: string): asserts raw is Record<s
   if (!isPlainObject(raw)) throw new Error(code);
 }
 
-/** Stable JSON: object keys sorted recursively, so digests are reproducible. */
+/** Stable JSON: object keys sorted recursively, so digests are reproducible.
+ * Bounded like the contracts.ts canonicalJson (fixed by #1390): depth at most
+ * 32 and a 1,000,000-unit output budget, so a provider-supplied value nested
+ * thousands deep — or a shared-object DAG — cannot throw a raw RangeError
+ * out of inspect()/digest paths that promise typed MonidAdapterError
+ * failures. A value past either bound is malformed provider data. */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+  let budget = 1_000_000;
+  const charge = (units: number): void => {
+    budget -= units;
+    if (budget < 0) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON size bound.');
+    }
+  };
+  const encode = (input: unknown, depth: number): string => {
+    if (depth > 32) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON depth bound.');
+    }
+    charge(1);
+    if (typeof input === 'string') charge(input.length);
+    if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
+    if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
+    const record = input as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return `{${keys
+      .map((key) => {
+        charge(key.length);
+        return `${JSON.stringify(key)}:${encode(record[key], depth + 1)}`;
+      })
+      .join(',')}}`;
+  };
+  return encode(value, 0);
 }
 
 export function sha256Digest(value: string): string {
