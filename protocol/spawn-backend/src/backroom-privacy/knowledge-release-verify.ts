@@ -75,7 +75,7 @@ export function verifyDualRelease(input: {
 
 type ReleaseSource = Readonly<{ ownerId: string; projectId: string; roomId: string }>;
 
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 
 function visibleText(value: unknown): value is string {
   return typeof value === 'string' && value.replace(BLANK_RENDERING, '').length > 0;
