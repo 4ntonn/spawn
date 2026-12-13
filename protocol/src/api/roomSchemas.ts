@@ -595,6 +595,16 @@ const metaProfile = z.enum(["dbc-spl-metaplex-owner-v1", "dbc-spl-metaplex-dfs-v
 const matchingMetaProfile = (value: {template_version: number; launch_profile: string}) =>
   value.template_version === 1 ? value.launch_profile === "dbc-spl-metaplex-owner-v1" :
     value.template_version === 2 && value.launch_profile === "dbc-spl-metaplex-dfs-v2";
+// Every text field of the immutable public META-00 export must render:
+// a template name, capability, source identity, description, brief, role
+// instruction or example made only of blank rendering (zero-widths,
+// braille blank, controls, interlinear/Egyptian format controls) names
+// and describes nothing, yet the plain z.string() fields below parsed it
+// clean. Same blank-rendering set used elsewhere in the protocol schemas.
+const PUBLISHED_META_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const publishedMetaHasVisibleText = (value: string) =>
+  value.replace(PUBLISHED_META_BLANK_RENDERING, "").trim().length > 0;
 export const publishedMetaTemplate = z.object({
   template_id: z.literal("meta-00"), template_version: metaVersion, name: z.string(),
   launch_profile: metaProfile, required_capabilities: z.array(z.string()),
@@ -614,7 +624,42 @@ export const publishedMetaTemplate = z.object({
       { message: "Duplicate role in publishedMetaTemplate.roles" },
     ),
   examples: z.array(z.string()), export_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-}).strict().refine(matchingMetaProfile);
+}).strict().refine(matchingMetaProfile).superRefine((value, ctx) => {
+  const fields: Array<[Array<string | number>, string]> = [
+    [["name"], value.name],
+    ...value.required_capabilities.map(
+      (capability, index): [Array<string | number>, string] => [
+        ["required_capabilities", index],
+        capability,
+      ],
+    ),
+    [["source_identity", "name"], value.source_identity.name],
+    [["source_identity", "symbol"], value.source_identity.symbol],
+    [["configuration", "description"], value.configuration.description],
+    [["configuration", "brief"], value.configuration.brief],
+    ...value.roles.map(
+      (entry, index): [Array<string | number>, string] => [
+        ["roles", index, "instruction"],
+        entry.instruction,
+      ],
+    ),
+    ...value.examples.map(
+      (example, index): [Array<string | number>, string] => [
+        ["examples", index],
+        example,
+      ],
+    ),
+  ];
+  for (const [path, text] of fields) {
+    if (!publishedMetaHasVisibleText(text)) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: "Must contain visible text",
+      });
+    }
+  }
+});
 export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
   value.export_snapshot.template_version === value.template_version &&
   value.export_snapshot.launch_profile === value.launch_profile &&
