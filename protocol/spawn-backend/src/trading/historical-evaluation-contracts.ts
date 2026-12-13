@@ -167,7 +167,37 @@ export const historicalCellSchema = z.object({
   state: z.enum(["pending", "running", "complete", "partial", "incomparable", "failed"]), reason: reason.nullable(),
   initial_equity: historicalRatioSchema.nullable(), balances: z.array(historicalBalanceSchema).min(2).max(8),
   attempts: z.array(historicalAttemptSchema).max(HISTORICAL_LIMITS.decisions),
-}).strict();
+}).strict().refine(cell => {
+  // Only states createCells/advanceCell can reach: the cursor counts the
+  // attempts, whose indexes are their positions, and the cell balances are
+  // the last attempt's. Terminal comparability states are decided by how
+  // many attempts are comparable, so a forged "complete" cell must not
+  // smuggle incomparable attempts into coverage or inference pairing.
+  if (cell.cursor !== cell.attempts.length) return false;
+  if (!cell.attempts.every((attempt, index) => attempt.index === index))
+    return false;
+  if (cell.attempts.length &&
+    JSON.stringify(cell.balances) !==
+      JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
+    return false;
+  const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  if (cell.state === "pending")
+    return cell.cursor === 0 && cell.reason === null &&
+      cell.partition_input_hash === null && cell.initial_equity === null;
+  if (cell.cursor === 0 || cell.partition_input_hash === null) return false;
+  if (cell.state === "running") return cell.reason === null;
+  if (cell.state === "complete")
+    return cell.reason === null && comparable === cell.attempts.length &&
+      cell.initial_equity !== null &&
+      BigInt(cell.initial_equity.numerator) > 0n;
+  if (cell.state === "partial")
+    return cell.reason !== null && comparable > 0 &&
+      comparable < cell.attempts.length;
+  if (cell.state === "incomparable")
+    return cell.reason !== null && comparable === 0;
+  return cell.reason !== null &&
+    cell.attempts[cell.attempts.length - 1].outcome === "failed";
+});
 export type HistoricalCell = z.infer<typeof historicalCellSchema>;
 const fitSample = z.object({ at_ms: researchClock, attempt_hash: researchHash,
   achieved_base_weight_bps: z.number().int().min(0).max(10000).nullable(),
