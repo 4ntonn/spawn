@@ -12,7 +12,12 @@ describe("offline markets authority boundary", () => {
       // process.env) is whitespace to the parser, not a different call.
       'import/*c*/("node:net");','fetch/*c*/("https://example.invalid");','fetch//c\n("https://example.invalid");',
       'process/*c*/./*c*/env.LIVE_KEY;','eval/*c*/("1");','new/*c*/Function/*c*/("return 1")();',
-      'sendTransaction/*c*/({});','import/*c*/"../wallet/signer";','fetch//c\r("https://example.invalid");','fetch//c\u2028("https://example.invalid");','fetch//c\u2029("https://example.invalid");','eval//c\r("1");']) {
+      'sendTransaction/*c*/({});','import/*c*/"../wallet/signer";','fetch//c\r("https://example.invalid");','fetch//c\u2028("https://example.invalid");','fetch//c\u2029("https://example.invalid");','eval//c\r("1");',
+      // An optional chain reaches the same authority as the plain call,
+      // and bare Function(code) compiles code like new Function(code).
+      'fetch?.("https://example.invalid");','fetch ?. ("https://example.invalid");','eval?.("1");',
+      'require?.("node:net");','process?.env.LIVE_KEY;','sendTransaction?.({});',
+      'Function("return 1")();','Function?.("return 1")();']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).toThrow();
     }
   });
