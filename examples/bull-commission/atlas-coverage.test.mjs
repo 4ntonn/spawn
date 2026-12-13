@@ -84,6 +84,8 @@ test('projection rejects duplicate room, stage and native-target ids and unknown
     [[room()], [['target-1', 'room-1'], ['target-1', 'room-1']], /Duplicate native target target-1/],
     [[room()], [['room-1', 'room-1']], /Duplicate native target room-1/],
     [[room({ exchanges: [{ target: 'nowhere', description: 'hi' }] })], [], /Unknown exchange target nowhere/],
+    [[room({ exchanges: [{ target: 'target-1', description: 'hi' }, { target: 'target-1', description: 'again' }] })],
+      [['target-1', 'native-1']], /Duplicate exchange target target-1/],
   ];
   for (const [rooms, targets, pattern] of cases) {
     writeFileSync(importer,

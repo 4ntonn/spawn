@@ -59,7 +59,15 @@ export function projectBullCatalogue(rooms, nativeTargets) {
             throw new Error(`Duplicate stage ${step.id} in room ${room.id}`);
           stageIds.add(step.id);
         }
+        // The coverage schema keys a room's exchanges by target, so two
+        // edges to one target are one identity twice: refuse them here
+        // instead of emitting an atlas assessBullRoomCoverage then rejects
+        // with a generic duplicate-identity error.
+        const exchangeTargets = new Set();
         for (const edge of room.exchanges) {
+          if (exchangeTargets.has(edge.target))
+            throw new Error(`Duplicate exchange target ${edge.target} in room ${room.id}`);
+          exchangeTargets.add(edge.target);
           if (!roomIds.has(edge.target) && !targetIds.has(edge.target))
             throw new Error(`Unknown exchange target ${edge.target} in room ${room.id}`);
         }
