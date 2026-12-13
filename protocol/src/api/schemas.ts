@@ -18,6 +18,8 @@ const sameDecimal = (a: string, b: string) => {
   };
   return normalize(a) === normalize(b);
 };
+const BLANK_RENDERING_MODEL_REASON =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 export const model = z.object({
   route_id: id,
   provider: str,
@@ -54,7 +56,8 @@ export const model = z.object({
   },
 ).refine(
   (value) =>
-    value.available !== false || !!value.unavailable_reason?.trim(),
+    value.available !== false ||
+    !!value.unavailable_reason?.replace(BLANK_RENDERING_MODEL_REASON, "").trim(),
   {
     path: ["unavailable_reason"],
     message: "Unavailable model must include an unavailable_reason",
@@ -81,7 +84,7 @@ export const agent = z.object({
 // attempt_id otherwise survives the transform below when no complete attempt
 // history is present to contradict it.
 const BLANK_RENDERING_RUN_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const requiredRunIdentifier = (
   field: string,
   message = `run.${field} must contain visible text`,
@@ -120,7 +123,12 @@ export const run = z
           attempt_id: requiredRunIdentifier("attempt_id"),
           number: nonneg,
           state: str,
-          error_code: str.nullable(),
+          // A non-null error_code names the failure; a blank-rendering
+          // one would be derived into a blank top-level error below.
+          error_code: requiredRunIdentifier(
+            "error_code",
+            "run.attempts error_code must contain visible text when present",
+          ).nullable(),
         }),
       )
       .refine(
@@ -140,7 +148,17 @@ export const run = z
     spent_micro_usd: decimal.optional(),
     held_micro_usd: decimal.optional(),
     output: str.nullable().optional(),
-    error: z.object({ code: str, message: str }).nullable().optional(),
+    error: z
+      .object({
+        // An error whose code renders as nothing names no failure.
+        code: requiredRunIdentifier(
+          "error.code",
+          "run.error.code must contain visible text",
+        ),
+        message: str,
+      })
+      .nullable()
+      .optional(),
     clarification: z
       .object({ clarification_id: id, question: str })
       .nullable()
@@ -209,18 +227,26 @@ export const run = z
         });
       }
     }
+    const error =
+      value.error ??
+      (attempt?.error_code
+        ? {
+            code: attempt.error_code,
+            message: attempt.error_code.replaceAll("_", " ").toLowerCase(),
+          }
+        : null);
+    if (value.state === "succeeded" && error !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["error"],
+        message: "run.error must be null when run.state is succeeded",
+      });
+    }
     return {
       ...value,
       attempt_id: value.attempt_id ?? attempt?.attempt_id,
       attempt_count: value.attempt_count ?? value.attempts?.length,
-      error:
-        value.error ??
-        (attempt?.error_code
-          ? {
-              code: attempt.error_code,
-              message: attempt.error_code.replaceAll("_", " ").toLowerCase(),
-            }
-          : null),
+      error,
       usage: {
         spent_micro_usd: value.usage?.spent_micro_usd ?? value.spent_micro_usd,
         held_micro_usd: value.usage?.held_micro_usd ?? value.held_micro_usd,
@@ -560,6 +586,19 @@ export const publicRoom = z
         });
       }
       taskIds.add(taskId);
+      // A room-level task is published as that agent's work, so its
+      // agent_id must name an agent listed in the room — otherwise the
+      // projection attributes the task to an agent the room does not
+      // contain (the same identity rule public_tasks entries already
+      // follow against their containing agent).
+      if (!agentIds.has(value.tasks[i]!.agent_id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "agent_id"],
+          message:
+            "publicRoom tasks.agent_id must reference an agent in the room",
+        });
+      }
     }
     // A published task id is room-global, so the same id must not appear
     // twice across agents' public_tasks either — whether listed twice by

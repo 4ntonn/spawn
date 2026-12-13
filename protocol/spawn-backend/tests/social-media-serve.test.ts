@@ -97,6 +97,12 @@ describe("leased social media serve: Range header", () => {
 
   it("keeps single byte ranges and their 416 answers", async () => {
     expect(await fetchMedia()).toEqual(FULL);
+    expect(await fetchMedia("Bytes=2-5")).toEqual({
+      status: 206,
+      contentRange: "bytes 2-5/16",
+      contentLength: "4",
+      body: [...BYTES.slice(2, 6)],
+    });
     expect(await fetchMedia("bytes=2-5")).toEqual({
       status: 206,
       contentRange: "bytes 2-5/16",

@@ -31,7 +31,7 @@ const amount = z.string().regex(AMOUNT_PATTERN);
 // stripped: it renders visibly in isolation. Same rule the affiliate
 // creative and meme-look guards apply; the stored value is unchanged, so
 // joiners inside visible text keep working.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
@@ -127,7 +127,28 @@ export const creatorClipNode = z
       path: ["captions"],
       message: "Caption exceeds clip bounds",
     },
-  );
+  )
+  // Captions are one burned-in track: two captions covering the same
+  // moment cannot both render, so an overlap leaves which text shows
+  // to the renderer. Adjacent captions (one ending where the next
+  // starts) and out-of-order listings stay allowed.
+  .superRefine((node, ctx) => {
+    for (let i = 0; i < node.captions.length; i++) {
+      const caption = node.captions[i]!;
+      const overlaps = node.captions
+        .slice(0, i)
+        .some(
+          (other) =>
+            caption.from_ms < other.to_ms && other.from_ms < caption.to_ms,
+        );
+      if (overlaps)
+        ctx.addIssue({
+          code: "custom",
+          path: ["captions", i, "from_ms"],
+          message: "Captions must not overlap",
+        });
+    }
+  });
 export const creatorGenerationNode = z
   .object({
     node_id: id,
@@ -331,6 +352,32 @@ export const creatorReview = z
           path: ["generations", i, "request", "kind"],
           message: "Generation request must be a video request",
         });
+      // input_artifact_ids is the generation's declared input list, so
+      // it must name every artifact the quote actually consumes: the
+      // reference the definition node names and every artifact the
+      // request pins as a reference or keyframe. A consumed artifact
+      // missing from the list would be disclosed without being
+      // declared. Extra declared inputs stay allowed, as before.
+      const declaredInputs = new Set(generation.input_artifact_ids);
+      const consumedInputs = new Set<string>();
+      if (node?.reference_artifact_id)
+        consumedInputs.add(node.reference_artifact_id);
+      for (const pin of [
+        ...(generation.request.input_references ?? []),
+        ...(generation.request.kind === "video"
+          ? (generation.request.frame_images ?? [])
+          : []),
+      ])
+        consumedInputs.add(pin.artifact.artifact_id);
+      for (const artifactId of consumedInputs) {
+        if (!declaredInputs.has(artifactId))
+          ctx.addIssue({
+            code: "custom",
+            path: ["generations", i, "input_artifact_ids"],
+            message:
+              "Generation input_artifact_ids must include every reference artifact it consumes",
+          });
+      }
       if (AMOUNT_PATTERN.test(generation.upper_bound_micro_usd)) {
         sum += BigInt(generation.upper_bound_micro_usd);
       } else {
@@ -383,6 +430,7 @@ export const creatorNodeState = z.discriminatedUnion("state", [
       workflow_id: externalId,
       artifact_ids: z
         .array(externalId)
+        .min(1)
         .refine(
           (items) => new Set(items).size === items.length,
           "Duplicate completed artifact ID",

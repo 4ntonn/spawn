@@ -43,7 +43,9 @@ export function rawForNotional(
     "TRADING_RAW_CAPACITY_INVALID",
     500,
   );
+  assert(notional >= 0n, "TRADING_RAW_NOTIONAL_INVALID", 500);
   const unit = markedValue("1", mark);
+  assert(BigInt(unit.numerator) > 0n, "TRADING_RAW_NOTIONAL_INVALID", 500);
   return min(
     capacity,
     (notional * BigInt(unit.denominator)) / BigInt(unit.numerator),

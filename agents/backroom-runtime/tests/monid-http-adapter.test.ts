@@ -251,6 +251,15 @@ test('run maps transport errors to typed codes', async () => {
     (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds === 30,
   );
   await assert.rejects(
+    () => new MonidHttpAdapter(transportFor('run-rate-limited', { headers: { 'retry-after': '30abc' } }).transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds === undefined,
+  );
+  const retryDate = new Date(Date.now() + 90_000).toUTCString();
+  await assert.rejects(
+    () => new MonidHttpAdapter(transportFor('run-rate-limited', { headers: { 'retry-after': retryDate } }).transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_RATE_LIMITED' && error.retryAfterSeconds !== undefined && error.retryAfterSeconds >= 89 && error.retryAfterSeconds <= 90,
+  );
+  await assert.rejects(
     () => new MonidHttpAdapter(transportFor('run-max-cost-exceeded').transport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } }, maxCost: 0.001 }),
     (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MAX_COST_EXCEEDED',
   );

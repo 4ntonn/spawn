@@ -100,4 +100,68 @@ describe("run top-level attempt_id/error mirrors", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("rejects a succeeded run carrying an error, stated or derived from its latest attempt", () => {
+    const stated = run.safeParse({
+      ...baseRun,
+      state: "succeeded",
+      error: { code: "TIMEOUT", message: "timeout" },
+    });
+    expect(stated.success).toBe(false);
+    if (!stated.success) {
+      expect(stated.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["error"],
+            message: "run.error must be null when run.state is succeeded",
+          }),
+        ]),
+      );
+    }
+    expect(
+      run.safeParse({
+        ...baseRun,
+        state: "succeeded",
+        attempts: [
+          { attempt_id: "att_1", number: 1, state: "failed", error_code: "TIMEOUT" },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      run.safeParse({ ...baseRun, state: "succeeded", error: null }).success,
+    ).toBe(true);
+  });
+
+  it("rejects a blank-rendering error code, stated or on the latest attempt", () => {
+    for (const code of ["", " ", "\u200b"]) {
+      const parsed = run.safeParse({
+        ...baseRun,
+        error: { code, message: "" },
+      });
+      expect(parsed.success, JSON.stringify(code)).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: ["error", "code"] }),
+          ]),
+        );
+      }
+    }
+    const derived = run.safeParse({
+      ...baseRun,
+      attempts: [
+        { attempt_id: "att_1", number: 1, state: "failed", error_code: " " },
+      ],
+    });
+    expect(derived.success).toBe(false);
+    if (!derived.success) {
+      expect(derived.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["attempts", 0, "error_code"],
+          }),
+        ]),
+      );
+    }
+  });
 });

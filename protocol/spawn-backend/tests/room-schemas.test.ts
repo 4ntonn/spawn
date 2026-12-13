@@ -161,6 +161,36 @@ describe("failed workflow steps carry an error_code", () => {
     ).toBe(true);
     expect(workflow.safeParse(makeWorkflow()).success).toBe(true);
   });
+
+  it("rejects a succeeded step carrying a non-null error_code", () => {
+    for (const error_code of ["provider_timeout", "", " "]) {
+      const parsed = workflow.safeParse(
+        makeWorkflow({
+          state: "succeeded",
+          steps: [{ ...step("step-1", "role-1"), state: "succeeded" as const, error_code }],
+        }),
+      );
+      expect(parsed.success).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              path: ["steps", 0, "error_code"],
+              message: "succeeded workflow steps must not carry an error_code",
+            }),
+          ]),
+        );
+      }
+    }
+    expect(
+      workflow.safeParse(
+        makeWorkflow({
+          state: "succeeded",
+          steps: [{ ...step("step-1", "role-1"), state: "succeeded" as const, error_code: null }],
+        }),
+      ).success,
+    ).toBe(true);
+  });
 });
 
 describe("metaTemplateProvenance matches export_snapshot source_identity", () => {

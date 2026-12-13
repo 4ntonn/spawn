@@ -105,7 +105,19 @@ function isRealCalendarTimestamp(value: string): boolean {
     date.getUTCDate() === day
   );
 }
-const timestamp = v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'));
+// valibot's isoTimestamp also admits offsets such as `+00` or ` +00:00` that
+// Date.parse cannot read (NaN). Sunset/inspected bounds are compared with
+// Date.parse, so a bound it cannot read must be refused here — otherwise a
+// past sunset compares as not-yet-passed and the endpoint stays qualified.
+function isReadableTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+const timestamp = v.pipe(
+  v.string(),
+  v.isoTimestamp(),
+  v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'),
+  v.check(isReadableTimestamp, 'INVALID_MONID_TIMESTAMP'),
+);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -1058,8 +1070,17 @@ function extractRequiredFields(bodySchema: unknown): string[] {
 function retryAfterFrom(headers: Record<string, string>): number | undefined {
   const raw = headers['retry-after'];
   if (raw === undefined) return undefined;
-  const seconds = Number.parseInt(raw, 10);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+  const value = raw.trim();
+  // Delay-seconds is a bare non-negative integer (RFC 9110 section 10.2.3):
+  // parseInt would also read "30abc" and "2.9" as a wait the server never sent.
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isSafeInteger(seconds) ? seconds : undefined;
+  }
+  // The other legal form is an HTTP-date; a date already past means retry now.
+  const at = Date.parse(value);
+  if (!Number.isFinite(at) || new Date(at).toUTCString() !== value) return undefined;
+  return Math.max(0, Math.ceil((at - Date.now()) / 1000));
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {

@@ -43,4 +43,44 @@ describe("contentWorkflowCatalog provider sources uniqueness", () => {
       expect(parsed.error.issues[0]?.path).toEqual(["providers", 0, "sources"]);
     }
   });
+
+  it("rejects the same source URL written with a different host case, default port, or dot segment", () => {
+    for (const url of [
+      "https://EXAMPLE.com/docs",
+      "https://example.com:443/docs",
+      "https://example.com/a/../docs",
+    ]) {
+      const parsed = contentWorkflowCatalog.safeParse(
+        makeCatalog([
+          { label: "Docs", url: "https://example.com/docs" },
+          { label: "Docs Mirror", url },
+        ]),
+      );
+      expect(parsed.success, url).toBe(false);
+    }
+  });
+
+  it("rejects the same source URL written with an encoded unreserved character, a trailing-dot host, or a fragment", () => {
+    for (const url of [
+      "https://example.com/%64ocs",
+      "https://example.com./docs",
+      "https://example.com/docs#install",
+    ]) {
+      const parsed = contentWorkflowCatalog.safeParse(
+        makeCatalog([
+          { label: "Docs", url: "https://example.com/docs" },
+          { label: "Docs Mirror", url },
+        ]),
+      );
+      expect(parsed.success, url).toBe(false);
+    }
+    expect(
+      contentWorkflowCatalog.safeParse(
+        makeCatalog([
+          { label: "Docs", url: "https://example.com/docs#a" },
+          { label: "Docs Mirror", url: "https://example.com/docs#b" },
+        ]),
+      ).success,
+    ).toBe(false);
+  });
 });

@@ -141,10 +141,18 @@ export const contentWorkflowSource = z
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
 // trim().min(1) alone accepts text made only of blank-rendering fillers
-// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner):
-// they survive trimming yet render as nothing, so a name or tag would look
-// empty. visibleText validates a stripped copy only; the stored value is
-// unchanged, so text mixing fillers with visible characters keeps them.
+// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner,
+// control characters, or U+FFF9..U+FFFB / U+13430..U+1343F): they survive
+// trimming yet render as nothing, so a name or tag would look empty.
+// visibleText validates a stripped copy only; the stored value is unchanged,
+// so text mixing fillers with visible characters keeps them.
+// Scope: new saves (contentWorkflowEntry, contentWorkflowSaveCommand),
+// evaluation text (contentWorkflowEvaluateCommand, contentWorkflowEvaluation),
+// Comfy inspection output (comfyGraphInspection), and planner/catalog labels
+// (contentWorkflowCatalog) use visibleText; stored workflow and evaluation
+// readers stay separate on storedWorkflowTags/storedWorkflowName/
+// storedEvaluationNotes, and display-tag equality (workflowTagKey) stays
+// separate from opaque-ID equality.
 // U+11FF is deliberately not stripped, so it counts as visible.
 const visibleText = (max: number) =>
   z
@@ -152,15 +160,42 @@ const visibleText = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu, "").trim().length > 0, {
+    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0, {
       message: "Text must contain visible characters",
     });
+// Tags are display labels, so two spellings that render as one tag are
+// one tag: composed/decomposed Unicode, a whitespace run, and embedded
+// invisible format characters must not let the same tag sit twice in
+// one list (the shot-id and question rules in roomSchemas compare
+// after NFC for the same reason). Stored entries keep the previous
+// rule below, so a retained entry is not stranded by this write rule.
+const workflowTagKey = (tag: string): string =>
+  tag
+    .normalize("NFC")
+    // Whitespace controls separate words, so they become a space before
+    // the strip below: stripping them first would key "deep\tfried" as
+    // "deepfried" instead of "deep fried".
+    .replace(/[\t\n\v\f\r\u0085]/gu, " ")
+    // Remaining control characters render as nothing (or as a replacement glyph)
+    // inside a label, so they are stripped like the invisible format
+    // characters; trimming happens after stripping and collapsing, so
+    // "hero \u200b" and "\u200b hero" key the same as "hero".
+    .replace(
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+      "",
+    )
+    .replace(/\s+/gu, " ")
+    .trim()
+    .normalize("NFC");
 const workflowTags = z
   .array(visibleText(32))
   .max(8)
-  .refine((tags) => new Set(tags).size === tags.length, {
-    message: "Duplicate tag",
-  });
+  .refine(
+    (tags) => new Set(tags.map(workflowTagKey)).size === tags.length,
+    {
+      message: "Duplicate tag",
+    },
+  );
 // The tag rule before #773, as a check only: a stored tag is returned as it
 // was stored, so the returned entry keeps its hash and replays.
 const storedWorkflowTags = z
@@ -497,9 +532,41 @@ export const contentWorkflowCatalog = z
               .min(1)
               .max(5)
               .refine(
-                (sources) =>
-                  new Set(sources.map((source) => source.url)).size ===
-                  sources.length,
+                (sources) => {
+                  const canonical = (url: string) => {
+                    try {
+                      const parsed = new URL(url);
+                      // A fragment names a place inside the source, not
+                      // a different source, and a trailing dot is the
+                      // same host spelled as an absolute DNS name.
+                      parsed.hash = "";
+                      if (parsed.hostname.endsWith(".")) {
+                        parsed.hostname = parsed.hostname.slice(0, -1);
+                      }
+                      // Percent-encoding an unreserved character
+                      // (RFC 3986) names the same URL as the character
+                      // itself; other escapes keep an uppercase hex
+                      // spelling so %2f and %2F also agree.
+                      return parsed.href.replace(
+                        /%([0-9A-Fa-f]{2})/g,
+                        (_escape, hex: string) => {
+                          const char = String.fromCharCode(
+                            parseInt(hex, 16),
+                          );
+                          return /[A-Za-z0-9\-._~]/.test(char)
+                            ? char
+                            : `%${hex.toUpperCase()}`;
+                        },
+                      );
+                    } catch {
+                      return url;
+                    }
+                  };
+                  return (
+                    new Set(sources.map((source) => canonical(source.url)))
+                      .size === sources.length
+                  );
+                },
                 { message: "Duplicate source URL in provider sources" },
               ),
           })
@@ -522,14 +589,31 @@ export const contentWorkflowCatalog = z
   })
   .strict()
   .superRefine((catalog, issue) => {
-    if (new Set(catalog.native_presets).size !== catalog.native_presets.length)
+    // Catalogue ids and presets are display labels: two spellings that
+    // render as one (composed/decomposed Unicode, a whitespace run, an
+    // embedded invisible format character) are one entry, not two.
+    const catalogueKey = (value: string): string =>
+      value
+        .normalize("NFC")
+        .replace(/[\t\n\v\f\r\u0085]/gu, " ")
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+          "",
+        )
+        .replace(/\s+/gu, " ")
+        .trim()
+        .normalize("NFC");
+    if (
+      new Set(catalog.native_presets.map(catalogueKey)).size !==
+      catalog.native_presets.length
+    )
       issue.addIssue({
         code: "custom",
         path: ["native_presets"],
         message: "Duplicate native_presets entry",
       });
     if (
-      new Set(catalog.providers.map((provider) => provider.id)).size !==
+      new Set(catalog.providers.map((provider) => catalogueKey(provider.id))).size !==
       catalog.providers.length
     )
       issue.addIssue({
@@ -538,7 +622,7 @@ export const contentWorkflowCatalog = z
         message: "Duplicate provider id",
       });
     if (
-      new Set(catalog.modules.map((module) => module.id)).size !==
+      new Set(catalog.modules.map((module) => catalogueKey(module.id))).size !==
       catalog.modules.length
     )
       issue.addIssue({

@@ -246,7 +246,7 @@ describe("x402 retained terminal disposition and capacity (synthetic RPC, real S
       expect(x.slots()).toBe(1);
     }finally{x.sql.db.close();}
   });
-  it("keeps original cross-rail exclusion even after capacity release",async()=>{
+  it("rejects duplicate JSON keys in the retained disposition",async()=>{const x=setup();try{x.setNow(expiry+30);await x.reconcile();expect(x.slots()).toBe(0);x.sql.db.prepare("UPDATE bull_x402_nonce_journal SET disposition=replace(disposition,'\"job_id\":null','\"job_id\":null,\"job_id\":null') WHERE nonce=?").run(n);expect(()=>x.journal().read(n,auth)).toThrow("BULL_X402_JOURNAL_CORRUPT");expect(x.slots()).toBe(1);}finally{x.sql.db.close();}});it("keeps original cross-rail exclusion even after capacity release",async()=>{
     const x=setup();try{
       x.setNow(expiry+30);await x.reconcile();expect(x.slots()).toBe(0);
       x.sql.exec("INSERT INTO bull_funded_orders(order_id,chain,funding_tx,agreement_id,terminal_tx,body) VALUES(?,?,?,?,?,?)","legacy-collision","base",funding,id,null,JSON.stringify({terms:{seller_installation:"foreign"},status:"funded"}));

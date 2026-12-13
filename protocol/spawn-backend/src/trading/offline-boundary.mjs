@@ -35,9 +35,15 @@ function resolve(from, specifier) {
 // before the parenthesis are the same call as `fetch(url)`, so the gap
 // between a banned token and what follows it may hold comments too. A
 // line comment ends at any ECMAScript LineTerminator, not only LF.
+// An optional chain is the same call too: `fetch?.(url)`, `eval?.(code)`,
+// `sendTransaction?.(tx)` and `process?.env` reach the same authority as
+// their plain spellings, so the gap before a call parenthesis (or the dot
+// in process.env) may also hold `?.`. Bare `Function(code)` compiles code
+// exactly like `new Function(code)`, so the `new` is optional there.
 const gap = String.raw`(?:\s|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029]|/\*[\s\S]*?\*/)*`;
+const callGap = String.raw`${gap}(?:\?\.${gap})?`;
 const activeAuthority = new RegExp(
-  String.raw`\b(?:import${gap}\(|require${gap}\(|eval${gap}\(|new${gap}Function${gap}\(|fetch${gap}\(|new${gap}(?:WebSocket|XMLHttpRequest)${gap}\(|process${gap}\.${gap}env\b|(?:signTransaction|signAllTransactions|sendTransaction|sendRawTransaction|broadcastTransaction|placeOrder|submitOrder)${gap}\()`);
+  String.raw`\b(?:import${gap}\(|require${callGap}\(|eval${callGap}\(|(?:new${gap})?Function${callGap}\(|fetch${callGap}\(|new${gap}(?:WebSocket|XMLHttpRequest)${gap}\(|process${gap}(?:\.|\?\.)${gap}env\b|(?:signTransaction|signAllTransactions|sendTransaction|sendRawTransaction|broadcastTransaction|placeOrder|submitOrder)${callGap}\()`);
 const importSpecifier = new RegExp(String.raw`\b(?:from${gap}|import${gap})(["'])([^"'\n]+)\1`, "g");
 export function checkMarketsBoundary(sources) {
   const edges = [];

@@ -303,8 +303,7 @@ export class WorkspaceSessionFence {
       ack,
     );
     const prior = this.read(intent.binding.session_ref);
-    if (prior) {
-      assert(prior.state === "active", "SESSION_REVOKED", 401);
+    if (prior?.state === "active") {
       assert(
         hash(prior.binding) === hash(intent.binding) &&
           prior.activation_id === intent.activation_id,
@@ -312,6 +311,26 @@ export class WorkspaceSessionFence {
         409,
       );
       assert(replay, "SESSION_FENCE_CORRUPT", 500);
+    } else if (prior) {
+      // A revoked fence records the successor epoch for the next session
+      // generation under this ref. Only that exact epoch, in the revoked
+      // binding's scope, may enroll; the revoked epoch itself and any
+      // other epoch stay refused.
+      assert(
+        !replay &&
+          intent.binding.session_epoch === prior.epoch &&
+          hash(intent.binding.scope) === hash(prior.binding.scope),
+        "SESSION_REVOKED",
+        401,
+      );
+      this.write({
+        binding: intent.binding,
+        activation_id: intent.activation_id,
+        state: "active",
+        epoch: intent.binding.session_epoch,
+        revocation: null,
+      });
+      this.recordAction("enrollment", intent.activation_id, intent, ack);
     } else {
       assert(!replay, "SESSION_FENCE_CORRUPT", 500);
       this.write({

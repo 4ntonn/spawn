@@ -188,3 +188,54 @@ describe("knowledgeReleasePreview joiner-only labels", () => {
     }
   });
 });
+
+describe("knowledgeReleasePreview label line separators", () => {
+  it("rejects U+2028/U+2029 inside item and recipient labels", () => {
+    // A label is a single-line display string: the C0 range is refused
+    // whole so a label cannot fake an extra line in the recipient's
+    // review display. U+2028/U+2029 are neither Cf nor Cc, so they
+    // slipped past that check while breaking the line the same way.
+    for (const separator of ["\u2028", "\u2029"]) {
+      expect(() =>
+        readReleaseCatalog(
+          {
+            ...makeCatalog(),
+            offers: [
+              {
+                ...makeCatalog().offers[0],
+                items: [
+                  {
+                    ...makeCatalog().offers[0].items[0],
+                    label: `Accepted${separator}note`,
+                  },
+                ],
+              },
+            ],
+          },
+          SOURCE,
+          1_000,
+        ),
+      ).toThrow();
+      expect(() =>
+        readReleaseCatalog(
+          {
+            ...makeCatalog(),
+            offers: [
+              {
+                ...makeCatalog().offers[0],
+                recipient: {
+                  ownerId: "owner-2",
+                  projectId: "project-2",
+                  label: `Team${separator}B`,
+                },
+              },
+            ],
+          },
+          SOURCE,
+          1_000,
+        ),
+      ).toThrow();
+    }
+    expect(() => readReleaseCatalog(makeCatalog(), SOURCE, 1_000)).not.toThrow();
+  });
+});

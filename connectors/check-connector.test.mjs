@@ -137,6 +137,13 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://foo.test/callback',
     'https://db.internal/callback',
     'https://router.home.arpa/callback',
+    // Private-network suffixes (.lan/.home/.corp/.intranet) name a local
+    // network, not a public host, same as .local/.internal above.
+    'https://printer.lan/callback',
+    'https://printer.lan./callback',
+    'https://router.home/callback',
+    'https://db.corp/callback',
+    'https://wiki.intranet/callback',
     // Remaining special-use TLDs (.example, .onion, .alt, non-home .arpa)
     // and single-label hosts: none can name a public https host or carry a
     // publicly trusted certificate, same as .local/.test/.internal above.
@@ -817,6 +824,11 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://foo.test/docs',
     'https://db.internal/docs',
     'https://router.home.arpa/docs',
+    // Same private-network suffixes redirect_uris refuse.
+    'https://printer.lan/docs',
+    'https://router.home/docs',
+    'https://db.corp/docs',
+    'https://wiki.intranet/docs',
     // Same remaining special-use TLDs and single-label hosts as
     // redirect_uris refuse.
     'https://agent.example/docs',
@@ -958,6 +970,9 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     // The .example refusal is the TLD only: example.com is a second-level
     // name under a public TLD and stays accepted.
     'https://example.com/callback',
+    // Likewise the private-suffix refusal is the final label only:
+    // lan.example.com is a second-level name under a public TLD.
+    'https://lan.example.com/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(

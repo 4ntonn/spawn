@@ -11,7 +11,7 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 // visible text keep working. Same rule affiliateExecutionSchemas and
 // memeLookSchemas apply.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -514,6 +514,30 @@ export const characterRecipe = z
           "Recipe with zero max_references must not use a non-prompt reference mode",
       });
     }
+    // Mirror of the zero-max_references rule above: a prompt-only recipe
+    // takes no references, so it must not advertise a reference budget
+    // (or, with it, reference types) either.
+    if (value.reference_mode === "prompt" && value.max_references > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_references"],
+        message: "Prompt-only recipe must not advertise references",
+      });
+    }
+    // Keyframes are reference images too: a prompt-only recipe (or one
+    // allowing zero references) that still advertises frame images
+    // promises an input its mode says it does not take.
+    if (
+      value.max_frame_images > 0 &&
+      (value.reference_mode === "prompt" || value.max_references === 0)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["max_frame_images"],
+        message:
+          "Prompt-only recipe must not advertise frame images",
+      });
+    }
     if (
       (value.reference_mode === "image" || value.reference_mode === "video") &&
       value.reference_types !== undefined &&
@@ -700,7 +724,55 @@ export const characterCreate = z
     (value) =>
       new Set(value.input_artifact_ids).size ===
       value.input_artifact_ids.length,
-  );
+  )
+  // Input references and keyframes are disclosed to the generation
+  // provider to run the request, so a create that carries them needs
+  // the reference-disclosure consent it records. A prompt-only create
+  // (the existing fixture: disclosure false, no references) is fine,
+  // and retained reviews are not re-judged by this write rule.
+  .refine(
+    (value) =>
+      value.consent.allow_reference_disclosure ||
+      ((value.request.input_references?.length ?? 0) === 0 &&
+        (value.request.kind === "video"
+          ? (value.request.frame_images?.length ?? 0) === 0
+          : true)),
+    {
+      path: ["consent", "allow_reference_disclosure"],
+      message:
+        "Reference disclosure consent is required when the request carries references",
+    },
+  )
+  // input_artifact_ids is the create's declared input list: every
+  // artifact the request actually pins as a reference or keyframe is
+  // an input, so a pin missing from the list would be disclosed to
+  // the provider without being declared as one. Extra declared inputs
+  // stay allowed, as before.
+  .superRefine((value, ctx) => {
+    const declared = new Set(value.input_artifact_ids);
+    const pins = [
+      ...(value.request.input_references ?? []),
+      ...(value.request.kind === "video"
+        ? (value.request.frame_images ?? [])
+        : []),
+    ];
+    // The same artifact may be pinned more than once (first and last
+    // frame, identity and style); one missing declaration is one issue,
+    // not one identical issue per pin.
+    const missing = new Set(
+      pins
+        .map((pin) => pin.artifact.artifact_id)
+        .filter((artifactId) => !declared.has(artifactId)),
+    );
+    missing.forEach(() => {
+      ctx.addIssue({
+        code: "custom",
+        path: ["input_artifact_ids"],
+        message:
+          "input_artifact_ids must include every reference artifact pinned in request",
+      });
+    });
+  });
 export const characterStop = z
   .object({
     expected_revision: revision,

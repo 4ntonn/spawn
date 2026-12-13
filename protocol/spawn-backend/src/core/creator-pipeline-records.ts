@@ -13,7 +13,7 @@ export const CREATOR_RETENTION = {
 // trim() removes none of U+2800/U+200B/U+115F/U+0085, so a pipeline_id of
 // only those characters names no pipeline a reader can see.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleContent = (value: string): boolean =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 

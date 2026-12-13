@@ -749,6 +749,59 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(framelessAnimated.status, 1, framelessAnimated.stdout);
     assert.match(framelessAnimated.stderr, /preview[.]webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
+    // The IHDR fields after the dimensions are defined values, not free
+    // bytes: color type 1 does not exist, bit depth 4 is not allowed for
+    // truecolor with alpha (type 6), compression/filter methods other
+    // than 0 are undefined, and interlace is 0 or 1; width and height are
+    // likewise bounded below 2^31, so setting either dimension's top byte
+    // to 0x80 is invalid too. Each mutation keeps
+    // the signature, IDAT and IEND, yet no decoder can render the file.
+    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
+      const badIhdr = Buffer.from(validPng);
+      badIhdr[offset] = value;
+      writeFileSync(join(modDir, "preview.png"), badIhdr);
+      const badIhdrResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(badIhdrResult.status, 1, `IHDR byte ${offset}=${value}: ${badIhdrResult.stdout}`);
+      assert.match(badIhdrResult.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    rmSync(join(modDir, "preview.png"));
+    // The image chunk type alone is not image data: a VP8L chunk whose
+    // first byte is not the 0x2f lossless signature, and a VP8 chunk
+    // with no keyframe start code, are payloads no decoder can render.
+    for (const garbage of [
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 14, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x00, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]),
+    ]) {
+      writeFileSync(join(modDir, "preview.webp"), garbage);
+      const rejected = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(rejected.status, 1, rejected.stdout);
+      assert.match(rejected.stderr, /preview[.]webp: preview image must be a WebP file/);
+      rmSync(join(modDir, "preview.webp"));
+    }
+    // A VP8 chunk carrying a keyframe header (start code, 1x1) is a preview.
+    writeFileSync(
+      join(modDir, "preview.webp"),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x10, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
+    );
+    const vp8Keyframe = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(vp8Keyframe.status, 0, vp8Keyframe.stderr);
+    rmSync(join(modDir, "preview.webp"));
     writeFileSync(join(modDir, "preview.png"), Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64"));

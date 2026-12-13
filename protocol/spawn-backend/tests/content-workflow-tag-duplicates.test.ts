@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { contentWorkflowSaveCommand } from "../../src/api/contentWorkflowSchemas";
+
+function makeSave(tags: string[]) {
+  return {
+    source_run_id: "run_1",
+    expected_run_revision: 1,
+    expected_room_revision: 1,
+    name: "Flow",
+    summary: "Summary",
+    tags,
+  };
+}
+
+describe("content workflow tag uniqueness", () => {
+  it("accepts distinct tags", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["deep fried", "shallow"]))
+        .success,
+    ).toBe(true);
+  });
+
+  it("rejects the same tag in composed and decomposed Unicode", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["caf\u00e9", "cafe\u0301"]))
+        .success,
+    ).toBe(false);
+  });
+
+  it("rejects the same tag with a different whitespace run or invisible format character", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["deep fried", "deep  fried"]),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["hero", "he\u200bro"]))
+        .success,
+    ).toBe(false);
+  });
+
+  it("rejects the same tag separated by a tab, without folding it onto the joined spelling", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["deep fried", "deep\tfried"]),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["deep\tfried", "deepfried"]),
+      ).success,
+    ).toBe(true);
+  });
+
+  it("rejects the same tag padded with an invisible character at either boundary", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["hero", "hero \u200b"]))
+        .success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["hero", "\u200b hero"]))
+        .success,
+    ).toBe(false);
+  });
+
+  it("rejects the same tag carrying a control character", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["hero", "hero\u0007"]))
+        .success,
+    ).toBe(false);
+  });
+});
