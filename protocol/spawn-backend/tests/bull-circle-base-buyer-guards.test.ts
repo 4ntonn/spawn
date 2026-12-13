@@ -127,4 +127,40 @@ it("snapshots connection and result fields once and fails closed on mutating get
   await expect(
     qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", connectionWith(), throwingAuth, dummyRpc),
   ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
+
+  // Re-reading authority.allows on each check catches mid-flight method replacement or Proxy revocation.
+  const midFlightAuth: BullBaseBuyerAuthority = { allows: () => true };
+  const recheckJournal = {
+    async sign(_orderId: string, _step: unknown, mandate: { allows: (req: any) => boolean; signOnly: (req: any) => Promise<string> }) {
+      const req = {
+        request_id: "sha256:" + "a".repeat(64),
+        sender: payer,
+        unsigned_transaction: "0x02deadbeef",
+      };
+      if (!mandate.allows(req)) throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
+      const raw = await mandate.signOnly(req);
+      if (!mandate.allows(req)) throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
+      return raw;
+    },
+  } as unknown as BullBaseBuyerWalletJournal;
+  const revokeOnReadConn = connectionWith({
+    readOriginal: async (requestId) => {
+      midFlightAuth.allows = () => false;
+      return { requestId, signedTransaction: "0x02deadbeef" };
+    },
+  });
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(recheckJournal, "order-1", "fund", revokeOnReadConn, midFlightAuth, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
+
+  const midFlightProxy = Proxy.revocable<BullBaseBuyerAuthority>({ allows: () => true }, {});
+  const revokeProxyOnReadConn = connectionWith({
+    readOriginal: async (requestId) => {
+      midFlightProxy.revoke();
+      return { requestId, signedTransaction: "0x02deadbeef" };
+    },
+  });
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(recheckJournal, "order-1", "fund", revokeProxyOnReadConn, midFlightProxy.proxy, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
 });

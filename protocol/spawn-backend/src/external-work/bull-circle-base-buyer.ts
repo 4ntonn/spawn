@@ -88,13 +88,20 @@ export async function qualifyCircleBullBaseBuyerSignature(
     "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE",
   );
   assert(authority !== null && typeof authority === "object", "BULL_WALLET_MANDATE_REQUIRED", 409);
-  const authorityAllows = readMethod(authority, "allows", "BULL_WALLET_MANDATE_REQUIRED");
+  readMethod(authority, "allows", "BULL_WALLET_MANDATE_REQUIRED");
   const payer = rawAddress.toLowerCase();
-  const readOriginal = readOriginalFn.bind(connection);
+  let readOriginal: Extract<CircleBullBuyerConnection, { product: "user-controlled" }>["readOriginal"];
+  try {
+    readOriginal = readOriginalFn.bind(connection);
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE", 409);
+  }
   const allows: BullBaseBuyerAuthority["allows"] = request => {
     if (request.sender !== payer) return false;
     try {
-      return authorityAllows.call(authority, request) === true;
+      const currentAllows = readMethod(authority, "allows", "BULL_WALLET_MANDATE_REQUIRED");
+      return currentAllows.call(authority, request) === true;
     } catch (error) {
       if (error instanceof DomainError) throw error;
       throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
