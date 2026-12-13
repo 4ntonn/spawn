@@ -287,12 +287,22 @@ export function validateResearchExperimentRecord(
       RESEARCH_COMPARISON_INCOMPLETE: [8, 6],
       RESEARCH_CONFIRMATORY_SAMPLE_INCOMPLETE: [8, 7],
     };
-    const tagged = parsed.error.issues.map((issue) => ({
-      code: (issue as { params?: { researchCode?: unknown } }).params
-        ?.researchCode,
-      duplicate: issue.params?.researchDuplicateCode,
-      domain: issue.params?.researchDomainCode,
-    }));
+    const tagged = parsed.error.issues.map((issue) => {
+      const params = (
+        issue as {
+          params?: {
+            researchCode?: unknown;
+            researchDuplicateCode?: unknown;
+            researchDomainCode?: unknown;
+          };
+        }
+      ).params;
+      return {
+        code: params?.researchCode,
+        duplicate: params?.researchDuplicateCode,
+        domain: params?.researchDomainCode,
+      };
+    });
     const taggedOnly =
       tagged.length > 0 &&
       tagged.every(

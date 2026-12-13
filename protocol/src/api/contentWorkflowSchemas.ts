@@ -141,10 +141,18 @@ export const contentWorkflowSource = z
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
 // trim().min(1) alone accepts text made only of blank-rendering fillers
-// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner):
-// they survive trimming yet render as nothing, so a name or tag would look
-// empty. visibleText validates a stripped copy only; the stored value is
-// unchanged, so text mixing fillers with visible characters keeps them.
+// (e.g. U+2800 BRAILLE PATTERN BLANK, Hangul fillers, zero-width joiner,
+// control characters, or U+FFF9..U+FFFB / U+13430..U+1343F): they survive
+// trimming yet render as nothing, so a name or tag would look empty.
+// visibleText validates a stripped copy only; the stored value is unchanged,
+// so text mixing fillers with visible characters keeps them.
+// Scope: new saves (contentWorkflowEntry, contentWorkflowSaveCommand),
+// evaluation text (contentWorkflowEvaluateCommand, contentWorkflowEvaluation),
+// Comfy inspection output (comfyGraphInspection), and planner/catalog labels
+// (contentWorkflowCatalog) use visibleText; stored workflow and evaluation
+// readers stay separate on storedWorkflowTags/storedWorkflowName/
+// storedEvaluationNotes, and display-tag equality (workflowTagKey) stays
+// separate from opaque-ID equality.
 // U+11FF is deliberately not stripped, so it counts as visible.
 const visibleText = (max: number) =>
   z
