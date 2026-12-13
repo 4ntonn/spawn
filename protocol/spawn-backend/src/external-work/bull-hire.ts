@@ -2,13 +2,12 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import bs58 from "bs58";
 import { z } from "zod";
-import { assert, DomainError, hash } from "../common";
+import { assert, DomainError, hash, parseCommissioningJson } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
 import { BullProviderRateLimited } from "./bull-provider-rate";
 import type { AgentConversationStore } from "./agent-conversations";
 import { idSchema } from "./contracts";
 import { boundedBytes } from "./request-body";
-import { parseCommissioningJson } from "../commissioning/raw-json";
 
 // Deployment identities from Bull's /api/v1/trust and each chain's native stablecoin.
 // A changed deployment requires a new pin before this host accepts its preview.

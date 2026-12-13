@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { DomainError } from "../common";
+import { DomainError, parseCommissioningJson } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
 import { boundedBytes } from "./request-body";
-import { parseCommissioningJson } from "../commissioning/raw-json";
 
 const origin = "https://www.bull.family";
 const key = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
