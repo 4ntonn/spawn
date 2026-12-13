@@ -137,6 +137,11 @@ describe("common.ts guards", () => {
     expect(noSecrets("postgres://app:placeholder@db.example.com/app")).toBe(true);
     expect(noSecrets("postgres://app:changeme@db.example.com/app")).toBe(true);
     expect(noSecrets("see https://example.com/docs?next=/a:b@c for details")).toBe(true);
+    expect(noSecrets("postgres://app:p@ssw0rd-long@db.example.com/app")).toBe(false);
+    expect(noSecrets("//app:s3cret-pass@db.example.com/app")).toBe(false);
+    const user = encodeURIComponent("user@corp");
+    const pass = encodeURIComponent("p@ss/w#rd?long");
+    expect(noSecrets(`postgres://${user}:${pass}@db.example.com/app`)).toBe(false);
   });
 
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
