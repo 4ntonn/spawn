@@ -742,7 +742,37 @@ export const characterCreate = z
       message:
         "Reference disclosure consent is required when the request carries references",
     },
-  );
+  )
+  // input_artifact_ids is the create's declared input list: every
+  // artifact the request actually pins as a reference or keyframe is
+  // an input, so a pin missing from the list would be disclosed to
+  // the provider without being declared as one. Extra declared inputs
+  // stay allowed, as before.
+  .superRefine((value, ctx) => {
+    const declared = new Set(value.input_artifact_ids);
+    const pins = [
+      ...(value.request.input_references ?? []),
+      ...(value.request.kind === "video"
+        ? (value.request.frame_images ?? [])
+        : []),
+    ];
+    // The same artifact may be pinned more than once (first and last
+    // frame, identity and style); one missing declaration is one issue,
+    // not one identical issue per pin.
+    const missing = new Set(
+      pins
+        .map((pin) => pin.artifact.artifact_id)
+        .filter((artifactId) => !declared.has(artifactId)),
+    );
+    missing.forEach(() => {
+      ctx.addIssue({
+        code: "custom",
+        path: ["input_artifact_ids"],
+        message:
+          "input_artifact_ids must include every reference artifact pinned in request",
+      });
+    });
+  });
 export const characterStop = z
   .object({
     expected_revision: revision,
