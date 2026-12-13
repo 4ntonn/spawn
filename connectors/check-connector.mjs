@@ -396,6 +396,20 @@ function isReservedHttpsHost(hostname) {
     host.endsWith('.internal') ||
     host === 'home.arpa' ||
     host.endsWith('.home.arpa') ||
+    // The private-network suffixes the clipper import policy
+    // (_BLOCKED_SUFFIXES) and spawn-token's public-URL gate already refuse:
+    // .lan/.home/.corp/.intranet name a local network, never a public host,
+    // so https://printer.lan/callback cannot carry a publicly trusted
+    // certificate either. (Second-level names under a public TLD, e.g.
+    // lan.example.com, stay accepted.)
+    host === 'lan' ||
+    host.endsWith('.lan') ||
+    host === 'home' ||
+    host.endsWith('.home') ||
+    host === 'corp' ||
+    host.endsWith('.corp') ||
+    host === 'intranet' ||
+    host.endsWith('.intranet') ||
     // The rest of the special-use registry, same rationale: .example is
     // reserved for documentation (RFC 2606 — the TLD only; example.com is a
     // second-level name and is not refused here), .onion names Tor onion
