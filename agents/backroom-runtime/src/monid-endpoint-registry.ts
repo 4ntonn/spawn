@@ -441,7 +441,7 @@ export class MonidEndpointRegistry {
     if (input.billingBounds.maxCostMinor !== route.priceBound.maxCostMinor) {
       throw new MonidAdapterError('MONID_REGISTRY_MISMATCH', 'Monid billing bound does not match the route price bound.');
     }
-    if (inspected.price.pricing === 'fixed' && BigInt(inspected.price.amountMinor) > BigInt(input.billingBounds.maxCostMinor)) {
+    if ((inspected.price.pricingType === 'PER_CALL' || inspected.price.pricingType === 'PER_RESULT') && BigInt(inspected.price.amountMinor) > BigInt(input.billingBounds.maxCostMinor)) {
       throw new MonidAdapterError('MONID_REGISTRY_PRICE_EXCEEDS_BOUND', 'Monid fixed price exceeds the route price bound.');
     }
     // The review receipt is verified, not trusted: it must be well-formed,
