@@ -809,5 +809,139 @@ export const researchExperimentRecord = z.object({
           "Real provider evidence requires generation cost coverage",
         params: { researchCode: "RESEARCH_PROVIDER_COST_UNACCOUNTED" },
       });
+    // An analysis is judged against the preregistration and the attempt
+    // ledger: the domain validator refuses a closed record whose
+    // analyses do not cover every endpoint, an analysis naming an
+    // endpoint outside the roster, included/excluded attempts that do
+    // not represent every attempt exactly once, an included attempt that
+    // is ineligible, belongs to a condition outside the comparison, has
+    // no observed measurement for the endpoint, or (confirmatory) ran a
+    // practice task or was exposed to the holdout, and a decisive
+    // finding without a complete comparison or the frozen sample size.
+    // A record parsed through the schema alone must not accept any of
+    // those either; each issue is tagged with the domain code so the
+    // parse boundary keeps the typed refusal.
+    const endpointsById = new Map(
+      plan.endpoints.map((item) => [item.endpoint_id, item] as const),
+    );
+    const attemptsById = new Map(
+      value.attempts.map((item) => [item.attempt_id, item] as const),
+    );
+    const tasksById = new Map(plan.tasks.map((item) => [item.task_id, item] as const));
+    if (
+      value.record_status === "closed" &&
+      (value.analyses.length !== plan.endpoints.length ||
+        value.analyses.some((item) => !endpointsById.has(item.endpoint_id)))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["analyses"],
+        message: "A closed record must analyse every endpoint exactly once",
+        params: { researchCode: "RESEARCH_ANALYSIS_COVERAGE" },
+      });
+    for (let i = 0; i < value.analyses.length; i++) {
+      const analysis = value.analyses[i]!;
+      const endpoint = endpointsById.get(analysis.endpoint_id);
+      if (!endpoint) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["analyses", i, "endpoint_id"],
+          message: "analysis endpoint_id must reference a preregistration endpoint",
+          params: { researchCode: "RESEARCH_ANALYSIS_ENDPOINT" },
+        });
+        continue;
+      }
+      const represented = [
+        ...analysis.included_attempt_ids,
+        ...analysis.excluded_attempts.map((item) => item.attempt_id),
+      ];
+      if (
+        represented.length !== value.attempts.length ||
+        new Set(represented).size !== represented.length ||
+        represented.some((id) => !attemptsById.has(id))
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["analyses", i, "included_attempt_ids"],
+          message: "Analysis must represent every attempt exactly once",
+          params: { researchCode: "RESEARCH_ANALYSIS_DROPPED_ATTEMPT" },
+        });
+      const includedConditions = new Set<string>();
+      const includedUnits = new Set<string>();
+      for (let j = 0; j < analysis.included_attempt_ids.length; j++) {
+        const attempt = attemptsById.get(analysis.included_attempt_ids[j]!);
+        if (!attempt) continue;
+        const assignment = assignmentsById.get(attempt.assignment_id);
+        if (!assignment) continue;
+        const path = ["analyses", i, "included_attempt_ids", j];
+        if (assignment.eligibility !== "eligible")
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Included attempt assignment must be eligible",
+            params: { researchCode: "RESEARCH_INELIGIBLE_ANALYSIS" },
+          });
+        if (
+          assignment.condition_id !== endpoint.control_condition_id &&
+          assignment.condition_id !== endpoint.treatment_condition_id
+        )
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Included attempt must belong to a compared condition",
+            params: { researchCode: "RESEARCH_ANALYSIS_WRONG_COMPARISON" },
+          });
+        if (
+          attempt.measurements.find(
+            (item) => item.endpoint_id === analysis.endpoint_id,
+          )?.observation.status !== "observed"
+        )
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message: "Included attempt must carry an observed measurement",
+            params: { researchCode: "RESEARCH_MISSING_MEASUREMENT_INCLUDED" },
+          });
+        if (
+          plan.phase === "confirmatory" &&
+          (tasksById.get(attempt.task_id)?.split !== "heldout" ||
+            attempt.holdout_exposure !== "unexposed")
+        )
+          ctx.addIssue({
+            code: "custom",
+            path,
+            message:
+              "Confirmatory analysis must include only unexposed heldout attempts",
+            params: { researchCode: "RESEARCH_CONFIRMATORY_HOLDOUT_INVALID" },
+          });
+        includedConditions.add(assignment.condition_id);
+        includedUnits.add(assignment.unit_id);
+      }
+      if (analysis.finding === "positive" || analysis.finding === "negative") {
+        if (
+          value.record_status !== "closed" ||
+          !includedConditions.has(endpoint.control_condition_id) ||
+          !includedConditions.has(endpoint.treatment_condition_id)
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["analyses", i, "finding"],
+            message:
+              "A decisive finding requires a closed record comparing both conditions",
+            params: { researchCode: "RESEARCH_COMPARISON_INCOMPLETE" },
+          });
+        if (
+          plan.sampling.kind === "confirmatory" &&
+          includedUnits.size < plan.sampling.target_assignment_units
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["analyses", i, "included_attempt_ids"],
+            message:
+              "A decisive confirmatory finding requires the frozen sample size",
+            params: { researchCode: "RESEARCH_CONFIRMATORY_SAMPLE_INCOMPLETE" },
+          });
+      }
+    }
   });
 export type ResearchExperimentRecord = z.infer<typeof researchExperimentRecord>;

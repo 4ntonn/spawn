@@ -277,6 +277,15 @@ export function validateResearchExperimentRecord(
       RESEARCH_RECORDED_RESOURCE_MISSING: [5, 0],
       RESEARCH_RESOURCE_NOT_APPLICABLE: [5, 1],
       RESEARCH_PROVIDER_COST_UNACCOUNTED: [6, 0],
+      RESEARCH_ANALYSIS_COVERAGE: [7, 0],
+      RESEARCH_ANALYSIS_ENDPOINT: [8, 0],
+      RESEARCH_ANALYSIS_DROPPED_ATTEMPT: [8, 1],
+      RESEARCH_INELIGIBLE_ANALYSIS: [8, 2],
+      RESEARCH_ANALYSIS_WRONG_COMPARISON: [8, 3],
+      RESEARCH_MISSING_MEASUREMENT_INCLUDED: [8, 4],
+      RESEARCH_CONFIRMATORY_HOLDOUT_INVALID: [8, 5],
+      RESEARCH_COMPARISON_INCOMPLETE: [8, 6],
+      RESEARCH_CONFIRMATORY_SAMPLE_INCOMPLETE: [8, 7],
     };
     const tagged = parsed.error.issues.map((issue) => ({
       code: (issue as { params?: { researchCode?: unknown } }).params
