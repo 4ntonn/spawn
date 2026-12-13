@@ -630,6 +630,23 @@ describe("superseded revision availability", () => {
     expect(result.status).toBe("resolved");
     expect(result.reason).toBeNull();
   });
+
+  it("resolves when a not-yet-effective revision has unknown first availability", () => {
+    const fixture = pureFixture(part => {
+      for (const record of part.records) {
+        if (record.id.endsWith("ordinary-base-mark-1"))
+          record.clocks = { ...record.clocks, historical_first_available_at_ms: null, available_at_ms: null,
+            effective_from_ms: record.clocks.effective_from_ms + 10_000 };
+      }
+    });
+    // At +10s the first mark revision is the effective evidence; the second
+    // revision only takes effect at +20s, so its unknown first availability
+    // cannot refuse this cut (a known availability at +15s would be skipped).
+    const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
+      TRUSTED_RESEARCH_FIXTURE_TIME + 10_000);
+    expect(result.status).toBe("resolved");
+    expect(result.reason).toBeNull();
+  });
 });
 
 describe("issuer evidence agreement", () => {
