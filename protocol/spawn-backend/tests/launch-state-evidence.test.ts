@@ -49,9 +49,16 @@ describe("launch state evidence", () => {
         }),
       ).success,
     ).toBe(true);
+    // A finalized launch whose mint is not yet known stays accepted:
+    // the receipt/signing carries the mint identity.
+    expect(
+      launch.safeParse(
+        makeLaunch({ state: "finalized", transaction_signature: "sig-1" }),
+      ).success,
+    ).toBe(true);
   });
 
-  it("refuses a receipt before finality and finality without its evidence", () => {
+  it("refuses a receipt before finality and a sent state without its signature", () => {
     expect(
       launch.safeParse(makeLaunch({ verified_receipt: receipt })).success,
     ).toBe(false);
@@ -65,12 +72,18 @@ describe("launch state evidence", () => {
     ).toBe(false);
     expect(
       launch.safeParse(
-        makeLaunch({ state: "finalized", transaction_signature: "sig-1" }),
+        makeLaunch({ state: "linked", verified_mint_address: "mint-1" }),
+      ).success,
+    ).toBe(false);
+    // An empty or whitespace-only signature names no transaction.
+    expect(
+      launch.safeParse(
+        makeLaunch({ state: "submitted", transaction_signature: "" }),
       ).success,
     ).toBe(false);
     expect(
       launch.safeParse(
-        makeLaunch({ state: "linked", verified_mint_address: "mint-1" }),
+        makeLaunch({ state: "finalized", transaction_signature: "   " }),
       ).success,
     ).toBe(false);
   });

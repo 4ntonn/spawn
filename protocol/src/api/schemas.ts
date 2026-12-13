@@ -924,11 +924,11 @@ export const launch = z.object({
     });
   }
   // The verified receipt is the finalized on-chain proof: it cannot
-  // ride beside a launch that has not finalized, and a finalized or
-  // linked launch must name the transaction and verified mint it
-  // finalized with. A submitted or confirming launch likewise names
-  // the transaction already sent. The receipt itself stays optional
-  // on a finalized launch, as before.
+  // ride beside a launch that has not finalized. A submitted,
+  // confirming, finalized or linked launch names the transaction
+  // already sent. The verified mint stays optional on a finalized
+  // launch (the receipt/signing may carry the mint identity before
+  // it is known), as before.
   if (
     value.verified_receipt &&
     value.state !== "finalized" &&
@@ -946,24 +946,14 @@ export const launch = z.object({
       value.state === "confirming" ||
       value.state === "finalized" ||
       value.state === "linked") &&
-    value.transaction_signature === null
+    (value.transaction_signature === null ||
+      value.transaction_signature.trim().length === 0)
   ) {
     ctx.addIssue({
       code: "custom",
       path: ["transaction_signature"],
       message:
         "A submitted launch must carry its transaction_signature",
-    });
-  }
-  if (
-    (value.state === "finalized" || value.state === "linked") &&
-    value.verified_mint_address === null
-  ) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["verified_mint_address"],
-      message:
-        "A finalized launch must carry its verified_mint_address",
     });
   }
 });
