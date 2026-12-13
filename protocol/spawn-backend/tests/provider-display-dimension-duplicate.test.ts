@@ -22,6 +22,11 @@ describe("provider display price dimension identity", () => {
   it("keeps distinct dimensions and a retained blank dimension", () => {
     expect(providerDisplaySchema.safeParse(
       makeDisplay(["video_output", "image_output"])).success).toBe(true);
+    // Internal visible whitespace distinguishes dimensions.
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["cache read", "cacheread"])).success).toBe(true);
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["video output", "videooutput"])).success).toBe(true);
     // Retained snapshots keep a blank-rendering dimension; it renders
     // as "Price dimension unavailable" rather than refusing the row.
     expect(providerDisplaySchema.safeParse(
@@ -35,5 +40,11 @@ describe("provider display price dimension identity", () => {
       makeDisplay(["video_output", "video_output\u200b"])).success).toBe(false);
     expect(providerDisplaySchema.safeParse(
       makeDisplay(["\u2800", "\u200b"])).success).toBe(false);
+    // priceDetails labels underscores as spaces, and a dimension with
+    // no visible label falls back to "Price dimension unavailable".
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["video_output", "video output"])).success).toBe(false);
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["_", "\u200b"])).success).toBe(false);
   });
 });

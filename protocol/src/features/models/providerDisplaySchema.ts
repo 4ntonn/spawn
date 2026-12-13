@@ -65,10 +65,23 @@ export const providerDisplaySchema = z
       });
     // Retained blank-rendering dimensions stay (they render as
     // "Price dimension unavailable"), but two dimensions that render
-    // as the same name once blank rendering and padding are stripped
-    // are one dimension listed twice, with two price rows for it.
+    // as the same label are one dimension listed twice, with two
+    // price rows for it. The key follows priceDetails' label
+    // projection (underscores become spaces, no visible content
+    // falls back to the unavailable label), stripping only
+    // blank-rendering code points and edge padding: internal
+    // visible whitespace still distinguishes dimensions.
     const renderedDimensions = display.additional_price_dimensions.map(
-      (dimension) => dimension.replace(BLANK_RENDERING, "").trim(),
+      (dimension) => {
+        const label = dimension.replaceAll("_", " ");
+        if (!hasVisibleContent(label)) return "\u0000unavailable";
+        return label
+          .replace(
+            /[\p{Default_Ignorable_Code_Point}\u2800\u115F\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+            "",
+          )
+          .replace(/^[\p{White_Space}\p{Cc}]+|[\p{White_Space}\p{Cc}]+$/gu, "");
+      },
     );
     if (
       new Set(renderedDimensions).size !== renderedDimensions.length ||
