@@ -213,6 +213,19 @@ function webpImageChunkOk(type, data, length) {
     (data.readUInt16LE(8) & 0x3fff) > 0;
 }
 
+// The VP8X canvas is the size a decoder allocates and scales to, so a
+// still frame must name that size, and an animated frame must sit inside
+// it at the size its own header names. VP8 stores 14-bit width/height
+// outright; VP8L packs 14-bit width-1/height-1 after its signature byte.
+function webpImageDimensions(type, data, length) {
+  if (!webpImageChunkOk(type, data, length)) return null;
+  if (type === "VP8L") {
+    const bits = data.readUInt32LE(1);
+    return [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1];
+  }
+  return [data.readUInt16LE(6) & 0x3fff, data.readUInt16LE(8) & 0x3fff];
+}
+
 async function manifests(errors) {
   const out = [];
   for (const entry of await readdir(here, { withFileTypes: true })) {
@@ -322,6 +335,7 @@ async function main() {
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
+          let webpDimensionsOk = true;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -524,6 +538,8 @@ async function main() {
           ) {
             const vp8xLength = header.readUInt32LE(16);
             const animationFlag = (header[20] & 0x02) !== 0;
+          const canvasWidth = header.length >= 30 ? 1 + header.readUIntLE(24, 3) : 0;
+          const canvasHeight = header.length >= 30 ? 1 + header.readUIntLE(27, 3) : 0;
             let sawAnim = false;
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
@@ -534,7 +550,10 @@ async function main() {
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
-                if (webpImageChunkOk(chunkType, head, chunkLength)) {
+                const dimensions = webpImageDimensions(chunkType, head, chunkLength);
+            if (dimensions) {
+              if (dimensions[0] !== canvasWidth || dimensions[1] !== canvasHeight)
+                webpDimensionsOk = false;
                   hasWebpImageChunk = true;
                   break;
                 }
@@ -542,8 +561,17 @@ async function main() {
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
               if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
                 const frameEnd = offset + 8 + chunkLength;
-                let subOffset = offset + 8 + 16;
-                while (subOffset + 8 <= frameEnd) {
+                const frameHeader = await readAt(offset + 8, 16);
+                                  const frameWidth = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(6, 3) : 0;
+                        const frameHeight = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(9, 3) : 0;
+                        if (
+                          frameHeader.length < 16 ||
+                    frameHeader.readUIntLE(0, 3) * 2 + frameWidth > canvasWidth ||
+                    frameHeader.readUIntLE(3, 3) * 2 + frameHeight > canvasHeight
+                      )
+                          webpDimensionsOk = false;
+                      let subOffset = offset + 8 + 16;
+              while (subOffset + 8 <= frameEnd) {
                   const subChunk = await readAt(subOffset, 8);
                   if (subChunk.length < 8) break;
                   const subLength = subChunk.readUInt32LE(4);
@@ -551,7 +579,10 @@ async function main() {
                   const subType = subChunk.toString("ascii", 0, 4);
                   if (["VP8 ", "VP8L"].includes(subType)) {
                     const head = await readAt(subOffset + 8, Math.min(10, subLength));
-                    if (webpImageChunkOk(subType, head, subLength)) {
+                    const subDimensions = webpImageDimensions(subType, head, subLength);
+              if (subDimensions) {
+                if (subDimensions[0] !== frameWidth || subDimensions[1] !== frameHeight)
+                  webpDimensionsOk = false;
                       hasWebpImageChunk = true;
                       break;
                     }
@@ -622,17 +653,20 @@ async function main() {
         header[26] === 0 && header[27] === 0 && header[28] <= 1 &&
         tail.equals(Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]));
       // A 16-byte RIFF/WEBP/VP8 header has no chunk-size field or image data.
+        // A simple WebP is exactly its one image chunk (plus its pad byte):
+        // trailing bytes after it are not part of any image a decoder
+        // renders. An extended WebP must also name a canvas its frame fits.
       const isWebp = preview.name === "preview.webp" && header.length >= 20 &&
         header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP" &&
         header.readUInt32LE(4) === size - 8 &&
         header.readUInt32LE(16) > 0 &&
         20 + header.readUInt32LE(16) <= size &&
-        (webpImageChunkOk(header.toString("ascii", 12, 16), header.subarray(20), header.readUInt32LE(16)) ||
+        ((webpImageChunkOk(header.toString("ascii", 12, 16), header.subarray(20), header.readUInt32LE(16)) && 20 + header.readUInt32LE(16) + (header.readUInt32LE(16) % 2) === size) ||
           // The VP8X payload is fixed by the WebP spec at exactly 10 bytes
           // (flags, reserved, canvas width-1 and height-1): a shorter chunk
           // carries no canvas size and a longer one is not a VP8X header a
           // decoder accepts, however valid the image chunk after it is.
-          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk && webpDimensionsOk));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }
