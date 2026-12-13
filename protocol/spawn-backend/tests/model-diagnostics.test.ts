@@ -90,6 +90,13 @@ describe("model diagnostics projection", () => {
       }).success,
     ).toBe(true);
     expect(diagnosticSchema.safeParse(initialDiagnostic(true)).success).toBe(true);
+    // The legacy spelling of the same contradiction: invoked unknown (null)
+    // yet a gateway response was observed.
+    expect(
+      diagnosticSchema.safeParse({
+        ...initialDiagnostic(true), gateway_response_observed: true,
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects whitespace-only provider_model and pricing_version in modelSettlementSchema", () => {
