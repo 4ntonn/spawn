@@ -78,6 +78,47 @@ describe("characterJob error_code matches terminal state", () => {
     ).toBe(true);
   });
 
+  it("rejects reservation and bank_state settling opposite ways", () => {
+    for (const [reservation, bank_state] of [
+      ["settled", "released"],
+      ["released", "settled"],
+    ] as const) {
+      const parsed = characterJob.safeParse({
+        ...baseJob,
+        state: "completed" as const,
+        error_code: null,
+        reservation,
+        bank_state,
+      });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success)
+        expect(
+          parsed.error.issues.some(
+            (issue) =>
+              issue.path.join(".") === "bank_state" &&
+              issue.message ===
+                "character job reservation and bank_state must not settle opposite ways",
+          ),
+        ).toBe(true);
+    }
+    for (const [reservation, bank_state] of [
+      ["settled", "settled"],
+      ["released", "released"],
+      ["held", "claimed"],
+      ["settled", "claimed"],
+    ] as const) {
+      expect(
+        characterJob.safeParse({
+          ...baseJob,
+          state: "completed" as const,
+          error_code: null,
+          reservation,
+          bank_state,
+        }).success,
+      ).toBe(true);
+    }
+  });
+
   it("leaves non-terminal and other terminal states unchanged", () => {
     for (const state of [
       "reserved",
