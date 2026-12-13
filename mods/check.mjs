@@ -328,14 +328,19 @@ async function main() {
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) break;
+              const chunkType = chunk.toString("ascii", 4, 8);
+              // IEND ends the PNG datastream: an IDAT after it is outside
+              // the image, so it cannot supply the image data required
+              // above, however the file ends.
+              if (chunkType === "IEND") break;
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
-              if (chunk.toString("ascii", 4, 8) === "PLTE" &&
+              if (chunkType === "PLTE" &&
                   chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
                 hasPngPlte = true;
               }
-              if (chunkLength > 0 && chunk.toString("ascii", 4, 8) === "IDAT") {
+              if (chunkLength > 0 && chunkType === "IDAT") {
                 hasPngIdat = true;
                 break;
               }
