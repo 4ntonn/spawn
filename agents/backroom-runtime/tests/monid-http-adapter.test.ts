@@ -468,6 +468,18 @@ test('canonicalJson refuses values nested past the depth bound', () => {
   );
 });
 
+test('canonicalJson charges strings and keys at their escaped length', () => {
+  // 200k control characters are well under the raw-length budget, but each
+  // encodes as \u0000, so the canonical form is ~1.2M characters: past the
+  // 1,000,000-unit output budget. On the base code both forms return.
+  const controls = '\u0000'.repeat(200_000);
+  const malformed = (error: unknown) =>
+    error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE';
+  assert.throws(() => canonicalJson(controls), malformed);
+  assert.throws(() => canonicalJson({ [controls]: 1 }), malformed);
+  assert.equal(canonicalJson({ a: 'x\ny"z\\' }), '{"a":"x\\ny\\"z\\\\"}');
+});
+
 test('inspect maps a deeply nested provider input schema to a typed error, not a RangeError', async () => {
   // The response text is built by concatenation, as it arrives over the
   // wire: no in-process stringify of the deep value happens first.
