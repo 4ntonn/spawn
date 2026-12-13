@@ -9,18 +9,21 @@ function artifact(artifact_id: string, kind: string, content: unknown) {
     room_id: "room-1",
     revision: 1,
     kind,
-    name: artifact_id,
+    title: artifact_id,
     content,
+    status: "proposed",
+    content_hash: "hash",
     provenance: {
       source: "workflow_derived",
-      workflow_id: null,
-      step_id: null,
+      task_id: null,
       run_id: null,
-      actor_id: null,
+      workflow_id: null,
+      agent_id: null,
+      agent_version: null,
+      context_ids: [],
       input_artifact_ids: [],
-      source_artifact_ids: [],
+      execution_mode: "none",
     },
-    execution_mode: "none",
     created_at: now,
     updated_at: now,
   };
@@ -32,7 +35,6 @@ function bundle(diff_artifact_id: string, review_artifact_id: string) {
     diff_artifact_id,
     review_artifact_id,
     verdict: "approve",
-    summary: "Bundle.",
   });
 }
 
@@ -64,10 +66,8 @@ describe("code_diff_review referenced artifact kinds", () => {
       codingRoom([
         artifact("art-img", "image", {
           type: "media",
-          media: {
-            url: "https://example.com/art-img.png",
-            mime_type: "image/png",
-          },
+        url: "https://example.com/art-img.png",
+        mime_type: "image/png",
           caption: "Image.",
         }),
         artifact("art-txt", "text", { type: "text", text: "Text." }),
