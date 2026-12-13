@@ -750,6 +750,18 @@ export const characterJob = z
         "Settled character job reservation must carry actual_micro_usd",
     },
   )
+  .refine(
+    (value) =>
+      !(
+        (value.reservation === "settled" && value.bank_state === "released") ||
+        (value.reservation === "released" && value.bank_state === "settled")
+      ),
+    {
+      path: ["bank_state"],
+      message:
+        "character job reservation and bank_state must not settle opposite ways",
+    },
+  )
   // error_code names the failure, as on a workflow step: a completed
   // job carrying one reports two outcomes for one job, and a failed
   // job without a visible one names no failure at all. Other states
