@@ -36,9 +36,10 @@ const oneStepResearchInstruction =
 // strip blank-rendering characters, so a goal of only U+2800, zero-width,
 // Hangul filler, soft hyphen, grapheme joiner or word joiner characters
 // passes a trim() gate while rendering as nothing. Same set as the
-// BLANK_RENDERING rule in commissioning/contracts.ts: Default_Ignorable
-// code points plus U+2800, which is not in that property.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+// BLANK_RENDERING rule used across the backend: Default_Ignorable code
+// points, U+2800 (not in that property), white space, control and format
+// characters, interlinear annotation anchors and Egyptian format controls.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleText = (value: string): boolean =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 const identifier = z
@@ -49,7 +50,7 @@ const text = (limit: number) =>
   z.string().refine((value) => bytes(value) <= limit && noSecrets(value));
 export const planSchema = z
   .object({
-    summary: text(2048).trim().min(1),
+    summary: text(2048).trim().min(1).refine(hasVisibleText),
     specialists: z
       .array(
         z
@@ -58,8 +59,9 @@ export const planSchema = z
             name: text(400)
               .refine((value) => value === value.trim())
               .refine((value) => Array.from(value).length <= 100)
-              .min(1),
-            instructions: text(8192).refine((value) => value.trim().length > 0),
+              .min(1)
+              .refine(hasVisibleText),
+            instructions: text(8192).refine(hasVisibleText),
             role: z.enum([
               "builder",
               "reviewer",
@@ -80,7 +82,7 @@ export const planSchema = z
         z
           .object({
             step_id: identifier,
-            brief: text(8192).refine((value) => value.trim().length > 0),
+            brief: text(8192).refine(hasVisibleText),
             specialist_key: identifier,
             depends_on: z.array(identifier).max(maxSteps - 1),
           })
@@ -160,7 +162,7 @@ export const coordinatorReviewSchema = z
   .object({
     decision: z.enum(["approve", "request_changes"]),
     candidate_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    evidence: text(4096).refine((value) => value.trim().length > 0),
+    evidence: text(4096).refine(hasVisibleText),
   })
   .strict();
 
