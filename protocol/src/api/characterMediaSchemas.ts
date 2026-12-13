@@ -773,6 +773,13 @@ export const characterJob = z
         path: ["error_code"],
         message: "completed character jobs must not carry an error_code",
       });
+    if (job.state === "completed" && job.artifact_ids.length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["artifact_ids"],
+        message:
+          "completed character jobs must carry at least one artifact_id",
+      });
     if (
       job.state === "failed" &&
       (job.error_code === null || !hasVisibleText(job.error_code))
