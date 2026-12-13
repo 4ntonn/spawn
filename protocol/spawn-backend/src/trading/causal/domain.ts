@@ -156,7 +156,47 @@ export const datasetSchema = z
     const tapeKeys = new Set(
       d.execution_tape.map((v) => `${v.decision_at_ms}:${v.available_at_ms}`),
     );
+    // validate() also walks every lineage chain: one root per lineage,
+    // no fork (a parent has one child), the parent present with the
+    // same kind/lineage/scope, available strictly before the child and
+    // not after its event, no cycle, at most LIMITS.lineage long. A
+    // serialized dataset must not parse into a chain validate() refuses.
+    const byId = new Map(d.records.map((v) => [v.id, v]));
+    const roots = new Set<string>();
+    const parents = new Set<string>();
+    const lineageConsistent = d.records.every((v) => {
+      if (!v.parent) {
+        if (roots.has(v.lineage)) return false;
+        roots.add(v.lineage);
+      } else {
+        if (parents.has(v.parent)) return false;
+        parents.add(v.parent);
+      }
+      const seen = new Set<string>();
+      let cur: Record | undefined = v;
+      while (cur) {
+        if (seen.has(cur.id)) return false;
+        seen.add(cur.id);
+        if (seen.size > LIMITS.lineage) return false;
+        const p: Record | undefined = cur.parent
+          ? byId.get(cur.parent)
+          : undefined;
+        if (cur.parent && !p) return false;
+        if (
+          p &&
+          (p.kind !== cur.kind ||
+            p.lineage !== cur.lineage ||
+            p.available_at_ms >= cur.available_at_ms ||
+            p.event_at_ms > cur.event_at_ms ||
+            JSON.stringify(scope(p)) !== JSON.stringify(scope(cur)))
+        )
+          return false;
+        cur = p;
+      }
+      return true;
+    });
     return (
+      lineageConsistent &&
       pinned[0] !== pinned[1] &&
       recordIds.size === d.records.length &&
       d.records.every(
