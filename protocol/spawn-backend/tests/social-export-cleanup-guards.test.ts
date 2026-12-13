@@ -87,6 +87,67 @@ describe("social export cleanup clock, origin, and receipt guards", () => {
     ).toThrow("SOCIAL_EXPORT_RECEIPT_INVALID");
   });
 
+  it("rejects getters, undeclared extra fields, and hidden or symbol keys in SocialExportLedger.register", () => {
+    const { sql, tx } = makeSqlite();
+    const ledger = new SocialExportLedger(sql, tx);
+    const key = `social-exports/v1/${HEX64}`;
+    const url = `https://app.example/_social/media/${HEX64}`;
+    const base = {
+      key,
+      url,
+      scope: SCOPE,
+      artifact_id: "art-1",
+      content_sha256: SHA64,
+      expires_at_ms: 1_700_000_000_000,
+    };
+
+    let ownerReads = 0;
+    const toctouScope = {
+      get owner_id() {
+        ownerReads += 1;
+        return ownerReads === 1 ? "owner-1" : "owner-evil";
+      },
+      project_id: "proj-1",
+    };
+    const throwingReceipt = {
+      ...base,
+      get key() {
+        throw new Error("getter_boom");
+      },
+    };
+    const hiddenReceipt = { ...base };
+    Object.defineProperty(hiddenReceipt, "hidden", {
+      value: "x",
+      enumerable: false,
+    });
+    const hiddenScope = { ...SCOPE };
+    Object.defineProperty(hiddenScope, "hidden", {
+      value: "x",
+      enumerable: false,
+    });
+
+    const malformed = [
+      { ...base, scope: toctouScope },
+      throwingReceipt,
+      { ...base, extra: "smuggled" },
+      { ...base, [Symbol("k")]: "smuggled" },
+      hiddenReceipt,
+      { ...base, scope: { ...SCOPE, extra: "smuggled" } },
+      { ...base, scope: { ...SCOPE, [Symbol("s")]: "smuggled" } },
+      { ...base, scope: hiddenScope },
+    ];
+
+    for (const candidate of malformed) {
+      expect(() =>
+        ledger.register(candidate as unknown as typeof base),
+      ).toThrow("SOCIAL_EXPORT_RECEIPT_INVALID");
+    }
+    expect(ownerReads).toBe(0);
+    expect(
+      Array.from(sql.exec("SELECT key FROM social_export_receipts")),
+    ).toEqual([]);
+  });
+
   it("never deletes an unexpired export when clock returns NaN or an out-of-range timestamp", async () => {
     const { sql, tx } = makeSqlite();
     const journal = new SocialJournal(sql, tx, () => 1_700_000_000_000);

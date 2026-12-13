@@ -22,6 +22,66 @@ const validClock = (value: unknown): value is number =>
   value > 0 &&
   value <= 8.64e15;
 
+function snapshotDataFields<K extends string>(
+  value: unknown,
+  keys: readonly K[],
+): Record<K, unknown> | null {
+  try {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      Reflect.ownKeys(value).length !== keys.length
+    )
+      return null;
+    const out = Object.create(null) as Record<K, unknown>;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable || !("value" in desc)) return null;
+      out[key] = desc.value;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function snapshotExportReceipt(value: unknown): SocialExportReceipt | null {
+  const fields = snapshotDataFields(value, [
+    "key",
+    "url",
+    "scope",
+    "artifact_id",
+    "content_sha256",
+    "expires_at_ms",
+  ]);
+  if (!fields) return null;
+  const scope = snapshotDataFields(fields.scope, ["owner_id", "project_id"]);
+  if (
+    !scope ||
+    typeof fields.key !== "string" ||
+    !KEY.test(fields.key) ||
+    typeof fields.url !== "string" ||
+    fields.url.length === 0 ||
+    fields.url.length > 1024 ||
+    !identity(scope.owner_id) ||
+    !identity(scope.project_id) ||
+    !identity(fields.artifact_id) ||
+    typeof fields.content_sha256 !== "string" ||
+    !HASH.test(fields.content_sha256) ||
+    !validClock(fields.expires_at_ms)
+  )
+    return null;
+  return {
+    key: fields.key,
+    url: fields.url,
+    scope: { owner_id: scope.owner_id, project_id: scope.project_id },
+    artifact_id: fields.artifact_id,
+    content_sha256: fields.content_sha256,
+    expires_at_ms: fields.expires_at_ms,
+  };
+}
+
 function canonicalHttpsOrigin(origin: unknown): string | null {
   if (typeof origin !== "string" || origin.length === 0 || origin.length > 512)
     return null;
@@ -105,51 +165,37 @@ export class SocialExportLedger {
     );
   }
   register(receipt: SocialExportReceipt): void {
-    if (
-      !receipt ||
-      typeof receipt !== "object" ||
-      !receipt.scope ||
-      typeof receipt.scope !== "object" ||
-      !KEY.test(receipt.key) ||
-      typeof receipt.url !== "string" ||
-      receipt.url.length === 0 ||
-      receipt.url.length > 1024 ||
-      !identity(receipt.scope.owner_id) ||
-      !identity(receipt.scope.project_id) ||
-      !identity(receipt.artifact_id) ||
-      !HASH.test(receipt.content_sha256) ||
-      !validClock(receipt.expires_at_ms)
-    )
-      throw new Error("SOCIAL_EXPORT_RECEIPT_INVALID");
+    const snap = snapshotExportReceipt(receipt);
+    if (!snap) throw new Error("SOCIAL_EXPORT_RECEIPT_INVALID");
     const previous = rows<ReceiptRow>(
       this.sql,
       "SELECT * FROM social_export_receipts WHERE key=? OR url=?",
-      receipt.key,
-      receipt.url,
+      snap.key,
+      snap.url,
     )[0];
     if (previous) {
       if (
-        previous.key !== receipt.key ||
-        previous.owner_id !== receipt.scope.owner_id ||
-        previous.project_id !== receipt.scope.project_id ||
-        previous.url !== receipt.url ||
-        previous.artifact_id !== receipt.artifact_id ||
-        previous.content_sha256 !== receipt.content_sha256 ||
-        previous.expires_at_ms !== receipt.expires_at_ms
+        previous.key !== snap.key ||
+        previous.owner_id !== snap.scope.owner_id ||
+        previous.project_id !== snap.scope.project_id ||
+        previous.url !== snap.url ||
+        previous.artifact_id !== snap.artifact_id ||
+        previous.content_sha256 !== snap.content_sha256 ||
+        previous.expires_at_ms !== snap.expires_at_ms
       )
         throw new Error("SOCIAL_EXPORT_RECEIPT_CONFLICT");
       return;
     }
     this.sql.exec(
       "INSERT INTO social_export_receipts(key,owner_id,project_id,url,artifact_id,content_sha256,expires_at_ms,next_check_at_ms) VALUES(?,?,?,?,?,?,?,?)",
-      receipt.key,
-      receipt.scope.owner_id,
-      receipt.scope.project_id,
-      receipt.url,
-      receipt.artifact_id,
-      receipt.content_sha256,
-      receipt.expires_at_ms,
-      receipt.expires_at_ms,
+      snap.key,
+      snap.scope.owner_id,
+      snap.scope.project_id,
+      snap.url,
+      snap.artifact_id,
+      snap.content_sha256,
+      snap.expires_at_ms,
+      snap.expires_at_ms,
     );
   }
   confirm(key: string, scope: SocialScope): void {
