@@ -83,7 +83,16 @@ def _face_safe_camera(base):
         def update_target(self, face_box):
             valid = _valid_face_box(face_box)
             super().update_target(valid)
-            if valid and abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
+            if valid is None:
+                # No usable detection this frame: the previous face is
+                # stale evidence, not this frame's. Keeping it recorded
+                # the old box in _spawn_faces and kept constraining the
+                # crop to where the face used to be, defeating
+                # camera_path's "missing-data runs stay missing" rule.
+                # (A valid but unconfirmed jump still holds the old
+                # face below; only missing/invalid detections clear it.)
+                self._safe_face = None
+            elif abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
                 self._safe_face = valid
 
         def get_crop_box(self, force_snap=False):
