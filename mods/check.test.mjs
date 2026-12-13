@@ -938,7 +938,9 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
     const tinyWebpChunk = Buffer.from([0x58, 0x58, 0x58, 0x58, 0, 0, 0, 0]);
-    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]);
+    // The VP8L payload carries its full 5-byte header (1x1, version 0);
+    // a 1-byte payload names no image size and is not image data.
+    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0]);
     const body = Buffer.concat([
       Buffer.from("WEBP"),
       vp8x,
