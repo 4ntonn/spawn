@@ -524,5 +524,4 @@ function isCliEntry(entryArg = process.argv[1]) {
     return self === entry;
   }
 }
-if (isCliEntry()) await main();
-    
+if (isCliEntry()) await main();   
