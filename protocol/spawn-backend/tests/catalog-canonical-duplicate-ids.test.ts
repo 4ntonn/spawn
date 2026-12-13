@@ -107,6 +107,17 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
         ).success,
       ).toBe(true);
     }
+    // Circled zero U+24EA is outside circled 1-20: ①⓪½ is 10½.
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip \u2460\u24ea\u00BD", "clip 10\u00BD"] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip \u2460\u24ea\u00BD", "clip 101/2"] }),
+      ).success,
+    ).toBe(true);
     expect(
       contentWorkflowCatalog.safeParse(
         catalog({ native_presets: ["clip 1\u22152", "clip 1/2"] }),

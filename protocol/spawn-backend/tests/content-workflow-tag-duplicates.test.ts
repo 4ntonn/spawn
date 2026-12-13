@@ -108,6 +108,17 @@ describe("content workflow tag uniqueness", () => {
         ).success,
       ).toBe(true);
     }
+    // Circled zero U+24EA is outside circled 1-20: ①⓪½ is 10½.
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["\u2460\u24ea\u00BD hours", "10\u00BD hours"]),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["\u2460\u24ea\u00BD hours", "101/2 hours"]),
+      ).success,
+    ).toBe(true);
     expect(
       contentWorkflowSaveCommand.safeParse(makeSave(["1\u22152", "1/2"]))
         .success,

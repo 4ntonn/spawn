@@ -208,6 +208,17 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
           catalogue(`Look ${whole}\u00BD`, "Look 1\u00BD"),
         ).success,
       ).toBe(false);
+    // Circled zero U+24EA is outside circled 1-20: ①⓪½ is 10½.
+    expect(
+      memeLookCatalogue.safeParse(
+        catalogue("Look \u2460\u24ea\u00BD", "Look 10\u00BD"),
+      ).success,
+    ).toBe(false);
+    expect(
+      memeLookCatalogue.safeParse(
+        catalogue("Look \u2460\u24ea\u00BD", "Look 101/2"),
+      ).success,
+    ).toBe(true);
     expect(
       memeLookCatalogue.safeParse(catalogue("Look 1\u22152", "Look 1/2"))
         .success,

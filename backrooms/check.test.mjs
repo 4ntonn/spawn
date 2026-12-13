@@ -60,6 +60,13 @@ test("a mixed number or a script position is a different room name", () => {
     assert.notEqual(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 11/2"));
   assert.equal(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 10\u00BD"));
   assert.notEqual(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 101/2"));
+  // Circled zero U+24EA sits outside the circled 1-20 range: two
+  // individually circled digits are still ten and a half.
+  assert.equal(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room 10\u00BD"));
+  assert.equal(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room \u2469\u00BD"));
+  assert.notEqual(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room 101/2"));
+  assert.equal(roomNameKey("Room \u24ea\u00BD"), roomNameKey("Room 0\u00BD"));
+  assert.notEqual(roomNameKey("Room \u24ea\u00BD"), roomNameKey("Room 01/2"));
   // The division slash U+2215 reads as the plain slash, and a
   // word-internal U+FEFF/U+034F renders as nothing.
   assert.equal(roomNameKey("Room 1\u22152"), roomNameKey("Room 1/2"));

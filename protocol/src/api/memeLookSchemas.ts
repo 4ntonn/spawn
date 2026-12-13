@@ -91,7 +91,7 @@ const lookNameKey = (name: string): string =>
     // that folds to the plain digit (circled, keycap, enclosed,
     // mathematical), so the boundary check covers those too.
     .replace(/[\ue000-\ue002]/gu, "")
-    .replace(/([\p{Nd}\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
     .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
     .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
     .normalize("NFKC")
