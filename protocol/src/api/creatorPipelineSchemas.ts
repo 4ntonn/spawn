@@ -45,7 +45,21 @@ const visibleText = (max: number) =>
 export const creatorLocalSource = z
   .object({
     source_id: id,
-    name: z.string().max(240),
+    // A local source whose name renders as nothing is unidentifiable in
+    // the source list, even though it satisfies the plain string type.
+    name: z
+      .string()
+      .max(240)
+      .refine(
+        (value) =>
+          value
+            .replace(
+              /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+              "",
+            )
+            .trim().length > 0,
+        { message: "creatorLocalSource.name must contain visible text" },
+      ),
     fingerprint: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
