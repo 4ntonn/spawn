@@ -286,6 +286,14 @@ async function main() {
       let pngTrnsCount = 0;
       let pngTrnsLength = 0;
       let pngTrnsMisplaced = false;
+      let pngPlteMisplaced = false;
+      let pngBkgdCount = 0;
+      let pngBkgdLength = 0;
+      let pngBkgdIndex = 0;
+      let pngBkgdMisplaced = false;
+      let pngHistCount = 0;
+      let pngHistLength = 0;
+      let pngHistMisplaced = false;
       let hasPngDuplicateIhdr = false;
       let sawPngIdat = false;
       let pngIdatEnded = false;
@@ -363,7 +371,8 @@ async function main() {
                 // well-sized one.
                 pngPlteCount += 1;
                 pngPlteLength = chunkLength;
-          if (pngTrnsCount > 0) pngTrnsMisplaced = true;
+                if (pngTrnsCount > 0) pngTrnsMisplaced = true;
+                if (hasPngIdat || sawPngIdat || pngBkgdCount > 0 || pngHistCount > 0) pngPlteMisplaced = true;
                 if (!hasPngIdat && chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
                   hasPngPlte = true;
                 }
@@ -375,6 +384,21 @@ async function main() {
                 pngTrnsCount += 1;
                 pngTrnsLength = chunkLength;
                 if (sawPngIdat) pngTrnsMisplaced = true;
+              }
+              // bKGD and hIST describe the palette, so either after IDAT is
+              // misplaced (a PLTE after either is marked misplaced above);
+              // their lengths are checked against the palette and colour
+              // type in the isPng conjunction below.
+              if (chunkType === "bKGD") {
+                pngBkgdCount += 1;
+                pngBkgdLength = chunkLength;
+                pngBkgdIndex = chunkLength > 0 ? (await readAt(offset + 8, 1))[0] ?? 0 : 0;
+                if (hasPngIdat || sawPngIdat) pngBkgdMisplaced = true;
+              }
+              if (chunkType === "hIST") {
+                pngHistCount += 1;
+                pngHistLength = chunkLength;
+                if (hasPngIdat || sawPngIdat) pngHistMisplaced = true;
               }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
@@ -465,7 +489,17 @@ async function main() {
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat &&
         (header[25] !== 3 || hasPngPlte) &&
-        pngPlteCount <= 1 &&
+        !pngPlteMisplaced &&
+          !pngBkgdMisplaced &&
+          !pngHistMisplaced &&
+          pngBkgdCount <= 1 &&
+          (pngBkgdCount === 0 ||
+            (header[25] === 3
+              ? pngBkgdLength === 1 && pngBkgdIndex < pngPlteLength / 3
+              : pngBkgdLength === (header[25] === 0 || header[25] === 4 ? 2 : 6))) &&
+          pngHistCount <= 1 &&
+          (pngHistCount === 0 || (pngPlteCount === 1 && pngHistLength === (pngPlteLength / 3) * 2)) &&
+          pngPlteCount <= 1 &&
         (pngPlteCount === 0 ||
           (pngPlteLength > 0 &&
             pngPlteLength % 3 === 0 &&

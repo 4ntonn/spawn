@@ -1011,7 +1011,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(result.status, 0, `${name}: ${result.stderr}`);
     }
     rmSync(join(modDir, "preview.png"));
-    // A tRNS chunk must agree with the IHDR too: PNG allows at most
+  // A tRNS chunk must agree with the IHDR too: PNG allows at most
   // one, forbids it for alpha types 4 and 6, fixes its length by
   // color type (2 bytes for grayscale, 6 for truecolor, at most one
   // alpha per palette entry for indexed), and places it after PLTE
@@ -1074,7 +1074,46 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
   }
   rmSync(join(modDir, "preview.png"));
-  // PNG allows exactly one IHDR, as the first chunk: a second IHDR
+  // bKGD and hIST must agree with the palette and colour type: each
+    // appears at most once, after PLTE and before IDAT; a bKGD names a
+    // palette index for indexed colour, a 2-byte grey value for types
+    // 0/4 and a 6-byte RGB value otherwise; an hIST holds one 2-byte
+    // frequency per palette entry and needs a PLTE to describe.
+    const pngChunk = (type, data) =>
+      Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), data, Buffer.from([0, 0, 0, 0])]);
+    const afterIdat = (chunk) =>
+      Buffer.concat([validPng.subarray(0, validPng.length - 12), chunk, validPng.subarray(validPng.length - 12)]);
+    for (const [name, png] of [
+      ["two bKGD chunks", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6)), pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["2-byte bKGD on truecolor+alpha", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
+      ["6-byte bKGD on grayscale", pltePng({ colorType: 0, chunks: [pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["bKGD index past the palette", pltePng({ colorType: 3, chunks: [plteChunk(1), pngChunk("bKGD", Buffer.from([1]))] })],
+      ["bKGD before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("bKGD", Buffer.from([0])), plteChunk(1)] })],
+      ["bKGD after IDAT", afterIdat(pngChunk("bKGD", Buffer.alloc(6)))],
+      ["two hIST chunks", pltePng({ colorType: 3, chunks: [plteChunk(1), pngChunk("hIST", Buffer.alloc(2)), pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST without PLTE", pltePng({ chunks: [pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST length not the palette entries", pltePng({ colorType: 3, chunks: [plteChunk(2), pngChunk("hIST", Buffer.alloc(2))] })],
+      ["hIST before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("hIST", Buffer.alloc(2)), plteChunk(1)] })],
+      ["hIST after IDAT", Buffer.concat([validPng.subarray(0, 33), plteChunk(1), validPng.subarray(33, validPng.length - 12), pngChunk("hIST", Buffer.alloc(2)), validPng.subarray(validPng.length - 12)])],
+      ["PLTE after IDAT", afterIdat(plteChunk(1))],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["indexed PLTE with bKGD index and hIST", pltePng({ colorType: 3, chunks: [plteChunk(2), pngChunk("bKGD", Buffer.from([1])), pngChunk("hIST", Buffer.alloc(4))] })],
+      ["grayscale bKGD", pltePng({ colorType: 0, chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
+      ["suggested PLTE with hIST and bKGD", pltePng({ colorType: 2, chunks: [plteChunk(1), pngChunk("hIST", Buffer.alloc(2)), pngChunk("bKGD", Buffer.alloc(6))] })],
+      ["truecolor+alpha bKGD without PLTE", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6))] })],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+      rmSync(join(modDir, "preview.png"));
+    }
+    // PNG allows exactly one IHDR, as the first chunk: a second IHDR
     // before or after IDAT is a file no decoder can render, however
     // valid the first header, IDAT and closing IEND look.
     for (const duplicateIhdrPng of [
