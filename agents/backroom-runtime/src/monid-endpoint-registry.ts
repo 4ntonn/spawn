@@ -400,7 +400,6 @@ function assertFreshInspectionMatches(
   }
 }
 
-
 /**
  * The qualified endpoint registry. Records are plain validated JSON, so a
  * registry can be serialized, stored, and re-parsed without losing the
