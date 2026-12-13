@@ -406,6 +406,15 @@ export function settleDecision(
   } else {
     assert(!Object.hasOwn(state.reservations, attempt.attempt_id), "TRADING_RESERVATION_MISMATCH", 409);
   }
+  // prepareDecision opened the decision risk day on the state it returned,
+  // and a fill opens the settlement day above, so a portfolio carrying
+  // neither day was never paired with this attempt. Refuse the corrupt
+  // pairing before advancing the state, instead of crashing while
+  // building the receipt.
+  const receiptRiskDay =
+    state.risk_days?.[riskDay(settledAt)] ??
+    state.risk_days?.[riskDay(input.decision_at_ms)];
+  assert(receiptRiskDay, "TRADING_RISK_DAY_MISSING", 500);
   // Another later replay may have rolled the day while this original attempt was pending.
   state.as_of_ms = Math.max(state.as_of_ms, settledAt);
   state.revision++;
@@ -446,10 +455,7 @@ export function settleDecision(
     cost_basis_usdc_micros: state.cost_basis_usdc_micros,
     realized_pnl_usdc_micros: state.realized_pnl_usdc_micros,
     execution_costs_usdc_micros: state.execution_costs_usdc_micros,
-    risk_day: copy(
-      state.risk_days[riskDay(settledAt)] ??
-        state.risk_days[riskDay(input.decision_at_ms)],
-    ),
+    risk_day: copy(receiptRiskDay),
     ledger_hash: state.ledger_hash,
   };
   attempt.status = status;
