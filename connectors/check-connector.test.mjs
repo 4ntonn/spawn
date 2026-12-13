@@ -270,6 +270,17 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::ffff:0:6440:1]/callback',
     'https://[::ffff:0:e000:1]/callback',
     'https://[::ffff:0:c000:201]/callback',
+    // An ISATAP interface identifier (0000:5efe:a.b.c.d, RFC 5214) embeds
+    // its IPv4 address in the last 32 bits under any unicast prefix, so a
+    // global prefix does not make a loopback, private, link-local
+    // metadata, CGNAT or documentation embedding a public host. The
+    // embedded public 8.8.8.8 control stays accepted (pinned below).
+    'https://[2001:4860::5efe:7f00:1]/callback',
+    'https://[2001:4860::5efe:c0a8:101]/callback',
+    'https://[2001:4860::5efe:a9fe:a9fe]/callback',
+    'https://[2001:4860:1:2:0:5efe:6440:1]/callback',
+    'https://[2001:4860::5efe:c000:201]/callback',
+    'https://[::5efe:7f00:1]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -859,6 +870,9 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://[::ffff:7f00:1]/docs',
     // IPv4-translated form of the same loopback embedding.
     'https://[::ffff:0:7f00:1]/docs',
+    // ISATAP interface identifier embedding the same loopback address
+    // under a global prefix.
+    'https://[2001:4860::5efe:7f00:1]/docs',
     'https://[::ffff:7f00:2]/docs',
     'https://[::ffff:7fff:ffff]/docs',
     'https://[::ffff:0:0]/docs',
@@ -1052,6 +1066,9 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     // An embedded public address stays valid in the IPv4-translated
     // form too, like the mapped, compatible and NAT64 forms.
     'https://[::ffff:0:808:808]/callback',
+    // An embedded public address stays valid in the ISATAP form too,
+    // like the mapped, compatible and NAT64 forms.
+    'https://[2001:4860::5efe:808:808]/callback',
     'https://[2620:4f:8000::1]/callback',
     // Accepted neighbours pin the new rules exact: 2001:4860 is just
     // outside the IETF 2001::/23 block, 3fff:f000 is just above the
@@ -1074,6 +1091,7 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
   for (const docs_url of [
     'https://[64:ff9b::808:808]/docs',
     'https://[::ffff:0:808:808]/docs',
+    'https://[2001:4860::5efe:808:808]/docs',
     'https://[2620:4f:8000::1]/docs',
     'https://[2001:4860:4860::8888]/docs',
     'https://[3fff:efff::1]/docs',
