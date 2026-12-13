@@ -281,6 +281,17 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::c058:6301]/callback',
     'https://[64:ff9b::c058:6301]/callback',
     'https://[::ffff:0:c058:6301]/callback',
+    // An ISATAP interface identifier (0000:5efe:a.b.c.d, RFC 5214) embeds
+    // its IPv4 address in the last 32 bits under any unicast prefix, so a
+    // global prefix does not make a loopback, private, link-local
+    // metadata, CGNAT or documentation embedding a public host. The
+    // embedded public 8.8.8.8 control stays accepted (pinned below).
+    'https://[2001:4860::5efe:7f00:1]/callback',
+    'https://[2001:4860::5efe:c0a8:101]/callback',
+    'https://[2001:4860::5efe:a9fe:a9fe]/callback',
+    'https://[2001:4860:1:2:0:5efe:6440:1]/callback',
+    'https://[2001:4860::5efe:c000:201]/callback',
+    'https://[::5efe:7f00:1]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -606,6 +617,42 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       `example-agent mcp add --callback-port 27950junk spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_callback_port_mismatch/,
     ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}; id`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\nid`,
+      /setup_command_invalid/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\rid`,
+      /setup_command_invalid/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} && id`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} | tee /tmp/setup.log`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} > /tmp/setup.log`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn $(id) ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      'example-agent mcp add spawn `id` ' + SPAWN_MCP_ENDPOINT,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn "\${HOME}" ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_shell_operator_forbidden/,
+    ],
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
@@ -623,6 +670,7 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
     // The declared endpoint itself in uppercase scheme/host spelling is
     // the same endpoint, so it stays accepted.
     'example-agent mcp add spawn --url HTTPS://SPAWNBACKROOMS.COM/api/v1/external-work/mcp',
+    `example-agent mcp add --label "a;b" spawn ${SPAWN_MCP_ENDPOINT}`,
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
@@ -892,6 +940,9 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://[::ffff:7f00:1]/docs',
     // IPv4-translated form of the same loopback embedding.
     'https://[::ffff:0:7f00:1]/docs',
+    // ISATAP interface identifier embedding the same loopback address
+    // under a global prefix.
+    'https://[2001:4860::5efe:7f00:1]/docs',
     'https://[::ffff:7f00:2]/docs',
     'https://[::ffff:7fff:ffff]/docs',
     'https://[::ffff:0:0]/docs',
@@ -1086,6 +1137,34 @@ test('rejects deprecated site-local fec0::/10 hosts in both https fields', () =>
   }
 });
 
+test('rejects reserved IPv6 hosts outside the global-unicast block in both https fields', () => {
+  // IANA assigns global unicast only from 2000::/3; the rest of the
+  // IPv6 space is reserved by the IETF except for the special-purpose
+  // assignments the checks above already judge (NAT64 well-known
+  // 64:ff9b::/96, the IPv4-embedding forms, unique-local, link-local,
+  // multicast). A literal such as [4000::1] or [1000::1] can never be
+  // a public host or carry a publicly trusted certificate, yet it
+  // passed isReservedHttpsHost because no special-use entry covers
+  // the reserved blocks. 64:ff9b:2::1 is the same gap one step over:
+  // only 64:ff9b::/96 is the NAT64 well-known prefix and
+  // 64:ff9b:1::/48 is local-use, so the next /48 is reserved space,
+  // not a public host. The clipper import policy already refuses
+  // these through ipaddress is_reserved.
+  for (const host of [
+    '4000::1', '6000::1', '8000::1', 'a000::1', 'c000::1', 'e000::1',
+    '1000::1', '200::1', '400::1', '800::1', 'f000::1', 'fe00::1',
+    '64:ff9b:2::1', '64:ff9b:0:1::808:808',
+    '4000:0:0:0:0:0:0:1',
+  ]) {
+    const docs = makeManifest({ docs_url: `https://[${host}]/docs` });
+    const redirect = makeManifest({
+      loopback_port_mode: 'none', redirect_uris: [`https://[${host}]/callback`],
+    });
+    assert.throws(() => validateConnectorManifest(docs, ALLOWED_SCOPES), /docs_url_invalid/, host);
+    assert.throws(() => validateConnectorManifest(redirect, ALLOWED_SCOPES), /redirect_uri/, host);
+  }
+});
+
 test('accepts globally-reachable IPv6 special-purpose assignments and public controls', () => {
   // The IANA registry marks these Global: True, so they stay public
   // hosts: the NAT64 well-known prefix 64:ff9b::/96 and the AS112
@@ -1095,15 +1174,21 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
     // An embedded public address stays valid in the IPv4-translated
     // form too, like the mapped, compatible and NAT64 forms.
     'https://[::ffff:0:808:808]/callback',
+    // An embedded public address stays valid in the ISATAP form too,
+    // like the mapped, compatible and NAT64 forms.
+    'https://[2001:4860::5efe:808:808]/callback',
     'https://[2620:4f:8000::1]/callback',
     // Accepted neighbours pin the new rules exact: 2001:4860 is just
-    // outside the IETF 2001::/23 block, 3fff:f000 is just above the
-    // 3fff::/20 mask, and 64:ff9b:2::1 is the next NAT64 /48 over.
+    // outside the IETF 2001::/23 block and 3fff:f000 is just above the
+    // 3fff::/20 mask. The IPv4-embedding forms with a public embedded
+    // address (mapped and compatible, like NAT64/translated above)
+    // stay accepted even though they sit outside 2000::/3.
+    'https://[::ffff:808:808]/callback',
+    'https://[::808:808]/callback',
     'https://[2001:4860:4860::8888]/callback',
     'https://[2606:4700:4700::1111]/callback',
     'https://[3fff:efff::1]/callback',
     'https://[3fff:f000::1]/callback',
-    'https://[64:ff9b:2::1]/callback',
   ]) {
     assert.equal(
       validateConnectorManifest(
@@ -1117,11 +1202,11 @@ test('accepts globally-reachable IPv6 special-purpose assignments and public con
   for (const docs_url of [
     'https://[64:ff9b::808:808]/docs',
     'https://[::ffff:0:808:808]/docs',
+    'https://[2001:4860::5efe:808:808]/docs',
     'https://[2620:4f:8000::1]/docs',
     'https://[2001:4860:4860::8888]/docs',
     'https://[3fff:efff::1]/docs',
     'https://[3fff:f000::1]/docs',
-    'https://[64:ff9b:2::1]/docs',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES).host_id,

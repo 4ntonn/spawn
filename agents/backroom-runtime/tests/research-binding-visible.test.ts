@@ -41,6 +41,8 @@ test('parseResearchBinding refuses blank-rendering system instructions or messag
     ['Use only supplied source.', '\u202e\u2066'],
     ['\u2800', 'Ledger A says 12 of 20.'],
     ['Use only supplied source.', '\u0000'],
+    ['\uFFF9', 'Ledger A says 12 of 20.'],
+    ['Use only supplied source.', '\u{13430}'],
   ] as const) {
     await assert.rejects(parseResearchBinding(await bindingWith(system, message)));
   }

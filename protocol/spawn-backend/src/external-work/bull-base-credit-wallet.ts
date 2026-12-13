@@ -15,6 +15,39 @@ const txHash = /^0x[0-9a-f]{64}$/;
 function check(ok: unknown, code: string): asserts ok {
   assert(ok, code, 409);
 }
+const GAS_FIELDS = [
+  "nonce",
+  "gas_limit",
+  "max_fee_per_gas_wei",
+  "max_priority_fee_per_gas_wei",
+] as const;
+
+function snapshotCreditGas(gas: unknown): BullBaseGas {
+  check(gas !== null && typeof gas === "object" && !Array.isArray(gas), "BULL_CREDIT_WALLET_GAS_MISMATCH");
+  let ownKeys: (string | symbol)[];
+  try {
+    ownKeys = Reflect.ownKeys(gas);
+  } catch {
+    check(false, "BULL_CREDIT_WALLET_GAS_MISMATCH");
+  }
+  const allowed = new Set<string | symbol>(GAS_FIELDS);
+  for (const key of ownKeys) {
+    check(allowed.has(key), "BULL_CREDIT_WALLET_GAS_MISMATCH");
+  }
+  const out: Record<string, unknown> = {};
+  for (const field of GAS_FIELDS) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(gas, field);
+    } catch {
+      check(false, "BULL_CREDIT_WALLET_GAS_MISMATCH");
+    }
+    check(desc !== undefined && desc.enumerable === true && "value" in desc, "BULL_CREDIT_WALLET_GAS_MISMATCH");
+    out[field] = desc.value;
+  }
+  return out as unknown as BullBaseGas;
+}
+
 function uint(value: string) {
   check(typeof value === "string" && /^(0|[1-9][0-9]{0,77})$/.test(value), "BULL_CREDIT_WALLET_FEE_MISMATCH");
   const n = BigInt(value);
@@ -206,18 +239,19 @@ export class BullBaseCreditWalletJournal {
   }
   prepare(id: string, gas: BullBaseGas, additionalFee: string, mandate: BullBaseCreditMandate) {
     return this.tx(() => {
+      const safeGas = snapshotCreditGas(gas);
       const order = this.orders.read(id);
       check(order, "BULL_ORDER_NOT_FOUND");
-      const request = this.build(order, gas, additionalFee);
+      const request = this.build(order, safeGas, additionalFee);
       this.allowed(mandate, request);
       const old = this.entry(id);
       if (old) {
         check(decode(old).request_id === request.request_id, "BULL_ORIGINAL_CREDIT_WALLET_REQUEST_REQUIRED");
         return request;
       }
-      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
+      requireUnusedBullWalletNonce(this.sql, request.sender, safeGas.nonce);
       this.sql.exec("INSERT INTO bull_credit_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
-        id, request.sender, gas.nonce, JSON.stringify(request));
+        id, request.sender, safeGas.nonce, JSON.stringify(request));
       return request;
     });
   }

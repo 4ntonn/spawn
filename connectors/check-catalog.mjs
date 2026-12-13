@@ -35,8 +35,17 @@ const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 // and qualify a capture whose authority was never identified. Strip those
 // characters from a validation copy only, as mods/check.mjs does for
 // display text, so joiners inside a visible identifier keep working.
+// Interlinear annotation anchors (U+FFF9-U+FFFB) and Egyptian hieroglyph
+// format controls (U+13430-U+1343F) render as nothing yet are not
+// Default_Ignorable_Code_Point, so the strip below never removes them: an
+// owner_id made only of them binds a capture whose authority was never
+// identified, and one embedded in visible text binds as a distinct owner
+// that renders identically. Refuse them outright and strip them from the
+// visible-text copy, as backrooms/check.mjs and mods/check.mjs do for
+// catalogue names. U+200C/U+200D joiners stay allowed (see blank test).
 const visibleString = v => string(v) &&
-  v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim().length > 0;
+    !/[\ufff9-\ufffb\u{13430}-\u{1343f}]/u.test(v) &&
+  v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0;
 const uint = v => Number.isSafeInteger(v) && v >= 0;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function requireCondition(ok, reason) { if (!ok) throw new Error(reason); }
@@ -294,6 +303,15 @@ export function checkCatalog(capture, contract) {
 }
 
 export async function readRegularFileBounded(filePath, maxBytes) {
+  return (await readRegularFileBoundedWithIdentity(filePath, maxBytes)).bytes;
+}
+
+/** Bounded no-follow read that also returns the file's device+inode
+ * identity, taken from the open handle the bytes were read through.
+ * Statting the path separately would let the identity describe a
+ * different file than the bytes if the path changed between the two
+ * operations, so callers deduplicating on identity must use this. */
+export async function readRegularFileBoundedWithIdentity(filePath, maxBytes) {
   const info = await lstat(filePath);
   requireCondition(info.isFile(), 'file_not_regular');
   requireCondition(info.size <= maxBytes, 'capture_too_large');
@@ -311,7 +329,7 @@ export async function readRegularFileBounded(filePath, maxBytes) {
       offset += bytesRead;
     }
     requireCondition(offset <= maxBytes, 'capture_too_large');
-    return buf.subarray(0, offset);
+    return { bytes: buf.subarray(0, offset), identity: fdInfo.dev + ':' + fdInfo.ino };
   } finally {
     await handle.close();
   }

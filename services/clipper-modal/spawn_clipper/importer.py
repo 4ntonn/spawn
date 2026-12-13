@@ -156,7 +156,13 @@ def _fetch_direct(url: str, dest: Path) -> Path:
     """Download a direct file. Every hop is re-checked and pinned to the address that was checked."""
     current = url
     for _hop in range(MAX_REDIRECTS + 1):
-        classify_import_url(current)
+        kind, _platform, _extractors = classify_import_url(current)
+        if kind != "direct":
+            # A redirect onto a platform host must not smuggle that page
+            # through the direct path: platform links are only fetched via
+            # _fetch_platform, with its extractor allowlist and live/duration
+            # checks. Direct CDN redirects still classify as "direct".
+            raise PolicyError("IMPORT_URL_UNSUPPORTED")
         target, host = pinned_target(current)
         with httpx.Client(follow_redirects=False, timeout=httpx.Timeout(30.0, read=120.0), trust_env=False) as client:
             request = client.build_request(
@@ -476,7 +482,10 @@ def _ffmpeg(args: list[str]) -> None:
     at = guarded.index("-i") if "-i" in guarded else 0
     guarded[at:at] = ["-protocol_whitelist", "file,pipe"]
     try:
-        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *guarded], check=True, capture_output=True, timeout=35 * 60)
+        # The captured output was discarded; a crafted source can make
+        # ffmpeg emit errors for the whole encode, and capture_output
+        # would buffer all of it in memory. Discard it instead.
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *guarded], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35 * 60)
     except subprocess.SubprocessError as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
 

@@ -430,6 +430,21 @@ const attempt = z.object({
   // second measurement for one endpoint, which readers using find()
   // silently drop in favour of the first. Tag the issue with the domain
   // code so the record parse boundary keeps that specific refusal.
+  // One listing per evidence class: the domain validator refuses a
+  // repeated class (RESEARCH_DUPLICATE_EVIDENCE_CLASS), so the schema
+  // alone must not accept an attempt listing the same class twice.
+  const seenClasses = new Set<string>();
+  for (const [i, evidenceClass] of attempt.evidence_classes.entries()) {
+    if (seenClasses.has(evidenceClass)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["evidence_classes", i],
+        message: "Duplicate evidence class in evidence_classes",
+        params: { researchDuplicateCode: "RESEARCH_DUPLICATE_EVIDENCE_CLASS" },
+      });
+    }
+    seenClasses.add(evidenceClass);
+  }
   const seen = new Set<string>();
   for (const [i, measurement] of attempt.measurements.entries()) {
     if (seen.has(measurement.endpoint_id)) {
@@ -464,7 +479,24 @@ const resourceEntry = z.object({
   }).strict()).max(8),
   money,
   source: researchArtifactReference,
-}).strict();
+}).strict().superRefine((entry, ctx) => {
+  // One amount per usage unit: the domain validator refuses a repeated
+  // unit (RESEARCH_DUPLICATE_USAGE_UNIT), so the schema alone must not
+  // accept an entry splitting one unit across two rows, which readers
+  // using find() would silently under-count.
+  const seen = new Set<string>();
+  for (const [i, usage] of entry.usage.entries()) {
+    if (seen.has(usage.unit)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["usage", i, "unit"],
+        message: "Duplicate unit in usage",
+        params: { researchDuplicateCode: "RESEARCH_DUPLICATE_USAGE_UNIT" },
+      });
+    }
+    seen.add(usage.unit);
+  }
+});
 const analysis = z.object({
   endpoint_id: id,
   finding: z.enum(["positive", "negative", "inconclusive", "not_evaluated"]),

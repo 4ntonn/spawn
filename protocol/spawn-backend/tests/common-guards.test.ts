@@ -84,6 +84,44 @@ describe("common.ts guards", () => {
     expect(noSecrets("'password': 'say\"hi123456'")).toBe(false);
   });
 
+  it("noSecrets refuses a quoted multi-word passphrase under a secret label", () => {
+    // A quoted value is one pasted config value, so the whole quoted
+    // string — spaces included — is measured against the 8-character
+    // threshold, not just its first whitespace-free run.
+    expect(noSecrets('"password": "correct horse battery staple"')).toBe(false);
+    expect(noSecrets("'client_secret': 'my secret phrase here'")).toBe(false);
+    expect(noSecrets('"password": "ab cd ef"')).toBe(false);
+    expect(noSecrets('"password": "abcdefgh"')).toBe(false);
+    expect(noSecrets("\"password\": \"o'brien has a horse\"")).toBe(false);
+    expect(noSecrets("'password': 'say \"hi\" to me now'")).toBe(false);
+    // Below the threshold in total, an exact placeholder marker, and a
+    // short quoted value next to a long quoted string still pass.
+    expect(noSecrets('"password": "ab cd"')).toBe(true);
+    expect(noSecrets('"password": "placeholder"')).toBe(true);
+    expect(noSecrets('"password": "short", "note": "some long prose here"')).toBe(true);
+    // An unterminated quoted value (a truncated paste) is still refused
+    // once it reaches the threshold — the closing quote is optional, not
+    // the measurement — while an unterminated exact placeholder still passes.
+    expect(noSecrets('"password": "abcdefgh')).toBe(false);
+    expect(noSecrets("'password': 'abcdefgh")).toBe(false);
+    expect(noSecrets('"password": "correct horse battery')).toBe(false);
+    expect(noSecrets('"password": "placeholder')).toBe(true);
+  });
+
+  it("noSecrets refuses a quoted value split by an escaped quote under a secret label", () => {
+    // An escaped quote inside the value is one escaped character, not the
+    // end of the value: the whole value is still measured against the
+    // 8-character threshold, in both quote styles.
+    expect(noSecrets("\"password\": \"abcd\\\"efghij\"")).toBe(false);
+    expect(noSecrets("'password': 'abcd\\'efghij'")).toBe(false);
+    // A first segment under 8 characters is still refused once the escaped
+    // remainder pushes the whole value past the threshold.
+    expect(noSecrets("\"password\": \"abc\\\"defghij\"")).toBe(false);
+    // Below the threshold in total, a value with an escaped quote still passes.
+    expect(noSecrets("\"password\": \"ab\\\"cd\"")).toBe(true);
+    expect(noSecrets("'password': 'ab\\'cd'")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,

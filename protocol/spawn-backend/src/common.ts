@@ -134,12 +134,23 @@ function canonicalValue(
   if (isOmittedJsonValue(v)) return undefined;
   // Charge the unwrapped value, not the raw one: a toJSON returning a long
   // string expands exactly like a stored string, so charging only raw
-  // strings let the same payload through wrapped.
-  if (typeof v === "string") chargeCanonical(budget, v.length);
+  // strings let the same payload through wrapped. Charge the encoded form,
+  // not the raw length: a control character encodes as six characters
+  // (\u0000), so charging raw length let an escaped payload materialize
+  // roughly six times the budget.
+  if (typeof v === "string") {
+    const encoded = JSON.stringify(v);
+    chargeCanonical(budget, encoded.length);
+    return encoded;
+  }
   if (v === null || typeof v !== "object") return JSON.stringify(v);
   if (v instanceof Number || v instanceof Boolean || v instanceof String) {
     // A boxed string serializes to its full contents; charge them too.
-    if (v instanceof String) chargeCanonical(budget, v.length);
+    if (v instanceof String) {
+      const encoded = JSON.stringify(v.valueOf());
+      chargeCanonical(budget, encoded.length);
+      return encoded;
+    }
     return JSON.stringify(v.valueOf());
   }
   if (isWrapperObj) seen.add(raw);
@@ -161,7 +172,8 @@ function canonicalValue(
       const rec = v as Record<string, unknown>;
       const entries: string[] = [];
       for (const k of Object.keys(rec).sort()) {
-        chargeCanonical(budget, k.length);
+        // Keys encode with the same escaping as string values, plus the colon.
+        chargeCanonical(budget, JSON.stringify(k).length + 1);
         const encoded = canonicalValue(rec[k], k, seen, budget, depth + 1);
         if (encoded !== undefined) {
           entries.push(JSON.stringify(k) + ":" + encoded);
@@ -226,11 +238,17 @@ export function noSecrets(s: string): boolean {
   // carry a word prefix (webhook_secret, app_secret) or a _key suffix, since
   // \b cannot match after an underscore. A value that is exactly a redacted /
   // placeholder marker still passes, as the quoted and *_secret forms did
-  // before they were covered. AWS key ids are upper-case, so that shape is
+  // before they were covered. A quoted value is measured whole, spaces
+  // included, up to its closing quote — or to the end of the string when
+  // the quote is unterminated (a truncated paste), so a multi-word
+  // passphrase under a secret label is refused once it reaches the
+  // 8-character threshold either way. An escaped quote inside the value
+  // (\" or \') is one escaped character, not the end of the value, so a
+  // value split by an escaped quote is still measured whole. AWS key ids are upper-case, so that shape is
   // matched case-sensitively, as in those checkers: under the i flag any
   // 20-letter word starting "asia" (asianamericanstudies.cornell.edu) matched.
   return (
-    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)["](?:\s|$|[,}\]]))[^"\s]{8,}|['](?!(?:redacted|placeholder|changeme|example)['](?:\s|$|[,}\]]))[^'\s]{8,}|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
+    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
       s,
     ) && !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s)
   );

@@ -2,6 +2,7 @@ import { Transaction } from "ethers/transaction";
 import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import {
   observeBaseBullAttestation, prepareBaseBullAttestation, prepareBaseBullAttestationRequest,
+  snapshotBaseBullAttestationGas,
   type BaseBullAttestationReceipt, type BullBaseAttestationRequest,
 } from "./bull-base-attestation";
 import { BullBaseBuyerWalletJournal, requireUnusedBullWalletNonce } from "./bull-base-buyer-wallet";
@@ -96,6 +97,7 @@ export class BullBaseAttestationWalletJournal {
   }
   async prepare(id: string, gas: BullBaseGas, additional: string, mandate: Mandate, rpc: BullBaseRpc) {
     check(hasMandate(mandate), "BULL_WALLET_MANDATE_REQUIRED");
+    const safeGas = snapshotBaseBullAttestationGas(gas);
     const order = this.order(id);
     this.buyer.requireAttestationFeeCoverage(order);
     const old = this.read(id);
@@ -104,7 +106,7 @@ export class BullBaseAttestationWalletJournal {
       const current = this.read(id);
       const latest = this.order(id);
       this.buyer.requireAttestationFeeCoverage(latest);
-      const request = prepareBaseBullAttestationRequest(latest, current?.request ?? observed, gas,
+      const request = prepareBaseBullAttestationRequest(latest, current?.request ?? observed, safeGas,
         additional, this.buyer, Math.floor(this.now() / 1000));
       requireMandate(mandate, request);
       if (current) {
@@ -115,9 +117,9 @@ export class BullBaseAttestationWalletJournal {
         check(!rows(this.sql, "SELECT 1 FROM bull_settlement_wallet_requests WHERE order_id=?", id).length,
           "BULL_SETTLEMENT_ALREADY_RESERVED");
       }
-      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
+      requireUnusedBullWalletNonce(this.sql, request.sender, safeGas.nonce);
       this.sql.exec("INSERT INTO bull_attestation_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
-        id, request.sender, gas.nonce, JSON.stringify(request));
+        id, request.sender, safeGas.nonce, JSON.stringify(request));
       return request;
     });
   }

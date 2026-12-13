@@ -75,7 +75,11 @@ function text(x, max) { check(typeof x === 'string' && x.isWellFormed() && x.len
 const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
 const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
 function visibleText(x, singleLine = false) {
-  check(x.replace(/[\u200B\u200C\u200D]/g, '').trim().length > 0);
+  // The blank fillers outside Cf (U+2800 Braille blank, U+115F/U+1160/
+  // U+3164/U+FFA0 Hangul fillers) survive trim() and render as nothing,
+  // so they cannot be the visible text either; same set the Backroom
+  // catalogue guard strips.
+  check(x.replace(/[\u200B\u200C\u200D\u2800\u115F\u1160\u3164\uFFA0]|\p{Mn}|\p{Me}/gu, '').trim().length > 0);
   check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
   return x;
 }
@@ -341,6 +345,11 @@ export class ConversationNegotiation {
   send(raw, subject, scope = 'send') {
     check(scope === 'send' || scope === 'open_message');
     const r = clean(raw); shape(r, ['conversation_id', 'idempotency_key', 'body']); text(r.body, 4000);
+    // A message body is prose the counterparty reads, like the purpose and
+    // scope text: a blank-rendering body would burn a sequence slot and
+    // enter the agreed transcript as an empty message, and a bidi override
+    // would display differently from the body the transcript hash binds.
+    visibleText(r.body);
     return this.store.atomic(() => {
       const who = this.gate('send', subject, r.conversation_id);
       const {t} = this.participant(r.conversation_id, who);
@@ -501,6 +510,10 @@ export class ConversationNegotiation {
   /** The responder submits exactly one result; an identical retry is a no-op. */
   submitResult(requestId, result, subject) {
     text(result, 4000);
+    // The one submitted result is prose the requester accepts by digest,
+    // like the deliverable it answers: a blank-rendering or bidi-spoofed
+    // result must not become the submitted outcome.
+    visibleText(result);
     return this.store.atomic(() => {
       const who = this.gate('submit_result', subject, null);
       const {t, q} = this.scoped('submit_result', subject, requestId, who);

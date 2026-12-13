@@ -117,10 +117,29 @@ def post_qa_evidence(source_path, report_path, export):
                   'fix_report_sha256':sha(files['qa/local-fixes.json']), 'diff_sha256':sha(files['qa/local-fixes.diff.txt'])}
     return reviewed, files, provenance
 
+def refuse_output_overwrite(output, inputs):
+    # The package/export is written unconditionally, so naming an input (the
+    # art, a receipt, the reviewed QA source) or a checked-in source file as
+    # the output would destroy that evidence/source after a successful-looking
+    # run, the same loss the Bull atlas export refuses. A symlink alias
+    # resolves to its target; a hard link shares its inode under another name,
+    # so compare both the resolved path and, when both exist, the file itself.
+    protected=[HERE/name for name in (*SOURCES,'build.py','bundle.mjs','CONTROLS.txt','test.mjs','test-runtime.mjs','package.json','fixture-qa-receipt.json')]
+    protected+=sorted(HERE.glob('fixture-art*.json'))
+    protected+=[path for path in inputs if path is not None]
+    for path in protected:
+        try:
+            same=output.resolve()==path.resolve() or (output.exists() and path.exists() and output.samefile(path))
+        except OSError:
+            same=False
+        require(not same,'output must not overwrite an input or source file')
+
 def main():
     p=argparse.ArgumentParser();p.add_argument('--mode',choices=['fixture','candidate','export-source'],required=True);p.add_argument('--art',type=Path);p.add_argument('--art-receipt',type=Path);p.add_argument('--qa-receipt',type=Path);p.add_argument('--qa-source',type=Path);p.add_argument('--fix-report',type=Path);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
     if bool(a.qa_source) != bool(a.fix_report): p.error('post-QA fixes require both --qa-source and --fix-report')
     if a.qa_source and a.mode != 'candidate': p.error('post-QA fixes require candidate mode')
+    fixture_inputs=[HERE/'fixture-art.json',HERE/'fixture-art-receipt.json',HERE/'fixture-qa-receipt.json']
+    refuse_output_overwrite(a.output,fixture_inputs if a.mode=='fixture' else [a.art,a.art_receipt,a.qa_receipt,a.qa_source,a.fix_report])
     source_files, export, builder = source_export()
     if a.mode=='export-source':
         if a.art or a.art_receipt or a.qa_receipt: p.error('source export does not take art or receipts')

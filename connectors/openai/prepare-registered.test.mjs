@@ -86,6 +86,29 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/nested", posix), false);
   assert.equal(isOutsideTemplate("/repo/spawn", "/repo/spawn/..nested", posix), false);
+
+  // APFS and NTFS are case-insensitive (APFS also normalization-insensitive),
+  // and canonicalPath retains the typed casing of existing components, so a
+  // case- or normalization-variant spelling of the template directory is
+  // the same directory there. It must not read as outside the template.
+  assert.equal(isOutsideTemplate("/repo/spawn", "/REPO/SPAWN/nested", posix), false);
+  assert.equal(isOutsideTemplate("/repo/spawn", "/Repo/Spawn", posix), false);
+  assert.equal(isOutsideTemplate("C:\\repo\\spawn", "c:\\REPO\\SPAWN\\nested", win32), false);
+  assert.equal(
+    isOutsideTemplate("/repo/caf\u00e9/spawn", "/repo/cafe\u0301/spawn/nested", posix),
+    false,
+  );
+  // A genuinely different sibling still counts as outside.
+  assert.equal(isOutsideTemplate("/repo/spawn", "/REPO/spawn2/pkg", posix), true);
+});
+
+test("rejects an output inside the template spelled with different casing", async () => {
+  // On a case-insensitive filesystem HERE/SPAWN is the template directory
+  // itself, so this output would be created inside the template and the
+  // template copied into itself.
+  const out = join(HERE, "SPAWN", "pkg");
+  await assert.rejects(prepareRegistered(BARE, out), /Output must be outside the template/);
+  await assert.rejects(readFile(join(out, ".app.json"), "utf8"));
 });
 
 test("rejects missing, non-string, or blank outputDirectory before touching the filesystem", async () => {

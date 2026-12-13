@@ -332,16 +332,29 @@ const attempt = z.enum([
   "failed",
   "cancelled",
 ]);
+// A link identifier that renders as nothing (empty, whitespace, zero-width,
+// braille blank) names no task, run, role, agent, workflow or artifact: the
+// run schema already refuses blank-rendering run identifiers, and a link
+// carrying one could never match the run it claims to link. workflow_id
+// stays nullable for links with no workflow.
+const TASK_LINK_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const taskLinkId = (field: string) =>
+  s.refine(
+    (value) =>
+      value.replace(TASK_LINK_BLANK_RENDERING, "").trim().length > 0,
+    { message: `taskLink.${field} must contain visible text` },
+  );
 export const taskLink = z.object({
-  task_id: id,
-  run_id: id,
-  role_id: id,
-  agent_id: id,
+  task_id: taskLinkId("task_id"),
+  run_id: taskLinkId("run_id"),
+  role_id: taskLinkId("role_id"),
+  agent_id: taskLinkId("agent_id"),
   agent_version: pos,
-  workflow_id: s.nullable(),
+  workflow_id: taskLinkId("workflow_id").nullable(),
   state: attempt,
   artifact_ids: z
-    .array(id)
+    .array(taskLinkId("artifact_ids"))
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "Duplicate artifact_id in taskLink.artifact_ids",
     }),
@@ -525,6 +538,32 @@ export const room = z
         });
       }
     }
+    // A code_diff_review bundles one code_diff and one code_review by id.
+    // When a referenced artifact is present in this room, its kind is
+    // known and immutable, so naming an image as the diff (or a text as
+    // the review) is a contradiction, not a trimmed projection. Absent
+    // references stay accepted: the projection may omit them.
+    const artifactKinds = new Map(
+      value.artifacts.map((entry) => [entry.artifact_id, entry.kind]),
+    );
+    for (let i = 0; i < value.artifacts.length; i++) {
+      const entry = value.artifacts[i]!;
+      if (entry.content.type !== "code_diff_review") continue;
+      const references = [
+        ["diff_artifact_id", entry.content.diff_artifact_id, "code_diff"],
+        ["review_artifact_id", entry.content.review_artifact_id, "code_review"],
+      ] as const;
+      for (const [field, referencedId, expectedKind] of references) {
+        const referencedKind = artifactKinds.get(referencedId);
+        if (referencedKind !== undefined && referencedKind !== expectedKind) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["artifacts", i, "content", field],
+            message: `code_diff_review ${field} must reference a ${expectedKind} artifact`,
+          });
+        }
+      }
+    }
   });
 const execution = z.object({
   mode: z.enum(["injected_test", "live"]),
@@ -699,6 +738,28 @@ export const workflow = z.object({
         message: "succeeded workflow steps must not carry an error_code",
       });
     }
+    // execution.max_budget_micro_usd is the consented ceiling for the
+    // whole workflow, so a single step capped above it is authorized
+    // beyond that consent (the same sub-cap rule creatorProposal applies
+    // to its per-call maximum). A draft without execution consent yet
+    // keeps its planned step caps unbounded. Compare as BigInt so long
+    // amounts keep full precision, and only once both spellings are
+    // canonical, so a malformed amount reports its format issue instead
+    // of throwing here.
+    if (
+      value.execution &&
+      /^(0|[1-9]\d*)$/.test(step.budget_cap_micro_usd) &&
+      /^[1-9]\d*$/.test(value.execution.max_budget_micro_usd) &&
+      BigInt(step.budget_cap_micro_usd) >
+        BigInt(value.execution.max_budget_micro_usd)
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "budget_cap_micro_usd"],
+        message:
+          "workflow step budget_cap_micro_usd must not exceed execution.max_budget_micro_usd",
+      });
+    }
   }
 });
 export const association = z
@@ -752,10 +813,33 @@ export const projection = z
 
 /** Immutable, public META-00 export; no room or owner data. */
 const metaVersion = z.union([z.literal(1), z.literal(2)]);
+// Provenance identifiers and the source identity they bind must render:
+// a room/owner/project id or token name/symbol of only blank rendering
+// (zero-widths, braille blank, controls, interlinear/Egyptian format
+// controls) names nothing, yet the plain z.string() fields below parsed
+// it clean -- including a blank source identity whose export_snapshot
+// copy matched it exactly. Same blank-rendering set used elsewhere in
+// the protocol schemas.
+const META_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleIdentity = s.refine(
+  (value) => value.replace(META_BLANK_RENDERING, "").trim().length > 0,
+  { message: "Must contain visible text" },
+);
 const metaProfile = z.enum(["dbc-spl-metaplex-owner-v1", "dbc-spl-metaplex-dfs-v2"]);
 const matchingMetaProfile = (value: {template_version: number; launch_profile: string}) =>
   value.template_version === 1 ? value.launch_profile === "dbc-spl-metaplex-owner-v1" :
     value.template_version === 2 && value.launch_profile === "dbc-spl-metaplex-dfs-v2";
+// Every text field of the immutable public META-00 export must render:
+// a template name, capability, source identity, description, brief, role
+// instruction or example made only of blank rendering (zero-widths,
+// braille blank, controls, interlinear/Egyptian format controls) names
+// and describes nothing, yet the plain z.string() fields below parsed it
+// clean. Same blank-rendering set used elsewhere in the protocol schemas.
+const PUBLISHED_META_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const publishedMetaHasVisibleText = (value: string) =>
+  value.replace(PUBLISHED_META_BLANK_RENDERING, "").trim().length > 0;
 export const publishedMetaTemplate = z.object({
   template_id: z.literal("meta-00"), template_version: metaVersion, name: z.string(),
   launch_profile: metaProfile,
@@ -780,8 +864,43 @@ export const publishedMetaTemplate = z.object({
       { message: "Duplicate role in publishedMetaTemplate.roles" },
     ),
   examples: z.array(z.string()), export_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-}).strict().refine(matchingMetaProfile);
-export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
+}).strict().refine(matchingMetaProfile).superRefine((value, ctx) => {
+  const fields: Array<[Array<string | number>, string]> = [
+    [["name"], value.name],
+    ...value.required_capabilities.map(
+      (capability, index): [Array<string | number>, string] => [
+        ["required_capabilities", index],
+        capability,
+      ],
+    ),
+    [["source_identity", "name"], value.source_identity.name],
+    [["source_identity", "symbol"], value.source_identity.symbol],
+    [["configuration", "description"], value.configuration.description],
+    [["configuration", "brief"], value.configuration.brief],
+    ...value.roles.map(
+      (entry, index): [Array<string | number>, string] => [
+        ["roles", index, "instruction"],
+        entry.instruction,
+      ],
+    ),
+    ...value.examples.map(
+      (example, index): [Array<string | number>, string] => [
+        ["examples", index],
+        example,
+      ],
+    ),
+  ];
+  for (const [path, text] of fields) {
+    if (!publishedMetaHasVisibleText(text)) {
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: "Must contain visible text",
+      });
+    }
+  }
+});
+export const metaTemplateProvenance = z.object({ room_id: visibleIdentity, owner_id: visibleIdentity, project_id: visibleIdentity, template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: visibleIdentity, symbol: visibleIdentity}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
   value.export_snapshot.template_version === value.template_version &&
   value.export_snapshot.launch_profile === value.launch_profile &&
   value.export_snapshot.export_hash === value.export_hash &&

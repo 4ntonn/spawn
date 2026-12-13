@@ -6,7 +6,7 @@ import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
 import {hash} from "../src/common";
 import {BullFundedOrderStore} from "../src/external-work/bull-funded-order";
 import {BullX402NonceJournal,type BullX402Offer} from "../src/external-work/bull-x402-nonce";
-import {requireBaseBullCrossRailMount} from "../src/external-work/bull-cross-rail-lock";
+import {requireBaseBullCrossRailExclusive,requireBaseBullCrossRailMount} from "../src/external-work/bull-cross-rail-lock";
 import {terms} from "./bull-base-signed-fixtures";
 import {TestSql} from "./sql";
 const initial=terms.expires_at_seconds-300;
@@ -121,5 +121,39 @@ describe("Base Bull shared original lock exclusivity",()=>{
       expect(()=>requireBaseBullCrossRailMount(standalone)).toThrow("BULL_CROSS_RAIL_SHARED_STORAGE_REQUIRED");
       const d=j.issue(offer(),auth);expect(j.reserve({nonce,offer_digest:d.offer_digest,candidate:{funding_transaction_hash:tx("a"),agreement_id:"7"}},auth).candidate).not.toBeNull();
     }finally{standalone.db.close();}
+  });
+  it("fails closed on invalid rail, getter TOCTOU, coerced objects, extra keys, and hidden keys in requireBaseBullCrossRailExclusive",()=>{
+    orders.bindFundingTransaction(id,tx("a"));
+    expect(()=>requireBaseBullCrossRailExclusive(sql,"other" as never,{fundingTx:tx("a"),agreementId:null})).toThrow("BULL_CROSS_RAIL_LOCK_INDEX_INVALID");
+
+    let reads=0;
+    const toctouLock={
+      get fundingTx(){reads+=1;return reads===1?tx("a"):null;},
+      agreementId:null,
+    };
+    const throwingLock={
+      get fundingTx(){throw new Error("getter_boom");},
+      agreementId:null,
+    };
+    const coercedLock={
+      fundingTx:{toString:()=>tx("a")},
+      agreementId:null,
+    };
+    const hiddenLock={fundingTx:tx("b"),agreementId:null};
+    Object.defineProperty(hiddenLock,"hidden",{value:"x",enumerable:false});
+
+    for(const candidate of [
+      null,
+      undefined,
+      toctouLock,
+      throwingLock,
+      coercedLock,
+      {fundingTx:tx("b"),agreementId:null,extra:"smuggled"},
+      {fundingTx:tx("b"),agreementId:null,[Symbol("k")]:"smuggled"},
+      hiddenLock,
+    ]){
+      expect(()=>requireBaseBullCrossRailExclusive(sql,"x402",candidate as never)).toThrow("BULL_CROSS_RAIL_LOCK_INDEX_INVALID");
+    }
+    expect(reads).toBe(0);
   });
 });

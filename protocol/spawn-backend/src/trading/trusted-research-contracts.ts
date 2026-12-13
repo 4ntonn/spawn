@@ -8,6 +8,20 @@ export const TRUSTED_RESEARCH_LIMITS = Object.freeze({
 });
 export const researchId = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/);
 export const researchHash = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+// Semantic text and source gaps/exclusions must contain visible
+// characters: a value of only blank rendering (zero-width, Braille
+// blank, NEL, control or format controls) names no observation, gap or
+// exclusion while rendering as an empty entry.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleText = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine(
+      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
 export const researchClock = z.number().int().nonnegative().max(8_640_000_000_000_000);
 export const researchPartition = z.enum(["train", "calibration", "final"]);
 export type ResearchPartition = z.infer<typeof researchPartition>;
@@ -73,7 +87,7 @@ export const researchPayloadSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("flow"), asset_id: researchId, flow_bps: z.number().int().min(-10000).max(10000),
     liquidity_bps: z.number().int().min(0).max(10000) }).strict(),
   z.object({ kind: z.literal("semantic"), asset_id: researchId, direction: z.union([z.literal(-1), z.literal(0), z.literal(1)]),
-    cluster_id: researchId, origin_id: researchId, independence_group: researchId, text: z.string().max(2048) }).strict(),
+    cluster_id: researchId, origin_id: researchId, independence_group: researchId, text: visibleText(2048) }).strict(),
   z.object({ kind: z.literal("execution"), decision_at_ms: researchClock, fill_at_ms: researchClock,
     price_basis: z.literal("currency_per_scaled_unit"), currency: researchId,
     base_price: researchRatioSchema, quote_price: researchRatioSchema,
@@ -109,8 +123,8 @@ export const researchSourceSchema = z.object({
   operation_id: z.literal("read_authored_observation_v1"), producer_policy_hash: researchHash,
   request_hash: researchHash, receipt_id: researchId.nullable(), rights_hash: researchHash,
   rights_version: z.number().int().positive(), source_universe: z.array(researchId).max(16),
-  source_universe_hash: researchHash, gaps: z.array(z.string().max(256)).max(16),
-  exclusions: z.array(z.string().max(256)).max(16),
+  source_universe_hash: researchHash, gaps: z.array(visibleText(256)).max(16),
+  exclusions: z.array(visibleText(256)).max(16),
 }).strict();
 export const trustedResearchRecordSchema = z.object({
   version: z.literal("spawn.trusted-research-record.v1"), scope, dataset_id: researchId,

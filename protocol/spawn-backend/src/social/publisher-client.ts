@@ -61,6 +61,14 @@ export class PublisherFailure extends Error {
     super(message);
   }
 }
+// A structured error field that renders as nothing (whitespace, zero-width,
+// braille blank, control, interlinear-annotation or Egyptian-format
+// characters) names no failure: trim() alone lets the blank-rendering
+// spellings through as an invisible code/message instead of the fallback.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 export interface PublisherClientOptions {
   binding: {
     fetch(request: Request): Promise<Response>;
@@ -236,7 +244,13 @@ export class PublisherClient {
       !path.startsWith("/v1/") ||
       path.includes("#") ||
       path.includes("\\") ||
-      path.includes("..")
+      path.includes("..") ||
+      // An empty segment is not a route the publisher defines: routers that
+      // merge slashes (or strip the empty segment) would dispatch
+      // /v1//posts or /v1/posts//abc to a different handler than the path
+      // that was signed for, the same reason the lifecycle route guard
+      // refuses "//" in its pathname. The query string is untouched.
+      path.split("?", 1)[0].includes("//")
     )
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
     // Downstream routers may percent-decode the path before routing, so an
@@ -334,12 +348,12 @@ export class PublisherClient {
                 failureCategory = "admission_unavailable";
             }
             const errorCode =
-              typeof structured?.code === "string" && structured.code.trim().length > 0
+              typeof structured?.code === "string" && hasVisibleText(structured.code)
                 ? structured.code
                 : "PUBLISHER_UNAVAILABLE";
             const errorMessage =
               typeof structured?.message === "string" &&
-              structured.message.trim().length > 0
+              hasVisibleText(structured.message)
                 ? structured.message
                 : "Publisher unavailable.";
             throw new PublisherFailure(

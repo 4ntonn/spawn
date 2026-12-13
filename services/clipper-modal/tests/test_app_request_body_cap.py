@@ -127,6 +127,20 @@ class RequestBodyCapTest(unittest.TestCase):
         self.assertEqual(response.content, {"error": "REQUEST_TOO_LARGE"})
         self.assertEqual(request.consumed, 0)
 
+    def test_empty_chunk_stream_is_bounded_by_chunk_count(self):
+        # The byte cap never trips on empty chunks: total stays 0 however
+        # many arrive, so an unauthenticated stream of them would be read
+        # until the worker timeout instead of refused. More than limit + 1
+        # chunks cannot carry a body within the cap without empty padding,
+        # so the read stops there with the same 413 and spawns nothing.
+        chunks = [b""] * (MAX_REQUEST_BYTES + 5) + [_job_body()]
+        request = _StreamingRequest("/v1/jobs", chunks)
+        response = asyncio.run(self.routes[("POST", "/v1/jobs")](request))
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.content, {"error": "REQUEST_TOO_LARGE"})
+        self.assertEqual(request.consumed, MAX_REQUEST_BYTES + 2)
+        self.assertEqual(self.app.process.spawned, [])
+
     def test_body_at_exactly_the_cap_is_verified_and_accepted(self):
         body = _padded(_job_body(), MAX_REQUEST_BYTES)
         chunks = [body[:40_000], body[40_000:]]

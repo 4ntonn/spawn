@@ -681,6 +681,23 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(pngWithoutIdat.status, 1, pngWithoutIdat.stdout);
     assert.match(pngWithoutIdat.stderr, /preview\.png: preview image must be a PNG file/);
     rmSync(join(modDir, "preview.png"));
+    // An IEND before the IDAT ends the datastream there: the IDAT after it
+    // is outside the PNG, so the preview carries no image data a decoder
+    // can render, even though a second IEND closes the file.
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        validPng.subarray(validPng.length - 12),
+        validPng.subarray(33),
+      ]),
+    );
+    const pngIdatAfterIend = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(pngIdatAfterIend.status, 1, pngIdatAfterIend.stdout);
+    assert.match(pngIdatAfterIend.stderr, /preview\.png: preview image must be a PNG file/);
+    rmSync(join(modDir, "preview.png"));
 
         // An IDAT header whose declared data/CRC run past the closing IEND is
     // a truncated preview, even though the IEND tail is present.
@@ -738,13 +755,30 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(vp8xOnlyWebp.status, 1, vp8xOnlyWebp.stdout);
     assert.match(vp8xOnlyWebp.stderr, /preview[.]webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
+    // A VP8X chunk naming a payload length other than the fixed 10 bytes
+    // is not a VP8X header, even with a VP8L image chunk after it.
+    writeFileSync(
+      join(modDir, "preview.webp"),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 30, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x58, 4, 0, 0, 0, 0, 0, 0, 0,
+        0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0,
+      ]),
+    );
+    const shortVp8x = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(shortVp8x.status, 1, shortVp8x.stdout);
+    assert.match(shortVp8x.stderr, /preview[.]webp: preview image must be a WebP file/);
+    rmSync(join(modDir, "preview.webp"));
     // The same VP8X header followed by a VP8L image chunk is a preview.
+    // The VP8L payload carries its full 5-byte header (1x1, version 0).
     writeFileSync(
       join(modDir, "preview.webp"),
       Buffer.concat([
-        Buffer.from([0x52, 0x49, 0x46, 0x46, 32, 0, 0, 0]),
+        Buffer.from([0x52, 0x49, 0x46, 0x46, 36, 0, 0, 0]),
         vp8xOnly.subarray(8),
-        Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]),
+        Buffer.from([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0]),
       ]),
     );
     const vp8xWithImage = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
@@ -752,19 +786,41 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(vp8xWithImage.status, 0, vp8xWithImage.stderr);
     rmSync(join(modDir, "preview.webp"));
+    // The VP8X payload is exactly 10 bytes in the WebP spec (flags,
+    // reserved, canvas width-1 and height-1). A 4-byte VP8X carries no
+    // canvas size and a 16-byte one is not a header a decoder accepts,
+    // even with a valid VP8L image chunk after either.
+    for (const vp8xLength of [4, 16]) {
+      const body = Buffer.concat([
+        Buffer.from("WEBPVP8X"),
+        Buffer.from([vp8xLength, 0, 0, 0]),
+        Buffer.alloc(vp8xLength),
+        Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]),
+      ]);
+      const riff = Buffer.alloc(8);
+      riff.write("RIFF");
+      riff.writeUInt32LE(body.length, 4);
+      writeFileSync(join(modDir, "preview.webp"), Buffer.concat([riff, body]));
+      const badVp8xLength = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(badVp8xLength.status, 1, `VP8X length ${vp8xLength}: ${badVp8xLength.stdout}`);
+      assert.match(badVp8xLength.stderr, /preview[.]webp: preview image must be a WebP file/);
+      rmSync(join(modDir, "preview.webp"));
+    }
     // An animated WebP keeps its frame data inside ANMF, not at the top
     // level: VP8X (animation flag set) + ANIM + one ANMF frame whose
     // VP8L subchunk follows the 16-byte frame header. That is a preview.
     const animatedWebp = Buffer.from([
-      0x52, 0x49, 0x46, 0x46, 70, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+      0x52, 0x49, 0x46, 0x46, 74, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
       // VP8X: animation flag, 1x1 canvas.
       0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       // ANIM: background colour + loop count.
       0x41, 0x4e, 0x49, 0x4d, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      // ANMF: frame header (1x1, 100 ms) + VP8L subchunk.
-      0x41, 0x4e, 0x4d, 0x46, 26, 0, 0, 0,
+      // ANMF: frame header (1x1, 100 ms) + VP8L subchunk (5-byte header).
+      0x41, 0x4e, 0x4d, 0x46, 30, 0, 0, 0,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0,
-      0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0,
+      0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0,
     ]);
     writeFileSync(join(modDir, "preview.webp"), animatedWebp);
     const animated = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
@@ -825,13 +881,106 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
+    // A PLTE chunk must also agree with the IHDR: PNG allows at most
+    // one PLTE, forbids it for grayscale types 0 and 4, requires a
+    // length that is a multiple of 3 (1-256 entries), and caps an
+    // indexed (type 3) palette at 2^bitDepth entries. Each bad case
+    // keeps a valid signature, IDAT and IEND, so only the palette
+    // contradiction can refuse it.
+    const plteChunk = (entries) =>
+      Buffer.concat([
+        Buffer.from([0, 0, 0, entries * 3, 0x50, 0x4c, 0x54, 0x45]),
+        Buffer.alloc(entries * 3),
+        Buffer.from([0, 0, 0, 0]),
+      ]);
+    const pltePng = ({ bitDepth = 8, colorType = 6, chunks = [plteChunk(1)] }) => {
+      const png = Buffer.concat([
+        validPng.subarray(0, 33),
+        ...chunks,
+        validPng.subarray(33),
+      ]);
+      png[24] = bitDepth;
+      png[25] = colorType;
+      return png;
+    };
+    for (const [name, png] of [
+      ["PLTE on grayscale type 0", pltePng({ colorType: 0 })],
+      ["PLTE on grayscale+alpha type 4", pltePng({ colorType: 4 })],
+      [
+        "3-entry PLTE at indexed bit depth 1",
+        pltePng({ bitDepth: 1, colorType: 3, chunks: [plteChunk(3)] }),
+      ],
+      [
+        "two PLTE chunks",
+        pltePng({ colorType: 3, chunks: [plteChunk(1), plteChunk(1)] }),
+      ],
+      [
+        "4-byte PLTE length",
+        pltePng({
+          chunks: [
+            Buffer.concat([
+              Buffer.from([0, 0, 0, 4, 0x50, 0x4c, 0x54, 0x45]),
+              Buffer.alloc(4),
+              Buffer.from([0, 0, 0, 0]),
+            ]),
+          ],
+        }),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      [
+        "2-entry PLTE at indexed bit depth 1",
+        pltePng({ bitDepth: 1, colorType: 3, chunks: [plteChunk(2)] }),
+      ],
+      ["suggested PLTE for truecolor type 2", pltePng({ colorType: 2 })],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    }
+    rmSync(join(modDir, "preview.png"));
+    // PNG allows exactly one IHDR, as the first chunk: a second IHDR
+    // before or after IDAT is a file no decoder can render, however
+    // valid the first header, IDAT and closing IEND look.
+    for (const duplicateIhdrPng of [
+      Buffer.concat([validPng.subarray(0, 33), validPng.subarray(8, 33), validPng.subarray(33)]),
+      Buffer.concat([validPng.subarray(0, validPng.length - 12), validPng.subarray(8, 33), validPng.subarray(validPng.length - 12)]),
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), duplicateIhdrPng);
+      const duplicateIhdr = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(duplicateIhdr.status, 1, duplicateIhdr.stdout);
+      assert.match(duplicateIhdr.stderr, /preview[.]png: preview image must be a PNG file/);
+      rmSync(join(modDir, "preview.png"));
+    }
     // The image chunk type alone is not image data: a VP8L chunk whose
-    // first byte is not the 0x2f lossless signature, and a VP8 chunk
-    // with no keyframe start code, are payloads no decoder can render.
+    // first byte is not the 0x2f lossless signature, a VP8L payload too
+    // short to carry its 5-byte header (signature, image size, alpha
+    // hint, version), a VP8L header whose version bits are nonzero, and
+    // a VP8 chunk with no keyframe start code, are payloads no decoder
+    // can render.
     for (const garbage of [
       Buffer.from([
         0x52, 0x49, 0x46, 0x46, 14, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
         0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x00, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 16, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4c, 4, 0, 0, 0, 0x2f, 0, 0, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 18, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0x20, 0,
       ]),
       Buffer.from([
         0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
@@ -910,7 +1059,9 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
     const tinyWebpChunk = Buffer.from([0x58, 0x58, 0x58, 0x58, 0, 0, 0, 0]);
-    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]);
+    // The VP8L payload carries its full 5-byte header (1x1, version 0);
+    // a 1-byte payload names no image size and is not image data.
+    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0]);
     const body = Buffer.concat([
       Buffer.from("WEBP"),
       vp8x,
@@ -1023,6 +1174,29 @@ test("CLI does not run when imported by an inline caller, but still runs preload
     );
     assert.equal(entryUrl.status, 0, entryUrl.stderr);
     assert.match(entryUrl.stdout, /1 mod\(s\) are valid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI default scan rejects stray root files instead of skipping them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-file-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    // A preview under the wrong name at the root belongs to no mod folder,
+    // so it would silently never publish; only preview.png/preview.webp
+    // were reported before, and any other root file was skipped.
+    writeFileSync(join(dir, "cover.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(dir, "notes.txt"), "todo\n");
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /cover\.png: only mod folders, README\.md and the checker belong in mods\//);
+    assert.match(result.stderr, /notes\.txt: only mod folders, README\.md and the checker belong in mods\//);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

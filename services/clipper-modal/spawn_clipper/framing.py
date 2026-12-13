@@ -39,7 +39,7 @@ def _whole_frame(source: Path, output: Path) -> None:
         "-pix_fmt", "yuv420p",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
         "-movflags", "+faststart", str(output),
-    ], check=True, capture_output=True, timeout=180)
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
 
 
 def _valid_face_box(face_box) -> tuple[float, float, float, float] | None:

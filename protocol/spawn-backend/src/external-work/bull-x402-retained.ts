@@ -132,8 +132,13 @@ function frozenOffer(offer: Offer): Readonly<Offer> {
   return Object.freeze(copy);
 }
 export function authorized(auth: Authority, offer: Offer, candidate: Candidate | null) {
-  check(auth.allows(frozenOffer(offer), candidate && Object.freeze({...candidate})) === true,
-    "BULL_X402_HOST_AUTHORITY_REQUIRED");
+  check(
+    auth !== null &&
+      typeof auth === "object" &&
+      typeof auth.allows === "function" &&
+      auth.allows(frozenOffer(offer), candidate && Object.freeze({ ...candidate })) === true,
+    "BULL_X402_HOST_AUTHORITY_REQUIRED",
+  );
 }
 export function originalJobId(original:Bound) {
   return "bull_x402_"+hash({schema:"spawn.bull-x402-job.v1",offer_digest:original.offer_digest,

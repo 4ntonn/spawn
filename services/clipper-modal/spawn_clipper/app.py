@@ -369,6 +369,13 @@ async def _read_capped_body(request, limit: int) -> bytes | None:
     stream = request.stream()
     try:
         async for chunk in stream:
+            # The byte cap alone never trips on empty chunks, so a stream
+            # of them would be read without bound until the worker timeout.
+            # More than limit + 1 chunks cannot carry a body within the cap
+            # without empty-chunk padding (a cap-sized body in one-byte
+            # chunks is limit chunks), so refuse past that count too.
+            if len(chunks) > limit:
+                return None
             total += len(chunk)
             if total > limit:
                 return None

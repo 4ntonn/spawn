@@ -135,7 +135,29 @@ export class BullX402NonceJournal {
     });
   }
   reserve(input: { nonce: string; offer_digest: string; candidate: BullX402Candidate }, auth: Authority) {
-    const n = parse(nonce,input.nonce), h = parse(digest,input.offer_digest), candidate = parse(candidateSchema,input.candidate);
+    check(input !== null && typeof input === "object" && !Array.isArray(input), "BULL_X402_INVALID_INPUT");
+    let ownKeys: (string | symbol)[];
+    try {
+      ownKeys = Reflect.ownKeys(input);
+    } catch {
+      check(false, "BULL_X402_INVALID_INPUT");
+    }
+    const allowed = new Set<string | symbol>(["nonce", "offer_digest", "candidate"]);
+    for (const key of ownKeys) {
+      check(allowed.has(key), "BULL_X402_INVALID_INPUT");
+    }
+    const snap: Record<string, unknown> = {};
+    for (const field of ["nonce", "offer_digest", "candidate"] as const) {
+      let desc: PropertyDescriptor | undefined;
+      try {
+        desc = Object.getOwnPropertyDescriptor(input, field);
+      } catch {
+        check(false, "BULL_X402_INVALID_INPUT");
+      }
+      check(desc !== undefined && desc.enumerable === true && "value" in desc, "BULL_X402_INVALID_INPUT");
+      snap[field] = desc.value;
+    }
+    const n = parse(nonce, snap.nonce), h = parse(digest, snap.offer_digest), candidate = parse(candidateSchema, snap.candidate);
     return this.tx(() => {
       const old = this.saved(n);
       check(old && old.offer_digest === h,"BULL_X402_ORIGINAL_OFFER_REQUIRED");
@@ -185,6 +207,8 @@ export class BullX402NonceJournal {
     verify:(original:ReturnType<typeof originalView>)=>Promise<unknown>,
     enqueue:(jobId:string,original:ReturnType<typeof originalView>,proof:Readonly<QualifiedAdmission>)=>string,
   ) {
+    check(auth !== null && typeof auth === "object" && typeof auth.admits === "function",
+      "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
     const n=parse(nonce,value);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.admission)return output(first,true);
@@ -237,6 +261,8 @@ export class BullX402NonceJournal {
     verify:(original:ReturnType<typeof dispositionOriginalView>)=>Promise<unknown>,
     claim:BullX402DispositionClaimPin|null=null,
   ){
+    check(auth !== null && typeof auth === "object" && typeof auth.qualifyDisposition === "function",
+      "BULL_X402_HOST_AUTHORITY_REQUIRED");
     const n=parse(nonce,value),requested=claim===null?null:parse(dispositionClaimPinSchema,claim);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.disposition){

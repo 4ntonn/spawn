@@ -176,6 +176,9 @@ assert.match(result.stderr,/duplicate filter/);
    [script,url+'?v=2'],[script,url+'#v2'],[url+'?v=1',url+'?v=2'],
    [url+'?v=2',url+'?v=2'],[url+'#v2',url+'#v2'],[url+'#v1',url+'#v2'],
    [url+'?v=2#old',url+'?v=2#new'],
+   [url,url+'?'],[url,url+'#'],[url+'?',url+'?'],[url+'#',url+'#'],
+   [url+'?',url+'#'],[url+'#',url+'?'],[url+'?',url+'?v=2'],[url+'#v2',url+'#'],
+   [url+'?v=2',url+'?v=2#'],[url+'#v2',url+'?#v2'],
   ]){
    const result=spawnSync(process.execPath,['--import',preload,'--entry-url',entry],{encoding:'utf8'});
    assert.equal(result.status,0,result.stderr);

@@ -225,4 +225,73 @@ describe("BullBaseAttestationWalletJournal stored bounds and mandate guards", ()
       /^0x[0-9a-f]{64}$/,
     );
   });
+
+  it("snapshots gas own data properties once in prepare and rejects getter TOCTOU, null/undefined, extra keys, and hidden/symbol keys", async () => {
+    const x = await mounted();
+
+    // Mutating gas.nonce getter: on unpatched code, prepareBaseBullAttestationRequest reads
+    // nonce=gas.nonce while BullBaseAttestationWalletJournal.prepare re-reads gas.nonce for
+    // requireUnusedBullWalletNonce and SQL INSERT, corrupting the persisted row.
+    let reads = 0;
+    const toctouGas = {
+      gas_limit: gas.gas_limit,
+      max_fee_per_gas_wei: gas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: gas.max_priority_fee_per_gas_wei,
+      get nonce() {
+        reads++;
+        return reads <= 2 ? gas.nonce : gas.nonce + 1;
+      },
+    };
+    await expectAsyncDomainError(
+      () => x.attest.prepare(x.id, toctouGas, "100", allow, x.rpc),
+      "BULL_ATTESTATION_MISMATCH",
+      409,
+    );
+    expect(reads).toBe(0);
+    expect(x.attest.read(x.id)).toBeNull();
+
+    // Throwing getter must be rejected without invoking it.
+    let threw = false;
+    const throwingGas = {
+      gas_limit: gas.gas_limit,
+      max_fee_per_gas_wei: gas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: gas.max_priority_fee_per_gas_wei,
+      get nonce(): number {
+        threw = true;
+        throw new Error("getter exploded");
+      },
+    };
+    await expectAsyncDomainError(
+      () => x.attest.prepare(x.id, throwingGas, "100", allow, x.rpc),
+      "BULL_ATTESTATION_MISMATCH",
+      409,
+    );
+    expect(threw).toBe(false);
+
+    // Null/undefined, extra keys, non-enumerable keys, and symbol keys must fail closed.
+    const extraGas = { ...gas, extra: 1 };
+    const hiddenGas = { ...gas };
+    Object.defineProperty(hiddenGas, "hidden", { value: 1, enumerable: false });
+    const symGas = { ...gas, [Symbol("s")]: 1 };
+
+    for (const badGas of [null, undefined, [], extraGas, hiddenGas, symGas]) {
+      await expectAsyncDomainError(
+        () =>
+          x.attest.prepare(
+            x.id,
+            badGas as unknown as typeof gas,
+            "100",
+            allow,
+            x.rpc,
+          ),
+        "BULL_ATTESTATION_MISMATCH",
+        409,
+      );
+      expect(x.attest.read(x.id)).toBeNull();
+    }
+
+    // Valid plain gas control succeeds cleanly.
+    const valid = await x.attest.prepare(x.id, { ...gas }, "100", allow, x.rpc);
+    expect(x.attest.read(x.id)?.request.request_id).toBe(valid.request_id);
+  });
 });

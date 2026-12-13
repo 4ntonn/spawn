@@ -118,6 +118,39 @@ export function readBaseBullTerminalFeeReservations(order: BullOrder, journal: T
  * The caller must persist the entire request before asking a wallet to sign;
  * this pure adapter does not grant wallet authority or submit to a node.
  */
+const GAS_FIELDS = [
+  "nonce",
+  "gas_limit",
+  "max_fee_per_gas_wei",
+  "max_priority_fee_per_gas_wei",
+] as const;
+
+export function snapshotBaseBullSettlementGas(gas: unknown): BullBaseGas {
+  check(isRecord(gas));
+  let ownKeys: (string | symbol)[];
+  try {
+    ownKeys = Reflect.ownKeys(gas);
+  } catch {
+    check(false);
+  }
+  const allowed = new Set<string | symbol>(GAS_FIELDS);
+  for (const key of ownKeys) {
+    check(allowed.has(key));
+  }
+  const out: Record<string, unknown> = {};
+  for (const field of GAS_FIELDS) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(gas, field);
+    } catch {
+      check(false);
+    }
+    check(desc !== undefined && desc.enumerable === true && "value" in desc);
+    out[field] = desc.value;
+  }
+  return out as unknown as BullBaseGas;
+}
+
 export function prepareBaseBullSettlementRequest(
   order: BullOrder,
   kind: BullSettlementKind,
@@ -126,7 +159,8 @@ export function prepareBaseBullSettlementRequest(
   journal: TerminalJournal,
   nowSeconds: number,
 ) {
-  check(isRecord(order) && isRecord(order.terms) && isRecord(gas));
+  check(isRecord(order) && isRecord(order.terms));
+  const safeGas = snapshotBaseBullSettlementGas(gas);
   const { terms, lock, review, delivery } = order;
   check(
     terms.chain === "base" && terms.chain_id === base.id &&
@@ -160,14 +194,14 @@ export function prepareBaseBullSettlementRequest(
   const prior = readBaseBullTerminalFeeReservations(order, journal);
   if (kind === "release") {
     check(prior.attestation?.finalized && prior.attestation.transaction_hash &&
-      txHash.test(prior.attestation.transaction_hash) && gas.nonce > prior.attestation.nonce,
+      txHash.test(prior.attestation.transaction_hash) && safeGas.nonce > prior.attestation.nonce,
       "BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
   }
-  const limit = uint(gas.gas_limit), maxFee = uint(gas.max_fee_per_gas_wei);
-  const priority = uint(gas.max_priority_fee_per_gas_wei);
+  const limit = uint(safeGas.gas_limit), maxFee = uint(safeGas.max_fee_per_gas_wei);
+  const priority = uint(safeGas.max_priority_fee_per_gas_wei);
   check(
-    Number.isSafeInteger(gas.nonce) && gas.nonce >= 0 &&
-    (kind !== "refund" || gas.nonce > prior.fundingNonce) &&
+    Number.isSafeInteger(safeGas.nonce) && safeGas.nonce >= 0 &&
+    (kind !== "refund" || safeGas.nonce > prior.fundingNonce) &&
     limit >= 21000n && maxFee > 0n && priority <= maxFee,
   );
   const additional = uint(additionalFeeBoundWei);
@@ -175,7 +209,7 @@ export function prepareBaseBullSettlementRequest(
   const aggregate = prior.held + settlement;
   check(aggregate <= uint(terms.max_gas_cost_wei), "BULL_AGGREGATE_GAS_LIMIT");
   const unsigned = Transaction.from({
-    type: 2, chainId: base.id, nonce: gas.nonce, to: terms.contract,
+    type: 2, chainId: base.id, nonce: safeGas.nonce, to: terms.contract,
     data: abi.encodeFunctionData(kind, [agreementId]), value: 0n,
     gasLimit: limit, maxFeePerGas: maxFee, maxPriorityFeePerGas: priority,
     accessList: [],

@@ -554,6 +554,15 @@ export const memory = z.object({
   ),
 });
 // All public objects are deliberately allowlisted; unknown/private fields are stripped.
+// A published agent whose id or name renders as nothing (empty, whitespace,
+// zero-width, braille blank, control-only) identifies and names no one.
+const BLANK_RENDERING_PUBLIC_AGENT =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visiblePublicAgentName = str.refine(
+  (value) =>
+    value.replace(BLANK_RENDERING_PUBLIC_AGENT, "").trim().length > 0,
+  { message: "publicAgent.name must contain visible text" },
+);
 export const publicTask = z.object({
   task_id: id,
   title: str,
@@ -562,7 +571,7 @@ export const publicTask = z.object({
 });
 const publicAgentBase = z.object({
   agent_id: id,
-  name: str,
+  name: visiblePublicAgentName,
   backstory: str,
   version: nonneg.optional(),
   verified_mint_address: str.nullable().optional(),
