@@ -335,7 +335,7 @@ async function main() {
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
-          let webpDimensionsOk = true;
+                let webpDimensionsOk = true;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -538,8 +538,8 @@ async function main() {
           ) {
             const vp8xLength = header.readUInt32LE(16);
             const animationFlag = (header[20] & 0x02) !== 0;
-          const canvasWidth = header.length >= 30 ? 1 + header.readUIntLE(24, 3) : 0;
-          const canvasHeight = header.length >= 30 ? 1 + header.readUIntLE(27, 3) : 0;
+            const canvasWidth = header.length >= 30 ? 1 + header.readUIntLE(24, 3) : 0;
+            const canvasHeight = header.length >= 30 ? 1 + header.readUIntLE(27, 3) : 0;
             let sawAnim = false;
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
@@ -551,24 +551,24 @@ async function main() {
               if (["VP8 ", "VP8L"].includes(chunkType)) {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
                 const dimensions = webpImageDimensions(chunkType, head, chunkLength);
-            if (dimensions) {
-              if (dimensions[0] !== canvasWidth || dimensions[1] !== canvasHeight)
-                webpDimensionsOk = false;
+                if (dimensions) {
+                  if (dimensions[0] !== canvasWidth || dimensions[1] !== canvasHeight)
+                      webpDimensionsOk = false;
                   hasWebpImageChunk = true;
                   break;
                 }
               }
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
               if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
-                const frameEnd = offset + 8 + chunkLength;
-                const frameHeader = await readAt(offset + 8, 16);
-                                  const frameWidth = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(6, 3) : 0;
-                        const frameHeight = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(9, 3) : 0;
-                        if (
-                          frameHeader.length < 16 ||
-                    frameHeader.readUIntLE(0, 3) * 2 + frameWidth > canvasWidth ||
-                    frameHeader.readUIntLE(3, 3) * 2 + frameHeight > canvasHeight
-                      )
+                  const frameEnd = offset + 8 + chunkLength;
+                    const frameHeader = await readAt(offset + 8, 16);
+                    const frameWidth = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(6, 3) : 0;
+                    const frameHeight = frameHeader.length >= 16 ? 1 + frameHeader.readUIntLE(9, 3) : 0;
+                    if (
+                      frameHeader.length < 16 ||
+                      frameHeader.readUIntLE(0, 3) * 2 + frameWidth > canvasWidth ||
+                      frameHeader.readUIntLE(3, 3) * 2 + frameHeight > canvasHeight
+                        )
                           webpDimensionsOk = false;
                       let subOffset = offset + 8 + 16;
               while (subOffset + 8 <= frameEnd) {
@@ -580,9 +580,9 @@ async function main() {
                   if (["VP8 ", "VP8L"].includes(subType)) {
                     const head = await readAt(subOffset + 8, Math.min(10, subLength));
                     const subDimensions = webpImageDimensions(subType, head, subLength);
-              if (subDimensions) {
-                if (subDimensions[0] !== frameWidth || subDimensions[1] !== frameHeight)
-                  webpDimensionsOk = false;
+                  if (subDimensions) {
+                      if (subDimensions[0] !== frameWidth || subDimensions[1] !== frameHeight)
+                              webpDimensionsOk = false;
                       hasWebpImageChunk = true;
                       break;
                     }
