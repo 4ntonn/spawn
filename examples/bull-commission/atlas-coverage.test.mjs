@@ -117,6 +117,25 @@ test('projection keeps native targets from a one-shot iterable', t => {
   ]);
 });
 
+test('projection keeps rooms from a one-shot iterable', t => {
+  const home = mkdtempSync(join(tmpdir(), 'bull-atlas-oneshot-rooms-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const importer = join(home, 'importer.mjs');
+  const room = {
+    id: 'room-1', residents: [{ id: 'resident-1', kind: 'agent' }],
+    brief: 'brief', output: 'output', acceptance: 'acceptance',
+    workflow: [{ id: 'stage-1', roleId: 'resident-1' }],
+    exchanges: [],
+  };
+  writeFileSync(importer,
+    `const { projectBullCatalogue } = await import(${JSON.stringify(new URL('./atlas-coverage.mjs', import.meta.url).href)});\n` +
+    `function* rooms() { yield ${JSON.stringify(room)}; }\n` +
+    `process.stdout.write(JSON.stringify(projectBullCatalogue(rooms(), []).rooms.map(room => room.id)));\n`);
+  const result = run(importer);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), ['room-1']);
+});
+
 test('export refuses to overwrite its input catalogue', t => {
   const home = mkdtempSync(join(tmpdir(), 'bull-atlas-overwrite-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

@@ -29,7 +29,12 @@ const snapshot = new URL(
 
 /** Export only fields shown in the public atlas. A runtime workspace, room roster,
  * operator grant, private artifact or wallet is never an input to this projection. */
-export function projectBullCatalogue(rooms, nativeTargets) {
+export function projectBullCatalogue(roomsInput, nativeTargets) {
+  // Materialize once, like nativeTargets below: a one-shot iterable (e.g. a
+  // generator) must feed both the duplicate-id validation and the
+  // projection, or validation would exhaust it and the projection would
+  // fail on rooms.map instead of emitting the catalogue.
+  const rooms = [...roomsInput];
   // Room, stage and native-target ids key the projected catalogue (the
   // acceptance register requires their union to be unique), and an exchange
   // must name one of them. Duplicate residents already throw below; hold the
