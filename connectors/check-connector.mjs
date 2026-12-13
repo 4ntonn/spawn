@@ -592,8 +592,17 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // user somewhere the manifest never declared. Every URL in the command
     // must be the declared MCP endpoint, and the client-id / callback-port
     // flags (either spelling) must match the manifest values.
-    for (const url of setupCommand.match(/https?:\/\/[^\s'"]+/g) ?? []) {
-      if (url.replace(/[),.;]+$/, '') !== SPAWN_MCP_ENDPOINT) {
+    // Schemes and hosts are case-insensitive (RFC 3986), so the scan must
+    // recognise an uppercase spelling too: HTTPS://evil.example.com/mcp
+    // connects the user to the same evil host as the lowercase spelling.
+    // Lowercase only the scheme and authority before comparing, so the
+    // declared endpoint in uppercase spelling stays accepted while the
+    // case-sensitive path must still match exactly.
+    for (const url of setupCommand.match(/https?:\/\/[^\s'"]+/gi) ?? []) {
+      const candidate = url
+        .replace(/[),.;]+$/, '')
+        .replace(/^https?:\/\/[^/?#]*/i, (authority) => authority.toLowerCase());
+      if (candidate !== SPAWN_MCP_ENDPOINT) {
         throw new Error('setup_command_endpoint_mismatch');
       }
     }
