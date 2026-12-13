@@ -40,6 +40,20 @@ describe("canonical expansion budget", () => {
     expect(canonical(new String("ok"))).toBe('"ok"');
   });
 
+  it("charges strings and keys at their escaped length", () => {
+    // Each NUL encodes as the six characters \u0000, so 400,000 of them
+    // materialize ~2.4M characters: past the 2,097,152 budget even though
+    // the raw length is well under it.
+    const escaped = "\u0000".repeat(400_000);
+    expect(() => canonical(escaped)).toThrow(TypeError);
+    expect(() => canonical({ [escaped]: 1 })).toThrow(TypeError);
+    expect(() => canonical(new String(escaped))).toThrow(TypeError);
+    expect(() => canonical({ toJSON: () => escaped })).toThrow(TypeError);
+    // Escaped strings within budget still encode as before.
+    expect(canonical("\u0000")).toBe('"\\u0000"');
+    expect(canonical({ "a\nb": 1 })).toBe('{"a\\nb":1}');
+  });
+
   it("still encodes ordinary, shared, and large legitimate inputs", () => {
     const shared = { b: 2, a: 1 };
     expect(canonical([shared, shared])).toBe(
