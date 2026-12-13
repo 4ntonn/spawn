@@ -544,6 +544,42 @@ class PolicyTest(unittest.TestCase):
         # A different path under a different signature stays a different object.
         parse_job_request(_job(source_get_url=source))
 
+    def test_a_put_url_may_not_name_the_same_object_with_an_encoded_spelling(self):
+        # Percent-encoding a reserved character or a UTF-8 sequence is a
+        # spelling of the literal path, not a different object: the HTTP
+        # client sends "caf%C3%A9" for a literal "café" and "a%2Bb" names
+        # the "a+b" key. Folding only percent-encoded unreserved
+        # characters let a separately signed PUT land on the source
+        # object under either spelling.
+        for source, put in (
+            (
+                "https://account.r2.cloudflarestorage.com/bucket/caf%C3%A9?X-Amz-Signature=get",
+                "https://account.r2.cloudflarestorage.com/bucket/café?X-Amz-Signature=put",
+            ),
+            (
+                "https://account.r2.cloudflarestorage.com/bucket/a+b?X-Amz-Signature=get",
+                "https://account.r2.cloudflarestorage.com/bucket/a%2Bb?X-Amz-Signature=put",
+            ),
+            (
+                "https://account.r2.cloudflarestorage.com/bucket/?X-Amz-Signature=get",
+                "https://account.r2.cloudflarestorage.com/bucket/%2e?X-Amz-Signature=put",
+            ),
+        ):
+            with self.subTest(put=put):
+                with self.assertRaises(PolicyError):
+                    parse_job_request(_job(source_get_url=source, suggestion_put_url=put))
+        # A genuinely different object stays accepted, and an encoded
+        # slash stays inside its segment rather than naming the
+        # two-segment path.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A9?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A8?X-Amz-Signature=put",
+        ))
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=put",
+        ))
+
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (
             "https://169.254.169.254/latest/meta-data",

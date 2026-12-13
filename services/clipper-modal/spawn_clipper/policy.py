@@ -378,7 +378,13 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     a trailing root dot, the default port, percent-encoded unreserved
     characters and dot segments are likewise spellings of one object, so
     the key folds them; the query and fragment, which carry the
-    authorization rather than the object identity, are dropped.
+    authorization rather than the object identity, are dropped. The same
+    holds for a percent-encoded reserved character or UTF-8 sequence
+    versus its literal spelling ("a%2Bb" / "a+b", "caf%C3%A9" / "café"):
+    the HTTP client sends the encoded form either way, so each segment
+    is decoded to bytes and re-encoded canonically. An encoded slash
+    stays inside its segment ("%2F" is not a separator), so it does not
+    fold onto a two-segment path.
     """
     parsed = _parse_url(url, "REQUEST_INVALID")
     host = (parsed.hostname or "").lower().removesuffix(".")
@@ -389,21 +395,43 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     if port == 443:
         port = None
 
-    def unescape(match: re.Match) -> str:
-        char = chr(int(match.group(1), 16))
-        return char if char in _UNRESERVED else "%" + match.group(1).upper()
+    def decode_segment(segment: str) -> bytes:
+        decoded = bytearray()
+        index = 0
+        while index < len(segment):
+            escape = _PERCENT_ESCAPE.match(segment, index)
+            if escape:
+                decoded.append(int(escape.group(1), 16))
+                index = escape.end()
+            else:
+                decoded.extend(segment[index].encode("utf-8"))
+                index += 1
+        return bytes(decoded)
+
+    def encode_segment(decoded: bytes) -> str:
+        return "".join(
+            chr(byte) if chr(byte) in _UNRESERVED else f"%{byte:02X}"
+            for byte in decoded
+        )
 
     segments: list[str] = []
-    for segment in _PERCENT_ESCAPE.sub(unescape, parsed.path or "/").split("/"):
-        if segment == ".":
+    raw_segments = (parsed.path or "/").split("/")
+    last_was_dot_segment = False
+    for segment in raw_segments:
+        decoded = decode_segment(segment)
+        last_was_dot_segment = decoded in (b".", b"..")
+        if decoded == b".":
             continue
-        if segment == "..":
+        if decoded == b"..":
             if segments:
                 segments.pop()
             continue
-        segments.append(segment)
+        segments.append(encode_segment(decoded))
     path = "/".join(segments)
-    if parsed.path.endswith(("/.", "/..")) and not path.endswith("/"):
+    # A trailing dot segment (literal or percent-encoded) names the
+    # directory itself, like a trailing slash: "/bucket/." and
+    # "/bucket/%2e" are "/bucket/", not "/bucket".
+    if last_was_dot_segment and not path.endswith("/"):
         path += "/"
     if not path.startswith("/"):
         path = "/" + path
