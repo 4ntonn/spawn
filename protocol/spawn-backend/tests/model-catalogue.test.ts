@@ -293,6 +293,26 @@ describe("modelCatalogue executionRoute and outputPriceSummary", () => {
     expect(executionRoute(imageModel, [route])).toBeNull();
   });
 
+  it("strips blank-rendering characters attached to a real modality name", () => {
+    const route = makeRoute();
+    const outputModel = makeModel({
+      architecture: { input_modalities: ["text"], output_modalities: ["text\u200b"] },
+      display: { ...makeModel().display, output_modalities: ["text\u200b"] },
+    });
+    expect(executionRoute(outputModel, [route])).toBe(route);
+    expect(modelAvailability(outputModel, [route])).toBe("Configured in SPAWN");
+    const inputModel = makeModel({
+      architecture: { input_modalities: ["text\u200b"], output_modalities: ["text"] },
+    });
+    expect(executionRoute(inputModel, [route])).toBe(route);
+    expect(modelAvailability(inputModel, [route])).toBe("Configured in SPAWN");
+    const bothModel = makeModel({
+      architecture: { input_modalities: ["text", "text\u200b"], output_modalities: ["text", "text\u200b"] },
+      display: { ...makeModel().display, output_modalities: ["text", "text\u200b"] },
+    });
+    expect(executionRoute(bothModel, [route])).toBe(route);
+  });
+
   it("does not match routes when both sides format to Variable or Unavailable sentinels", () => {
     const variableModel = makeModel({
       display: {
