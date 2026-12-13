@@ -127,7 +127,28 @@ export const creatorClipNode = z
       path: ["captions"],
       message: "Caption exceeds clip bounds",
     },
-  );
+  )
+  // Captions are one burned-in track: two captions covering the same
+  // moment cannot both render, so an overlap leaves which text shows
+  // to the renderer. Adjacent captions (one ending where the next
+  // starts) and out-of-order listings stay allowed.
+  .superRefine((node, ctx) => {
+    for (let i = 0; i < node.captions.length; i++) {
+      const caption = node.captions[i]!;
+      const overlaps = node.captions
+        .slice(0, i)
+        .some(
+          (other) =>
+            caption.from_ms < other.to_ms && other.from_ms < caption.to_ms,
+        );
+      if (overlaps)
+        ctx.addIssue({
+          code: "custom",
+          path: ["captions", i, "from_ms"],
+          message: "Captions must not overlap",
+        });
+    }
+  });
 export const creatorGenerationNode = z
   .object({
     node_id: id,
