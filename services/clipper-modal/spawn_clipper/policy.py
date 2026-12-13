@@ -819,6 +819,14 @@ def parse_render_request(raw: bytes) -> dict:
             validate_captions(clip["captions"], end - start)
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
+            # Karaoke renders only words whose text matches the sentence
+            # captions, and edited sentence text falls back to those
+            # captions. With captions missing, null, or empty neither path
+            # emits anything, so the reviewed words would be silently
+            # dropped from the render; refuse instead, like the other
+            # caption rows admission rejects rather than truncating.
+            if not clip.get("captions"):
+                raise PolicyError("REQUEST_INVALID")
         if "caption_style" in clip:
             clip["caption_style"] = validate_caption_style(clip["caption_style"])
     return payload
