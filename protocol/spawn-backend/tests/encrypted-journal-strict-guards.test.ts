@@ -143,7 +143,7 @@ describe("EncryptedRoomMemory strict scope, CryptoKey, and locator guards", () =
       "encrypt",
       "decrypt",
     ]);
-    const blanks = ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007", "\ufff9"];
+    const blanks = ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007", "\uFFF9", "\u{13430}"];
 
     for (const blank of blanks) {
       const { memory: badKeyMem } = makeFixture(async () => ({ key_ref: blank, key: realKey }));
