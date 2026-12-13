@@ -289,15 +289,46 @@ const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
+const ratioEqual = (a: { numerator: string; denominator: string },
+  b: { numerator: string; denominator: string }) =>
+  ratioAtMost(a, b) && ratioAtMost(b, a);
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
   const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
     result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
     result.conservative_p];
-  return result.status === "descriptive"
-    ? result.reason === null && statistics.every(value => value !== null) &&
-      (terminal ? result.holm_adjusted_p !== null : result.holm_adjusted_p === null)
-    : result.reason !== null && statistics.every(value => value === null) &&
+  // finishContrast/unavailableContrast read counts and observed_mean off
+  // the same pairing: no pairing means zero counts and a null mean, a
+  // pairing means positive counts bounded by the observations. A
+  // descriptive result additionally ran only with at least the frozen
+  // 20 blocks and 20 clusters, and its conservative p/union are the
+  // max/min-max of the block and cluster statistics.
+  const countsConsistent =
+    result.blocks <= result.observations &&
+    result.clusters <= result.observations &&
+    (result.observations === 0) === (result.observed_mean === null) &&
+    (result.observations === 0) === (result.blocks === 0) &&
+    (result.observations === 0) === (result.clusters === 0);
+  if (!countsConsistent) return false;
+  if (result.status !== "descriptive")
+    return result.reason !== null && statistics.every(value => value === null) &&
       result.holm_adjusted_p === null;
+  if (result.reason !== null || statistics.some(value => value === null) ||
+    result.observed_mean === null || result.blocks < 20 ||
+    result.clusters < 20 ||
+    (terminal ? result.holm_adjusted_p === null
+      : result.holm_adjusted_p !== null)) return false;
+  const intervals = [result.block_percentile!, result.block_basic!,
+    result.cluster_percentile!, result.cluster_basic!];
+  const conservativeP = ratioAtMost(result.block_p!, result.cluster_p!)
+    ? result.cluster_p! : result.block_p!;
+  return ratioEqual(result.conservative_p!, conservativeP) &&
+    intervals.every(interval =>
+      ratioAtMost(result.conservative_union!.low, interval.low) &&
+      ratioAtMost(interval.high, result.conservative_union!.high)) &&
+    intervals.some(interval =>
+      ratioEqual(result.conservative_union!.low, interval.low)) &&
+    intervals.some(interval =>
+      ratioEqual(result.conservative_union!.high, interval.high));
 };
 export const historicalInferenceSchema = z.object({
   version: z.literal("spawn.historical-inference.v1"), registration_hash: researchHash,
