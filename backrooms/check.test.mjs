@@ -485,6 +485,37 @@ test("duplicate keys that differ only in internal whitespace are one key", () =>
   assert.deepEqual(checkTemplate(videoTemplate([shot("intro 1"), shot("intro 2")]), "test", "proposed"), []);
 });
 
+test("duplicate keys respelled with compatibility characters are one key", () => {
+  // A fullwidth, circled, fraction or keycap respelling renders as the
+  // plain entry, like the room-name, workflow-tag and look-name keys:
+  // it must not let the same question, heading or shot in twice.
+  const questionErrors = checkTemplate(
+    researchTemplate(["What is X?", "Ｗｈａｔ ｉｓ Ｘ?"]),
+    "test",
+    "proposed",
+  );
+  assert.equal(
+    questionErrors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length,
+    1,
+    `expected duplicate question error: ${JSON.stringify(questionErrors)}`,
+  );
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["Part 1/2", "Part ½", "Part 1", "Part 1️⃣"];
+  assert.equal(
+    checkTemplate(sections, "test", "proposed")
+      .filter((error) => error.includes("must not repeat a section heading")).length,
+    2,
+  );
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  const shotErrors = checkTemplate(videoTemplate([shot("intro 1"), shot("ｉｎｔｒｏ ①")]), "test", "proposed");
+  assert.ok(
+    shotErrors.some((error) => error.includes(".config.shots[1].shot_id") && error.includes("unique")),
+    `expected duplicate shot_id error: ${JSON.stringify(shotErrors)}`,
+  );
+  // Case stays distinct: these keys are not case-folded.
+  assert.deepEqual(checkTemplate(researchTemplate(["What is X?", "what is x?"]), "test", "proposed"), []);
+});
+
 test("sparse template lists are reported, not skipped", () => {
   const questions = researchTemplate(["Only one question?", ,]);
   assert.ok(checkTemplate(questions, "test", "proposed").some((error) => error.includes(".config.questions[1]")), "sparse question");

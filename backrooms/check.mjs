@@ -127,9 +127,16 @@ export function roomNameKey(name) {
 /** Duplicate key for entries that identify a slot, section or shot
  * (research questions, output section headings, shot ids): they render
  * with whitespace collapsed, so internal whitespace runs — a double
- * space, a tab, a non-breaking space — are one key, like room names. */
+ * space, a tab, a non-breaking space — are one key, like room names.
+ * A compatibility respelling (fullwidth letters, a circled digit, a
+ * vulgar fraction, a keycap) renders as the plain entry too, like the
+ * room-name, workflow-tag and look-name keys, so NFKC folds it onto
+ * the plain spelling; case stays distinct. */
 function duplicateTextKey(value) {
-  return value.trim().normalize("NFC").replace(/\s+/gu, " ");
+  return value.trim().normalize("NFKC")
+    .replaceAll("\u2044", "/")
+    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/\s+/gu, " ");
 }
 
 function check(errors, where, condition, message) {
@@ -215,7 +222,7 @@ function checkConfig(errors, where, kind, config) {
       if (!exactKeys(errors, where, config, ["kind", "questions", "citation_policy"])) return;
       if (check(errors, where + ".questions", Array.isArray(config.questions) && config.questions.length >= 1 && config.questions.length <= 16, "must be a list of 1-16 questions")) {
         // Questions identify research slots, so duplicates after trimming,
-        // NFC normalization and internal-whitespace collapsing (like shot
+        // NFKC normalization and internal-whitespace collapsing (like shot
         // ids) would ask the same
         // question twice and waste a slot.
         const questionKeys = config.questions.map((question) =>
@@ -259,7 +266,7 @@ function checkConfig(errors, where, kind, config) {
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
         }
-        // Ids compare after trimming, NFC normalization and internal-
+        // Ids compare after trimming, NFKC normalization and internal-
         // whitespace collapsing, like room names:
         // "intro" and " intro " (or composed/decomposed spellings) are one id,
         // so two shots under them would be ambiguous to anything that trims.
@@ -334,7 +341,7 @@ export function checkTemplate(template, where, status) {
   }
   if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections")) {
     // Headings identify deliverable sections, so duplicates after trimming,
-    // NFC normalization and internal-whitespace collapsing (like shot ids)
+    // NFKC normalization and internal-whitespace collapsing (like shot ids)
     // would be ambiguous.
     const seenSections = new Set();
     for (let i = 0; i < template.output_sections.length; i++) {
