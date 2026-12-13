@@ -19,6 +19,16 @@ describe("external-work request-body guards", () => {
     // Unterminated quoted strings must fail closed rather than swallowing trailing charset params.
     expect(isJsonMediaType('application/json; note="a; charset=iso-8859-1')).toBe(false);
     expect(isJsonMediaType('application/json; note="a\\')).toBe(false);
+    // A malformed or repeated parameter is ambiguous: another parser may read
+    // a different charset than this one, so it fails closed instead of being
+    // skipped. Well-formed extra parameters still pass.
+    expect(isJsonMediaType("application/json; charset=utf-8; charset=utf-8")).toBe(false);
+    expect(isJsonMediaType("application/json; charset=utf-8; CHARSET=iso-8859-1")).toBe(false);
+    expect(isJsonMediaType("application/json; foo bar=iso-8859-1")).toBe(false);
+    expect(isJsonMediaType("application/json; =iso-8859-1")).toBe(false);
+    expect(isJsonMediaType("application/json; boundary")).toBe(false);
+    expect(isJsonMediaType("application/json; charset=utf-8 junk")).toBe(false);
+    expect(isJsonMediaType('application/json; note="a b"; charset=utf-8')).toBe(true);
   });
 
   it("aborts and cancels immediately on a non-Uint8Array stream chunk instead of turning size into NaN", async () => {
