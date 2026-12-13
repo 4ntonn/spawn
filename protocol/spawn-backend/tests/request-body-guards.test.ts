@@ -108,6 +108,34 @@ describe("external-work request-body guards", () => {
     }
   });
 
+  it("maps a rejecting body read to DomainError INVALID_EXTERNAL_BODY instead of leaking the raw stream error", async () => {
+    let released = false;
+    const req = {
+      headers: new Headers(),
+      body: {
+        getReader() {
+          return {
+            async read() {
+              throw new TypeError("terminated");
+            },
+            async cancel() {},
+            releaseLock() {
+              released = true;
+            },
+          };
+        },
+      },
+    } as unknown as Pick<Request, "headers" | "body">;
+
+    await expect(boundedBytes(req, 16)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof DomainError &&
+        err.code === "INVALID_EXTERNAL_BODY" &&
+        err.status === 422,
+    );
+    expect(released).toBe(true);
+  });
+
   it("still throws 413 EXTERNAL_BODY_TOO_LARGE even if reader.cancel() rejects on overflow", async () => {
     let released = false;
     const req = {
