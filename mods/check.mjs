@@ -282,6 +282,10 @@ async function main() {
       let hasPngPlte = false;
       let pngPlteCount = 0;
       let pngPlteLength = 0;
+      let pngTrnsCount = 0;
+      let pngTrnsLength = 0;
+      let pngTrnsMisplaced = false;
+      let pngSawIdat = false;
       let hasPngDuplicateIhdr = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
@@ -339,6 +343,7 @@ async function main() {
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
+          // tRNS must follow PLTE, so a PLTE after tRNS misplaces it.
               // PNG allows exactly one IHDR, as the first chunk (already
               // checked above): a second one anywhere before the closing
               // IEND, before or after IDAT, is not a renderable preview.
@@ -355,13 +360,23 @@ async function main() {
                 // well-sized one.
                 pngPlteCount += 1;
                 pngPlteLength = chunkLength;
+          if (pngTrnsCount > 0) pngTrnsMisplaced = true;
                 if (!hasPngIdat && chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
                   hasPngPlte = true;
                 }
               }
-              if (chunkLength > 0 && chunkType === "IDAT") {
-                hasPngIdat = true;
-              }
+              if (chunkType === "tRNS") {
+          // PNG allows at most one tRNS, after PLTE and before IDAT.
+          // Its length is fixed by color type (checked below), so
+          // record every one instead of only noting a well-sized one.
+          pngTrnsCount += 1;
+          pngTrnsLength = chunkLength;
+          if (pngSawIdat) pngTrnsMisplaced = true;
+        }
+        if (chunkType === "IDAT") {
+          pngSawIdat = true;
+          if (chunkLength > 0) hasPngIdat = true;
+        }
               offset += 12 + chunkLength;
             }
           }
@@ -451,6 +466,14 @@ async function main() {
             header[25] !== 0 &&
             header[25] !== 4 &&
             (header[25] !== 3 || pngPlteLength / 3 <= 2 ** header[24]))) &&
+        pngTrnsCount <= 1 &&
+        !pngTrnsMisplaced &&
+        (pngTrnsCount === 0 ||
+          (header[25] === 0 && pngTrnsLength === 2) ||
+          (header[25] === 2 && pngTrnsLength === 6) ||
+          (header[25] === 3 &&
+            pngTrnsLength >= 1 &&
+            pngTrnsLength <= pngPlteLength / 3)) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&
@@ -502,3 +525,4 @@ function isCliEntry(entryArg = process.argv[1]) {
   }
 }
 if (isCliEntry()) await main();
+    
