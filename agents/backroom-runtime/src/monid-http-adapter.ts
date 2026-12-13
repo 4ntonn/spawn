@@ -176,6 +176,28 @@ function parseProviderJson(text: string): unknown {
  * thousands deep — or a shared-object DAG — cannot throw a raw RangeError
  * out of inspect()/digest paths that promise typed MonidAdapterError
  * failures. A value past either bound is malformed provider data. */
+// The budget bounds the encoded output, so charge a string at its JSON
+// escaped length, not its raw length: a control character encodes as six
+// characters (\u0000), so charging raw length let an escaped payload
+// materialize roughly six times the budget. Count without materializing
+// the escaped form first.
+function jsonStringLength(value: string): number {
+  let length = 2; // the surrounding quotes
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 ||
+        code === 0x0a || code === 0x0c || code === 0x0d) length += 2;
+    else if (code < 0x20) length += 6;
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { length += 2; i++; }
+      else length += 6; // a lone surrogate encodes as \udXXX
+    } else if (code >= 0xdc00 && code <= 0xdfff) length += 6;
+    else length += 1;
+  }
+  return length;
+}
+
 export function canonicalJson(value: unknown): string {
   let budget = 1_000_000;
   const charge = (units: number): void => {
@@ -189,14 +211,14 @@ export function canonicalJson(value: unknown): string {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON depth bound.');
     }
     charge(1);
-    if (typeof input === 'string') charge(input.length);
+    if (typeof input === 'string') charge(jsonStringLength(input));
     if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
     if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
     const record = input as Record<string, unknown>;
     const keys = Object.keys(record).sort();
     return `{${keys
       .map((key) => {
-        charge(key.length);
+        charge(jsonStringLength(key) + 1);
         return `${JSON.stringify(key)}:${encode(record[key], depth + 1)}`;
       })
       .join(',')}}`;
