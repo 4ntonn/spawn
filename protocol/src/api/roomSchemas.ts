@@ -664,6 +664,13 @@ export const workflow = z.object({
         message: "failed workflow steps must include a visible error_code",
       });
     }
+    if (step.state === "succeeded" && step.error_code !== null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "error_code"],
+        message: "succeeded workflow steps must not carry an error_code",
+      });
+    }
   }
 });
 export const association = z
