@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_AUTONOMOUS_MANDATE } from "../autonomous-contracts";
 import {
-  registrationSchema,
+  registrationObjectSchema,
   VERSION as A5,
   digest,
   compareCodeUnits,
@@ -19,7 +19,7 @@ import {
   type Record,
 } from "./domain";
 export const CONTROLS_VERSION = "causal-controls.v2";
-export const controlsRegistrationSchema = registrationSchema
+export const controlsRegistrationSchema = registrationObjectSchema
   .omit({ implementation_version: true, arms: true, fitting: true })
   .extend({
     implementation_version: z.literal(CONTROLS_VERSION),
