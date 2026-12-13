@@ -51,6 +51,15 @@ test("a mixed number or a script position is a different room name", () => {
   assert.notEqual(roomNameKey("Room 1\u00BD"), roomNameKey("Room 11/2"));
   assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x\u2082"));
   assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x2"));
+  // The whole digit may itself use a spelling that folds to the plain
+  // digit (circled, keycap, enclosed ten): it is still one and a half,
+  // not eleven halves.
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+    assert.equal(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 1\u00BD"));
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+    assert.notEqual(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 11/2"));
+  assert.equal(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 10\u00BD"));
+  assert.notEqual(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 101/2"));
 });
 
 test("distinct room names stay distinct", () => {

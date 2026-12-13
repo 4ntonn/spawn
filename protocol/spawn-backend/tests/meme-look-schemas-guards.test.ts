@@ -194,11 +194,20 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     for (const [first, second] of [
       ["Look 1\u00BD", "Look 11/2"],
       ["Look x\u00B2", "Look x\u2082"],
+      ["Look \u2460\u00BD", "Look 11/2"],
+      ["Look 1\ufe0f\u20e3\u00BD", "Look 11/2"],
     ])
       expect(
         memeLookCatalogue.safeParse(catalogue(first, second)).success,
         `${JSON.stringify(first)} vs ${JSON.stringify(second)}`,
       ).toBe(true);
+    // A circled or keycap whole digit is the same mixed number.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+      expect(
+        memeLookCatalogue.safeParse(
+          catalogue(`Look ${whole}\u00BD`, "Look 1\u00BD"),
+        ).success,
+      ).toBe(false);
   });
   it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
     const duplicate = {

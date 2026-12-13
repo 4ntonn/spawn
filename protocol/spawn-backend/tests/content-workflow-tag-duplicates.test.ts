@@ -94,5 +94,19 @@ describe("content workflow tag uniqueness", () => {
       contentWorkflowSaveCommand.safeParse(makeSave(["1/2", "\u00BD"]))
         .success,
     ).toBe(false);
+    // A circled or keycap whole digit is still a mixed number: it
+    // matches the plain spelling and stays distinct from 11/2.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+      expect(
+        contentWorkflowSaveCommand.safeParse(
+          makeSave([`${whole}\u00BD hours`, "1\u00BD hours"]),
+        ).success,
+      ).toBe(false);
+      expect(
+        contentWorkflowSaveCommand.safeParse(
+          makeSave([`${whole}\u00BD hours`, "11/2 hours"]),
+        ).success,
+      ).toBe(true);
+    }
   });
 });

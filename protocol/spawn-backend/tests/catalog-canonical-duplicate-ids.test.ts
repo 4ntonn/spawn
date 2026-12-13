@@ -94,5 +94,18 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
         catalog({ providers: [provider("x\u00B2"), provider("x\u2082")] }),
       ).success,
     ).toBe(true);
+    // A circled or keycap whole digit is still a mixed number.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+      expect(
+        contentWorkflowCatalog.safeParse(
+          catalog({ native_presets: [`clip ${whole}\u00BD`, "clip 1\u00BD"] }),
+        ).success,
+      ).toBe(false);
+      expect(
+        contentWorkflowCatalog.safeParse(
+          catalog({ native_presets: [`clip ${whole}\u00BD`, "clip 11/2"] }),
+        ).success,
+      ).toBe(true);
+    }
   });
 });
