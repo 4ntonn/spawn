@@ -2,7 +2,7 @@ import { isCliEntry } from './cli-entry.mjs';
 import { createHash } from 'node:crypto';
 import { lstat, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { parseManifestJson, readRegularFileBoundedWithIdentity } from '../../connectors/check-catalog.mjs';
+import { parseManifestJson, readRegularFileBounded, readRegularFileBoundedWithIdentity } from '../../connectors/check-catalog.mjs';
 
 const MANIFEST_BYTES = 256 * 1024;
 const FILE_BYTES = 8 * 1024 * 1024;
