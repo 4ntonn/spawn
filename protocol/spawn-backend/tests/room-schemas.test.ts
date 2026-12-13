@@ -123,7 +123,7 @@ describe("workflow step budget caps are numeric micro-USD", () => {
 
 describe("failed workflow steps carry an error_code", () => {
   it("rejects a failed step with a missing or blank-rendering error_code", () => {
-    for (const error_code of [null, "", " ", "\u200b", "\u2800"]) {
+    for (const error_code of [null, "", " ", "\u200b", "\u2800", "\uFFF9", "\u{13430}", "\u0000"]) {
       const parsed = workflow.safeParse(
         makeWorkflow({
           state: "failed",
