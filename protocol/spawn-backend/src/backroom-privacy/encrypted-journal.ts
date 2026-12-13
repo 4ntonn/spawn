@@ -85,7 +85,7 @@ async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}]/gu;
 function visibleText(x: unknown): x is string {
   return typeof x === 'string' && x.replace(BLANK_RENDERING, '').length > 0;
 }

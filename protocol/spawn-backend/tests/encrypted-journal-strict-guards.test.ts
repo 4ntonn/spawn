@@ -138,18 +138,54 @@ describe("EncryptedRoomMemory strict scope, CryptoKey, and locator guards", () =
     ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
   });
 
-  it("rejects whitespace, blank-rendering, and control-only key_ref and object locator fields", async () => {
+  it("rejects whitespace, blank-rendering, control-only, and format-only key_ref and object locator fields", async () => {
     const realKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
       "decrypt",
     ]);
-    const blanks = ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007"];
+    const blanks = ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007", "\ufff9"];
 
     for (const blank of blanks) {
       const { memory: badKeyMem } = makeFixture(async () => ({ key_ref: blank, key: realKey }));
       await expect(
         badKeyMem.write("actor-1", SCOPE, new TextEncoder().encode("secret")),
       ).rejects.toThrow("PRIVATE_ROOM_MEMORY_KEY_INVALID");
+
+      const badVersionBlobs: PrivateBlobStore = {
+        async put(key) {
+          return { key, version: blank, etag: "e1" };
+        },
+        async get() {
+          throw new Error("NOT_FOUND");
+        },
+      };
+      const badVersionMem = new EncryptedRoomMemory<string>(
+        badVersionBlobs,
+        { resolve: async () => ({ key_ref: "key-v1", key: realKey }) },
+        { decodeAndVerify: async (bytes) => new TextDecoder().decode(bytes) },
+        strictCanonical,
+      );
+      await expect(
+        badVersionMem.write("actor-1", SCOPE, new TextEncoder().encode("secret")),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
+
+      const badEtagBlobs: PrivateBlobStore = {
+        async put(key) {
+          return { key, version: "v1", etag: blank };
+        },
+        async get() {
+          throw new Error("NOT_FOUND");
+        },
+      };
+      const badEtagMem = new EncryptedRoomMemory<string>(
+        badEtagBlobs,
+        { resolve: async () => ({ key_ref: "key-v1", key: realKey }) },
+        { decodeAndVerify: async (bytes) => new TextDecoder().decode(bytes) },
+        strictCanonical,
+      );
+      await expect(
+        badEtagMem.write("actor-1", SCOPE, new TextEncoder().encode("secret")),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
     }
 
     const { memory } = makeFixture(async () => ({ key_ref: "key-v1", key: realKey }));
