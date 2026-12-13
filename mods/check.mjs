@@ -268,14 +268,34 @@ async function main() {
         const handle = await open(join(dir, preview.name), "r");
         try {
           size = (await handle.stat()).size;
-          const buffer = Buffer.alloc(33);
-          const { bytesRead } = await handle.read(buffer, 0, 33, 0);
-          header = buffer.subarray(0, bytesRead);
-          if (size >= 12) {
-            const tailBuffer = Buffer.alloc(12);
-            const tailRead = await handle.read(tailBuffer, 0, 12, size - 12);
-            tail = tailBuffer.subarray(0, tailRead.bytesRead);
-          }
+          // Serve the header, tail and chunk-header reads below from one
+          // sliding 64 KiB window. Awaiting an 8-byte file read per chunk
+          // header made a 4.8 MB preview with 400,000 zero-length
+          // ancillary chunks take over 5 s to check (one awaited syscall
+          // per chunk), so a small contributor-supplied preview could
+          // stall the checker and CI. The window slides on a jump over
+          // chunk data, so a large preview is still never loaded whole,
+          // and every read returns exactly the bytes the direct read did
+          // (short at end of file).
+          let windowStart = -1;
+          let windowBytes = Buffer.alloc(0);
+          const readAt = async (offset, length) => {
+            if (offset < windowStart || offset + length > windowStart + windowBytes.length) {
+              const want = Math.max(65_536, length);
+              const buffer = Buffer.alloc(want);
+              let filled = 0;
+              while (filled < want) {
+                const { bytesRead } = await handle.read(buffer, filled, want - filled, offset + filled);
+                if (bytesRead === 0) break;
+                filled += bytesRead;
+              }
+              windowStart = offset;
+              windowBytes = buffer.subarray(0, filled);
+            }
+            return windowBytes.subarray(offset - windowStart, offset - windowStart + length);
+          };
+          header = await readAt(0, 33);
+          if (size >= 12) tail = await readAt(size - 12, 12);
           // A PNG signature + IHDR + IEND carries no image data: require a
           // non-empty IDAT chunk before the closing IEND, walking chunk
           // headers from just after IHDR (offset 33) so ancillary chunks may
@@ -283,9 +303,8 @@ async function main() {
           if (preview.name === "preview.png" && header.length >= 33) {
             let offset = 33;
             while (offset + 8 <= size - 12) {
-              const chunk = Buffer.alloc(8);
-              const chunkRead = await handle.read(chunk, 0, 8, offset);
-              if (chunkRead.bytesRead < 8) break;
+              const chunk = await readAt(offset, 8);
+              if (chunk.length < 8) break;
               const chunkLength = chunk.readUInt32BE(0);
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
@@ -318,16 +337,14 @@ async function main() {
             const vp8xLength = header.readUInt32LE(16);
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
-              const chunk = Buffer.alloc(8);
-              const chunkRead = await handle.read(chunk, 0, 8, offset);
-              if (chunkRead.bytesRead < 8) break;
+              const chunk = await readAt(offset, 8);
+              if (chunk.length < 8) break;
               const chunkLength = chunk.readUInt32LE(4);
               if (offset + 8 + chunkLength > size) break;
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
-                const head = Buffer.alloc(10);
-                const headRead = await handle.read(head, 0, Math.min(10, chunkLength), offset + 8);
-                if (webpImageChunkOk(chunkType, head.subarray(0, headRead.bytesRead), chunkLength)) {
+                const head = await readAt(offset + 8, Math.min(10, chunkLength));
+                if (webpImageChunkOk(chunkType, head, chunkLength)) {
                   hasWebpImageChunk = true;
                   break;
                 }
@@ -336,16 +353,14 @@ async function main() {
                 const frameEnd = offset + 8 + chunkLength;
                 let subOffset = offset + 8 + 16;
                 while (subOffset + 8 <= frameEnd) {
-                  const subChunk = Buffer.alloc(8);
-                  const subRead = await handle.read(subChunk, 0, 8, subOffset);
-                  if (subRead.bytesRead < 8) break;
+                  const subChunk = await readAt(subOffset, 8);
+                  if (subChunk.length < 8) break;
                   const subLength = subChunk.readUInt32LE(4);
                   if (subOffset + 8 + subLength > frameEnd) break;
                   const subType = subChunk.toString("ascii", 0, 4);
                   if (["VP8 ", "VP8L"].includes(subType)) {
-                    const head = Buffer.alloc(10);
-                    const headRead = await handle.read(head, 0, Math.min(10, subLength), subOffset + 8);
-                    if (webpImageChunkOk(subType, head.subarray(0, headRead.bytesRead), subLength)) {
+                    const head = await readAt(subOffset + 8, Math.min(10, subLength));
+                    if (webpImageChunkOk(subType, head, subLength)) {
                       hasWebpImageChunk = true;
                       break;
                     }

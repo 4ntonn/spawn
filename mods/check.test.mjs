@@ -831,6 +831,65 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
   }
 });
 
+test("CLI walks a preview with many tiny chunks without a read per chunk", () => {
+  // The PNG/WebP walks awaited one 8-byte file read per chunk header, so a
+  // 4.8 MB preview carrying 400,000 zero-length ancillary chunks before
+  // its IDAT took ~12 s to check (one awaited syscall per chunk) — a
+  // contributor-supplied preview could stall the checker and CI with a
+  // small file. Chunk headers must be served from a buffered window.
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-walk-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    // Zero-length tEXt chunk (length, type, CRC); the walk does not verify
+    // ancillary CRCs, it only steps over chunk headers to find the IDAT.
+    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        Buffer.concat(Array.from({ length: 400_000 }, () => tinyPngChunk)),
+        validPng.subarray(33),
+      ]),
+    );
+    const png = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    assert.equal(png.status, 0, png.stderr || String(png.error));
+    rmSync(join(modDir, "preview.png"));
+    // Same shape for WebP: VP8X, then 400,000 zero-length unknown chunks,
+    // then the VP8L image chunk.
+    const vp8x = Buffer.from([
+      0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    const tinyWebpChunk = Buffer.from([0x58, 0x58, 0x58, 0x58, 0, 0, 0, 0]);
+    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]);
+    const body = Buffer.concat([
+      Buffer.from("WEBP"),
+      vp8x,
+      Buffer.concat(Array.from({ length: 400_000 }, () => tinyWebpChunk)),
+      vp8l,
+    ]);
+    const riff = Buffer.alloc(8);
+    riff.write("RIFF", 0, "ascii");
+    riff.writeUInt32LE(body.length, 4);
+    writeFileSync(join(modDir, "preview.webp"), Buffer.concat([riff, body]));
+    const webp = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+      timeout: 5_000,
+    });
+    assert.equal(webp.status, 0, webp.stderr || String(webp.error));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI rejects duplicate JSON keys instead of validating only the last value", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-duplicate-keys-"));
   try {
