@@ -271,7 +271,11 @@ export const acceptanceSchema = z
   .strict()
   .refine((v) => v.expires_at > v.issued_at);
 
-export const artifactManifestSchema = z
+// The object shape without the uniqueness refine below, for
+// validateCandidateManifest: it parses this shape so its own
+// MANIFEST_DUPLICATE / CHECK_DUPLICATE asserts keep firing with
+// their established codes instead of COMMISSION_CONTRACT_INVALID.
+export const artifactManifestBaseSchema = z
   .object({
     schema_version: z.literal("commission_manifest.v1"),
     order_id: identifier,
@@ -318,8 +322,9 @@ export const artifactManifestSchema = z
       .min(1)
       .max(32),
   })
-  .strict()
-  .refine(
+  .strict();
+
+export const artifactManifestSchema = artifactManifestBaseSchema.refine(
     // validateCandidateManifest refuses these as MANIFEST_DUPLICATE /
     // CHECK_DUPLICATE: one deliverable delivered twice, one artifact
     // delivering two deliverables, or one acceptance test checked
@@ -332,7 +337,7 @@ export const artifactManifestSchema = z
         manifest.items.length &&
       new Set(manifest.checks.map((check) => check.acceptance_test)).size ===
         manifest.checks.length,
-  );
+);
 
 export const reviewSchema = z
   .object({
