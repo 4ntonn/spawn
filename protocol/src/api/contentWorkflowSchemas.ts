@@ -207,8 +207,29 @@ const storedEvaluationNotes = z.string().refine((value) => {
   const length = value.trim().length;
   return length >= 1 && length <= 2_000;
 });
+// A fresh evaluation's reviewer must name someone: an owner_id made only of
+// blank-rendering fillers (Default_Ignorable / U+2800 / White_Space / Cc /
+// U+FFF9-U+FFFB / U+13430-U+1343F, which trim() does not strip) identifies
+// no reviewer. Stored evaluations pass the previous plain rule explicitly
+// below, so a historically stored blank-rendering owner_id is still read back.
+const visibleOwnerId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) =>
+      value
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          "",
+        )
+        .trim().length > 0,
+    { message: "Text must contain visible characters" },
+  );
 const contentWorkflowEvaluationBase = (
   notes: z.ZodType<string>,
+  ownerId: z.ZodType<string> = visibleOwnerId,
 ) =>
   z
   .object({
@@ -225,7 +246,7 @@ const contentWorkflowEvaluationBase = (
     reviewer: z
       .object({
         kind: z.literal("owner"),
-        owner_id: z.string().trim().min(1).max(200),
+        owner_id: ownerId,
       })
       .strict(),
     evidence_class: z.literal("server_recorded_run_with_manual_review"),
@@ -261,6 +282,7 @@ export const contentWorkflowEvaluation =
  * must not. Stored evaluations are returned byte for byte. */
 export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase(
   storedEvaluationNotes,
+  z.string().trim().min(1).max(200),
 );
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
