@@ -22,15 +22,36 @@ export const workDecisionCapabilities = [
 ] as const;
 export type WorkDecisionCapability = (typeof workDecisionCapabilities)[number];
 
+// trim().min(1) alone accepts text made only of blank-rendering fillers
+// (zero-width space, braille blank, format controls): an unmet requirement
+// or rationale that renders as nothing names no requirement and gives no
+// reason, so it must contain visible text.
+const BLANK_RENDERING_ALL =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleText = (max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((value) => value.replace(BLANK_RENDERING_ALL, "").length > 0, message);
+
 /** Model-authored requirement analysis, never authority or factual readiness. */
 export const nativeWorkRequirementAnalysis = z
   .object({
     // The advertised strict schema is {type:"array", maxItems:4, items:{enum}}
     // without uniqueItems, so a repeated capability is a conforming answer.
     required_capabilities: z.array(z.enum(workDecisionCapabilities)).max(4),
-    unmet_requirements: z.array(z.string().trim().min(1).max(512)).max(6),
+    unmet_requirements: z
+      .array(
+        visibleText(
+          512,
+          "unmet_requirements entry must contain visible text",
+        ),
+      )
+      .max(6),
     requires_additional_authority: z.boolean(),
-    rationale: z.string().trim().min(1).max(1024),
+    rationale: visibleText(1024, "rationale must contain visible text"),
   })
   .strict();
 export type NativeWorkRequirementAnalysis = z.infer<
