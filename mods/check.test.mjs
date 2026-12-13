@@ -1053,6 +1053,63 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
   }
 });
 
+test("CLI rejects a preview PNG whose chunks do not end at the closing IEND", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-walk-end-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const beforeIend = validPng.subarray(0, validPng.length - 12);
+    const iend = validPng.subarray(validPng.length - 12);
+    // Zero-length tEXt chunk (length, type, CRC).
+    const textChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Each file keeps a real IDAT and a closing IEND, so only the bytes
+    // the chunk walk cannot account for before that IEND can refuse it.
+    for (const [name, png] of [
+      [
+        "junk bytes between IDAT and IEND",
+        Buffer.concat([beforeIend, Buffer.from("junkjunk"), iend]),
+      ],
+      [
+        "one padding byte between IDAT and IEND",
+        Buffer.concat([beforeIend, Buffer.from([0]), iend]),
+      ],
+      [
+        "an early IEND before a tEXt chunk and the closing IEND",
+        Buffer.concat([beforeIend, iend, textChunk, iend]),
+      ],
+      [
+        "a tEXt header declaring data past the closing IEND",
+        Buffer.concat([beforeIend, Buffer.from([0, 0, 0, 100, 0x74, 0x45, 0x58, 0x74]), iend]),
+      ],
+      [
+        "a tEXt chunk declaring two data bytes but carrying one",
+        Buffer.concat([beforeIend, Buffer.from([0, 0, 0, 2, 0x74, 0x45, 0x58, 0x74, 0x61]), iend]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    // A well-formed tEXt chunk after IDAT ends exactly at the closing
+    // IEND, so the walk accounts for every byte and the preview passes.
+    writeFileSync(join(modDir, "preview.png"), Buffer.concat([beforeIend, textChunk, iend]));
+    const control = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(control.status, 0, control.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("CLI walks a preview with many tiny chunks without a read per chunk", () => {
   // The PNG/WebP walks awaited one 8-byte file read per chunk header, so a
   // 4.8 MB preview carrying 400,000 zero-length ancillary chunks before
