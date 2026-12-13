@@ -257,4 +257,36 @@ describe("BullBaseSettlementWalletJournal strict boolean mandate enforcement", (
     const req = journal.prepare(id, "refund", { ...terminalGas }, "7000", okMandate);
     expect(journal.read(id)?.request.request_id).toBe(req.request_id);
   });
+
+  it("maps throwing mandate.allows, revoked Proxy mandates, and throwing/invalid clocks to typed DomainError", async () => {
+    await fund();
+
+    const throwingAllows = {
+      ...okMandate,
+      allows: () => {
+        throw new Error("mandate store offline");
+      },
+    };
+    expect(() => journal.prepare(id, "refund", terminalGas, "7000", throwingAllows)).toThrow(
+      expect.objectContaining({ code: "BULL_WALLET_MANDATE_REQUIRED", status: 409 }),
+    );
+
+    const revoked = Proxy.revocable(okMandate, {});
+    revoked.revoke();
+    expect(() => journal.prepare(id, "refund", terminalGas, "7000", revoked.proxy)).toThrow(
+      expect.objectContaining({ code: "BULL_WALLET_MANDATE_REQUIRED", status: 409 }),
+    );
+
+    const badClock = new BullBaseSettlementWalletJournal(sql, (fn) => sql.transaction(fn), () => Number.NaN);
+    expect(() => badClock.prepare(id, "refund", terminalGas, "7000", okMandate)).toThrow(
+      expect.objectContaining({ code: "BULL_WALLET_CLOCK_INVALID", status: 500 }),
+    );
+
+    const throwingClock = new BullBaseSettlementWalletJournal(sql, (fn) => sql.transaction(fn), () => {
+      throw new Error("clock unavailable");
+    });
+    expect(() => throwingClock.prepare(id, "refund", terminalGas, "7000", okMandate)).toThrow(
+      expect.objectContaining({ code: "BULL_WALLET_CLOCK_INVALID", status: 500 }),
+    );
+  });
 });
