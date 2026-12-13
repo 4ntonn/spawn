@@ -734,7 +734,22 @@ export const characterJob = z
       "released",
     ]),
   })
-  .strict();
+  .strict()
+  // Settlement is the act of charging the actual amount against the hold:
+  // a reservation (or its bank mirror) that already reads settled while
+  // actual_micro_usd is still null states that funds moved without naming
+  // the amount that moved, and no other field carries it. An unsettled
+  // job may legitimately not know its actual amount yet.
+  .refine(
+    (value) =>
+      (value.reservation !== "settled" && value.bank_state !== "settled") ||
+      value.actual_micro_usd !== null,
+    {
+      path: ["actual_micro_usd"],
+      message:
+        "Settled character job reservation must carry actual_micro_usd",
+    },
+  );
 export const characterStatus = z
   .object({ workflow: characterWorkflow, job: characterJob.nullable() })
   .strict()
