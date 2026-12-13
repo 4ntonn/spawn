@@ -76,7 +76,7 @@ function validateRunRecord(
     pipeline_id?: unknown;
     state?: unknown;
     cancellation_pending?: unknown;
-    automation?: { next_attempt_at?: unknown };
+    automation?: { state?: unknown; next_attempt_at?: unknown };
   };
   assert(
     run.run_id === undefined || run.run_id === id,
@@ -108,6 +108,24 @@ function validateRunRecord(
         run.state === "cancelled") &&
       run.cancellation_pending !== true &&
       typeof next === "number"
+    ),
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+// Fresh write admission: only "ready" automation carries a next
+  // attempt. The continuation writer stores blocked_authority,
+  // blocked_review and outcome_unknown with next_attempt_at null and
+  // deletes the schedule row, and "finished" is the settled default;
+  // put() below schedules purely from the timestamp, so admitting one
+  // of those states with a timestamp would resurrect due work the
+  // automation state says must not run. Retained bodies stay readable.
+  assert(
+    !(
+      typeof next === "number" &&
+      (run.automation?.state === "blocked_authority" ||
+        run.automation?.state === "blocked_review" ||
+        run.automation?.state === "outcome_unknown" ||
+        run.automation?.state === "finished")
     ),
     "CREATOR_RECORD_INVALID",
     422,
