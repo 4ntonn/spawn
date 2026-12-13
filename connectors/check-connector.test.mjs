@@ -1264,3 +1264,49 @@ test('rejects https hosts that are not valid DNS hostnames', () => {
     );
   }
 });
+
+test('rejects https hosts whose final label cannot be a delegated TLD', () => {
+  // The invalid-DNS-name gate checked every label against the generic
+  // label grammar, so a final label that cannot be a delegated TLD
+  // passed: TLDs are letters only (ccTLD/gTLD) or xn-- punycode, hence
+  // example.x, example.c0m, example.1a and example.co-m can never
+  // resolve publicly or carry a publicly trusted certificate.
+  for (const uri of [
+    'https://example.x/callback',
+    'https://example.c0m/callback',
+    'https://example.1a/callback',
+    'https://example.co-m/callback',
+    'https://example.c0m./callback',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ),
+      /redirect_uri_https_host_invalid/,
+      uri,
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ docs_url: 'https://example.c0m/docs' }),
+      ALLOWED_SCOPES,
+    ),
+    /docs_url_invalid/,
+  );
+  // Digit-bearing subdomains, two-letter TLDs and punycode TLDs stay valid.
+  for (const uri of [
+    'https://123.example.com/callback',
+    'https://example.co/callback',
+    'https://example.xn--p1ai/callback',
+  ]) {
+    assert.equal(
+      validateConnectorManifest(
+        makeManifest({ loopback_port_mode: 'none', redirect_uris: [uri] }),
+        ALLOWED_SCOPES,
+      ).redirect_count,
+      1,
+      uri,
+    );
+  }
+});
