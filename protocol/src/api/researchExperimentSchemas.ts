@@ -131,9 +131,10 @@ export const researchPreregistration = z.object({
     // validator in spawn-backend/src/core/research-experiment-record.ts
     // enforces the same RESEARCH_DUPLICATE_* invariants, but a record
     // parsed through this schema alone must not accept them either.
-    // controls/matching stay out on purpose: a duplicate there is a
-    // coverage failure the domain validator reports with its dedicated
-    // RESEARCH_CONTROL_COVERAGE / RESEARCH_MATCHING_COVERAGE errors.
+    // controls/matching coverage is checked below instead: a duplicate
+    // there is a coverage failure the domain validator reports with its
+    // dedicated RESEARCH_CONTROL_COVERAGE / RESEARCH_MATCHING_COVERAGE
+    // errors, so the schema tags those issues with the domain codes.
     const checkUnique = <T>(
       items: readonly T[],
       keyOf: (item: T) => string,
@@ -326,6 +327,17 @@ export const researchPreregistration = z.object({
             params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
           });
       }
+    }
+    if (
+      new Set(value.controls.map((item) => item.control)).size !==
+      value.controls.length
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["controls"],
+        message: "controls must name each control exactly once",
+        params: { researchCode: "RESEARCH_CONTROL_COVERAGE" },
+      });
     }
     if (
       new Set(value.matching.map((item) => item.dimension)).size !==
