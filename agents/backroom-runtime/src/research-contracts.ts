@@ -90,7 +90,8 @@ export const researchReplySchema = v.pipe(
     output_tokens: nonNegativeSafeInteger,
     accounting: v.picklist(['settled', 'held']),
   }),
-  v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens)),
+  v.check(reply => Number.isSafeInteger(reply.input_tokens + reply.output_tokens) &&
+    (reply.accounting !== 'settled' || reply.output_tokens > 0)),
 );
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
