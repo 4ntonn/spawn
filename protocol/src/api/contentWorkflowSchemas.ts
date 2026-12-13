@@ -474,9 +474,18 @@ export const comfyGraphInspection = z
       .array(visibleText(500))
       .min(1)
       .max(10)
-      .refine((items) => new Set(items).size === items.length, {
-        message: "Duplicate limitation entry in comfyGraphInspection",
-      }),
+      // Limitations are display text like tags, so uniqueness compares
+      // the same rendering fold (workflowTagKey): an internal
+      // whitespace run, a tab, a decomposed accent, an embedded
+      // invisible format character, or a compatibility spelling must
+      // not let the same limitation sit twice in the list.
+      .refine(
+        (items) =>
+          new Set(items.map(workflowTagKey)).size === items.length,
+        {
+          message: "Duplicate limitation entry in comfyGraphInspection",
+        },
+      ),
   })
   .strict()
   .superRefine((inspection, ctx) => {

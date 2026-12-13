@@ -41,6 +41,33 @@ describe("comfyGraphInspection.limitations uniqueness", () => {
       expect(parsed.error.issues[0]?.path).toEqual(["limitations"]);
     }
   });
+  it("rejects limitations that differ only in rendering", () => {
+    // Limitations are display text, so two spellings that render as one
+    // entry are one entry — the same rule workflow tags and room
+    // questions already apply. Exact-string comparison let an internal
+    // whitespace run, a tab, a decomposed accent, an embedded
+    // zero-width space, or a fullwidth spelling sit beside the
+    // original as a second, identical-looking limitation.
+    for (const variant of [
+      "Offline  inspection only.",
+      "Offline\tinspection only.",
+      "Offline inspection only.\u200b",
+      "\uFF2Fffline inspection only.",
+      "Cafe\u0301 nodes unverified.",
+    ]) {
+      const original = variant.startsWith("Cafe")
+        ? "Caf\u00e9 nodes unverified."
+        : "Offline inspection only.";
+      const parsed = comfyGraphInspection.safeParse(
+        makeInspection([original, variant]),
+      );
+      expect(parsed.success, variant).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path).toEqual(["limitations"]);
+      }
+    }
+  });
+
     it("rejects empty or whitespace-only limitations", () => {
       for (const blank of ["", "   "]) {
         const parsed = comfyGraphInspection.safeParse(makeInspection([blank]));

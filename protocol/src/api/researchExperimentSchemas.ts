@@ -666,6 +666,28 @@ const analysis = z.object({
   }
 });
 
+// Limitations are display text, so two spellings that render as one
+// entry are one entry — the same fold workflow tags apply
+// (workflowTagKey in contentWorkflowSchemas): composed/decomposed
+// Unicode, a compatibility spelling (fullwidth letters, a circled or
+// keycap digit, a vulgar fraction — hence NFKC, with the fraction
+// slash U+2044 folded back to "/" and the keycap mark U+20E3
+// stripped), a whitespace run, and embedded invisible format
+// characters must not let the same limitation sit twice in the
+// record. Exact-string comparison let all of those through.
+const limitationKey = (value: string): string =>
+  value
+    .normalize("NFKC")
+    .replace(/[\t\n\v\f\r\u0085]/gu, " ")
+    .replace(
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
+      "",
+    )
+    .replace(/\s+/gu, " ")
+    .trim()
+    .normalize("NFKC")
+    .replaceAll("\u2044", "/");
+
 export const researchExperimentRecord = z.object({
   schema_version: z.literal("spawn.research-experiment.v1"),
   preregistration: researchPreregistration,
@@ -688,9 +710,12 @@ export const researchExperimentRecord = z.object({
     .array(text)
     .min(1)
     .max(64)
-    .refine((items) => new Set(items).size === items.length, {
-      message: "Duplicate limitation entry in researchExperimentRecord",
-    }),
+    .refine(
+      (items) => new Set(items.map(limitationKey)).size === items.length,
+      {
+        message: "Duplicate limitation entry in researchExperimentRecord",
+      },
+    ),
 })
   .strict()
   .superRefine((value, ctx) => {
