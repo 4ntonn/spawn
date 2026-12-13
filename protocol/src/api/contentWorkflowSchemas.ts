@@ -152,7 +152,7 @@ const visibleText = (max: number) =>
     .trim()
     .min(1)
     .max(max)
-    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800]/gu, "").trim().length > 0, {
+    .refine((value) => value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0, {
       message: "Text must contain visible characters",
     });
 const workflowTags = z
