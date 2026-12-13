@@ -59,6 +59,32 @@ describe('createEconomyReadOnlyService media type and content-encoding guards', 
     expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses malformed or repeated media-type parameters, like the commissioning and external-work readers', async () => {
+    const f = fixture();
+    for (const contentType of [
+      'application/json; boundary',
+      'application/json; foo bar=iso-8859-1',
+      'application/json; =utf-8',
+      'application/json; charset=utf-8; charset=utf-8',
+      'application/json; charset=utf-8; CHARSET=UTF-8',
+      'application/json; note="unterminated',
+      'application/json; charset=utf-8 junk',
+    ]) {
+      const res = await f.service.fetch(labelledRequest({ 'content-type': contentType }));
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({ error: { code: 'INVALID_ECONOMY_READ_REQUEST' } });
+    }
+    expect(f.getGenesisHash).not.toHaveBeenCalled();
+    // A quoted parameter value may contain ';' and '=' without becoming a
+    // charset parameter of its own.
+    const res = await f.service.fetch(labelledRequest({
+      'content-type': 'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
+    }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ data: GENESIS });
+    expect(f.getGenesisHash).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps accepting an unlabelled request from an existing internal caller', async () => {
     const f = fixture();
     const stream = new ReadableStream({
