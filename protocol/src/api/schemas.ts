@@ -442,6 +442,21 @@ export const task = z.object({
     path: ["run", "agent_id"],
     message: "task.run.agent_id must match task.agent_id",
   },
+).refine(
+  // task.output mirrors the embedded run's output (the same one-result
+  // rule run.usage follows against the top-level amounts): a payload
+  // carrying both spellings must not publish two different results for
+  // one task depending on which field a reader renders. A null or
+  // omitted side is a not-yet-copied placeholder, not a second result,
+  // so only two stated non-null outputs can disagree.
+  (value) =>
+    value.output == null ||
+    value.run.output == null ||
+    value.output === value.run.output,
+  {
+    path: ["output"],
+    message: "task.output must match task.run.output",
+  },
 );
 // An event identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: actor_agent_id / run_id / attempt_id
