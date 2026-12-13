@@ -61,13 +61,13 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   if (zeroWidth.test(value) || (allowWordBreak && !value.replaceAll("\u200b", "").trim())) errors.push(`${at}: no zero-width characters`);
   // The allowed joiners (U+200C/U+200D) and other default-ignorable format
   // characters render as nothing on their own, as do the blank fillers
-  // outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0
-  // Hangul fillers): a name or description made only of them passes the
-  // non-empty check above yet displays blank in the catalogue. Strip them
+  // outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul fillers, U+FFF9-U+FFFB
+  // interlinear annotation anchors and U+13430-U+1343F Egyptian hieroglyph format controls): a name or
+  // description made only of them passes the non-empty check above yet displays blank in the catalogue. Strip them
   // from a validation copy only, so joiners inside visible text (Persian
   // and Arabic shaping, emoji sequences) keep working. Same rule as
   // protocol's knowledge-release label guard.
-  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim())
+  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
     errors.push(`${at}: must contain visible text`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
@@ -160,12 +160,12 @@ export function checkManifest(m, at = "mod.json") {
     errors.push(`${at}.name: no invisible mathematical operators`);
   // The same display-spoof applies to the other purely invisible format
   // characters with no shaping or bidi role in a name: U+00AD soft hyphen,
-  // U+034F combining grapheme joiner and U+180E Mongolian vowel separator
+  // U+034F combining grapheme joiner, U+180E Mongolian vowel separator, U+13430-U+1343F
   // render as nothing inside visible text, so "Neon\u00adKaraoke" displays
   // as a different catalogue name than the one validated, and distinct
   // manifests collide on the same rendered name. (U+200C/U+200D stay
   // allowed above: real scripts and emoji sequences need them.)
-  if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
+  if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
     errors.push(`${at}.name: no invisible format characters`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
