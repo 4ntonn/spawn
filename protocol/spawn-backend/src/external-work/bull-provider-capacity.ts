@@ -124,7 +124,15 @@ export function activeBullOrders(sql: SqlLike, seller: string) {
 }
 
 export function bullOrderCapacityHeld(sql: SqlLike, orderId: string): boolean | null {
-  if (hasTable(sql, "bull_x402_nonce_journal")) {
+  const shared = hasTable(sql, "bull_x402_nonce_journal");
+  if (!hasTable(sql, "bull_funded_orders")) {
+    // Mirror activeBullOrders: a shared journal without the funded-order
+    // table is unverifiable capacity, never a raw SQL error; with neither
+    // table there is simply no such order.
+    if (shared) throw new DomainError("BULL_PROVIDER_CAPACITY_UNVERIFIED", 409);
+    return null;
+  }
+  if (shared) {
     const row = rows<IndexedOriginal & { held: number }>(sql,
       "SELECT " + indexedColumns + ", CASE WHEN " + openOrder + " THEN 1 ELSE 0 END AS held FROM bull_funded_orders WHERE order_id=?",
       orderId)[0];
