@@ -279,6 +279,7 @@ async function main() {
       // header too, and for PNG the closing IEND chunk at the end of file.
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
+  let pngChunkWalkEnd = -1;
       let hasPngPlte = false;
       let pngPlteCount = 0;
       let pngPlteLength = 0;
@@ -364,6 +365,7 @@ async function main() {
               }
               offset += 12 + chunkLength;
             }
+        pngChunkWalkEnd = offset;
           }
           // A lone VP8X canvas header carries no image data: walk the
           // subchunks after it (RIFF chunks pad to even sizes) and require
@@ -441,7 +443,7 @@ async function main() {
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        hasPngIdat && !hasPngDuplicateIhdr &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr &&
         (header[25] !== 3 || hasPngPlte) &&
         pngPlteCount <= 1 &&
         (pngPlteCount === 0 ||
