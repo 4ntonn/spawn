@@ -541,6 +541,31 @@ function planReferencesValid(plan: z.infer<typeof planSchema>): boolean {
   return plan.steps.every((step) => visit(step.step_id));
 }
 
+function researchSynthesisValid(
+  plan: z.infer<typeof planSchema>,
+  contract: CoordinatorPlanOutputContract,
+): boolean {
+  if (contract.room_kind !== "research") return true;
+  const roleByKey = new Map(
+    plan.specialists.map((entry) => [entry.key, entry.role]),
+  );
+  const researchSteps = plan.steps.filter(
+    (step) => roleByKey.get(step.specialist_key) === "researcher",
+  );
+  const synthesisSteps = plan.steps.filter(
+    (step) => roleByKey.get(step.specialist_key) === "synthesizer",
+  );
+  if (synthesisSteps.length === 0) return true;
+  const [synthesis] = synthesisSteps;
+  return (
+    synthesisSteps.length === 1 &&
+    researchSteps.length > 0 &&
+    synthesis !== undefined &&
+    synthesis.depends_on.length === researchSteps.length &&
+    researchSteps.every((step) => synthesis.depends_on.includes(step.step_id))
+  );
+}
+
 /** Validate the entire original plan before a lossless internal action projection. */
 export function coordinatorPlanOutput(
   source: string,
@@ -561,7 +586,8 @@ export function coordinatorPlanOutput(
     parsed.data.steps.every(
       (step) => step.depends_on.length < contract.max_steps,
     ) &&
-    planReferencesValid(parsed.data);
+    planReferencesValid(parsed.data) &&
+    researchSynthesisValid(parsed.data, contract);
   if (!parsed.success)
     diagnostic?.({
       structured_output_rejection: "schema",
