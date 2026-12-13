@@ -339,7 +339,37 @@ export const historicalReportSchema = z.object({
     timing: z.array(z.object({ decision_at_ms: researchClock, actual_delay_ms: z.number().int().nonnegative().nullable(),
       outcome: historicalAttemptSchema.shape.outcome, reason, input_hash: researchHash }).strict()).max(64),
     attempts_hash: researchHash, partition_input_hash: researchHash.nullable(),
-  }).strict()).min(1).max(HISTORICAL_LIMITS.cells),
+  }).strict().refine(summary => {
+    // summarizeCell counts outcomes from the attempts themselves, so the
+    // four named outcomes can never outnumber the attempts (the rest are
+    // held); a complete summary always carries its equities and
+    // drawdown, drawdown is a fraction of peak equity, aggregate charges
+    // are one sorted row per kind+asset, final exposures name each asset
+    // once, and a non-training arm's mismatch is against the fixed
+    // 5000 bps target. A forged summary must not inflate coverage counts
+    // or hide a complete cell's equities.
+    const chargeKeys = summary.aggregate_charges.map(
+      charge => `${charge.kind}:${charge.asset_id}`);
+    return summary.filled + summary.no_fills + summary.refused +
+        summary.failed <= summary.attempts &&
+      (summary.state !== "complete" || (summary.reason === null &&
+        summary.initial_equity !== null && summary.net_equity !== null &&
+        summary.maximum_drawdown !== null)) &&
+      (summary.maximum_drawdown === null ||
+        (BigInt(summary.maximum_drawdown.numerator) >= 0n &&
+          BigInt(summary.maximum_drawdown.numerator) <=
+            BigInt(summary.maximum_drawdown.denominator))) &&
+      new Set(summary.final_exposures.map(balance => balance.asset_id)).size ===
+        summary.final_exposures.length &&
+      chargeKeys.every((key, index) =>
+        index === 0 || chargeKeys[index - 1] < key) &&
+      (summary.mean_base_weight_bps !== null ||
+        summary.target_mismatch_bps === null) &&
+      (summary.arm === "training-average-exposure" ||
+        summary.mean_base_weight_bps === null ||
+        summary.target_mismatch_bps ===
+          summary.mean_base_weight_bps - 5000);
+  })).min(1).max(HISTORICAL_LIMITS.cells),
   inference: historicalInferenceSchema, economic_claim: z.literal("unavailable"),
   live_execution_available: z.literal(false), stress_attribution: z.literal("coupled-fee-and-minimum-delay-not-factorial"),
   exposure_comparator: z.literal("static-training-average-not-dynamic-matching"),
