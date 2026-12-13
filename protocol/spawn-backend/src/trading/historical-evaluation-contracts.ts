@@ -373,6 +373,9 @@ export const historicalReportSchema = z.object({
         summary.final_exposures.length &&
       chargeKeys.every((key, index) =>
         index === 0 || chargeKeys[index - 1] < key) &&
+      // Turnover is the sum of attempt turnovers, each the value of a
+      // fill or zero: a negative total is a summary no cell produced.
+      !summary.turnover_value.numerator.startsWith("-") &&
       (summary.mean_base_weight_bps !== null ||
         summary.target_mismatch_bps === null) &&
       (summary.arm === "training-average-exposure" ||
