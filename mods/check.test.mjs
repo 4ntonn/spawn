@@ -1135,6 +1135,14 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), Buffer.from(data), Buffer.from([0, 0, 0, 0])]);
     const afterIdat = (chunk) =>
       Buffer.concat([validPng.subarray(0, validPng.length - 12), chunk, validPng.subarray(validPng.length - 12)]);
+    // PLTE must precede the first IDAT for every color type that
+    // carries one, suggested palettes included: the case in the list
+    // below is truecolor+alpha (type 6, the validPng default), so pin
+    // the truecolor (type 2) suggested-palette placement too, with the
+    // IHDR CRC recomputed so only the palette position can refuse it.
+    const plteAfterIdatTruecolor = afterIdat(plteChunk(1));
+    plteAfterIdatTruecolor[25] = 2;
+    fixIhdrCrc(plteAfterIdatTruecolor);
     for (const [name, png] of [
       ["two bKGD chunks", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6)), pngChunk("bKGD", Buffer.alloc(6))] })],
       ["2-byte bKGD on truecolor+alpha", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
@@ -1148,6 +1156,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       ["hIST before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("hIST", Buffer.alloc(2)), plteChunk(1)] })],
       ["hIST after IDAT", Buffer.concat([validPng.subarray(0, 33), plteChunk(1), validPng.subarray(33, validPng.length - 12), pngChunk("hIST", Buffer.alloc(2)), validPng.subarray(validPng.length - 12)])],
       ["PLTE after IDAT", afterIdat(plteChunk(1))],
+      ["PLTE after IDAT on truecolor type 2", plteAfterIdatTruecolor],
     ]) {
       writeFileSync(join(modDir, "preview.png"), png);
       const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
