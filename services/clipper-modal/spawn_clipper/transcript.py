@@ -8,35 +8,13 @@ from spawn_clipper.policy import (
     MAX_CAPTION_WORDS,
     MAX_DURATION_MS,
     PolicyError,
+    has_visible_text,
 )
 
 EVIDENCE_VERSION = "spawn.clip-transcript.v2"
 MAX_SEGMENTS = 16_384
 MAX_SEGMENT_CHARACTERS = 4_000
 MAX_TEXT_BYTES = 256 * 1024
-
-
-def has_visible_text(text: str) -> bool:
-    """True when some character renders as more than blank space.
-
-    strip() removes none of the zero-width format characters (category Cf:
-    U+200B, U+2060, U+FEFF, joiners, tag characters, ...), the variation
-    selectors, or the blank fillers outside Cf (U+2800 Braille blank,
-    U+115F/U+1160/U+3164/U+FFA0 Hangul fillers, U+17B4/U+17B5, U+034F,
-    U+180B-U+180D/U+180F), so text made only of those passes a non-empty
-    check yet displays as nothing. They stay allowed inside visible text
-    (word-break hints, joiners in real scripts); only a value with no
-    visible character at all is refused. Same set the
-    transcript language guard applies to the evidence label.
-    """
-    return any(
-        not char.isspace()
-        and unicodedata.category(char) != "Cf"
-        and char not in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
-        and not 0xFE00 <= ord(char) <= 0xFE0F
-        and not 0xE0100 <= ord(char) <= 0xE01EF
-        for char in text
-    )
 
 
 def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict:
