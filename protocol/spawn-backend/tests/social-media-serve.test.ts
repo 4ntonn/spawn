@@ -279,9 +279,9 @@ describe("leased social media serve: If-Match / If-None-Match", () => {
     );
     return {
       status: response.status,
-      body: response.status < 300 && method !== "HEAD"
-        ? [...new Uint8Array(await response.arrayBuffer())]
-        : [],
+      // Read the actual body for every status so a 412/304 assertion
+      // proves the response was bodyless instead of assuming it.
+      body: [...new Uint8Array(await response.arrayBuffer())],
     };
   }
 
@@ -289,6 +289,26 @@ describe("leased social media serve: If-Match / If-None-Match", () => {
     expect(await fetchConditional({ "If-Match": '"etag-1"' })).toEqual({ status: 412, body: [] });
     expect(await fetchConditional({ "If-Match": 'W/"etag-1"' })).toEqual({ status: 412, body: [] });
     expect(await fetchConditional({ "If-Match": '"a", "b"' })).toEqual({ status: 412, body: [] });
+  });
+
+  it("does not treat punctuation inside a quoted entity-tag as a wildcard", async () => {
+    // RFC 9110 section 8.8.3 permits commas and asterisks inside the
+    // quoted opaque tag, and sections 13.1.1-13.1.2 reserve "*" for
+    // the entire field value: '"x,*,y"' is one specific tag, which can
+    // never match this route, not a wildcard plus another tag.
+    expect(await fetchConditional({ "If-Match": '"x,*,y"' })).toEqual({ status: 412, body: [] });
+    expect(await fetchConditional({ "If-Match": 'W/"x,*,y"' })).toEqual({ status: 412, body: [] });
+    expect(await fetchConditional({ "If-None-Match": '"x,*,y"' })).toEqual({
+      status: 200,
+      body: [...BYTES],
+    });
+    expect(await fetchConditional({ "If-None-Match": 'W/"x,*,y"' })).toEqual({
+      status: 200,
+      body: [...BYTES],
+    });
+    // The wildcard itself still works with surrounding HTTP whitespace.
+    expect(await fetchConditional({ "If-Match": " * " })).toEqual({ status: 200, body: [...BYTES] });
+    expect(await fetchConditional({ "If-None-Match": " * " })).toEqual({ status: 304, body: [] });
   });
 
   it("serves normally when If-Match is *", async () => {

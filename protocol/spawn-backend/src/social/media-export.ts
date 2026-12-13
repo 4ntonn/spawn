@@ -1813,16 +1813,18 @@ export class ImmutableMediaExporter {
     // list without "*" is a failed precondition, and If-None-Match: *
     // on GET/HEAD means the client's copy is current. A specific
     // If-None-Match tag never matches, so the snapshot is served.
-    const entityTagList = (field: string) =>
-      request.headers
-        .get(field)
-        ?.split(",")
-        .map((tag) => tag.trim());
-    const ifMatch = entityTagList("If-Match");
-    if (ifMatch && !ifMatch.includes("*"))
+    // The wildcard is the entire field value (sections 13.1.1-13.1.2),
+    // never a list element: section 8.8.3 permits commas and asterisks
+    // inside a quoted opaque tag, so splitting on commas would read
+    // the specific tag "x,*,y" as a wildcard. Compare the whole field
+    // after HTTP whitespace handling; a present non-wildcard If-Match
+    // (including an empty one) stays distinct from an absent field.
+    const isWildcard = (field: string) =>
+      request.headers.get(field)?.replace(/^[ \t]+|[ \t]+$/g, "") === "*";
+    const ifMatch = request.headers.get("If-Match");
+    if (ifMatch !== null && !isWildcard("If-Match"))
       return new Response(null, { status: 412, headers });
-    const ifNoneMatch = entityTagList("If-None-Match");
-    if (ifNoneMatch?.includes("*"))
+    if (isWildcard("If-None-Match"))
       return new Response(null, { status: 304, headers });
     // RFC 9110 section 14.2: range handling is defined only for GET; a server
     // MUST ignore Range on other methods, so HEAD describes the whole snapshot.
