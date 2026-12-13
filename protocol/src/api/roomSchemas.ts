@@ -305,12 +305,24 @@ export const artifact = z.object({
   // nothing (the same rule workflow steps follow for run_id).
   if (
     value.provenance.run_id !== null &&
-    value.provenance.task_id === null
+    (value.provenance.task_id === null ||
+      !hasVisibleText(value.provenance.task_id))
   ) {
     ctx.addIssue({
       code: "custom",
       path: ["provenance", "run_id"],
       message: "Artifact provenance run_id requires task_id",
+    });
+  }
+  // Symmetrically, a blank-rendering run_id names no run at all.
+  if (
+    value.provenance.run_id !== null &&
+    !hasVisibleText(value.provenance.run_id)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "run_id"],
+      message: "Artifact provenance run_id must contain visible text",
     });
   }
   const checkUniqueProvenanceIds = (
