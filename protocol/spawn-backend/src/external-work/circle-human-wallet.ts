@@ -9,8 +9,16 @@ const uuid=z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const v4=z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 const address=z.string().regex(/^0x[0-9a-f]{40}$/).refine(v=>!/^0x0{40}$/.test(v));
 const digest=z.string().regex(/^sha256:[0-9a-f]{64}$/);
+// The session reference names the authenticated session the scope was
+// resolved for: a value of only blank rendering (zero-width, Braille
+// blank, NEL, control or format controls) passes min(1) while naming
+// no session, unlike the strict id rules beside it.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText=(value:string)=>value.replace(BLANK_RENDERING,"").trim().length>0;
 const scopeSchema=z.object({ownerId:idSchema,projectId:idSchema,providerAccountRef:idSchema,
-  sessionRef:z.string().min(1).max(256),setupApproved:z.boolean()}).strict();
+  sessionRef:z.string().min(1).max(256).refine(hasVisibleText,"Must contain visible text"),
+  setupApproved:z.boolean()}).strict();
 export type CircleHumanScope=z.infer<typeof scopeSchema>;
 type Action="status"|"setup"|"present"|"reconcile";
 export interface CircleHumanWalletHost<Subject> extends CircleUserHttpHost {
