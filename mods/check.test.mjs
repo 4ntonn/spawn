@@ -908,6 +908,58 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(animated.status, 0, animated.stderr);
     rmSync(join(modDir, "preview.webp"));
+    // Every lossy frame in an animation gets the VP8 frame-tag check,
+    // not just the first accepted image: in a mixed-codec animation
+    // (VP8L, then two VP8 frames) a bad tag in either VP8 frame is
+    // refused, and the same holds for the last frame of an all-lossy
+    // animation. The valid animations are previews.
+    const riffChunk = (type, payload) => {
+      const head = Buffer.alloc(8);
+      head.write(type);
+      head.writeUInt32LE(payload.length, 4);
+      return Buffer.concat([head, payload, Buffer.alloc(payload.length % 2)]);
+    };
+    const vp8Frame = (tag) =>
+      riffChunk("ANMF", Buffer.concat([
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0]),
+        riffChunk("VP8 ", Buffer.from(tag)),
+      ]));
+    const vp8lFrame = riffChunk("ANMF", Buffer.concat([
+      Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0]),
+      riffChunk("VP8L", Buffer.from([0x2f, 0, 0, 0, 0])),
+    ]));
+    const goodVp8 = [0x10, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0];
+    const animation = (frames) => {
+      const body = Buffer.concat([
+        Buffer.from("WEBP"),
+        riffChunk("VP8X", Buffer.from([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+        riffChunk("ANIM", Buffer.alloc(6)),
+        ...frames,
+      ]);
+      const riff = Buffer.alloc(8);
+      riff.write("RIFF");
+      riff.writeUInt32LE(body.length, 4);
+      return Buffer.concat([riff, body]);
+    };
+    for (const [label, frames, status] of [
+      ["mixed-codec valid", [vp8lFrame, vp8Frame(goodVp8), vp8Frame(goodVp8)], 0],
+      ["mixed-codec show_frame clear in second frame",
+        [vp8lFrame, vp8Frame([0x00, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0]), vp8Frame(goodVp8)], 1],
+      ["mixed-codec reserved version in third frame",
+        [vp8lFrame, vp8Frame(goodVp8), vp8Frame([0x1e, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0])], 1],
+      ["all-lossy valid", [vp8Frame(goodVp8), vp8Frame(goodVp8), vp8Frame(goodVp8)], 0],
+      ["all-lossy partition past chunk in third frame",
+        [vp8Frame(goodVp8), vp8Frame(goodVp8), vp8Frame([0x10, 0xff, 0xff, 0x9d, 0x01, 0x2a, 1, 0, 1, 0])], 1],
+    ]) {
+      writeFileSync(join(modDir, "preview.webp"), animation(frames));
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, status, `${label}: ${result.stdout} ${result.stderr}`);
+      if (status === 1)
+        assert.match(result.stderr, /preview[.]webp: preview image must be a WebP file/);
+    }
+    rmSync(join(modDir, "preview.webp"));
     // An ANMF frame with no image subchunk after its header is not a
     // preview, even with ANIM present.
     writeFileSync(

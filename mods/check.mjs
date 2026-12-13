@@ -334,6 +334,7 @@ async function main() {
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
+      let hasBadWebpFrame = false;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -562,31 +563,40 @@ async function main() {
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
-                if (webpImageChunkOk(chunkType, head, chunkLength)) {
+                if (webpImageChunkOk(chunkType, head, chunkLength))
                   hasWebpImageChunk = true;
-                  break;
-                }
               }
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
-              if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
-                const frameEnd = offset + 8 + chunkLength;
-                let subOffset = offset + 8 + 16;
-                while (subOffset + 8 <= frameEnd) {
-                  const subChunk = await readAt(subOffset, 8);
-                  if (subChunk.length < 8) break;
-                  const subLength = subChunk.readUInt32LE(4);
-                  if (subOffset + 8 + subLength > frameEnd) break;
-                  const subType = subChunk.toString("ascii", 0, 4);
-                  if (["VP8 ", "VP8L"].includes(subType)) {
-                    const head = await readAt(subOffset + 8, Math.min(10, subLength));
-                    if (webpImageChunkOk(subType, head, subLength)) {
-                      hasWebpImageChunk = true;
-                      break;
+              // Finish the frame walk: every ANMF frame in an animation
+              // must carry a valid image subchunk, so a lossy frame
+              // after an accepted VP8L/VP8 frame still gets its VP8
+              // frame-tag check. Per-frame validity stays separate
+              // from the file-wide image flag -- one good frame does
+              // not excuse a later frame no decoder can render.
+              if (chunkType === "ANMF" && animationFlag && sawAnim) {
+                let frameOk = false;
+                if (chunkLength >= 16) {
+                  const frameEnd = offset + 8 + chunkLength;
+                  let subOffset = offset + 8 + 16;
+                  while (subOffset + 8 <= frameEnd) {
+                    const subChunk = await readAt(subOffset, 8);
+                    if (subChunk.length < 8) break;
+                    const subLength = subChunk.readUInt32LE(4);
+                    if (subOffset + 8 + subLength > frameEnd) break;
+                    const subType = subChunk.toString("ascii", 0, 4);
+                    if (["VP8 ", "VP8L"].includes(subType)) {
+                      const head = await readAt(subOffset + 8, Math.min(10, subLength));
+                      if (webpImageChunkOk(subType, head, subLength)) frameOk = true;
+                      else {
+                        frameOk = false;
+                        hasBadWebpFrame = true;
+                      }
                     }
+                    subOffset += 8 + subLength + (subLength % 2);
                   }
-                  subOffset += 8 + subLength + (subLength % 2);
                 }
-                if (hasWebpImageChunk) break;
+                if (frameOk) hasWebpImageChunk = true;
+                else hasBadWebpFrame = true;
               }
               offset += 8 + chunkLength + (chunkLength % 2);
             }
@@ -661,7 +671,7 @@ async function main() {
           // (flags, reserved, canvas width-1 and height-1): a shorter chunk
           // carries no canvas size and a longer one is not a VP8X header a
           // decoder accepts, however valid the image chunk after it is.
-          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk && !hasBadWebpFrame));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }
