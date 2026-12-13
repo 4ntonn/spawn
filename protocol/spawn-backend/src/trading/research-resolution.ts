@@ -48,15 +48,23 @@ export function resolveResearchRecords(dataset: ResearchDataset, records: readon
     const interval = dataset.intervals[["train", "calibration", "final"].indexOf(partition)];
     assert(interval && atMs >= interval.start_ms && atMs < interval.end_ms, "RESEARCH_CUT_OUTSIDE_PARTITION", 422);
     const selected = new Map<string, TrustedResearchRecord>();
-    let reason: string | null = null;
+    // An unavailable revision only refuses the cut while it is the latest word
+    // on its lineage: a later revision that is selected at the cut supersedes
+    // it, so its unknown first availability (or late local usability) no
+    // longer taints evidence the selected revision proves on its own. A
+    // still-later unavailable revision re-arms the refusal, because the
+    // selected revision may no longer have been the latest known one.
+    const pendingReasons = new Map<string, string>();
     for (const record of records) {
       const c = record.clocks;
       if (c.event_at_ms > atMs || record.payload.kind === "execution") continue;
-      if (c.historical_first_available_at_ms === null || c.available_at_ms === null) { reason = "RESEARCH_FIRST_AVAILABILITY_UNKNOWN"; continue; }
+      if (c.historical_first_available_at_ms === null || c.available_at_ms === null) { pendingReasons.set(record.lineage, "RESEARCH_FIRST_AVAILABILITY_UNKNOWN"); continue; }
       if (c.available_at_ms > atMs || c.historical_first_available_at_ms > atMs || c.effective_from_ms > atMs) continue;
-      if (mode === "contemporaneous" && c.locally_usable_at_ms > atMs) { reason = "RESEARCH_NOT_LOCALLY_AVAILABLE"; continue; }
+      if (mode === "contemporaneous" && c.locally_usable_at_ms > atMs) { pendingReasons.set(record.lineage, "RESEARCH_NOT_LOCALLY_AVAILABLE"); continue; }
       selected.set(record.lineage, record);
+      pendingReasons.delete(record.lineage);
     }
+    let reason: string | null = pendingReasons.values().next().value ?? null;
     const values = [...selected.values()].filter(record => {
       if (record.clocks.expires_at_ms <= atMs) { reason = "RESEARCH_EVIDENCE_EXPIRED"; return false; }
       if (record.payload.kind === "gap" && record.payload.interval.start_ms <= atMs && atMs < record.payload.interval.end_ms)

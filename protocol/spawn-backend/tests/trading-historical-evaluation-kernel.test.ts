@@ -565,6 +565,23 @@ describe("synthetic resampling mechanics without inference or economic qualifica
   });
 });
 
+describe("superseded revision availability", () => {
+  it("resolves when a selected revision supersedes one with unknown first availability", () => {
+    const fixture = pureFixture(part => {
+      for (const record of part.records) {
+        if (record.id.endsWith("ordinary-base-mark-0"))
+          record.clocks = { ...record.clocks, historical_first_available_at_ms: null, available_at_ms: null };
+      }
+    });
+    // At +10s the second mark revision is available and selected; the first
+    // revision's unknown availability must not refuse the whole cut.
+    const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
+      TRUSTED_RESEARCH_FIXTURE_TIME + 10_000);
+    expect(result.status).toBe("resolved");
+    expect(result.reason).toBeNull();
+  });
+});
+
 describe("issuer evidence agreement", () => {
   it("requires ordinary issuer evidence to agree with the asset terms", () => {
     const fixture = pureFixture(part => {
