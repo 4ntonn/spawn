@@ -930,6 +930,13 @@ export class MonidHttpAdapter {
         throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
       }
     }
+    // A present-but-malformed input is unknown, not empty: normalizing it
+    // to {} would qualify the endpoint with schemaDigest sha256('{}') and
+    // no required fields, as if its input schema were known to be empty.
+    // An absent input keeps the empty-schema reading for no-input endpoints.
+    if (raw['input'] !== undefined && !isPlainObject(raw['input'])) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect input is not an object (${source}).`);
+    }
     const input = isPlainObject(raw['input']) ? raw['input'] : {};
     const requiredBodyFields = extractRequiredFields(input['body']);
     const inspectedAt = new Date().toISOString();
@@ -946,7 +953,23 @@ export class MonidHttpAdapter {
         deprecation: raw['deprecation'],
       }),
     );
+    // Same fail-closed rule for deprecation: a present-but-malformed
+    // deprecation (or a non-string deprecatedAt/sunsetAt/query inside it,
+    // for example an epoch-number sunset) must not silently vanish, or a
+    // retired endpoint normalizes as live and can qualify. `null` keeps
+    // the absent reading.
+    if (raw['deprecation'] !== undefined && raw['deprecation'] !== null && !isPlainObject(raw['deprecation'])) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect deprecation is not an object (${source}).`);
+    }
     const deprecationRaw = isPlainObject(raw['deprecation']) ? raw['deprecation'] : undefined;
+    if (
+      deprecationRaw !== undefined &&
+      ['deprecatedAt', 'sunsetAt', 'query'].some(
+        (field) => deprecationRaw[field] !== undefined && typeof deprecationRaw[field] !== 'string',
+      )
+    ) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect deprecation field is not a string (${source}).`);
+    }
     const parsed = parseOrMalformed(
       () =>
         v.parse(
