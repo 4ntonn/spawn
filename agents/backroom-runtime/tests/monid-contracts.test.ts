@@ -477,3 +477,17 @@ test('effect class lists are sets: duplicate entries are refused', () => {
   assert.deepEqual(parseQualifiedRoute(route({ effectClasses: [...all] })).effectClasses, [...all]);
   assert.deepEqual(parseRoomCapabilityProfile(profile({ allowedEffects: [...all] })).allowedEffects, [...all]);
 });
+
+test('a tool receipt refund must not exceed its liability', () => {
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8'));
+  const receipt = fixtures.valid.receipt;
+  assert.equal(parseToolReceipt(receipt).disposition, 'final');
+  assert.equal(
+    parseToolReceipt({ ...receipt, liabilityMinor: '100', refundMinor: '100' }).refundMinor,
+    '100',
+  );
+  assert.throws(
+    () => parseToolReceipt({ ...receipt, liabilityMinor: '100', refundMinor: '250' }),
+    /INVALID_MONID_RECEIPT_REFUND/,
+  );
+});
