@@ -231,7 +231,12 @@ def _seconds_to_ms(value: object) -> int | None:
     scaled = seconds * 1000
     if not math.isfinite(scaled):
         return None
-    return int(round(scaled))
+    # Match transcript._milliseconds (half-up), not round()'s banker's
+    # rounding: normalize_transcript rounds segment boundaries half-up and
+    # then validates these word boundaries against them, so an exact
+    # half-millisecond word start (0.0625s = 62.5ms) rounded down to 62
+    # fell before its 63ms segment start and dropped every word timing.
+    return int(math.floor(scaled + .5))
 
 
 def _coerce_ms(value: object) -> int | None:
