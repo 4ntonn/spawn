@@ -114,6 +114,17 @@ export const inputReferenceSchema = z
   })
   .strict();
 
+// One acceptance test listed twice is one test, however its edges are
+// padded: the duplicate key strips blank-rendering padding (the allowed
+// joiners, Hangul/Braille fillers, whitespace and format controls) at
+// the edges only, so interior joiners in Persian/Arabic text keep two
+// genuinely different tests distinct. Stored text is unchanged.
+const acceptanceTestKey = (value: string): string =>
+  value.replace(
+    /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
+    "",
+  );
+
 // A term field's text rule depends on which side of the new-write boundary
 // the value crosses: new work orders go through `boundedText` (visible
 // content required), while terms the prior writer already accepted are
@@ -221,7 +232,7 @@ const termsObject = (text: (max: number) => z.ZodType<string>) =>
         message: "A required deliverable is necessary",
       });
     if (
-      new Set(v.acceptance_tests.map((x) => x.trim())).size !==
+      new Set(v.acceptance_tests.map(acceptanceTestKey)).size !==
       v.acceptance_tests.length
     )
       ctx.addIssue({

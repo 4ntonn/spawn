@@ -77,6 +77,26 @@ describe("commissioning contracts trimmed acceptance_tests and protocol error-co
     }
   });
 
+  it("rejects an acceptance test repeated with blank-rendering edge padding", () => {
+    const dupPadded = termsSchema.safeParse({
+      ...baseTerms,
+      acceptance_tests: [
+        "includes methodology",
+        "\u200dincludes methodology\u2800",
+      ],
+    });
+    expect(dupPadded.success).toBe(false);
+    if (!dupPadded.success) {
+      expect(dupPadded.error.issues[0]?.path).toEqual(["acceptance_tests"]);
+    }
+    expect(
+      termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: ["includes\u200cmethodology", "includes methodology"],
+      }).success,
+    ).toBe(true);
+  });
+
   it("preserves UNFUNDED_QUOTE (409) from validateCommissionQuote when cost exceeds charge", () => {
     const terms = termsSchema.parse(baseTerms);
     const now = 1_000;
