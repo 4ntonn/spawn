@@ -682,7 +682,14 @@ export const association = z
       v.association.agent_id === v.task.agent_id &&
       (v.task.run.agent_version === undefined ||
         v.association.agent_version === v.task.run.agent_version),
-  );
+  )
+  // The link state mirrors the linked run's state (both are the same
+  // attempt-state enum): a link still reporting "failed" for a run
+  // that succeeded leaves two outcomes for one run in one response.
+  .refine((v) => v.association.state === v.task.run.state, {
+    path: ["association", "state"],
+    message: "association.state must match task.run.state",
+  });
 export const workflowResponse = z
   .object({ room, workflow })
   .refine((v) => v.room.room_id === v.workflow.room_id);
