@@ -738,6 +738,19 @@ export const workflow = z.object({
         message: "succeeded workflow steps must not carry an error_code",
       });
     }
+    if (
+      (value.state === "succeeded" ||
+        value.state === "failed" ||
+        value.state === "cancelled") &&
+      (step.state === "running" || step.state === "awaiting_input")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "state"],
+        message:
+          "terminal workflow steps must not still be running or awaiting input",
+      });
+    }
     // execution.max_budget_micro_usd is the consented ceiling for the
     // whole workflow, so a single step capped above it is authorized
     // beyond that consent (the same sub-cap rule creatorProposal applies
