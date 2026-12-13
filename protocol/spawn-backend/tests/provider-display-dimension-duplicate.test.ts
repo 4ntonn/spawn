@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import { providerDisplaySchema } from "../../src/features/models/providerDisplaySchema";
+
+function makeDisplay(dimensions: string[]) {
+  return {
+    model_selection_id: "vendor/model-v1",
+    name: "Model v1",
+    output_modalities: ["text"],
+    input_usd_per_million_tokens: "1.00",
+    output_usd_per_million_tokens: "2.00",
+    token_price_status: "known" as const,
+    has_conditional_pricing: false,
+    additional_price_dimensions: dimensions,
+    additional_prices: dimensions.map((dimension) => ({
+      dimension, unit: null, usd_per_unit: null,
+      status: "price_unavailable" as const,
+    })),
+  };
+}
+
+describe("provider display price dimension identity", () => {
+  it("keeps distinct dimensions and a retained blank dimension", () => {
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["video_output", "image_output"])).success).toBe(true);
+    // Retained snapshots keep a blank-rendering dimension; it renders
+    // as "Price dimension unavailable" rather than refusing the row.
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["\u2800"])).success).toBe(true);
+  });
+
+  it("refuses one dimension respelled to render the same", () => {
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["video_output", " video_output "])).success).toBe(false);
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["video_output", "video_output\u200b"])).success).toBe(false);
+    expect(providerDisplaySchema.safeParse(
+      makeDisplay(["\u2800", "\u200b"])).success).toBe(false);
+  });
+});

@@ -63,7 +63,15 @@ export const providerDisplaySchema = z
         path: ["token_price_status"],
         message: "Inconsistent token price status",
       });
+    // Retained blank-rendering dimensions stay (they render as
+    // "Price dimension unavailable"), but two dimensions that render
+    // as the same name once blank rendering and padding are stripped
+    // are one dimension listed twice, with two price rows for it.
+    const renderedDimensions = display.additional_price_dimensions.map(
+      (dimension) => dimension.replace(BLANK_RENDERING, "").trim(),
+    );
     if (
+      new Set(renderedDimensions).size !== renderedDimensions.length ||
       new Set(display.additional_price_dimensions).size !==
         display.additional_price_dimensions.length ||
       new Set(display.additional_prices.map((price) => price.dimension))
