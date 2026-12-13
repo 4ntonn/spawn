@@ -335,6 +335,25 @@ test('serialize and parse round-trip; tampered record ids are rejected', async (
   assert.throws(() => MonidEndpointRegistry.parse(JSON.stringify(tampered)), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
   assert.throws(() => MonidEndpointRegistry.parse('not json'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
   assert.throws(() => MonidEndpointRegistry.parse('{}'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
+
+  // Duplicate object keys: JSON.parse keeps only the last, so a restored
+  // record naming "lifecycle" twice would validate as the second value
+  // while a reader that keeps the first sees a retired endpoint. The
+  // escaped spelling of the same key is the same duplicate, and a nested
+  // duplicate billing ceiling is refused the same way.
+  const serialized = registry.serialize();
+  const duplicateLifecycle = serialized.replace(
+    '"lifecycle": "qualified"',
+    '"lifecycle": "retired", "lifecycl\\u0065": "qualified"',
+  );
+  assert.notEqual(duplicateLifecycle, serialized);
+  assert.throws(() => MonidEndpointRegistry.parse(duplicateLifecycle), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
+  const duplicateCeiling = serialized.replace(
+    /"maxCostMinor": "(\d+)"/,
+    '"maxCostMinor": "1", "maxCostMinor": "$1"',
+  );
+  assert.notEqual(duplicateCeiling, serialized);
+  assert.throws(() => MonidEndpointRegistry.parse(duplicateCeiling), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
 });
 
 test('re-qualification supersedes the previous record', async () => {
