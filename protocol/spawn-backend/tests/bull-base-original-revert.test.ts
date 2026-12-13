@@ -162,4 +162,27 @@ describe("positive original Base revert evidence", () => {
       observed_fee_total_wei: "95100", observed_fee_bound_exceeded: true, reservation_disposition: "retain", replacement_authorized: false,
     });
   });
+
+  it("rejects accessor-backed and prototype-inherited receipt sources without invoking getters", async () => {
+    const f = await fixture();
+    const sharedRpc = f.makeRpc();
+    const dummyRpc: BullBaseRpc = async () => null;
+    let rpcReads = 0;
+    const mutatingSource = { id: "node-b" } as { id: string; rpc: BullBaseRpc };
+    Object.defineProperty(mutatingSource, "rpc", {
+      enumerable: true,
+      get() {
+        return ++rpcReads === 1 ? dummyRpc : sharedRpc;
+      },
+    });
+    await expect(
+      observeBaseBullOriginalRevert(f.original, [{ id: "node-a", rpc: sharedRpc }, mutatingSource]),
+    ).rejects.toMatchObject({ code: "BULL_INDEPENDENT_REVERT_SOURCES_REQUIRED", status: 409 });
+    expect(rpcReads).toBe(0);
+
+    const inheritedSource = Object.assign(Object.create({ rpc: dummyRpc }), { id: "node-c" }) as { id: string; rpc: BullBaseRpc };
+    await expect(
+      observeBaseBullOriginalRevert(f.original, [{ id: "node-a", rpc: sharedRpc }, inheritedSource]),
+    ).rejects.toMatchObject({ code: "BULL_INDEPENDENT_REVERT_SOURCES_REQUIRED", status: 409 });
+  });
 });

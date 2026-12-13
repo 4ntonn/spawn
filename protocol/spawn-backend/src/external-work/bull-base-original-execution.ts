@@ -122,13 +122,46 @@ async function observe(source: BaseBullReceiptSource, original: ReturnType<typeo
   };
 }
 
+function ownDataField(target: unknown, key: PropertyKey): { ok: true; value: unknown } | { ok: false } {
+  if (target === null || typeof target !== "object") return { ok: false };
+  try {
+    const desc = Object.getOwnPropertyDescriptor(target, key);
+    if (!desc || !desc.enumerable || !("value" in desc)) return { ok: false };
+    return { ok: true, value: desc.value };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function snapshotSources(
+  sources: readonly [BaseBullReceiptSource, BaseBullReceiptSource],
+  code: string,
+): [BaseBullReceiptSource, BaseBullReceiptSource] {
+  if (!Array.isArray(sources) || sources.length !== 2) throw new DomainError(code, 409);
+  const selected: BaseBullReceiptSource[] = [];
+  for (const index of [0, 1] as const) {
+    const entry = ownDataField(sources, index);
+    if (!entry.ok) throw new DomainError(code, 409);
+    const idField = ownDataField(entry.value, "id");
+    const rpcField = ownDataField(entry.value, "rpc");
+    if (
+      !idField.ok || !rpcField.ok ||
+      typeof idField.value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(idField.value) ||
+      typeof rpcField.value !== "function"
+    ) throw new DomainError(code, 409);
+    selected.push({ id: idField.value, rpc: rpcField.value as BullBaseRpc });
+  }
+  if (selected[0].rpc === selected[1].rpc || selected[0].id === selected[1].id) throw new DomainError(code, 409);
+  return [selected[0], selected[1]];
+}
+
 async function observeExecution(original: BaseBullOriginalWalletEntry,
   sources: readonly [BaseBullReceiptSource, BaseBullReceiptSource], onlyRevert: boolean) {
   const pinned = pin(original);
-  if (sources.length !== 2 || sources[0].rpc === sources[1].rpc || sources[0].id === sources[1].id ||
-    !sources.every(source => typeof source.id === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(source.id)))
-    throw new DomainError(onlyRevert ? "BULL_INDEPENDENT_REVERT_SOURCES_REQUIRED" : "BULL_INDEPENDENT_RECEIPT_SOURCES_REQUIRED", 409);
-  const selected = sources.map(source => ({ id: source.id, rpc: source.rpc }));
+  const selected = snapshotSources(
+    sources,
+    onlyRevert ? "BULL_INDEPENDENT_REVERT_SOURCES_REQUIRED" : "BULL_INDEPENDENT_RECEIPT_SOURCES_REQUIRED",
+  );
   const sourceIds: [string, string] = [selected[0].id, selected[1].id];
   sourceIds.sort();
   const results = await Promise.all(selected.map(async source => {
