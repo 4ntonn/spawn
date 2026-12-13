@@ -256,18 +256,23 @@ export class BullServiceRegistry {
     };
   }
   list(room: string, after = "") {
-    const found = rows<{ service: string }>(
-      this.sql,
-      "SELECT service FROM bull_service_enrollments WHERE room=? AND service>? AND digest IS NOT NULL ORDER BY service LIMIT 11",
-      room,
-      after,
-    );
-    const offers = found.slice(0, 10).flatMap(({ service }) => {
-      const offer = this.resolve(room, service);
-      if (!offer || !offer.available_slots) return [];
-      const { p } = offer;
-      return [
-        {
+    const offers = [];
+    let cursor = after;
+    while (offers.length < 10) {
+      const found = rows<{ service: string }>(
+        this.sql,
+        "SELECT service FROM bull_service_enrollments WHERE room=? AND service>? AND digest IS NOT NULL ORDER BY service LIMIT 11",
+        room,
+        cursor,
+      );
+      if (!found.length) break;
+      const exhausted = found.length < 11;
+      for (const { service } of found) {
+        cursor = service;
+        const offer = this.resolve(room, service);
+        if (!offer || !offer.available_slots) continue;
+        const { p } = offer;
+        offers.push({
           card: p.card,
           service_revision: offer.service_revision,
           price_micro_usdc: p.price_micro_usdc,
@@ -277,10 +282,19 @@ export class BullServiceRegistry {
           reviewer_id: p.reviewer_id,
           qualification_evidence_hash: p.qualification_evidence_hash,
           available_slots: offer.available_slots,
-        },
-      ];
-    });
-    return { offers, next_cursor: found.length > 10 ? found[9].service : null };
+        });
+        if (offers.length === 10)
+          return {
+            offers,
+            next_cursor:
+              exhausted && service === found[found.length - 1].service
+                ? null
+                : service,
+          };
+      }
+      if (exhausted) break;
+    }
+    return { offers, next_cursor: null };
   }
   private available(selection: Selection) {
     const offer = this.resolve(selection.room_id, selection.service_id);
