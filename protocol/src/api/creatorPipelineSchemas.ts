@@ -430,6 +430,7 @@ export const creatorNodeState = z.discriminatedUnion("state", [
       workflow_id: externalId,
       artifact_ids: z
         .array(externalId)
+        .min(1)
         .refine(
           (items) => new Set(items).size === items.length,
           "Duplicate completed artifact ID",
