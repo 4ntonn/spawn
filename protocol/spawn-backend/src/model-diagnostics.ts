@@ -223,9 +223,25 @@ export const diagnosticSchema = z
   // An observed gateway response requires an invoked gateway. Legacy
   // diagnostics keep both facts null; the legacy spelling of the same
   // contradiction (invoked null, response observed) is refused too.
+  // The same holds downstream, but only against an explicit false:
+  // legacy nulls keep their meaning, while a diagnostic that says the
+  // gateway/provider response was not observed cannot also carry the
+  // status, response kind, usage/identity verdicts, request id,
+  // gateway error or settlement that observing it produces.
   .refine(
     (value) =>
-      !(value.gateway_response_observed === true && value.gateway_invoked !== true),
+      !(value.gateway_response_observed === true && value.gateway_invoked !== true) &&
+      !(value.provider_response_observed === true &&
+        (value.gateway_invoked === false ||
+          value.gateway_response_observed === false)) &&
+      !(value.gateway_invoked === false &&
+        value.gateway_error !== undefined && value.gateway_error !== null) &&
+      !(value.gateway_response_observed === false &&
+        (value.http_status !== null || value.response_kind !== null)) &&
+      !(value.provider_response_observed === false &&
+        (value.usage_valid !== null || value.identity_match !== null ||
+          value.provider_request_id_hash !== null ||
+          value.settlement !== undefined)),
   );
 export type ModelDiagnostic = z.infer<typeof diagnosticSchema>;
 export type DiagnosticUpdate = Partial<ModelDiagnostic>;
