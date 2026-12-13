@@ -700,7 +700,7 @@ export const characterJob = z
     job_id: id,
     revision,
     kind: z.enum(["image", "video"]),
-    model: z.string().min(1),
+    model: z.string().min(1).refine(hasVisibleText, "Model must contain visible characters"),
     state: z.enum([
       "reserved",
       "submitting",
