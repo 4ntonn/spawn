@@ -31,7 +31,7 @@ const amount = z.string().regex(AMOUNT_PATTERN);
 // stripped: it renders visibly in isolation. Same rule the affiliate
 // creative and meme-look guards apply; the stored value is unchanged, so
 // joiners inside visible text keep working.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
