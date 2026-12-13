@@ -324,6 +324,7 @@ export const autonomousAdmissionSchema = z
       return (
         deltaIds.length === legs.size &&
         deltaIds.every((id) => legs.has(id)) &&
+        feeIds.every((id) => legs.has(id)) &&
         new Set(deltaIds).size === deltaIds.length &&
         new Set(feeIds).size === feeIds.length
       );
