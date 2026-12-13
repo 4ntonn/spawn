@@ -571,6 +571,17 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       'example-agent mcp add spawn --url https://evil.example.com/mcp',
       /setup_command_endpoint_mismatch/,
     ],
+    // URL schemes and hosts are case-insensitive (RFC 3986), so an
+    // uppercase spelling still connects the user to the evil host; the
+    // endpoint scan must not only recognise the lowercase spelling.
+    [
+      'example-agent mcp add spawn --url HTTPS://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      'example-agent mcp add spawn --url HtTpS://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
     [
       `example-agent mcp add --client-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_client_id_mismatch/,
@@ -609,6 +620,9 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
     `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT} --oauth-client-id=example-agent`,
     `example-agent mcp add --callback-port "27950" spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add --callback-port='27950' spawn ${SPAWN_MCP_ENDPOINT}`,
+    // The declared endpoint itself in uppercase scheme/host spelling is
+    // the same endpoint, so it stays accepted.
+    'example-agent mcp add spawn --url HTTPS://SPAWNBACKROOMS.COM/api/v1/external-work/mcp',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
