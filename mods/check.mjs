@@ -178,6 +178,21 @@ export function checkManifest(m, at = "mod.json") {
   return errors;
 }
 
+// PNG chunk CRCs are the standard CRC-32 (polynomial 0xedb88320) over the
+// chunk type and data, the same check the sibling PNG validator in
+// protocol/spawn-backend/src/social/media-export.ts applies to every chunk.
+const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, initial) => {
+  let value = initial;
+  for (let bit = 0; bit < 8; bit++)
+    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+function pngCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = PNG_CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
 // The chunk type alone is not image data: a VP8L chunk must start with
 // the 0x2f lossless signature byte, and a VP8 chunk must start with a
 // keyframe header (frame-type bit clear, the 9d 01 2a start code, and
@@ -494,11 +509,17 @@ async function main() {
       // type, compression and filter methods 0 only, and interlace 0 or 1.
       // A preview naming e.g. color type 1, or bit depth 4 for truecolor
       // with alpha, is a file no decoder can render, however plausible its
-      // signature, IDAT and IEND look.
+      // signature, IDAT and IEND look. The chunk CRC closing the IHDR
+      // (bytes 29-32, over the type and data at bytes 12-28) is checked
+      // for the same reason: a CRC error in the critical IHDR chunk is
+      // one a PNG decoder must refuse, so a preview whose stored CRC
+      // disagrees with its type+data would publish broken. Ancillary
+      // chunk CRCs stay unverified, as before.
       const pngBitDepths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
+        pngCrc32(header.subarray(12, 29)) === header.readUInt32BE(29) &&
         hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType &&
         (header[25] !== 3 || hasPngPlte) &&
         !pngPlteMisplaced &&
