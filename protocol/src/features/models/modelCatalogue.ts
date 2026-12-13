@@ -309,9 +309,12 @@ export function executionRoute(
   );
   const outputModalities = [
     ...new Set(
-      model.architecture.output_modalities.map((value) =>
-        value.trim().toLowerCase(),
-      ),
+      model.architecture.output_modalities
+        .map((value) => value.trim().toLowerCase())
+        // Retained snapshots may carry empty output entries, and a
+        // blank-rendering entry names no modality; outputPriceSummary
+        // drops both, so they must not count as a second modality here.
+        .filter((value) => hasVisibleContent(value)),
     ),
   ];
   if (
