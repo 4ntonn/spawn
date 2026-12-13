@@ -1518,8 +1518,10 @@ export const inspectGeneratedMediaBytes = measure;
  * Another range unit (MUST be ignored, RFC 9110 section 14.2) or several ranges
  * leave the field ignored rather than answering 416 to satisfiable ranges. */
 function selectedRange(header: string, size: number) {
-  if (!/^bytes=[^,]*$/.test(header)) return undefined;
-  const match = /^bytes=(\d*)-(\d*)$/.exec(header);
+  // Range unit names are case-insensitive (RFC 9110 section 14.1), so
+  // "Bytes=2-5" is the same byte range, not an unknown unit to ignore.
+  if (!/^bytes=[^,]*$/i.test(header)) return undefined;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
   // Positions are any digit string (RFC 9110 section 14.1.1). A value past the
   // safe-integer range is still past the snapshot size, which is a safe integer:
