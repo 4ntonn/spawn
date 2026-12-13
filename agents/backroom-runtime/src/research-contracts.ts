@@ -106,8 +106,12 @@ function snapshotOwnDataObject(value: unknown): Record<string, unknown> {
   try {
     requireCondition(isPlainObject(value), 'NATIVE_RESEARCH_BINDING_CHANGED');
     ownKeys = Reflect.ownKeys(value);
-  } catch (error) {
-    if (error instanceof Error && error.message === 'NATIVE_RESEARCH_BINDING_CHANGED') throw error;
+  } catch {
+    // Normalize unconditionally, as the descriptor catch below does: the
+    // caught value comes from the failing code, so inspecting it
+    // (instanceof, .message) can itself throw and escape untyped. Every
+    // failure in this try is a binding-changed condition, including
+    // requireCondition's own.
     throw new Error('NATIVE_RESEARCH_BINDING_CHANGED');
   }
   const copy: Record<string, unknown> = Object.create(null);

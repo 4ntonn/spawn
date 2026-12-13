@@ -76,3 +76,31 @@ test('parseResearchBinding fails closed with a typed code on revoked proxies and
   await assert.rejects(parseResearchBinding(throwingPrototype),
     /^Error: NATIVE_RESEARCH_BINDING_CHANGED$/);
 });
+
+// The catch that normalizes trap failures must not inspect the caught value:
+// a trap can throw a Proxy whose getPrototypeOf trap throws (so
+// `error instanceof Error` itself throws) or an Error whose message getter
+// throws. Either inspection would let an untyped error escape instead of
+// NATIVE_RESEARCH_BINDING_CHANGED.
+test('parseResearchBinding fails closed when the thrown value cannot be inspected', async () => {
+  const valid = await makeSignedBinding();
+
+  const uninspectablePrototype = new Proxy(new Error('trap-boom'), {
+    getPrototypeOf() { throw new Error('uninspectable'); },
+  });
+  const throwingUninspectable = new Proxy({ ...valid }, {
+    ownKeys() { throw uninspectablePrototype; },
+  });
+  await assert.rejects(parseResearchBinding(throwingUninspectable),
+    /^Error: NATIVE_RESEARCH_BINDING_CHANGED$/);
+
+  const throwingMessage = new Error('trap-boom');
+  Object.defineProperty(throwingMessage, 'message', {
+    get() { throw new Error('uninspectable'); },
+  });
+  const throwingMessageTrap = new Proxy({ ...valid }, {
+    ownKeys() { throw throwingMessage; },
+  });
+  await assert.rejects(parseResearchBinding(throwingMessageTrap),
+    /^Error: NATIVE_RESEARCH_BINDING_CHANGED$/);
+});
