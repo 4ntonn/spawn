@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { contentWorkflowCatalog } from "../../src/api/contentWorkflowSchemas";
+
+const provider = (id: string) => ({
+  id,
+  name: "Provider",
+  delivery: "open_source" as const,
+  status: "inspect_only" as const,
+  summary: "Summary.",
+  sources: [{ label: "Docs", url: "https://example.com/docs" }],
+});
+const moduleEntry = (id: string) => ({
+  id,
+  title: "Module",
+  deliverable: "Deliverable.",
+  acceptance: "Acceptance.",
+  status: "not_evaluated" as const,
+});
+const catalog = (over: Record<string, unknown> = {}) => ({
+  catalog_version: "content-workflows-v1" as const,
+  checked_at: "2026-12-08",
+  native_presets: ["clip_highlights"],
+  providers: [provider("comfyui")],
+  modules: [moduleEntry("clip")],
+  ...over,
+});
+
+describe("contentWorkflowCatalog canonical duplicates", () => {
+  it("accepts distinct presets, providers and modules", () => {
+    expect(contentWorkflowCatalog.safeParse(catalog()).success).toBe(true);
+  });
+
+  it("rejects the same preset, provider id or module id written two ways", () => {
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip one", "clip\tone"] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ providers: [provider("comfyui"), provider("comfyui\u200b")] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ modules: [moduleEntry("caf\u00e9"), moduleEntry("cafe\u0301")] }),
+      ).success,
+    ).toBe(false);
+  });
+});

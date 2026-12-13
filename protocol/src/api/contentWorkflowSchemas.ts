@@ -581,14 +581,31 @@ export const contentWorkflowCatalog = z
   })
   .strict()
   .superRefine((catalog, issue) => {
-    if (new Set(catalog.native_presets).size !== catalog.native_presets.length)
+    // Catalogue ids and presets are display labels: two spellings that
+    // render as one (composed/decomposed Unicode, a whitespace run, an
+    // embedded invisible format character) are one entry, not two.
+    const catalogueKey = (value: string): string =>
+      value
+        .normalize("NFC")
+        .replace(/[\t\n\v\f\r\u0085]/gu, " ")
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+          "",
+        )
+        .replace(/\s+/gu, " ")
+        .trim()
+        .normalize("NFC");
+    if (
+      new Set(catalog.native_presets.map(catalogueKey)).size !==
+      catalog.native_presets.length
+    )
       issue.addIssue({
         code: "custom",
         path: ["native_presets"],
         message: "Duplicate native_presets entry",
       });
     if (
-      new Set(catalog.providers.map((provider) => provider.id)).size !==
+      new Set(catalog.providers.map((provider) => catalogueKey(provider.id))).size !==
       catalog.providers.length
     )
       issue.addIssue({
@@ -597,7 +614,7 @@ export const contentWorkflowCatalog = z
         message: "Duplicate provider id",
       });
     if (
-      new Set(catalog.modules.map((module) => module.id)).size !==
+      new Set(catalog.modules.map((module) => catalogueKey(module.id))).size !==
       catalog.modules.length
     )
       issue.addIssue({
