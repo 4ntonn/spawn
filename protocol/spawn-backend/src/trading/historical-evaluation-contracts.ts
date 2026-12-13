@@ -286,7 +286,20 @@ const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.upper.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
   tail.exceedances <= replicate &&
   tail.lower.every((value, index) => index === 0 || ratioAtMost(tail.lower[index - 1], value)) &&
-  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
+  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value)) &&
+  // retainReplicate inserts every replicate into both tails: until
+  // the tail cap bites they hold the same sorted replicates, and
+  // once twice the cap have been retained the smallest cap and the
+  // largest cap can no longer overlap. A serialized inference whose
+  // tails disagree in either regime is not a resampling state the
+  // kernel reached, and finishContrast would read order statistics
+  // off it. (Exceedances count sampled >= 2 * observed, but the
+  // current contrast's observed mean is not in this schema, so no
+  // exceedance bound beyond the replicate count is checkable here.)
+  (replicate > HISTORICAL_LIMITS.tail_size ||
+    JSON.stringify(tail.lower) === JSON.stringify(tail.upper)) &&
+  (replicate < 2 * HISTORICAL_LIMITS.tail_size ||
+    ratioAtMost(tail.lower[tail.lower.length - 1], tail.upper[0]));
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
