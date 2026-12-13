@@ -161,10 +161,14 @@ def frame_aligned_commands(xs: Sequence[int], fps: float, target: str = "crop@c"
     lines, previous = [], None
     for i, x in enumerate(xs):
         x_val = _finite_number(x)
-        if x_val is None or x_val < 0:
+        # A crop x is a pixel position: a fractional or scientific-notation
+        # float would be emitted verbatim into the sendcmd line, where the
+        # crop filter silently truncates it to a different frame position
+        # than the trajectory recorded. Integral floats keep working and
+        # normalize to int (so -0.0 is plain 0).
+        if x_val is None or x_val < 0 or not x_val.is_integer():
             raise ValueError("Invalid camera position")
-        if x_val == 0 and isinstance(x, float) and math.copysign(1.0, x_val) < 0:
-            x = 0.0
+        x = int(x_val)
         if x != previous:
             timestamp = max(0.0, (i - .5) / fps_val)
             if not math.isfinite(timestamp):
