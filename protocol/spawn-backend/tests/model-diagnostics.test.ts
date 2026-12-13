@@ -78,6 +78,20 @@ describe("model diagnostics projection", () => {
     expect(Object.is(projected[0].path[1], 0)).toBe(true);
   });
 
+  it("refuses a gateway response observed without invoking the gateway", () => {
+    const initial = initialDiagnostic();
+    expect(initial.gateway_invoked).toBe(false);
+    expect(
+      diagnosticSchema.safeParse({ ...initial, gateway_response_observed: true }).success,
+    ).toBe(false);
+    expect(
+      diagnosticSchema.safeParse({
+        ...initial, gateway_invoked: true, gateway_response_observed: true,
+      }).success,
+    ).toBe(true);
+    expect(diagnosticSchema.safeParse(initialDiagnostic(true)).success).toBe(true);
+  });
+
   it("rejects whitespace-only provider_model and pricing_version in modelSettlementSchema", () => {
     const valid = {
       provider_model: "openai/gpt-5",
