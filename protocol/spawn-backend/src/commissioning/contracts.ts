@@ -120,8 +120,13 @@ export const inputReferenceSchema = z
 // format controls) at the edges and beside interior whitespace, where
 // it joins and renders nothing. A joiner between two letters (as in
 // Persian/Arabic text) is kept, so genuinely different tests stay
-// distinct. Stored text is unchanged. New-write only: retained terms
-// keep the prior trim-only duplicate key (see termsObject below).
+// distinct. A compatibility respelling (fullwidth letters, a circled
+// digit, a vulgar fraction, a keycap) or a different internal
+// whitespace run renders as the same test too, like the room
+// question/heading duplicate keys, so NFKC folds it onto the plain
+// spelling; case stays distinct. Stored text is unchanged.
+// New-write only: retained terms keep the prior trim-only duplicate
+// key (see termsObject below).
 const ACCEPTANCE_TEST_BLANK_RENDERING =
   "[\\p{Default_Ignorable_Code_Point}\\u2800\\p{Cc}\\uFFF9-\\uFFFB\\u{13430}-\\u{1343F}]";
 const acceptanceTestKey = (value: string): string =>
@@ -131,7 +136,12 @@ const acceptanceTestKey = (value: string): string =>
     .replace(
       /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
       "",
-    );
+    )
+    .normalize("NFKC")
+    .replaceAll("\u2044", "/")
+    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 
 // A term field's text rule depends on which side of the new-write boundary
 // the value crosses: new work orders go through `boundedText` (visible
