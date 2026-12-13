@@ -606,6 +606,42 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       `example-agent mcp add --callback-port 27950junk spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_callback_port_mismatch/,
     ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}; id`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\nid`,
+      /setup_command_invalid/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\rid`,
+      /setup_command_invalid/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} && id`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} | tee /tmp/setup.log`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} > /tmp/setup.log`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn $(id) ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      'example-agent mcp add spawn `id` ' + SPAWN_MCP_ENDPOINT,
+      /setup_command_shell_operator_forbidden/,
+    ],
+    [
+      `example-agent mcp add spawn "\${HOME}" ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_shell_operator_forbidden/,
+    ],
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
@@ -623,6 +659,7 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
     // The declared endpoint itself in uppercase scheme/host spelling is
     // the same endpoint, so it stays accepted.
     'example-agent mcp add spawn --url HTTPS://SPAWNBACKROOMS.COM/api/v1/external-work/mcp',
+    `example-agent mcp add --label "a;b" spawn ${SPAWN_MCP_ENDPOINT}`,
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
