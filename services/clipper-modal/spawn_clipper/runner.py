@@ -281,7 +281,13 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # transcriber is not guaranteed chronological, and window/caption
     # planning downstream assumes it is.
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
+    # The retained label is checked, not the raw value: a mark-only (or
+    # otherwise blank-rendering) label displays as nothing in the v1
+    # suggestion document, so it takes the same "unknown" fallback as
+    # an empty label, matching the v2 language guard in transcript.py.
     language = str(payload.get("language") or "unknown")[:32]
+    if not has_visible_text(language):
+        language = "unknown"
     return {"language": language, "segments": segments[:512]}
 
 

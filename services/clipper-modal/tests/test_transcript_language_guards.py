@@ -1,7 +1,7 @@
 import unittest
 
 from spawn_clipper.policy import PolicyError
-from spawn_clipper.runner import _transcript_words
+from spawn_clipper.runner import _transcript, _transcript_words
 from spawn_clipper.transcript import normalize_transcript
 
 
@@ -154,6 +154,37 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                         _transcript_words,
                     )
                 self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_lone_combining_mark_language_label_v1_falls_back_like_v2_refuses(self):
+        # Paired v1/v2: jobs without analysis_protocol take the legacy
+        # _transcript path, which retained the first 32 characters of the
+        # language label unchecked, so a mark-only label reached the v1
+        # suggestion document even though v2 refuses it. The legacy path
+        # keeps its "unknown" fallback instead of raising.
+        segment = {"start": 0, "end": 1, "text": "hello"}
+        for bad_language in ("\u0301", "\u20d0", " \u0301 ", "\u0301\u093c"):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": [segment]},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+                legacy = _transcript(
+                    {"language": bad_language, "segments": [segment]}, 10_000
+                )
+                self.assertEqual(legacy["language"], "unknown")
+                self.assertEqual(len(legacy["segments"]), 1)
+
+    def test_decomposed_visible_language_label_stays_allowed_on_v1_and_v2(self):
+        segment = {"start": 0, "end": 1, "text": "hello"}
+        raw = {"language": "e\u0301n", "segments": [segment]}
+        self.assertEqual(
+            normalize_transcript(raw, 10_000, _transcript_words)["language"],
+            "e\u0301n",
+        )
+        self.assertEqual(_transcript(raw, 10_000)["language"], "e\u0301n")
 
     def test_combining_mark_on_a_visible_language_label_stays_allowed(self):
         result = normalize_transcript(
