@@ -583,6 +583,19 @@ export const publicRoom = z
         });
       }
       taskIds.add(taskId);
+      // A room-level task is published as that agent's work, so its
+      // agent_id must name an agent listed in the room — otherwise the
+      // projection attributes the task to an agent the room does not
+      // contain (the same identity rule public_tasks entries already
+      // follow against their containing agent).
+      if (!agentIds.has(value.tasks[i]!.agent_id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "agent_id"],
+          message:
+            "publicRoom tasks.agent_id must reference an agent in the room",
+        });
+      }
     }
     // A published task id is room-global, so the same id must not appear
     // twice across agents' public_tasks either — whether listed twice by
