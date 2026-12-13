@@ -825,6 +825,21 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
+    // PNG allows exactly one IHDR, as the first chunk: a second IHDR
+    // before or after IDAT is a file no decoder can render, however
+    // valid the first header, IDAT and closing IEND look.
+    for (const duplicateIhdrPng of [
+      Buffer.concat([validPng.subarray(0, 33), validPng.subarray(8, 33), validPng.subarray(33)]),
+      Buffer.concat([validPng.subarray(0, validPng.length - 12), validPng.subarray(8, 33), validPng.subarray(validPng.length - 12)]),
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), duplicateIhdrPng);
+      const duplicateIhdr = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(duplicateIhdr.status, 1, duplicateIhdr.stdout);
+      assert.match(duplicateIhdr.stderr, /preview[.]png: preview image must be a PNG file/);
+      rmSync(join(modDir, "preview.png"));
+    }
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, and a VP8 chunk
     // with no keyframe start code, are payloads no decoder can render.
