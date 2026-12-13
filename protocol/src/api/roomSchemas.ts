@@ -348,7 +348,7 @@ export const taskLink = z.object({
 // displaying as nothing. Named distinctly from the tokenText helper in the
 // open PR #1534 so this patch applies whether or not that PR lands first.
 const REASON_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleReasonText = (value: string) =>
   value.replace(REASON_BLANK_RENDERING, "").trim().length > 0;
 export const capability = z.object({
@@ -435,6 +435,19 @@ export const room = z
         code: "custom",
         path: ["config", "kind"],
         message: "Room config.kind must match room kind",
+      });
+    }
+    // A blocked session must say why, like an unavailable capability: a
+    // null or blank-rendering reason reads as "blocked for no reason".
+    if (
+      value.session?.state === "blocked" &&
+      (value.session.reason === null ||
+        !hasVisibleReasonText(value.session.reason))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["session", "reason"],
+        message: "Blocked session must include a reason",
       });
     }
     const checkUnique = <T>(
@@ -564,6 +577,16 @@ export const workflow = z.object({
   created_at: s,
   updated_at: s,
 }).superRefine((value, ctx) => {
+  if (
+    value.state === "blocked" &&
+    (value.reason === null || !hasVisibleReasonText(value.reason))
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["reason"],
+      message: "Blocked workflow must include a reason",
+    });
+  }
   const contextIds = new Set<string>();
   for (let i = 0; i < value.context_snapshot.length; i++) {
     const contextId = value.context_snapshot[i]!.context_id;
