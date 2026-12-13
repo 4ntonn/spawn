@@ -562,6 +562,19 @@ test("duplicate keys respelled with compatibility characters are one key", () =>
       [],
     );
   }
+  // The division slash U+2215 reads as the plain slash, and a
+  // word-internal U+FEFF/U+034F renders as nothing.
+  for (const pair of [
+    ["Part 1\u22152?", "Part 1/2?"],
+    ["Includes methodology?", "Incl\ufeffudes methodology?"],
+    ["Includes methodology?", "Incl\u034fudes methodology?"],
+  ])
+    assert.ok(
+      checkTemplate(researchTemplate(pair), "test", "proposed").some((error) =>
+        error.includes("without duplicates"),
+      ),
+      `expected duplicate for ${JSON.stringify(pair)}`,
+    );
 });
 
 test("sparse template lists are reported, not skipped", () => {

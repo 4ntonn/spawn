@@ -119,8 +119,8 @@ export function roomNameKey(name) {
     // the keycap mark U+20E3 (with its U+FE0E/U+FE0F presentation selectors) behind;
     // both still read as the plain spelling, like the workflow-tag and
     // look-name keys, so fold them onto it.
-    .replaceAll("\u2044", "/")
-    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
     .replace(/\s+/gu, " ");
 }
 
@@ -147,8 +147,8 @@ function duplicateTextKey(value) {
     .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
     .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
     .normalize("NFKC")
-    .replaceAll("\u2044", "/")
-    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
     .replace(/\s+/gu, " ");
 }
 

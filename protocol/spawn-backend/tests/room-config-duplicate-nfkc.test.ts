@@ -109,6 +109,18 @@ describe("room config duplicate keys fold compatibility spellings", () => {
         }).success,
       ).toBe(true);
     }
+    for (const questions of [
+      ["Part 1\u22152?", "Part 1/2?"],
+      ["Includes methodology?", "Incl\ufeffudes methodology?"],
+      ["Includes methodology?", "Incl\u034fudes methodology?"],
+    ])
+      expect(
+        config.safeParse({
+          kind: "research",
+          questions,
+          citation_policy: "provided_sources_only",
+        }).success,
+      ).toBe(false);
     expect(
       room.safeParse({
         room_id: "room-1",
