@@ -278,6 +278,29 @@ def assert_public_addresses(addresses: list[str]) -> None:
         mapped = getattr(address, "ipv4_mapped", None)
         if mapped is not None:
             address = mapped
+        # An ISATAP interface identifier (0000:5efe:a.b.c.d or 0200:5efe:a.b.c.d (u=1), RFC 5214)
+        # embeds an IPv4 address in the low 32 bits under any unicast
+        # prefix, so ipaddress reports e.g. 2001:4860::5efe:7f00:1 as
+        # global even though it names 127.0.0.1 through an ISATAP router.
+        # Judge the embedded address with the same public ranges as a
+        # plain IPv4 answer; an embedded public address stays accepted.
+        # (The prefix forms -- mapped above, NAT64, translated,
+        # compatible, 6to4, Teredo -- are already private or reserved
+        # to ipaddress, so they need no unwrapping here.)
+        if isinstance(address, ipaddress.IPv6Address) and (
+            int(address) >> 32
+        ) & 0xFDFF_FFFF == 0x0000_5EFE:
+            embedded = ipaddress.IPv4Address(int(address) & 0xFFFF_FFFF)
+            if (
+                not embedded.is_global
+                or embedded.is_multicast
+                or embedded.is_reserved
+                or embedded.is_loopback
+                or embedded.is_link_local
+                or embedded.is_private
+                or embedded.is_unspecified
+            ):
+                raise PolicyError("IMPORT_URL_PRIVATE")
         if (
             not address.is_global
             or address.is_multicast
