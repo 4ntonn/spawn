@@ -129,6 +129,47 @@ function requirePlainObject(raw: unknown, code: string): asserts raw is Record<s
   if (!isPlainObject(raw)) throw new Error(code);
 }
 
+/**
+ * Parse a provider response body, rejecting duplicate object keys at any
+ * depth. JSON.parse keeps only the last duplicate, so a run response naming
+ * "status" (or a card naming "price") twice would validate as the second
+ * value while a reader that keeps the first sees a different outcome. Same
+ * guard the endpoint registry applies when restoring its records.
+ */
+function parseProviderJson(text: string): unknown {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is not JSON.');
+  }
+  const stack: Array<{ object: boolean; keys?: Set<string>; expectingKey?: boolean }> = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        if (top.keys?.has(key)) {
+          throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body has a duplicate object key.');
+        }
+        top.keys?.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 /** Stable JSON: object keys sorted recursively, so digests are reproducible.
  * Bounded like the contracts.ts canonicalJson (fixed by #1390): depth at most
  * 32 and a 1,000,000-unit output budget, so a provider-supplied value nested
@@ -1029,12 +1070,7 @@ export class MonidHttpAdapter {
     if (response.text.trim() === '') {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is empty.');
     }
-    let json: unknown;
-    try {
-      json = JSON.parse(response.text) as unknown;
-    } catch {
-      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid response body is not JSON.');
-    }
+    const json = parseProviderJson(response.text);
     if (response.status === 429) {
       throw this.errorFromBody('MONID_RATE_LIMITED', 'Monid rate limit reached.', 429, json, undefined, retryAfterFrom(headers));
     }
