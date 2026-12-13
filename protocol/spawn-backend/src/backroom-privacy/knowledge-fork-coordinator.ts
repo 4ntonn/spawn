@@ -55,6 +55,32 @@ export interface KnowledgeForkPort {
 const opaque = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 const hex = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const record = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value);
+function snapshotDataFields<K extends string>(value: unknown, keys: readonly K[]): Record<K, unknown> | null {
+  try {
+    if (!value || typeof value !== "object" || Array.isArray(value) || Reflect.ownKeys(value).length !== keys.length) {
+      return null;
+    }
+    const out = Object.create(null) as Record<K, unknown>;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(value, key);
+      if (!desc?.enumerable || !("value" in desc)) return null;
+      out[key] = desc.value;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+function snapshotForkScope(value: unknown): ForkScope | null {
+  const fields = snapshotDataFields(value, ["ownerId", "projectId"]);
+  if (!fields || !opaque(fields.ownerId) || !opaque(fields.projectId)) return null;
+  return Object.freeze({ ownerId: fields.ownerId, projectId: fields.projectId });
+}
+function snapshotForkRequest(value: unknown): ForkRequest | null {
+  const fields = snapshotDataFields(value, ["releaseId", "manifestSha256"]);
+  if (!fields || !opaque(fields.releaseId) || !hex(fields.manifestSha256)) return null;
+  return Object.freeze({ releaseId: fields.releaseId, manifestSha256: fields.manifestSha256 });
+}
 export const MAX_FORK_OBJECT_BYTES = 16 * 1024 * 1024;
 export const MAX_FORK_TOTAL_BYTES = 64 * 1024 * 1024;
 
@@ -128,11 +154,9 @@ function checkedReply(reply: ForkReply, reservation: ForkReservation): ForkReply
 export async function coordinateKnowledgeFork(
   port: KnowledgeForkPort, scope: ForkScope, request: ForkRequest,
 ): Promise<ForkReply> {
-  if (!record(scope) || !record(request)) return refused("invalid_selection");
-  const recipient = Object.freeze({ ownerId: scope.ownerId, projectId: scope.projectId });
-  const original = Object.freeze({ releaseId: request.releaseId, manifestSha256: request.manifestSha256 });
-  if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) ||
-      !opaque(original.releaseId) || !hex(original.manifestSha256)) return refused("invalid_selection");
+  const recipient = snapshotForkScope(scope);
+  const original = snapshotForkRequest(request);
+  if (!recipient || !original) return refused("invalid_selection");
   const result = await port.reserveOrRead(recipient, original);
   if (!record(result)) return { state: "pending" };
   if (result.state === "refused") return hostRefusal(result.reason);
@@ -250,10 +274,9 @@ function sameObjects(a: readonly ForkObject[], b: readonly ForkObject[]): boolea
 export function verifiedKnowledgeForkPort(codec: QualifiedReleaseCodec, host: VerifiedForkHost): KnowledgeForkPort {
   return {
     async reserveOrRead(scope, request) {
-      if (!record(scope) || !record(request)) return invalid;
-      const recipient = Object.freeze({ ownerId: scope.ownerId, projectId: scope.projectId });
-      const original = Object.freeze({ releaseId: request.releaseId, manifestSha256: request.manifestSha256 });
-      if (!opaque(recipient.ownerId) || !opaque(recipient.projectId) || !opaque(original.releaseId) || !hex(original.manifestSha256)) return invalid;
+      const recipient = snapshotForkScope(scope);
+      const original = snapshotForkRequest(request);
+      if (!recipient || !original) return invalid;
       // The host must authenticate retained disclosure before replay; an expired
       // release can have an authorized historical receipt without a new admission.
       const old = await host.readOriginal(recipient, original);

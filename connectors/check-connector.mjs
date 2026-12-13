@@ -56,8 +56,12 @@ function readOwn(obj, key, reason) {
 }
 
 function hasControlChars(s) {
-  for (let i = 0; i < s.length; i += 1) {
-    const code = s.charCodeAt(i);
+  // Iterate code points, not UTF-16 units: the tag characters below are
+  // astral (U+E0001, U+E0020-U+E007F), so a charCodeAt loop only ever
+  // sees their surrogate halves. A lone surrogate iterates as itself and
+  // is still refused by the isWellFormed check in assertBoundedString.
+  for (const ch of s) {
+    const code = ch.codePointAt(0);
     // C0/C1 controls plus the bidi embedding, override and isolate controls
     // (U+202A-U+202E, U+2066-U+2069): the same spoof backrooms/check.mjs
     // rejects in template text — a display name like "Pay\u202Eyal" would
@@ -71,10 +75,19 @@ function hasControlChars(s) {
     // inside visible text the same way — mods/check.mjs and
     // backrooms/check.mjs already refuse them in catalogue names. U+200C
     // and U+200D stay allowed — real scripts and emoji sequences need them.
+    // The rest of that class is the deprecated format controls
+    // U+206A-U+206F (the remainder of the U+2060-U+206F block refused
+    // above), the interlinear annotation anchors U+FFF9-U+FFFB, and the
+    // tag characters U+E0001 and U+E0020-U+E007F: all default-ignorable
+    // with no rendering role in a listing name. mods/check.mjs refuses
+    // the same set in mod names.
     if (
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
       (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
       (code >= 0x2061 && code <= 0x2064) ||
+      (code >= 0x206a && code <= 0x206f) ||
+      (code >= 0xfff9 && code <= 0xfffb) ||
+      code === 0xe0001 || (code >= 0xe0020 && code <= 0xe007f) ||
       code === 0x200b || code === 0x2060 || code === 0xfeff ||
       code === 0x00ad || code === 0x034f || code === 0x180e
     ) return true;
@@ -207,7 +220,10 @@ function isPrivateIpv6Host(host) {
 // name a public https host: IETF protocol assignments 192.0.0.0/24
 // (RFC 6890), TEST-NET-1 192.0.2.0/24, TEST-NET-2 198.51.100.0/24 and
 // TEST-NET-3 203.0.113.0/24 (RFC 5737), and benchmarking 198.18.0.0/15
-// (RFC 2544). The ::ffff: mapped and :: compatible forms name the same
+// (RFC 2544). The deprecated 6to4 relay anycast prefix 192.88.99.0/24
+// (RFC 7526) must not be reassigned except by IETF Standards Action, and
+// the 6a44-relay anycast address inside it is not globally reachable.
+// The ::ffff: mapped and :: compatible forms name the same
 // hosts, so they are refused too. Inside 192.0.0.0/24 only two
 // assignments are globally reachable per the IANA registry and stay
 // public: 192.0.0.9 (PCP anycast, RFC 7723) and 192.0.0.10 (TURN
@@ -223,6 +239,7 @@ function isSpecialUseIpv4(first, second, third, fourth) {
     (first === 192 && second === 0 && third === 0 &&
       fourth !== 9 && fourth !== 10) ||
     (first === 192 && second === 0 && third === 2) ||
+    (first === 192 && second === 88 && third === 99) ||
     (first === 198 && second === 51 && third === 100) ||
     (first === 203 && second === 0 && third === 113) ||
     (first === 198 && second >= 18 && second <= 19)
@@ -575,8 +592,17 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // user somewhere the manifest never declared. Every URL in the command
     // must be the declared MCP endpoint, and the client-id / callback-port
     // flags (either spelling) must match the manifest values.
-    for (const url of setupCommand.match(/https?:\/\/[^\s'"]+/g) ?? []) {
-      if (url.replace(/[),.;]+$/, '') !== SPAWN_MCP_ENDPOINT) {
+    // Schemes and hosts are case-insensitive (RFC 3986), so the scan must
+    // recognise an uppercase spelling too: HTTPS://evil.example.com/mcp
+    // connects the user to the same evil host as the lowercase spelling.
+    // Lowercase only the scheme and authority before comparing, so the
+    // declared endpoint in uppercase spelling stays accepted while the
+    // case-sensitive path must still match exactly.
+    for (const url of setupCommand.match(/https?:\/\/[^\s'"]+/gi) ?? []) {
+      const candidate = url
+        .replace(/[),.;]+$/, '')
+        .replace(/^https?:\/\/[^/?#]*/i, (authority) => authority.toLowerCase());
+      if (candidate !== SPAWN_MCP_ENDPOINT) {
         throw new Error('setup_command_endpoint_mismatch');
       }
     }

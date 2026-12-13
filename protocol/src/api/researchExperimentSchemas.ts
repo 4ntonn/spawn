@@ -237,6 +237,111 @@ export const researchPreregistration = z.object({
         });
       }
     }
+    // Conditions and controls name roster entries too: the domain
+    // validator rejects a condition naming a model/tool outside the
+    // roster (RESEARCH_COMPONENT_REFERENCE), a control naming a
+    // condition outside the roster (RESEARCH_CONTROL_REFERENCE), and a
+    // control whose disposition disagrees with its condition list
+    // (RESEARCH_CONTROL_DISPOSITION), so the schema alone must not
+    // accept a dangling reference or an included control that controls
+    // nothing either. Tag each issue with the domain code so the parse
+    // boundary keeps that specific refusal.
+    const modelIds = new Set(value.models.map((item) => item.id));
+    const toolIds = new Set(value.tools.map((item) => item.id));
+    for (let i = 0; i < value.conditions.length; i++) {
+      const condition = value.conditions[i]!;
+      for (let j = 0; j < condition.model_ids.length; j++) {
+        if (!modelIds.has(condition.model_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "model_ids", j],
+            message: "model_ids entry must reference a model in models",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
+        }
+      }
+      for (let j = 0; j < condition.tool_ids.length; j++) {
+        if (!toolIds.has(condition.tool_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "tool_ids", j],
+            message: "tool_ids entry must reference a tool in tools",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
+        }
+      }
+    }
+    for (let i = 0; i < value.controls.length; i++) {
+      const control = value.controls[i]!;
+      for (let j = 0; j < control.condition_ids.length; j++) {
+        if (!conditionIds.has(control.condition_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["controls", i, "condition_ids", j],
+            message:
+              "condition_ids entry must reference a condition in conditions",
+            params: { researchCode: "RESEARCH_CONTROL_REFERENCE" },
+          });
+        }
+      }
+      if (
+        control.disposition === "included"
+          ? control.condition_ids.length === 0
+          : control.condition_ids.length > 0
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["controls", i, "condition_ids"],
+          message:
+            "An included control must name its conditions and a not_applicable control must name none",
+          params: { researchCode: "RESEARCH_CONTROL_DISPOSITION" },
+        });
+      }
+    }
+    // A matching dimension declared "matched" is a promise that every
+    // condition runs the same components, and a heldout task must not be
+    // the practice task under another id: the domain validator refuses
+    // both (RESEARCH_MATCHED_COMPONENTS_DIFFER / RESEARCH_HOLDOUT_OVERLAP),
+    // so a preregistration parsed through the schema alone must not
+    // accept a matched claim its conditions contradict, or a heldout
+    // artifact already exposed as practice. Tag each issue with the
+    // domain code so the parse boundary keeps the typed refusal.
+    for (const [dimension, field] of [
+      ["model_versions", "model_ids"],
+      ["tool_versions", "tool_ids"],
+    ] as const) {
+      if (
+        value.matching.find((item) => item.dimension === dimension)
+          ?.status !== "matched"
+      )
+        continue;
+      const first = value.conditions[0]![field];
+      for (let i = 1; i < value.conditions.length; i++) {
+        const ids = value.conditions[i]![field];
+        if (ids.length !== first.length || ids.some((id) => !first.includes(id)))
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, field],
+            message: `Conditions must use the same ${field} when ${dimension} is matched`,
+            params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
+          });
+      }
+    }
+    const practiceHashes = new Set(
+      value.tasks
+        .filter((task) => task.split === "practice")
+        .map((task) => task.artifact.sha256),
+    );
+    for (let i = 0; i < value.tasks.length; i++) {
+      const task = value.tasks[i]!;
+      if (task.split === "heldout" && practiceHashes.has(task.artifact.sha256))
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "artifact", "sha256"],
+          message: "Heldout task artifact must not also be a practice task",
+          params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
+        });
+    }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 

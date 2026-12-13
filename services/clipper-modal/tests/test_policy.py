@@ -490,6 +490,60 @@ class PolicyTest(unittest.TestCase):
                 "max_duration_ms": 30_000,
             }).encode())
 
+    def test_a_put_url_may_not_name_the_same_object_with_a_different_signature(self):
+        # A presigned GET and a presigned PUT for one object never share a
+        # string: the signature covers the method, so the query differs even
+        # when host and path name the same object. Comparing whole URLs let
+        # a PUT land on the source (or on another clip) as long as it was
+        # signed separately, which is how signed URLs always arrive.
+        source = "https://account.r2.cloudflarestorage.com/bucket/source?X-Amz-Signature=get"
+        same_object = (
+            "https://account.r2.cloudflarestorage.com/bucket/source?X-Amz-Signature=put",
+            "https://ACCOUNT.r2.cloudflarestorage.com.:443/bucket/%73ource?X-Amz-Signature=put",
+            "https://account.r2.cloudflarestorage.com/bucket/other/../source?X-Amz-Signature=put",
+        )
+        for put in same_object:
+            with self.subTest(put=put):
+                with self.assertRaises(PolicyError):
+                    parse_job_request(_job(source_get_url=source, suggestion_put_url=put))
+                with self.assertRaises(PolicyError):
+                    parse_job_request(_job(
+                        source_get_url=source, render_clips=True,
+                        clip_put_urls=[put], max_clips=1,
+                    ))
+                render = json.dumps({
+                    "job_id": "render_clipjob_signed_collision",
+                    "source_get_url": source,
+                    "source_sha256": "ab" * 32,
+                    "source_bytes": 2048,
+                    "duration_ms": 30_000,
+                    "openshorts_commit": OPENSHORTS_COMMIT,
+                    "clips": [{
+                        "in_ms": 0, "out_ms": 8_000, "aspect": "9:16", "put_url": put,
+                    }],
+                }).encode()
+                with self.assertRaises(PolicyError):
+                    parse_render_request(render)
+                with self.assertRaises(PolicyError):
+                    parse_import_request(json.dumps({
+                        "job_id": "srcimport_signed_collision",
+                        "source_url": source,
+                        "put_url": put,
+                        "max_bytes": 2048,
+                        "max_duration_ms": 30_000,
+                    }).encode())
+        # Two clips signed separately for one object overwrite each other too.
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                render_clips=True, max_clips=2,
+                clip_put_urls=[
+                    "https://account.r2.cloudflarestorage.com/bucket/clip?X-Amz-Signature=one",
+                    "https://account.r2.cloudflarestorage.com/bucket/clip?X-Amz-Signature=two",
+                ],
+            ))
+        # A different path under a different signature stays a different object.
+        parse_job_request(_job(source_get_url=source))
+
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (
             "https://169.254.169.254/latest/meta-data",

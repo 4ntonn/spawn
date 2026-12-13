@@ -76,18 +76,71 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
         ?.research_endpoint_comparison === true;
     const issues = parsed.error.issues;
     const codes = issues.map((issue) => referenceCode(issue.path));
-    assert(
+    // The tagged schema refusals added by this change must not jump
+    // the domain queue: when they are the only schema problems (with
+    // any duplicate-reference / endpoint issues), fall through to the
+    // domain checks below on the snapshot, which refuse in their exact
+    // original order -- duplicate ids, control/matching coverage,
+    // per-condition and per-control references, matched components,
+    // holdout overlap, endpoint comparisons last -- exactly as the
+    // base validator did for mixed-defect preregistrations. Every
+    // tagged code is refused by a check below before this can return.
+    const taggedCodes = [
+      "RESEARCH_COMPONENT_REFERENCE",
+      "RESEARCH_CONTROL_REFERENCE",
+      "RESEARCH_CONTROL_DISPOSITION",
+      "RESEARCH_MATCHED_COMPONENTS_DIFFER",
+      "RESEARCH_HOLDOUT_OVERLAP",
+    ];
+    const taggedOnly =
       issues.length > 0 &&
-        issues.every((issue, i) => codes[i] !== null || endpointComparison(issue)),
-      "RESEARCH_PREREGISTRATION_INVALID",
-      422,
-    );
-    throw new DomainError(
-      codes.find((code) => code !== null) ?? "RESEARCH_ENDPOINT_COMPARISON",
-      422,
-    );
+      issues.every((issue, i) => {
+        const code = (issue as { params?: { researchCode?: unknown } })
+          .params?.researchCode;
+        return (
+          codes[i] !== null ||
+          endpointComparison(issue) ||
+          (typeof code === "string" && taggedCodes.includes(code))
+        );
+      });
+    const isTagged = (issue: (typeof issues)[number]) => {
+      const code = (issue as { params?: { researchCode?: unknown } })
+        .params?.researchCode;
+      return typeof code === "string" && taggedCodes.includes(code);
+    };
+    const hasTagged = issues.some(isTagged);
+    // A pre-existing duplicate-reference / endpoint issue competing
+    // with a tagged one keeps the old parse-stage refusal: on the
+    // base validator that issue threw before any domain coverage
+    // check, so falling through would change the reported code.
+    const existingCode = issues
+      .map((issue, i) => (isTagged(issue) ? null : codes[i]))
+      .find((code) => code !== null);
+    const hasExisting =
+      existingCode !== undefined ||
+      issues.some((issue) => !isTagged(issue) && endpointComparison(issue));
+    if (taggedOnly && hasTagged && hasExisting) {
+      throw new DomainError(
+        existingCode ?? "RESEARCH_ENDPOINT_COMPARISON",
+        422,
+      );
+    }
+    if (!taggedOnly || !hasTagged) {
+      assert(
+        issues.length > 0 &&
+          issues.every((issue, i) => codes[i] !== null || endpointComparison(issue)),
+        "RESEARCH_PREREGISTRATION_INVALID",
+        422,
+      );
+      throw new DomainError(
+        codes.find((code) => code !== null) ?? "RESEARCH_ENDPOINT_COMPARISON",
+        422,
+      );
+    }
   }
-  const plan = parsed.data;
+  const plan = parsed.success
+    ? parsed.data
+    : (snapshot as ResearchPreregistration);
   bounded(plan);
   for (const [kind, values] of [
     ["MODEL", plan.models.map((item) => item.id)],
@@ -257,6 +310,11 @@ export function validateResearchExperimentRecord(
     // before this function can return. Preserve the owned snapshot.
     const order: Record<string, readonly [number, number]> = {
       RESEARCH_RECORD_BEFORE_REGISTRATION: [0, 0],
+      RESEARCH_COMPONENT_REFERENCE: [0, 1],
+      RESEARCH_CONTROL_REFERENCE: [0, 1],
+      RESEARCH_CONTROL_DISPOSITION: [0, 1],
+      RESEARCH_MATCHED_COMPONENTS_DIFFER: [0, 1],
+      RESEARCH_HOLDOUT_OVERLAP: [0, 1],
       RESEARCH_ATTEMPT_LEDGER_INCOMPLETE: [1, 0],
       RESEARCH_ASSIGNMENT_CONDITION: [2, 0],
       RESEARCH_ATTEMPT_ASSIGNMENT: [3, 0],

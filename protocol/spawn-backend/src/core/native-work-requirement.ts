@@ -56,13 +56,23 @@ const externalToolPortId = z
   .string()
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/);
 
+// A version identifier is read, compared and negotiated as text, so
+// blank-rendering characters (joiners, fillers, format controls) have
+// no place in it: padded with one, the same version would list twice
+// in supported_versions and negotiate as a different string.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/u;
+
 const externalToolPortVersionString = z
   .string()
   .min(1)
   .max(128)
   .refine(
-    (value) => value.trim().length > 0 && value === value.trim(),
-    "Version identifier must not be blank or have surrounding whitespace",
+    (value) =>
+      value.trim().length > 0 &&
+      value === value.trim() &&
+      !BLANK_RENDERING.test(value),
+    "Version identifier must not be blank, have surrounding whitespace, or contain blank-rendering characters",
   );
 
 export const externalToolPort = z

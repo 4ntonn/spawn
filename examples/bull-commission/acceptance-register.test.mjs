@@ -102,6 +102,24 @@ assert.match(result.stderr,/duplicate filter/);
   o.atlas.blob=createHash('sha1').update('blob '+dup.length+'\0').update(dup).digest('hex');
   assert.throws(()=>build(o,dup),/duplicate key/);
  });
+ test('refuses an atlas naming one peer direction or native room twice',async ()=>{
+  const {createHash}=await import('node:crypto');
+  // A refreshed atlas/observation pair is repinned here so only the repeated
+  // identity can refuse it: the coverage schema requires exchange targets
+  // unique per room and native-target room ids unique, but the register
+  // counted a repeated direction twice and never read room_id at all.
+  const repin=(o,a)=>{const b=bytes(a);
+   o.atlas.blob=createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');return b;};
+  const dupDirection=structuredClone(atlas);
+  const room=dupDirection.rooms.find(r=>r.exchanges.length>0);
+  room.exchanges.push({...room.exchanges[0]});
+  const o1=structuredClone(observation);o1.atlas.directions+=1;
+  assert.throws(()=>build(o1,repin(o1,dupDirection)),/peer direction/);
+  const dupNativeRoom=structuredClone(atlas);
+  dupNativeRoom.native_targets[1].room_id=dupNativeRoom.native_targets[0].room_id;
+  const o2=structuredClone(observation);
+  assert.throws(()=>build(o2,repin(o2,dupNativeRoom)),/native target room/);
+ });
  test('does not attribute same-count altered role or peer contexts to the pinned atlas',()=>{
   const changedRole=structuredClone(atlas);changedRole.rooms[0].stages[0].contributor='human';
   assert.throws(()=>build(observation,changedRole),/raw bytes required/);

@@ -250,6 +250,7 @@ export class ResearchThreadTransport {
       require(p.delivery_id===delivery_id,'RESEARCH_OUTBOX_BINDING');
       require(envelope_sha256===p.envelope_sha256,'RESEARCH_ACK');this.#gate('ack',subject,p);
       this.#sql.exec("UPDATE research_outbox_v1 SET state='delivered' WHERE ns=? AND id=?",this.#ns,p.delivery_id);
+      this.#gate('ack',subject,p); // same native transaction and authority
       return this.#receipt(p);
     });
   }

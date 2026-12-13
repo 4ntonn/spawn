@@ -16,7 +16,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/autonomous-contracts.ts",
-      "git_blob_sha1": "b962c592200701db6d1e5dfefe82091e591805ff"
+      "git_blob_sha1": "cd63cfceda3ddeb3564cb8255a1c332e60cd92a8"
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",
@@ -164,7 +164,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "b4c641f1bcc87d76a801a4f16f7a489394d2b2de",
+    "public_blob": "95eb1468e95e78f3ede426afa1311815c145d193",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },

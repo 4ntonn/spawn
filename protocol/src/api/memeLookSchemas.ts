@@ -86,11 +86,14 @@ const lookNameKey = (name: string): string =>
     .replace(/[\t\n\v\f\r\u0085]/gu, " ")
     // Remaining control characters render as nothing (or as a
     // replacement glyph) inside a label, so they are stripped like the
-    // invisible format characters; the trim at the end (after stripping
+    // invisible format characters. The interlinear annotation anchors
+    // U+FFF9-U+FFFB and the Egyptian format controls U+13430-U+1343F are
+    // not Default_Ignorable, so they are listed explicitly, matching the
+    // ranges BLANK_RENDERING above strips; the trim at the end (after stripping
     // and collapsing) folds boundary padding such as "Deep fried \u200b"
     // and "\u200b Deep fried" onto "deep fried".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
       "",
     )
     .replaceAll("ß", "ss")

@@ -75,12 +75,16 @@ export function verifyDualRelease(input: {
 
 type ReleaseSource = Readonly<{ ownerId: string; projectId: string; roomId: string }>;
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+
+function visibleText(value: unknown): value is string {
+  return typeof value === 'string' && value.replace(BLANK_RENDERING, '').length > 0;
+}
+
 function isReleaseSource(value: unknown): value is ReleaseSource {
   if (!hasOnlyDataFields(value, ['ownerId', 'projectId', 'roomId'])) return false;
   const { ownerId, projectId, roomId } = value;
-  return typeof ownerId === 'string' && ownerId.length > 0 &&
-    typeof projectId === 'string' && projectId.length > 0 &&
-    typeof roomId === 'string' && roomId.length > 0;
+  return visibleText(ownerId) && visibleText(projectId) && visibleText(roomId);
 }
 
 type ResolveRelease = (
@@ -113,7 +117,7 @@ export function dualReleaseForkAuthorizer(
       if (state === 'pending') return { state: 'pending' };
       if (state !== 'current') return { state: 'refused' };
       const fenceField = readOwnDataField(snapshot, 'fence');
-      if (!fenceField.ok || typeof fenceField.value !== 'string' || fenceField.value.trim().length === 0) {
+      if (!fenceField.ok || !visibleText(fenceField.value)) {
         return { state: 'refused' };
       }
       const fence = fenceField.value;

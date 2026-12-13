@@ -214,6 +214,8 @@ export function createClaudeOAuth(config = {}) {
   const prmUrl = `${issuer}${WELL_KNOWN_PRM}${mcpPath}`;
   /** @type {Map<string, {client: object, expires: number}>} */
   const cache = new Map();
+  /** @type {Map<string, Promise<object>>} */
+  const inFlight = new Map();
 
   function protectedResourceMetadata() {
     return {
@@ -407,10 +409,18 @@ export function createClaudeOAuth(config = {}) {
     if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
       throw new OAuthError("invalid_client", "Client must use response_type code");
     }
-    if (doc.scope != null && typeof doc.scope !== "string") {
+    if ("scope" in doc && typeof doc.scope !== "string") {
       throw new OAuthError("invalid_client", "Client scope must be a string");
     }
     const declaredScopes = parseScope(doc.scope);
+    // An absent scope takes the ceiling default, but a declared scope that
+    // parses to no token ("", blanks) declares no usable scope at all --
+    // the same empty-declaration refusal grant_types: [] and
+    // response_types: [] already get. Reading it as absent would widen a
+    // client that declared nothing to the full ceiling.
+    if (doc.scope != null && declaredScopes.length === 0) {
+      throw new OAuthError("invalid_client", "Client scope declares no scopes");
+    }
     const clientScopes = declaredScopes.length > 0 ? declaredScopes.filter((s) => scopeSet.has(s)) : [...scopeCeiling];
     if (clientScopes.length === 0) {
       throw new OAuthError("invalid_client", "None of the client's scopes are available for SPAWN");
@@ -503,11 +513,28 @@ export function createClaudeOAuth(config = {}) {
     const url = checkClientIdUrl(clientId);
     const cached = cache.get(clientId);
     if (cached && cached.expires > now()) return cached.client;
-    const { doc, ttl } = await fetchMetadataDocument(url);
-    const client = checkMetadataDocument(clientId, doc);
-    if (ttl > 0) cache.set(clientId, { client, expires: now() + ttl });
-    else cache.delete(clientId);
-    return client;
+    // Single-flight: the authorize/token endpoints are reachable without a
+    // session, so a burst arriving on a cold cache (or under a no-store
+    // document, where every resolution fetches) must share one outbound
+    // fetch instead of amplifying into one fetch per request, each held
+    // for the metadata timeout. The entry is dropped when the fetch
+    // settles, so a failure is never cached and no-store still refetches
+    // on the next resolution after the burst.
+    const pending = inFlight.get(clientId);
+    if (pending) return pending;
+    const resolution = (async () => {
+      try {
+        const { doc, ttl } = await fetchMetadataDocument(url);
+        const client = checkMetadataDocument(clientId, doc);
+        if (ttl > 0) cache.set(clientId, { client, expires: now() + ttl });
+        else cache.delete(clientId);
+        return client;
+      } finally {
+        inFlight.delete(clientId);
+      }
+    })();
+    inFlight.set(clientId, resolution);
+    return resolution;
   }
 
   /**
@@ -540,14 +567,16 @@ export function createClaudeOAuth(config = {}) {
     // can still be redirected to the client, instead of letting the host
     // mint an authorization code that is dead on arrival. The shape alone is
     // not enough: 32 bytes leave 2 unused padding bits in the final
-    // character, so the encoding must also be canonical — decoding and
-    // re-encoding must reproduce it exactly (e.g. a final M mutated to N
-    // differs only in those padding bits and can never be a digest).
+    // character, so the encoding must also be canonical — those bits must
+    // be zero (e.g. a final M mutated to N differs only in them and can
+    // never be a digest). That is exactly the final characters whose
+    // base64url index is a multiple of 4. Checking the character directly
+    // keeps this module free of Node's Buffer global, which a Cloudflare
+    // Worker without nodejs_compat (and Deno without Node globals) lacks:
+    // decoding via Buffer threw a ReferenceError on every authorize
+    // request there instead of validating the challenge.
     const codeChallenge = params.get("code_challenge");
-    if (
-      !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge) ||
-      Buffer.from(codeChallenge, "base64url").toString("base64url") !== codeChallenge
-    ) {
+    if (!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(codeChallenge)) {
       throw fail("invalid_request", "code_challenge must be a base64url SHA-256 digest");
     }
     const resource = params.get("resource");

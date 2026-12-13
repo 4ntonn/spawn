@@ -12,6 +12,18 @@ describe("common.ts guards", () => {
     expect(noSecrets(undefined as never)).toBe(false);
   });
 
+  it("noSecrets rejects an Authorization Basic credential like a Bearer token", () => {
+    // Basic credentials are base64 user:password; the Bearer alternative
+    // refused that header shape while the same header with Basic passed.
+    expect(noSecrets("Authorization: Basic Zm9vYmFyOmJhenF1eA==")).toBe(false);
+    expect(noSecrets("authorization: basic Zm9vYmFyOmJhenF1eA==")).toBe(false);
+    expect(noSecrets('"authorization": "Basic Zm9vYmFyOmJhenF1eA=="')).toBe(false);
+    // Ordinary prose about the scheme and redacted markers still pass.
+    expect(noSecrets("basic authentication is required for this endpoint")).toBe(true);
+    expect(noSecrets("Authorization: Basic redacted")).toBe(true);
+    expect(noSecrets("Authorization: Basic placeholder")).toBe(true);
+  });
+
   it("noSecrets rejects unlabeled Stripe, GitHub and AWS credential shapes the mods/backrooms checkers refuse", () => {
     expect(noSecrets(`use sk_live_${"a1".repeat(12)} here`)).toBe(false);
     expect(noSecrets(`use sk_test_${"b2".repeat(12)} here`)).toBe(false);

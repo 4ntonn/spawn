@@ -69,4 +69,16 @@ describe("content workflow tag uniqueness", () => {
         .success,
     ).toBe(false);
   });
+
+  it("rejects the same tag carrying an interlinear annotation anchor or Egyptian format control", () => {
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["hero", "hero\uFFF9"]))
+        .success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["hero", "he\u{13430}ro"]),
+      ).success,
+    ).toBe(false);
+  });
 });

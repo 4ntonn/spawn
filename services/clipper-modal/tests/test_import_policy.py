@@ -116,12 +116,21 @@ class ImportPolicyTest(unittest.TestCase):
             # above, so only an explicit check refuses them.
             ["3fff::1"],
             ["93.184.216.34", "3fff:0fff::1"],
+            # Deprecated 6to4 relay anycast 192.88.99.0/24 (RFC 7526):
+            # ipaddress reports these as global and neither private nor
+            # reserved, like 3fff::/20 above, so only an explicit check
+            # refuses them, including the IPv4-mapped spelling.
+            ["192.88.99.1"],
+            ["93.184.216.34", "192.88.99.255"],
+            ["::ffff:192.88.99.1"],
             ["not-an-ip"],
         ):
             self.assertEqual(self.code(assert_public_addresses, addresses), "IMPORT_URL_PRIVATE", addresses)
         self.assertEqual(self.code(assert_public_addresses, []), "IMPORT_FETCH_FAILED")
         # Just outside the /20 the prefix is not documentation space.
         assert_public_addresses(["3fff:1000::1"])
+        # Just outside the /24 the addresses are ordinary public space.
+        assert_public_addresses(["192.88.98.1", "192.88.100.1"])
 
     def test_import_request_is_exact_and_bounded(self):
         self.assertEqual(parse_import_request(_import())["job_id"], "srcimport_abc")

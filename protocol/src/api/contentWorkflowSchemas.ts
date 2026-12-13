@@ -178,10 +178,13 @@ const workflowTagKey = (tag: string): string =>
     .replace(/[\t\n\v\f\r\u0085]/gu, " ")
     // Remaining control characters render as nothing (or as a replacement glyph)
     // inside a label, so they are stripped like the invisible format
-    // characters; trimming happens after stripping and collapsing, so
+    // characters, including the interlinear annotation anchors and Egyptian
+    // format controls visibleText already treats as invisible (they are not
+    // Default_Ignorable, so the property alone misses them); trimming
+    // happens after stripping and collapsing, so
     // "hero \u200b" and "\u200b hero" key the same as "hero".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
       "",
     )
     .replace(/\s+/gu, " ")
@@ -387,7 +390,16 @@ export const comfyGraphInspection = z
       .array(
         z
           .object({
-            class_type: z.string().max(160),
+            // Validation only, no trim: the stored class_type is the
+            // inspector's own spelling, but a blank-rendering one
+            // (annotation/Egyptian format included) names no class.
+            class_type: z
+              .string()
+              .max(160)
+              .refine(
+                (value) => value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").length > 0,
+                "Text must contain visible characters",
+              ),
             node_count: z.number().int().positive(),
             dependency_status: z.literal("unverified"),
             output_count: z.number().int().nonnegative().nullable(),
@@ -440,17 +452,31 @@ export const comfyGraphInspection = z
       });
     }
     const seenClasses = new Set<string>();
+    // Class types are labels: a spelling carrying an invisible format
+    // character (annotation/Egyptian format included) renders as the
+    // same class, so it is the same entry.
+    const classKey = (value: string): string =>
+      value
+        .normalize("NFC")
+        .replace(/[\t\n\v\f\r\u0085]/gu, " ")
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          "",
+        )
+        .replace(/\s+/gu, " ")
+        .trim()
+        .normalize("NFC");
     let classNodeTotal = 0;
     for (let i = 0; i < inspection.classes.length; i++) {
       const entry = inspection.classes[i]!;
-      if (seenClasses.has(entry.class_type)) {
+      if (seenClasses.has(classKey(entry.class_type))) {
         ctx.addIssue({
           code: "custom",
           path: ["classes", i, "class_type"],
           message: "Duplicate class_type in inspection classes",
         });
       }
-      seenClasses.add(entry.class_type);
+      seenClasses.add(classKey(entry.class_type));
       classNodeTotal += entry.node_count;
     }
     if (classNodeTotal > inspection.node_count) {
@@ -458,6 +484,18 @@ export const comfyGraphInspection = z
         code: "custom",
         path: ["classes"],
         message: "Sum of class node counts cannot exceed node_count",
+      });
+    }
+    // The inspector only counts a link while walking the inputs of a
+    // node that passed validation, and every such node is accounted in
+    // classes. A report whose classes account for no node (an empty
+    // graph, or one whose nodes were all invalid) therefore cannot
+    // carry links, however many invalid nodes node_count names.
+    if (inspection.link_count > 0 && classNodeTotal === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["link_count"],
+        message: "link_count requires at least one valid node in classes",
       });
     }
     // Invalid nodes are counted in node_count but omitted from classes,
@@ -597,7 +635,7 @@ export const contentWorkflowCatalog = z
         .normalize("NFC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
-          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f]/gu,
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
           "",
         )
         .replace(/\s+/gu, " ")

@@ -76,6 +76,12 @@ describe("autonomous admission asset deltas", () => {
     expect(autonomousAdmissionSchema.safeParse(value).success).toBe(false);
   });
 
+  it("rejects a fee reserve for an asset outside the pinned market", () => {
+    const value = admission();
+    value.fee_reserves = [{ asset_id: "foreign-asset", raw_units: "1" }];
+    expect(autonomousAdmissionSchema.safeParse(value).success).toBe(false);
+  });
+
   it("rejects duplicate fee reserves for one asset", () => {
     const value = admission();
     value.fee_reserves = [

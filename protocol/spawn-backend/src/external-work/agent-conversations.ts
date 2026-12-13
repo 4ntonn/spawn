@@ -80,7 +80,7 @@ const keySchema = z.string().regex(/^[\x21-\x7e]{1,160}$/);
 // schemas: an exact idempotent retry of a message accepted before this
 // rule (blank-rendering body) must still replay, on the HTTP entry point
 // too, so schema parsing must let it through to the replay check.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const text = z.string().trim().min(1).max(CONVERSATION_LIMITS.max_body);
 function assertVisibleText(value: string) {
   assert(
