@@ -51,4 +51,19 @@ describe("researchExperimentRecord.limitations uniqueness", () => {
       }
     }
   });
+
+  it("rejects fraction and keycap respellings of a limitation", () => {
+    for (const [original, variant] of [
+      ["Covers 1/2 of nodes.", "Covers \u00bd of nodes."],
+      ["Step 1 only.", "Step 1\ufe0f\u20e3 only."],
+    ]) {
+      const record = fixture();
+      record.limitations = [original, variant];
+      const parsed = researchExperimentRecord.safeParse(record);
+      expect(parsed.success, variant).toBe(false);
+      if (!parsed.success) {
+        expect(parsed.error.issues[0]?.path).toEqual(["limitations"]);
+      }
+    }
+  });
 });

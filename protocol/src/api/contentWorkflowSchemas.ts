@@ -192,7 +192,7 @@ const visibleText = (max: number) =>
 // one list (the shot-id and question rules in roomSchemas compare
 // after NFC for the same reason). Stored entries keep the previous
 // rule below, so a retained entry is not stranded by this write rule.
-const workflowTagKey = (tag: string): string =>
+export const workflowTagKey = (tag: string): string =>
   tag
     .normalize("NFKC")
     // Whitespace controls separate words, so they become a space before
