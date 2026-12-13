@@ -86,5 +86,18 @@ describe("launch state evidence", () => {
         makeLaunch({ state: "finalized", transaction_signature: "   " }),
       ).success,
     ).toBe(false);
+    // Blank-rendering-only signatures name no transaction either.
+    for (const blank of ["\u200b", "\u2800", " \u200b "]) {
+      expect(
+        launch.safeParse(
+          makeLaunch({ state: "submitted", transaction_signature: blank }),
+        ).success,
+      ).toBe(false);
+      expect(
+        launch.safeParse(
+          makeLaunch({ state: "finalized", transaction_signature: blank }),
+        ).success,
+      ).toBe(false);
+    }
   });
 });

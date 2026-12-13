@@ -947,7 +947,9 @@ export const launch = z.object({
       value.state === "finalized" ||
       value.state === "linked") &&
     (value.transaction_signature === null ||
-      value.transaction_signature.trim().length === 0)
+      value.transaction_signature
+        .replace(BLANK_RENDERING_RUN_ID, "")
+        .trim().length === 0)
   ) {
     ctx.addIssue({
       code: "custom",
