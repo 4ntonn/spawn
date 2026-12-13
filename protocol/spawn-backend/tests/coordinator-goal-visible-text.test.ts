@@ -60,9 +60,12 @@ describe("coordinator goal must contain visible text", () => {
     expect(
       coordinatorPlanningPrompt("Summarize S1.", "research", "1000", "100"),
     ).toContain("Summarize S1.");
-    // Visible text alongside a newline is still a real goal.
-    expect(
-      coordinatorPlanningPrompt("Summarize\nS1.", "research", "1000", "100"),
-    ).toContain("Summarize\nS1.");
+    // Visible text alongside a newline is still a real goal. The planning
+    // prompt writes the goal into a JSON envelope, which escapes the
+    // newline, so decode the envelope instead of looking for a literal
+    // line break in the prompt text.
+    const goal = "Summarize\nS1.";
+    const prompt = coordinatorPlanningPrompt(goal, "research", "1000", "100");
+    expect(JSON.parse(prompt.split("\n").at(-1)!).goal).toBe(goal);
   });
 });
