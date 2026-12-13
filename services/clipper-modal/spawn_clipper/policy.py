@@ -19,6 +19,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -854,6 +855,28 @@ def _utf8_text(text: str) -> bool:
     return True
 
 
+def has_visible_text(text: str) -> bool:
+    """True when some character renders as more than blank space.
+
+    strip() removes none of the zero-width format characters (category Cf:
+    U+200B, U+2060, U+FEFF, joiners, tag characters, ...), the variation
+    selectors, or the blank fillers outside Cf (U+2800 Braille blank,
+    U+115F/U+1160/U+3164/U+FFA0 Hangul fillers, U+17B4/U+17B5, U+034F,
+    U+180B-U+180D/U+180F), so text made only of those passes a non-empty
+    check yet displays as nothing. They stay allowed inside visible text
+    (word-break hints, joiners in real scripts); only a value with no
+    visible character at all is refused.
+    """
+    return any(
+        not char.isspace()
+        and unicodedata.category(char) != "Cf"
+        and char not in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
+        and not 0xFE00 <= ord(char) <= 0xFE0F
+        and not 0xE0100 <= ord(char) <= 0xE01EF
+        for char in text
+    )
+
+
 def _caption_text_invalid(text: str) -> bool:
     # Caption text is burned into the render; a bidi override can make the
     # displayed caption read differently from the reviewed request. The ASS
@@ -875,7 +898,7 @@ def validate_captions(captions: object, duration_ms: int) -> None:
         # The ASS generator truncates sentence text to 240 UTF-16 units
         # (as do the Creator schema and the edit manifest), so admitting
         # longer text silently dropped its tail instead of rejecting it.
-        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not text.strip() or len(text.encode("utf-16-le")) // 2 > MAX_CAPTION_TEXT:
+        if not isinstance(text, str) or not _utf8_text(text) or _caption_text_invalid(text) or not has_visible_text(text) or len(text.encode("utf-16-le")) // 2 > MAX_CAPTION_TEXT:
             raise PolicyError("REQUEST_INVALID")
         start = caption["from_ms"]
         end = caption["to_ms"]
@@ -944,7 +967,7 @@ def validate_caption_words(words: object, duration_ms: int) -> None:
             or not isinstance(text, str)
             or not _utf8_text(text)
             or _caption_text_invalid(text)
-            or not text.strip()
+            or not has_visible_text(text)
             or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT
         ):
             raise PolicyError("REQUEST_INVALID")
