@@ -395,6 +395,37 @@ export const runDiagnostics = z.object({
           message:
             "runDiagnostics call diagnostic.settlement.settled_micro_usd must match spent_micro_usd",
         },
+      )
+      // Settlement is the act of charging an amount against the hold:
+      // a call that already reads settled while neither spent_micro_usd
+      // nor the settlement projection names an amount states that funds
+      // moved without naming how much (the same rule characterJob
+      // applies to a settled reservation). Either spelling may carry
+      // the amount, as before; an unsettled call may not know it yet.
+      .refine(
+        (call) =>
+          call.state !== "settled" ||
+          call.spent_micro_usd !== null ||
+          call.diagnostic.settlement !== undefined,
+        {
+          path: ["spent_micro_usd"],
+          message:
+            "Settled runDiagnostics call must carry spent_micro_usd or a settlement",
+        },
+      )
+      // The settlement projection is written after both settlement
+      // commits, so it cannot ride beside a call that has not settled:
+      // a reserved, dispatched, outcome-unknown or released call
+      // carrying one reports a settlement that never happened.
+      .refine(
+        (call) =>
+          call.state === "settled" ||
+          call.diagnostic.settlement === undefined,
+        {
+          path: ["diagnostic", "settlement"],
+          message:
+            "Only a settled runDiagnostics call may carry a settlement",
+        },
       ),
     )
     .max(8)
