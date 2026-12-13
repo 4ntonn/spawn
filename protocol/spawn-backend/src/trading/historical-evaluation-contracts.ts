@@ -35,8 +35,18 @@ export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
 export const historicalRatioSchema = z.object({
   numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,617})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
-}).strict().refine(v => BigInt(v.numerator).toString(2).replace("-", "").length <= 2048 &&
-  BigInt(v.denominator).toString(2).length <= 2048);
+}).strict().refine(v => {
+  // The kernel's rational() always emits the reduced form (zero as 0/1),
+  // and these ratios are hashed into attempt/cell/report identities: a
+  // non-reduced spelling of the same value would hash as a different
+  // attempt while comparing equal everywhere else.
+  const numerator = BigInt(v.numerator), denominator = BigInt(v.denominator);
+  let a = numerator < 0n ? -numerator : numerator, b = denominator;
+  while (b) { const rest = a % b; a = b; b = rest; }
+  return numerator.toString(2).replace("-", "").length <= 2048 &&
+    denominator.toString(2).length <= 2048 &&
+    (numerator === 0n ? denominator === 1n : a === 1n);
+});
 const raw = z.string().regex(/^(0|-?[1-9][0-9]{0,95})$/);
 const unsignedRaw = z.string().regex(/^(0|[1-9][0-9]{0,29})$/);
 const reason = z.string().regex(/^[A-Z0-9_:-]{1,160}$/);
