@@ -825,8 +825,29 @@ export class MonidHttpAdapter {
     const price = raw['price'];
     if (!isPlainObject(price)) throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect has no price (${source}).`);
     const docUrl = typeof raw['docUrl'] === 'string' ? raw['docUrl'] : undefined;
-    if (docUrl !== undefined && !docUrl.startsWith('https://')) {
-      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
+    if (docUrl !== undefined) {
+      // A prefix check alone accepts "https://" with no host, a
+      // credential-bearing "https://user:pass@host/..." and spellings the
+      // URL parser silently rewrites (raw spaces, tabs/newlines it strips,
+      // backslashes it reads as slashes), so the retained docUrl would not
+      // be the link that was checked. Require a parseable https URL naming
+      // a host, carrying no credentials, in its raw form.
+      let parsedDocUrl: URL | undefined;
+      try {
+        parsedDocUrl = new URL(docUrl);
+      } catch {
+        parsedDocUrl = undefined;
+      }
+      if (
+        !parsedDocUrl ||
+        parsedDocUrl.protocol !== 'https:' ||
+        !parsedDocUrl.hostname ||
+        parsedDocUrl.username ||
+        parsedDocUrl.password ||
+        /[\s\\\u0000-\u001f\u007f]/.test(docUrl)
+      ) {
+        throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
+      }
     }
     const input = isPlainObject(raw['input']) ? raw['input'] : {};
     const requiredBodyFields = extractRequiredFields(input['body']);
