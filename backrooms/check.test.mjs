@@ -39,6 +39,7 @@ test("fraction-slash and keycap spellings of a room name share a key", () => {
   assert.equal(roomNameKey("Room 1/2"), roomNameKey("Room \u00bd"));
   assert.equal(roomNameKey("Room a/b"), roomNameKey("Room a\u2044b"));
   assert.equal(roomNameKey("Room 1"), roomNameKey("Room 1\ufe0f\u20e3"));
+  assert.equal(roomNameKey("Room 1"), roomNameKey("Room 1\ufe0e\u20e3"));
   assert.notEqual(roomNameKey("Room 1/2"), roomNameKey("Room 1/3"));
   assert.notEqual(roomNameKey("Room 1"), roomNameKey("Room 2\ufe0f\u20e3"));
 });
