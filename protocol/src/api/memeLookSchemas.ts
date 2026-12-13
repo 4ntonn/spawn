@@ -95,7 +95,7 @@ const lookNameKey = (name: string): string =>
     // and collapsing) folds boundary padding such as "Deep fried \u200b"
     // and "\u200b Deep fried" onto "deep fried".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20e3]/gu,
       "",
     )
     .replaceAll("ß", "ss")
@@ -109,6 +109,9 @@ const lookNameKey = (name: string): string =>
     .replaceAll("ﬅ", "st")
     .replaceAll("ﬆ", "st")
     .normalize("NFKC")
+    // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2; the
+    // fraction slash reads as the plain slash in "1/2".
+    .replaceAll("\u2044", "/")
     .replace(/\s+/gu, " ")
     .trim();
 
