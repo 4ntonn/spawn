@@ -596,7 +596,12 @@ export const publicRoom = z
   .object({
     room_id: id,
     name: str,
-    description: str,
+    // A published room whose description renders as nothing describes
+    // the room with nothing (same rule public output/backstory follow).
+    description: requiredRunIdentifier(
+      "description",
+      "publicRoom.description must contain visible text",
+    ),
     agents: z.array(publicAgentBase),
     tasks: z.array(publicTask),
   })
