@@ -48,7 +48,10 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // override and isolate controls (U+202A-U+202E, U+2066-U+2069) spoof it
   // too: "\u202Eyalp" displays as "play". Same set spawn-token's
   // validateText refuses.
-  if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
+  // U+2028/U+2029 are line/paragraph separators: they break the catalogue
+  // listing onto a new line exactly like the newline refused above, so
+  // "Neon\u2028Karaoke" must not pass as single-line display text.
+  if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${at}: no control characters`);
   // Zero-width format characters are invisible in the catalogue too, and
   // trim() removes neither U+200B nor U+2060, so a name of only those
   // passes the non-empty check above yet displays blank; U+FEFF likewise
@@ -61,13 +64,13 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   if (zeroWidth.test(value) || (allowWordBreak && !value.replaceAll("\u200b", "").trim())) errors.push(`${at}: no zero-width characters`);
   // The allowed joiners (U+200C/U+200D) and other default-ignorable format
   // characters render as nothing on their own, as do the blank fillers
-  // outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0
-  // Hangul fillers): a name or description made only of them passes the
-  // non-empty check above yet displays blank in the catalogue. Strip them
+  // outside that property (U+2800 Braille blank, U+115F/U+3164/U+FFA0 Hangul fillers, U+FFF9-U+FFFB
+  // interlinear annotation anchors and U+13430-U+1343F Egyptian hieroglyph format controls): a name or
+  // description made only of them passes the non-empty check above yet displays blank in the catalogue. Strip them
   // from a validation copy only, so joiners inside visible text (Persian
   // and Arabic shaping, emoji sequences) keep working. Same rule as
   // protocol's knowledge-release label guard.
-  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim())
+  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
     errors.push(`${at}: must contain visible text`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
@@ -160,12 +163,12 @@ export function checkManifest(m, at = "mod.json") {
     errors.push(`${at}.name: no invisible mathematical operators`);
   // The same display-spoof applies to the other purely invisible format
   // characters with no shaping or bidi role in a name: U+00AD soft hyphen,
-  // U+034F combining grapheme joiner and U+180E Mongolian vowel separator
+  // U+034F combining grapheme joiner, U+180E Mongolian vowel separator, U+13430-U+1343F
   // render as nothing inside visible text, so "Neon\u00adKaraoke" displays
   // as a different catalogue name than the one validated, and distinct
   // manifests collide on the same rendered name. (U+200C/U+200D stay
   // allowed above: real scripts and emoji sequences need them.)
-  if (typeof m.name === "string" && /[\u00ad\u034f\u180e]/u.test(m.name))
+  if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
     errors.push(`${at}.name: no invisible format characters`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
@@ -260,6 +263,7 @@ async function main() {
       // header too, and for PNG the closing IEND chunk at the end of file.
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
+      let hasPngPlte = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -267,14 +271,34 @@ async function main() {
         const handle = await open(join(dir, preview.name), "r");
         try {
           size = (await handle.stat()).size;
-          const buffer = Buffer.alloc(33);
-          const { bytesRead } = await handle.read(buffer, 0, 33, 0);
-          header = buffer.subarray(0, bytesRead);
-          if (size >= 12) {
-            const tailBuffer = Buffer.alloc(12);
-            const tailRead = await handle.read(tailBuffer, 0, 12, size - 12);
-            tail = tailBuffer.subarray(0, tailRead.bytesRead);
-          }
+          // Serve the header, tail and chunk-header reads below from one
+          // sliding 64 KiB window. Awaiting an 8-byte file read per chunk
+          // header made a 4.8 MB preview with 400,000 zero-length
+          // ancillary chunks take over 5 s to check (one awaited syscall
+          // per chunk), so a small contributor-supplied preview could
+          // stall the checker and CI. The window slides on a jump over
+          // chunk data, so a large preview is still never loaded whole,
+          // and every read returns exactly the bytes the direct read did
+          // (short at end of file).
+          let windowStart = -1;
+          let windowBytes = Buffer.alloc(0);
+          const readAt = async (offset, length) => {
+            if (offset < windowStart || offset + length > windowStart + windowBytes.length) {
+              const want = Math.max(65_536, length);
+              const buffer = Buffer.alloc(want);
+              let filled = 0;
+              while (filled < want) {
+                const { bytesRead } = await handle.read(buffer, filled, want - filled, offset + filled);
+                if (bytesRead === 0) break;
+                filled += bytesRead;
+              }
+              windowStart = offset;
+              windowBytes = buffer.subarray(0, filled);
+            }
+            return windowBytes.subarray(offset - windowStart, offset - windowStart + length);
+          };
+          header = await readAt(0, 33);
+          if (size >= 12) tail = await readAt(size - 12, 12);
           // A PNG signature + IHDR + IEND carries no image data: require a
           // non-empty IDAT chunk before the closing IEND, walking chunk
           // headers from just after IHDR (offset 33) so ancillary chunks may
@@ -282,13 +306,19 @@ async function main() {
           if (preview.name === "preview.png" && header.length >= 33) {
             let offset = 33;
             while (offset + 8 <= size - 12) {
-              const chunk = Buffer.alloc(8);
-              const chunkRead = await handle.read(chunk, 0, 8, offset);
-              if (chunkRead.bytesRead < 8) break;
+              const chunk = await readAt(offset, 8);
+              if (chunk.length < 8) break;
               const chunkLength = chunk.readUInt32BE(0);
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) break;
+              // Indexed color (type 3) is meaningless without its palette:
+              // PLTE must precede IDAT, hold whole RGB triples, and name at
+              // most 256 entries.
+              if (chunk.toString("ascii", 4, 8) === "PLTE" &&
+                  chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
+                hasPngPlte = true;
+              }
               if (chunkLength > 0 && chunk.toString("ascii", 4, 8) === "IDAT") {
                 hasPngIdat = true;
                 break;
@@ -310,16 +340,14 @@ async function main() {
             const vp8xLength = header.readUInt32LE(16);
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
-              const chunk = Buffer.alloc(8);
-              const chunkRead = await handle.read(chunk, 0, 8, offset);
-              if (chunkRead.bytesRead < 8) break;
+              const chunk = await readAt(offset, 8);
+              if (chunk.length < 8) break;
               const chunkLength = chunk.readUInt32LE(4);
               if (offset + 8 + chunkLength > size) break;
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
-                const head = Buffer.alloc(10);
-                const headRead = await handle.read(head, 0, Math.min(10, chunkLength), offset + 8);
-                if (webpImageChunkOk(chunkType, head.subarray(0, headRead.bytesRead), chunkLength)) {
+                const head = await readAt(offset + 8, Math.min(10, chunkLength));
+                if (webpImageChunkOk(chunkType, head, chunkLength)) {
                   hasWebpImageChunk = true;
                   break;
                 }
@@ -328,16 +356,14 @@ async function main() {
                 const frameEnd = offset + 8 + chunkLength;
                 let subOffset = offset + 8 + 16;
                 while (subOffset + 8 <= frameEnd) {
-                  const subChunk = Buffer.alloc(8);
-                  const subRead = await handle.read(subChunk, 0, 8, subOffset);
-                  if (subRead.bytesRead < 8) break;
+                  const subChunk = await readAt(subOffset, 8);
+                  if (subChunk.length < 8) break;
                   const subLength = subChunk.readUInt32LE(4);
                   if (subOffset + 8 + subLength > frameEnd) break;
                   const subType = subChunk.toString("ascii", 0, 4);
                   if (["VP8 ", "VP8L"].includes(subType)) {
-                    const head = Buffer.alloc(10);
-                    const headRead = await handle.read(head, 0, Math.min(10, subLength), subOffset + 8);
-                    if (webpImageChunkOk(subType, head.subarray(0, headRead.bytesRead), subLength)) {
+                    const head = await readAt(subOffset + 8, Math.min(10, subLength));
+                    if (webpImageChunkOk(subType, head, subLength)) {
                       hasWebpImageChunk = true;
                       break;
                     }
@@ -365,6 +391,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         hasPngIdat &&
+        (header[25] !== 3 || hasPngPlte) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&

@@ -71,6 +71,52 @@ describe("room config read compatibility", () => {
     expect(config.safeParse({ ...research(0), questions: ["   "] }).success).toBe(false);
   });
 
+  it("refuses shot ids and questions differing only in internal whitespace", () => {
+    // backrooms/check.mjs keys shot ids and research questions after
+    // trimming, NFC normalization and internal-whitespace collapsing
+    // (#1572): "my shot" and "my  shot" are one id, and a question asked
+    // with a double space or a tab is the same question. The room parser
+    // must not admit a pair the template checker refuses.
+    const shotWith = (shot_id: string) => ({ ...shot(1), shot_id });
+    expect(
+      config.safeParse({
+        ...video(0),
+        shots: [shotWith("my shot"), shotWith("my  shot")],
+      }).success,
+    ).toBe(false);
+    expect(
+      config.safeParse({
+        ...video(0),
+        shots: [shotWith("my shot"), shotWith("my\tshot")],
+      }).success,
+    ).toBe(false);
+    expect(
+      config.safeParse({
+        ...research(0),
+        questions: ["What is this?", "What  is this?"],
+      }).success,
+    ).toBe(false);
+    expect(
+      config.safeParse({
+        ...research(0),
+        questions: ["What is this?", "What\tis this?"],
+      }).success,
+    ).toBe(false);
+    // Distinct entries still decode.
+    expect(
+      config.safeParse({
+        ...video(0),
+        shots: [shotWith("my shot"), shotWith("your shot")],
+      }).success,
+    ).toBe(true);
+    expect(
+      config.safeParse({
+        ...research(0),
+        questions: ["What is this?", "What is that?"],
+      }).success,
+    ).toBe(true);
+  });
+
   it("decodes a retained room whose meme look labels render blank", () => {
     // A room saved before the visible-text guard (#1154) could carry a look
     // named "\u2800" or a sample alt of "\u115F": the base schema only

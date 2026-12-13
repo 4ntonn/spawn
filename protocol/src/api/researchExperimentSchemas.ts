@@ -237,33 +237,37 @@ export const researchPreregistration = z.object({
         });
       }
     }
-    // The rest of the domain validator's preregistration invariants are
-    // cross-field too: condition/control references must resolve against
-    // the roster, a control's disposition must match its condition list,
-    // "matched" components must be the same set in every condition, the
-    // assignment and analysis units must agree (and sharing interference
-    // needs a cluster unit), heldout material must not overlap practice
-    // material, and the phase, sampling lock and heldout roster must
-    // agree. A plan parsed through the schema alone must not accept any
-    // of those either; each issue is tagged with the domain code so the
-    // parse boundary keeps the typed refusal.
+    // Conditions and controls name roster entries too: the domain
+    // validator rejects a condition naming a model/tool outside the
+    // roster (RESEARCH_COMPONENT_REFERENCE), a control naming a
+    // condition outside the roster (RESEARCH_CONTROL_REFERENCE), and a
+    // control whose disposition disagrees with its condition list
+    // (RESEARCH_CONTROL_DISPOSITION), so the schema alone must not
+    // accept a dangling reference or an included control that controls
+    // nothing either. Tag each issue with the domain code so the parse
+    // boundary keeps that specific refusal.
     const modelIds = new Set(value.models.map((item) => item.id));
     const toolIds = new Set(value.tools.map((item) => item.id));
     for (let i = 0; i < value.conditions.length; i++) {
       const condition = value.conditions[i]!;
-      for (const [field, refs, roster] of [
-        ["model_ids", condition.model_ids, modelIds],
-        ["tool_ids", condition.tool_ids, toolIds],
-      ] as const) {
-        for (let j = 0; j < refs.length; j++) {
-          if (!roster.has(refs[j]!)) {
-            ctx.addIssue({
-              code: "custom",
-              path: ["conditions", i, field, j],
-              message: `${field} must reference the preregistration roster`,
-              params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
-            });
-          }
+      for (let j = 0; j < condition.model_ids.length; j++) {
+        if (!modelIds.has(condition.model_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "model_ids", j],
+            message: "model_ids entry must reference a model in models",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
+        }
+      }
+      for (let j = 0; j < condition.tool_ids.length; j++) {
+        if (!toolIds.has(condition.tool_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, "tool_ids", j],
+            message: "tool_ids entry must reference a tool in tools",
+            params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+          });
         }
       }
     }
@@ -274,7 +278,8 @@ export const researchPreregistration = z.object({
           ctx.addIssue({
             code: "custom",
             path: ["controls", i, "condition_ids", j],
-            message: "control condition_ids must reference a condition in conditions",
+            message:
+              "condition_ids entry must reference a condition in conditions",
             params: { researchCode: "RESEARCH_CONTROL_REFERENCE" },
           });
         }
@@ -288,24 +293,19 @@ export const researchPreregistration = z.object({
           code: "custom",
           path: ["controls", i, "condition_ids"],
           message:
-            "An included control must name conditions; a not_applicable control must not",
+            "An included control must name its conditions and a not_applicable control must name none",
           params: { researchCode: "RESEARCH_CONTROL_DISPOSITION" },
         });
       }
     }
-    // A duplicated matching dimension (another dimension then missing)
-    // must not let find() below read only the first entry's verdict.
-    if (
-      new Set(value.matching.map((item) => item.dimension)).size !==
-      value.matching.length
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["matching"],
-        message: "matching must name each dimension exactly once",
-        params: { researchCode: "RESEARCH_MATCHING_COVERAGE" },
-      });
-    }
+    // A matching dimension declared "matched" is a promise that every
+    // condition runs the same components, and a heldout task must not be
+    // the practice task under another id: the domain validator refuses
+    // both (RESEARCH_MATCHED_COMPONENTS_DIFFER / RESEARCH_HOLDOUT_OVERLAP),
+    // so a preregistration parsed through the schema alone must not
+    // accept a matched claim its conditions contradict, or a heldout
+    // artifact already exposed as practice. Tag each issue with the
+    // domain code so the parse boundary keeps the typed refusal.
     for (const [dimension, field] of [
       ["model_versions", "model_ids"],
       ["tool_versions", "tool_ids"],
@@ -315,83 +315,32 @@ export const researchPreregistration = z.object({
           ?.status !== "matched"
       )
         continue;
-      const first = new Set(value.conditions[0]![field]);
-      const differs = value.conditions.some(
-        (condition) =>
-          condition[field].length !== first.size ||
-          condition[field].some((item) => !first.has(item)),
-      );
-      if (differs) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["matching"],
-          message: `Matched ${dimension} must name the same components in every condition`,
-          params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
-        });
+      const first = value.conditions[0]![field];
+      for (let i = 1; i < value.conditions.length; i++) {
+        const ids = value.conditions[i]![field];
+        if (ids.length !== first.length || ids.some((id) => !first.includes(id)))
+          ctx.addIssue({
+            code: "custom",
+            path: ["conditions", i, field],
+            message: `Conditions must use the same ${field} when ${dimension} is matched`,
+            params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
+          });
       }
-    }
-    if (value.assignment.unit !== value.assignment.analysis_unit) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["assignment", "analysis_unit"],
-        message: "assignment analysis_unit must match assignment unit",
-        params: { researchCode: "RESEARCH_ANALYSIS_UNIT_MISMATCH" },
-      });
-    }
-    if (
-      value.assignment.sharing_interference &&
-      value.assignment.unit === "room"
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["assignment", "unit"],
-        message: "Sharing interference requires a cluster assignment unit",
-        params: { researchCode: "RESEARCH_SHARING_REQUIRES_CLUSTER" },
-      });
     }
     const practiceHashes = new Set(
       value.tasks
-        .filter((item) => item.split === "practice")
-        .map((item) => item.artifact.sha256),
+        .filter((task) => task.split === "practice")
+        .map((task) => task.artifact.sha256),
     );
     for (let i = 0; i < value.tasks.length; i++) {
       const task = value.tasks[i]!;
-      if (task.split === "heldout" && practiceHashes.has(task.artifact.sha256)) {
+      if (task.split === "heldout" && practiceHashes.has(task.artifact.sha256))
         ctx.addIssue({
           code: "custom",
           path: ["tasks", i, "artifact", "sha256"],
-          message: "A heldout task must not reuse practice material",
+          message: "Heldout task artifact must not also be a practice task",
           params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
         });
-      }
-    }
-    if (value.phase !== value.sampling.kind) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["sampling", "kind"],
-        message: "sampling kind must match phase",
-        params: { researchCode: "RESEARCH_PHASE_SAMPLING_MISMATCH" },
-      });
-    }
-    if (value.sampling.kind === "confirmatory") {
-      if (
-        Date.parse(value.sampling.locked_at) > Date.parse(value.registered_at)
-      ) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["sampling", "locked_at"],
-          message: "Confirmatory sample size must lock by registered_at",
-          params: { researchCode: "RESEARCH_SAMPLE_SIZE_NOT_FROZEN" },
-        });
-      }
-      if (!value.tasks.some((item) => item.split === "heldout")) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["tasks"],
-          message: "A confirmatory plan must carry a heldout task",
-          params: { researchCode: "RESEARCH_HOLDOUT_REQUIRED" },
-        });
-      }
     }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;

@@ -47,4 +47,17 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
       ).success,
     ).toBe(false);
   });
+
+  it("rejects ids differing only by interlinear annotation anchors or Egyptian format controls", () => {
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ providers: [provider("comfyui"), provider("comfyui\uFFF9")] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip one", "clip\u{13430} one"] }),
+      ).success,
+    ).toBe(false);
+  });
 });

@@ -45,7 +45,21 @@ const visibleText = (max: number) =>
 export const creatorLocalSource = z
   .object({
     source_id: id,
-    name: z.string().max(240),
+    // A local source whose name renders as nothing is unidentifiable in
+    // the source list, even though it satisfies the plain string type.
+    name: z
+      .string()
+      .max(240)
+      .refine(
+        (value) =>
+          value
+            .replace(
+              /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+              "",
+            )
+            .trim().length > 0,
+        { message: "creatorLocalSource.name must contain visible text" },
+      ),
     fingerprint: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -153,7 +167,17 @@ export const creatorGenerationNode = z
   .object({
     node_id: id,
     kind: z.literal("generate_video"),
-    prompt: z.string().max(4000),
+    // A generation with no visible prompt cannot be quoted faithfully:
+    // the review request prompt must contain visible text, so a blank
+    // definition prompt would be replaced, not reviewed. The stored
+    // value is unchanged (no trim), so definition hashes are stable.
+    prompt: z
+      .string()
+      .max(4000)
+      .refine(
+        (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+        "Generation prompt must contain visible text",
+      ),
     recipe_id: externalId.nullable(),
     role_id: externalId.nullable(),
     reference_artifact_id: externalId.nullable(),
@@ -267,6 +291,20 @@ export function creatorDefinitionRequiresV2(definition: CreatorDefinition) {
 }
 export type CreatorClipNode = z.infer<typeof creatorClipNode>;
 export type CreatorLocalSource = z.infer<typeof creatorLocalSource>;
+// A timestamp or cursor that renders as nothing names no moment and no
+// next page; null already spells "none" where the field is nullable.
+// Validation only: the stored value is unchanged (no trim).
+const visibleField = (message: string) =>
+  z.string().refine(
+    (v) =>
+      v
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          "",
+        )
+        .trim().length > 0,
+    message,
+  );
 export const creatorDraft = z
   .object({
     affiliate: affiliateCreatorContext.optional(),
@@ -275,8 +313,8 @@ export const creatorDraft = z
     revision,
     definition_hash: digest,
     definition: creatorDefinition,
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: visibleField("creatorDraft.created_at must contain visible text"),
+    updated_at: visibleField("creatorDraft.updated_at must contain visible text"),
   })
   .strict();
 export type CreatorDraft = z.infer<typeof creatorDraft>;
@@ -398,6 +436,24 @@ export const creatorReview = z
       });
   });
 export type CreatorReview = z.infer<typeof creatorReview>;
+// A proposal field that renders as nothing names no phase, route,
+// pricing revision or error, even though it satisfies the plain string
+// type; null is already the absent form for pricing_revision/error.
+// Same blank-rendering rule as the local source name guard; the stored
+// value is unchanged, so padding around visible text keeps working.
+const visibleProposalField = (field: string) =>
+  z
+    .string()
+    .refine(
+      (value) =>
+        value
+          .replace(
+            /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+            "",
+          )
+          .trim().length > 0,
+      { message: `creatorProposal.${field} must contain visible text` },
+    );
 export const creatorLocalOutput = z
   .object({
     provenance: z.literal("browser_reported_local"),
@@ -475,7 +531,11 @@ export const creatorRun = z
       })
       .strict()
       .default({ state: "finished", next_attempt_at: null }),
-    archived_at: z.string().nullable().default(null),
+    archived_at: visibleField(
+      "creatorRun.archived_at must contain visible text when present",
+    )
+      .nullable()
+      .default(null),
     nodes: z
       .array(creatorNodeState)
       .max(8)
@@ -483,8 +543,8 @@ export const creatorRun = z
         (items) => new Set(items.map((item) => item.node_id)).size === items.length,
         "Duplicate run node ID",
       ),
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: visibleField("creatorRun.created_at must contain visible text"),
+    updated_at: visibleField("creatorRun.updated_at must contain visible text"),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -570,7 +630,11 @@ export const creatorRunPage = z
         (items) => new Set(items.map((item) => item.run_id)).size === items.length,
         "Duplicate run ID",
       ),
-    next_cursor: z.string().max(80).nullable(),
+    next_cursor: visibleField(
+      "creatorRunPage.next_cursor must contain visible text when present",
+    )
+      .max(80)
+      .nullable(),
   })
   .strict();
 export type CreatorRunPage = z.infer<typeof creatorRunPage>;
@@ -594,6 +658,26 @@ export const creatorRunWrite = creatorRun.superRefine((value, ctx) => {
       message:
         "Terminal creator run must not carry automation.next_attempt_at",
     });
+  // The continuation writer only pairs a next attempt with "ready":
+  // blocked_authority, blocked_review and outcome_unknown are written
+  // with next_attempt_at null and their schedule row deleted (see
+  // creator-pipeline-continuation.ts), and "finished" is the settled
+  // default with no next attempt. A fresh write combining one of those
+  // states with a timestamp would be scheduled as due work by the
+  // record store even though automation says it must not run.
+  if (
+    value.automation.next_attempt_at !== null &&
+    (value.automation.state === "blocked_authority" ||
+      value.automation.state === "blocked_review" ||
+      value.automation.state === "outcome_unknown" ||
+      value.automation.state === "finished")
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["automation", "next_attempt_at"],
+      message:
+        "Blocked, outcome-unknown or finished automation must not carry automation.next_attempt_at",
+    });
 });
 export const creatorProposal = z
   .object({
@@ -605,7 +689,7 @@ export const creatorProposal = z
     source_hash: digest,
     capability_hash: digest,
     coordinator_revision: revision,
-    phase: z.string(),
+    phase: visibleProposalField("phase"),
     renewal_allowed: z.boolean().default(false),
     quote_hash: digest,
     quote: z
@@ -613,8 +697,8 @@ export const creatorProposal = z
         max_budget_micro_usd: amount,
         per_call_maximum_micro_usd: amount,
         expires_at: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        model_route_id: z.string(),
-        pricing_revision: z.string().nullable(),
+        model_route_id: visibleProposalField("quote.model_route_id"),
+        pricing_revision: visibleProposalField("quote.pricing_revision").nullable(),
       })
       .strict()
       .superRefine((quote, ctx) => {
@@ -632,7 +716,7 @@ export const creatorProposal = z
         }
       }),
     definition: creatorDefinition.nullable(),
-    error: z.string().nullable(),
+    error: visibleProposalField("error").nullable(),
   })
   .strict();
 export type CreatorProposal = z.infer<typeof creatorProposal>;

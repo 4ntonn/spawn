@@ -41,7 +41,7 @@ export function requireVisibleText(value: string, code: string): void {
 }
 /** Syntactic public URL gate. Storage must separately verify public DNS, content type, immutability and fetchability. */
 export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts value is string {
-  const host = validatedLaunchHost(value, maxBytes);
+  const host = validatedLaunchHost(value, maxBytes, true);
   // RFC 2606 reserves the .example TLD. Second-level names such as example.com remain valid.
   requireCondition(!host.endsWith('.example'), 'INVALID_PUBLIC_URL');
 }
@@ -52,8 +52,8 @@ export function validateStoredLaunchUri(value: unknown): void {
   validatedLaunchHost(value, 200);
 }
 
-function validatedLaunchHost(value: unknown, maxBytes: number): string {
-  const host = validatedHttpsHost(value, maxBytes);
+function validatedLaunchHost(value: unknown, maxBytes: number, refusePercentAuthority = false): string {
+  const host = validatedHttpsHost(value, maxBytes, refusePercentAuthority);
   // Special-use .onion (RFC 7686) and .alt (RFC 9476) names are never public DNS names.
   requireCondition(!host.endsWith('.onion') && !host.endsWith('.alt'), 'INVALID_PUBLIC_URL');
   return host;
@@ -65,7 +65,7 @@ export function validateStoredReceiptUri(value: unknown): void {
   validatedHttpsHost(value, 200);
 }
 
-function validatedHttpsHost(value: unknown, maxBytes: number): string {
+function validatedHttpsHost(value: unknown, maxBytes: number, refusePercentAuthority = false): string {
   validateText(value, maxBytes, 'INVALID_URL');
   let url: URL;
   try { url = new URL(value); } catch { throw new LaunchError('INVALID_URL'); }
@@ -75,7 +75,15 @@ function validatedHttpsHost(value: unknown, maxBytes: number): string {
   // otherwise `https://localhost./x` slips past the reserved-name list.
   const rawHost = url.hostname.toLowerCase();
   const host = rawHost.endsWith('.') ? rawHost.slice(0, -1) : rawHost;
+  // WHATWG percent-decodes the host before the checks below (`%65xample.com`
+  // and `assets%2eexample.org` both parse to a plain dotted name, and `%2e`
+  // can even supply a label separator), so a new stored URI would not be the
+  // host that was checked, and a fetcher that does not decode the authority
+  // cannot resolve it. Refuse a percent in the authority for new writes
+  // only; stored launch/receipt reconstruction keeps the old rule, and
+  // percent-escapes in the path stay allowed.
   requireCondition(url.protocol === 'https:' && /^https:\/\/[^/\\]/i.test(value) && !value.includes('\\') && !url.username && !url.password && !authority.includes('@')
+    && (!refusePercentAuthority || !authority.includes('%'))
     && !url.hash && !url.search && !value.includes('?') && !value.includes('#')
     // WHATWG parsing percent-encodes space/<> and non-ASCII, and keeps malformed percent escapes,
     // so the stored string would not be the checked URL. Require the raw form well-formed.

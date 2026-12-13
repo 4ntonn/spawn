@@ -129,7 +129,18 @@ export const run = z
             "error_code",
             "run.attempts error_code must contain visible text when present",
           ).nullable(),
-        }),
+        }).refine(
+          // A succeeded attempt names no failure: the run-level rule
+          // (succeeded run, no error) and the workflow-step rule both
+          // reject success beside an error_code, and every fixture
+          // succeeded attempt carries null.
+          (attempt) =>
+            attempt.state !== "succeeded" || attempt.error_code === null,
+          {
+            path: ["error_code"],
+            message: "A succeeded attempt must not carry an error_code",
+          },
+        ),
       )
       .refine(
         (items) =>
@@ -147,7 +158,14 @@ export const run = z
     helpers_used: nonneg.optional(),
     spent_micro_usd: decimal.optional(),
     held_micro_usd: decimal.optional(),
-    output: str.nullable().optional(),
+    // Null/absent output means no result yet; a present output that
+    // renders as nothing is not a result (same rule task.output follows).
+    output: requiredRunIdentifier(
+      "output",
+      "run.output must contain visible text when present",
+    )
+      .nullable()
+      .optional(),
     error: z
       .object({
         // An error whose code renders as nothing names no failure.
@@ -155,7 +173,12 @@ export const run = z
           "error.code",
           "run.error.code must contain visible text",
         ),
-        message: str,
+        // A message that renders as nothing explains no failure, even
+        // though its code must already carry visible text.
+        message: requiredRunIdentifier(
+          "error.message",
+          "run.error.message must contain visible text",
+        ),
       })
       .nullable()
       .optional(),
@@ -368,7 +391,7 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 // A run identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: message.run_id / chat.active_run_id
 // must be absent, null, or carry visible text, like every other id here.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankRunId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
@@ -442,12 +465,27 @@ export const task = z.object({
     path: ["run", "agent_id"],
     message: "task.run.agent_id must match task.agent_id",
   },
+).refine(
+  // task.output mirrors the embedded run's output (the same one-result
+  // rule run.usage follows against the top-level amounts): a payload
+  // carrying both spellings must not publish two different results for
+  // one task depending on which field a reader renders. A null or
+  // omitted side is a not-yet-copied placeholder, not a second result,
+  // so only two stated non-null outputs can disagree.
+  (value) =>
+    value.output == null ||
+    value.run.output == null ||
+    value.output === value.run.output,
+  {
+    path: ["output"],
+    message: "task.output must match task.run.output",
+  },
 );
 // An event identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: actor_agent_id / run_id / attempt_id
 // must be absent, null (actor only), or carry visible text, like event_id.
 const BLANK_RENDERING_EVENT_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankEventId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
@@ -558,7 +596,12 @@ export const publicRoom = z
   .object({
     room_id: id,
     name: str,
-    description: str,
+    // A published room whose description renders as nothing describes
+    // the room with nothing (same rule public output/backstory follow).
+    description: requiredRunIdentifier(
+      "description",
+      "publicRoom.description must contain visible text",
+    ),
     agents: z.array(publicAgentBase),
     tasks: z.array(publicTask),
   })
@@ -705,7 +748,12 @@ export const launch = z.object({
       platform_fee_lamports: lamports.optional(),
       estimated_total_lamports: lamports.optional(),
       wallet_balance_lamports: lamports.optional(),
-      quoted_at: str.optional(),
+      // Omission spells "no quote time"; a present quoted_at that
+      // renders as nothing names no moment the quote was priced.
+      quoted_at: requiredRunIdentifier(
+        "quote.quoted_at",
+        "launch.quote.quoted_at must contain visible text when present",
+      ).optional(),
     })
     .nullable()
     .optional(),

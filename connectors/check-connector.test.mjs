@@ -270,6 +270,17 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
     'https://[::ffff:0:6440:1]/callback',
     'https://[::ffff:0:e000:1]/callback',
     'https://[::ffff:0:c000:201]/callback',
+    // The deprecated 6to4 relay anycast prefix 192.88.99.0/24 (RFC 7526)
+    // must not be reassigned except by IETF Standards Action, so it can
+    // never name a public https host — plain, mapped, compatible, NAT64
+    // and translated forms alike. 192.88.99.2 is the 6a44-relay anycast
+    // address inside it, marked not globally reachable.
+    'https://192.88.99.1/callback',
+    'https://192.88.99.2/callback',
+    'https://[::ffff:c058:6301]/callback',
+    'https://[::c058:6301]/callback',
+    'https://[64:ff9b::c058:6301]/callback',
+    'https://[::ffff:0:c058:6301]/callback',
   ]) {
     assert.throws(
       () => validateConnectorManifest(
@@ -560,6 +571,17 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       'example-agent mcp add spawn --url https://evil.example.com/mcp',
       /setup_command_endpoint_mismatch/,
     ],
+    // URL schemes and hosts are case-insensitive (RFC 3986), so an
+    // uppercase spelling still connects the user to the evil host; the
+    // endpoint scan must not only recognise the lowercase spelling.
+    [
+      'example-agent mcp add spawn --url HTTPS://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      'example-agent mcp add spawn --url HtTpS://evil.example.com/mcp',
+      /setup_command_endpoint_mismatch/,
+    ],
     [
       `example-agent mcp add --client-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_client_id_mismatch/,
@@ -598,6 +620,9 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
     `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT} --oauth-client-id=example-agent`,
     `example-agent mcp add --callback-port "27950" spawn ${SPAWN_MCP_ENDPOINT}`,
     `example-agent mcp add --callback-port='27950' spawn ${SPAWN_MCP_ENDPOINT}`,
+    // The declared endpoint itself in uppercase scheme/host spelling is
+    // the same endpoint, so it stays accepted.
+    'example-agent mcp add spawn --url HTTPS://SPAWNBACKROOMS.COM/api/v1/external-work/mcp',
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
@@ -756,6 +781,14 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
     'A\u2062gent',
     'A\u2063gent',
     'A\u2064gent',
+    'A\u206agent',
+    'A\u206fgent',
+    'A\ufff9gent',
+    'A\ufffbgent',
+    'A\u{e0001}gent',
+    'A\u{e0020}gent',
+    'A\u{e0041}gent',
+    'A\u{e007f}gent',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
@@ -926,6 +959,13 @@ test('rejects loopback, reserved and non-canonical docs_url values', () => {
     'https://[::c633:6401]/docs',
     'https://[::cb00:7101]/docs',
     'https://[::c612:1]/docs',
+    // Same deprecated 6to4 relay anycast prefix as redirect_uris.
+    'https://192.88.99.1/docs',
+    'https://192.88.99.2/docs',
+    'https://[::ffff:c058:6301]/docs',
+    'https://[::c058:6301]/docs',
+    'https://[64:ff9b::c058:6301]/docs',
+    'https://[::ffff:0:c058:6301]/docs',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ docs_url }), ALLOWED_SCOPES),
@@ -967,6 +1007,9 @@ test('accepts globally-reachable IANA assignments and neighbours of special-use 
     'https://192.0.3.1/callback',
     'https://198.17.0.1/callback',
     'https://198.20.0.1/callback',
+    // Neighbours of the deprecated 192.88.99.0/24 pin it to the /24.
+    'https://192.88.98.1/callback',
+    'https://192.88.100.1/callback',
     // The .example refusal is the TLD only: example.com is a second-level
     // name under a public TLD and stays accepted.
     'https://example.com/callback',
