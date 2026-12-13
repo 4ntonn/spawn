@@ -294,6 +294,15 @@ export function checkCatalog(capture, contract) {
 }
 
 export async function readRegularFileBounded(filePath, maxBytes) {
+  return (await readRegularFileBoundedWithIdentity(filePath, maxBytes)).bytes;
+}
+
+/** Bounded no-follow read that also returns the file's device+inode
+ * identity, taken from the open handle the bytes were read through.
+ * Statting the path separately would let the identity describe a
+ * different file than the bytes if the path changed between the two
+ * operations, so callers deduplicating on identity must use this. */
+export async function readRegularFileBoundedWithIdentity(filePath, maxBytes) {
   const info = await lstat(filePath);
   requireCondition(info.isFile(), 'file_not_regular');
   requireCondition(info.size <= maxBytes, 'capture_too_large');
@@ -311,7 +320,7 @@ export async function readRegularFileBounded(filePath, maxBytes) {
       offset += bytesRead;
     }
     requireCondition(offset <= maxBytes, 'capture_too_large');
-    return buf.subarray(0, offset);
+    return { bytes: buf.subarray(0, offset), identity: fdInfo.dev + ':' + fdInfo.ino };
   } finally {
     await handle.close();
   }

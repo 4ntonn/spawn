@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -418,6 +418,14 @@ test('oversized evidence, malformed JSON and invalid UTF-8 cannot produce a prev
 test('one evidence file cannot be indexed under two refs', async t => {
   const data = await fixture(t);
   data.manifest.evidence['input-copy'] = { ...data.manifest.evidence['input-0'], kind: 'terms' };
+  await assert.rejects(data.inspect(), /duplicate_evidence_path/);
+  // A hard link is the same file under a second path string, so the
+  // path-string check alone lets one artifact satisfy two evidence roles.
+  await link(join(data.directory, 'evidence', 'input-0.json'),
+    join(data.directory, 'evidence', 'input-alias.json'));
+  data.manifest.evidence['input-copy'] = {
+    ...data.manifest.evidence['input-0'], path: 'evidence/input-alias.json', kind: 'terms',
+  };
   await assert.rejects(data.inspect(), /duplicate_evidence_path/);
 });
 
