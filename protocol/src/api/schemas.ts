@@ -513,7 +513,6 @@ export const memory = z.object({
         message:
           "memory.provenance.attempt_id must contain visible text when present",
       }),
-  ),
   ).refine(
     (entries) =>
       new Set(
