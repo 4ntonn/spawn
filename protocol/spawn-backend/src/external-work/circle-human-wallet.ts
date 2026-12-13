@@ -66,7 +66,7 @@ export class CircleHumanWalletProvisioning<Subject> {
     const raw=rows<Row>(this.sql,"SELECT * FROM circle_human_wallets_v1 WHERE owner_id=? AND profile=?",ownerId,this.profile)[0];
     if(!raw)return null;
     try{
-      const row=rowSchema.parse(raw),pin=pinSchema.parse(JSON.parse(row.pin));
+      const row=rowSchema.parse(raw),pin=pinSchema.parse(JSON.parse(row.pin));if(JSON.stringify(pin)!==row.pin)throw Error();
       const hasWallet=row.wallet_id!==null;
       if(hash(pin)!==row.pin_digest||pin.ownerId!==ownerId||pin.profile!==this.profile||
         row.owner_id!==ownerId||row.profile!==this.profile||pin.userId!==row.user_id||pin.requestId!==row.request_id||

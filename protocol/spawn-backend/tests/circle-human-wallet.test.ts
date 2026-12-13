@@ -205,7 +205,7 @@ describe("human Circle original user and wallet provisioning",()=>{
     expect(store.status(subject)?.address).toBeNull();
   });
 
-  describe("composed human enrollment, exact mandate and Circle buyer",()=>{
+  it("rejects duplicate JSON keys in the retained pin",async()=>{await store.start(subject);sql.db.prepare("UPDATE circle_human_wallets_v1 SET pin=replace(pin,'\"ownerId\":\"owner-1\"','\"ownerId\":\"owner-1\",\"ownerId\":\"owner-1\"')").run();expect(()=>store.status(subject)).toThrow("CIRCLE_HUMAN_WALLET_JOURNAL_CORRUPT");});describe("composed human enrollment, exact mandate and Circle buyer",()=>{
     const payer=new Wallet("0x"+"42".repeat(32));
     const signChallenge="c4d1da72-111e-4d52-bdbf-2e74a2d803d9";
     const gas={nonce:9007199254740000,gas_limit:"400000",max_fee_per_gas_wei:"1",max_priority_fee_per_gas_wei:"0"};
