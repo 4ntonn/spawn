@@ -6,6 +6,7 @@ import type { BullBaseRpc } from "./bull-base-funding";
 import {
   BULL_BASE_FEE_SIGNER,
   prepareBaseBullBuyerTransaction,
+  snapshotBaseBullBuyerGas,
   verifyBaseBullBuyerSignature,
   verifyBaseBullFundingEnvelope,
   type BullBuyerStep,
@@ -229,12 +230,13 @@ export class BullBaseBuyerWalletJournal {
     mandate: BullBaseBuyerAuthority,
   ) {
     return this.tx(() => {
+      const safeGas = snapshotBaseBullBuyerGas(gas);
       const order = this.orders.read(orderId);
       check(order, "BULL_ORDER_NOT_FOUND");
       const unsigned = prepareBaseBullBuyerTransaction(
         order.terms,
         step,
-        gas,
+        safeGas,
         quote,
         BULL_BASE_FEE_SIGNER,
         Math.floor(this.now() / 1000),
@@ -265,20 +267,20 @@ export class BullBaseBuyerWalletJournal {
         );
         return request;
       }
-      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
+      requireUnusedBullWalletNonce(this.sql, request.sender, safeGas.nonce);
       const peer = this.entry(orderId, step === "approve" ? "fund" : "approve");
       if (peer) {
         const peerNonce = Transaction.from(
           this.request(peer).unsigned_transaction,
         ).nonce;
         check(
-          step === "approve" ? gas.nonce < peerNonce : gas.nonce > peerNonce,
+          step === "approve" ? safeGas.nonce < peerNonce : safeGas.nonce > peerNonce,
           "BULL_WALLET_NONCE_ORDER",
         );
       }
       const held = this.held(order);
       const bound =
-        BigInt(gas.gas_limit) * BigInt(gas.max_fee_per_gas_wei) +
+        BigInt(safeGas.gas_limit) * BigInt(safeGas.max_fee_per_gas_wei) +
         BigInt(additionalFeeBoundWei);
       check(
         held + bound <= BigInt(order.terms.max_gas_cost_wei),
@@ -289,7 +291,7 @@ export class BullBaseBuyerWalletJournal {
         orderId,
         step,
         request.sender,
-        gas.nonce,
+        safeGas.nonce,
         JSON.stringify(request),
         bound.toString(),
       );
