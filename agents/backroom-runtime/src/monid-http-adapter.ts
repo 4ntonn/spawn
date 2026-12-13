@@ -212,6 +212,7 @@ export function canonicalJson(value: unknown): string {
     }
     charge(1);
     if (typeof input === 'string') charge(jsonStringLength(input));
+    else if (input === null || typeof input !== 'object') charge((JSON.stringify(input) ?? 'null').length);
     if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
     if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
     const record = input as Record<string, unknown>;
