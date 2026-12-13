@@ -104,4 +104,25 @@ describe("backroom conversation room binding", () => {
       sql.db.close();
     }
   });
+
+  it("lists a room thread past the first hundred room_ids, duplicates included", () => {
+    const { sql, store } = fixture();
+    try {
+      const opened = store.open(
+        alice,
+        { target, idempotency_key: "open-many-rooms", message: "Hello VESPER-04" },
+        { directory },
+      );
+      const manyRooms = {
+        ...roomAgent,
+        room_ids: [...Array.from({ length: 100 }, () => "room_other"), "room_vesper"],
+      };
+      expect(store.read(manyRooms, opened.conversation_id).messages).toHaveLength(1);
+      expect(
+        store.list(manyRooms).conversations.map((item) => item.conversation_id),
+      ).toEqual([opened.conversation_id]);
+    } finally {
+      sql.db.close();
+    }
+  });
 });
