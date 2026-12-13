@@ -497,9 +497,41 @@ export const contentWorkflowCatalog = z
               .min(1)
               .max(5)
               .refine(
-                (sources) =>
-                  new Set(sources.map((source) => source.url)).size ===
-                  sources.length,
+                (sources) => {
+                  const canonical = (url: string) => {
+                    try {
+                      const parsed = new URL(url);
+                      // A fragment names a place inside the source, not
+                      // a different source, and a trailing dot is the
+                      // same host spelled as an absolute DNS name.
+                      parsed.hash = "";
+                      if (parsed.hostname.endsWith(".")) {
+                        parsed.hostname = parsed.hostname.slice(0, -1);
+                      }
+                      // Percent-encoding an unreserved character
+                      // (RFC 3986) names the same URL as the character
+                      // itself; other escapes keep an uppercase hex
+                      // spelling so %2f and %2F also agree.
+                      return parsed.href.replace(
+                        /%([0-9A-Fa-f]{2})/g,
+                        (_escape, hex: string) => {
+                          const char = String.fromCharCode(
+                            parseInt(hex, 16),
+                          );
+                          return /[A-Za-z0-9\-._~]/.test(char)
+                            ? char
+                            : `%${hex.toUpperCase()}`;
+                        },
+                      );
+                    } catch {
+                      return url;
+                    }
+                  };
+                  return (
+                    new Set(sources.map((source) => canonical(source.url)))
+                      .size === sources.length
+                  );
+                },
                 { message: "Duplicate source URL in provider sources" },
               ),
           })
