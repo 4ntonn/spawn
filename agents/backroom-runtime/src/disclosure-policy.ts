@@ -16,11 +16,14 @@ const identifier = v.pipe(v.string(), v.regex(/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,15
 // Neither does qualifying one with a path segment: "unknown/model",
 // "unknown./model" and "vendor/auto" still name an unresolved recipient,
 // not the concrete destination, endpoint, model or reader being qualified.
-// (Hyphen/dot compounds such as "auto-scaling-endpoint" stay concrete.)
+// The dot and underscore separators the identifier grammar allows qualify
+// the same way: "unknown.model", "model_unknown" and "auto.router" are
+// still placeholders wearing a qualifier, not concrete recipients.
+// (Hyphen compounds such as "auto-scaling-endpoint" stay concrete.)
 const concrete = v.pipe(identifier, v.check(value => {
   const trimmed = value.replace(/[._:/-]+$/, '');
   return !/^(unknown|any|all|default|auto|unresolved|openrouter\/auto)$/i.test(trimmed) &&
-    !trimmed.split(/[/:]+/).some(segment =>
+    !trimmed.split(/[/:._]+/).some(segment =>
       /^(unknown|any|all|default|auto|unresolved)$/i.test(segment.replace(/[._:/-]+$/, '')));
 }));
 const integer = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
