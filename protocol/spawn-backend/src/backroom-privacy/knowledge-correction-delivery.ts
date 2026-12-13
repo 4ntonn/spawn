@@ -33,20 +33,46 @@ export interface CorrectionDeliveryPort {
 export type DeliveryStep = "idle" | "recorded" | "retry" | "held" | "unknown" | "stale";
 const opaque = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(v);
 const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-function exact(v: unknown, keys: readonly string[]): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every(key => Object.hasOwn(v, key));
+function snapshotDataFields<K extends string>(v: unknown, keys: readonly K[]): Record<K, unknown> | null {
+  try {
+    if (v === null || typeof v !== "object" || Array.isArray(v) || Reflect.ownKeys(v).length !== keys.length) {
+      return null;
+    }
+    const out = Object.create(null) as Record<K, unknown>;
+    for (const key of keys) {
+      const desc = Object.getOwnPropertyDescriptor(v, key);
+      if (!desc?.enumerable || !("value" in desc)) return null;
+      out[key] = desc.value;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+function snapshotScope(v: unknown): CorrectionScope | null {
+  const s = snapshotDataFields(v, ["ownerId", "projectId", "childId"]);
+  if (!s || !opaque(s.ownerId) || !opaque(s.projectId) || !opaque(s.childId)) return null;
+  return { ownerId: s.ownerId, projectId: s.projectId, childId: s.childId };
 }
 function scope(v: unknown): v is CorrectionScope {
-  return exact(v,["ownerId","projectId","childId"]) && opaque(v.ownerId) && opaque(v.projectId) && opaque(v.childId);
+  return snapshotScope(v) !== null;
 }
 function sameScope(a: CorrectionScope,b: CorrectionScope): boolean {
   return a.ownerId === b.ownerId && a.projectId === b.projectId && a.childId === b.childId;
 }
 function receiptFor(v: unknown,p: CorrectionPacket): CorrectionReceipt | null {
-  if (!exact(v,["deliveryId","recipient","noticeDigest","outcome","receiptDigest"]) ||
-      v.deliveryId !== p.deliveryId || !scope(v.recipient) || !sameScope(v.recipient,p.recipient) ||
-      v.noticeDigest !== p.noticeDigest || v.outcome !== "recorded" || !digest(v.receiptDigest)) return null;
-  return structuredClone(v) as CorrectionReceipt;
+  const r = snapshotDataFields(v, ["deliveryId", "recipient", "noticeDigest", "outcome", "receiptDigest"]);
+  if (!r) return null;
+  const recipient = snapshotScope(r.recipient);
+  if (r.deliveryId !== p.deliveryId || !recipient || !sameScope(recipient, p.recipient) ||
+      r.noticeDigest !== p.noticeDigest || r.outcome !== "recorded" || !digest(r.receiptDigest)) return null;
+  return {
+    deliveryId: r.deliveryId,
+    recipient,
+    noticeDigest: r.noticeDigest,
+    outcome: "recorded",
+    receiptDigest: r.receiptDigest,
+  };
 }
 async function sha256(bytes: Uint8Array): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256",new Uint8Array(bytes));
@@ -66,20 +92,21 @@ export async function deliverCorrection(port: CorrectionDeliveryPort): Promise<D
   catch {
     try { return (await port.hold(retained)) === true ? "held" : "stale"; } catch { return "unknown"; }
   }
-  const p = claim !== null && typeof claim === "object" && !Array.isArray(claim) ? claim.packet : null;
+  const claimFields = snapshotDataFields(claim, ["packet", "fence"]);
+  const p = claimFields ? snapshotDataFields(claimFields.packet, ["deliveryId", "recipient", "noticeDigest", "noticeBytes"]) : null;
   const retry = async (): Promise<DeliveryStep> => {
     try { return (await port.retry(structuredClone(claim))) === true ? "retry" : "stale"; } catch { return "unknown"; }
   };
-  if (claim === null || typeof claim !== "object" || Array.isArray(claim) ||
-      p === null || typeof p !== "object" || Array.isArray(p) ||
-      !opaque(claim.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
+  if (!claimFields || !p ||
+      !opaque(claimFields.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
       !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536 ||
       await sha256(p.noticeBytes) !== p.noticeDigest) {
     try { return (await port.hold(structuredClone(claim))) === true ? "held" : "stale"; } catch { return "unknown"; }
   }
+  const packet = claim.packet;
   let receipt: CorrectionReceipt | null;
   try {
-    receipt = receiptFor(await port.dispatch(structuredClone(claim)),p);
+    receipt = receiptFor(await port.dispatch(structuredClone(claim)),packet);
     if (!receipt || (await port.authenticate(structuredClone(claim),structuredClone(receipt))) !== true) return retry();
   } catch { return retry(); }
   // If completion may already have committed, do not attempt another mutation.
@@ -96,34 +123,48 @@ export function mapCorrection(records: readonly LineageRecord[], target: string)
   const unknown = (): CorrectionMapping => ({state:"unknown"});
   if (!digest(target) || !Array.isArray(records) || records.length > 4096) return unknown();
   const canonical = new Map<string,LineageRecord>(), aliases = new Map<string,string>();
+  const snapshotted: LineageRecord[] = [];
   let edges = 0, aliasCount = 0;
   for (let i = 0; i < records.length; i++) {
     if (!Object.hasOwn(records, i)) return unknown();
-    const record = records[i];
-    if (!record || typeof record !== "object" || Array.isArray(record) ||
-        !digest(record.revision) || canonical.has(record.revision) ||
-        !Array.isArray(record.aliases) || record.aliases.length > 128 ||
-        !Array.isArray(record.dependsOn) || record.dependsOn.length > 128) return unknown();
-    aliasCount += record.aliases.length + 1;
+    const fields = snapshotDataFields(records[i], ["revision", "aliases", "dependsOn"]);
+    if (!fields ||
+        !digest(fields.revision) || canonical.has(fields.revision) ||
+        !Array.isArray(fields.aliases) || fields.aliases.length > 128 ||
+        !Array.isArray(fields.dependsOn) || fields.dependsOn.length > 128) return unknown();
+    aliasCount += fields.aliases.length + 1;
     if (aliasCount > 32768) return unknown();
-    canonical.set(record.revision,record);
-    if (aliases.has(record.revision)) return unknown();
-    aliases.set(record.revision,record.revision);
-    for (let j = 0; j < record.aliases.length; j++) {
-      if (!Object.hasOwn(record.aliases, j)) return unknown();
-      const alias = record.aliases[j];
+    const revision = fields.revision;
+    if (aliases.has(revision)) return unknown();
+    aliases.set(revision, revision);
+    const copiedAliases: string[] = [];
+    for (let j = 0; j < fields.aliases.length; j++) {
+      if (!Object.hasOwn(fields.aliases, j)) return unknown();
+      const desc = Object.getOwnPropertyDescriptor(fields.aliases, j);
+      if (!desc?.enumerable || !("value" in desc)) return unknown();
+      const alias = desc.value;
       if (!digest(alias) || aliases.has(alias)) return unknown();
-      aliases.set(alias,record.revision);
+      aliases.set(alias, revision);
+      copiedAliases.push(alias);
     }
-    edges += record.dependsOn.length;
+    edges += fields.dependsOn.length;
     if (edges > 32768) return unknown();
+    const copiedDependsOn: string[] = [];
+    for (let j = 0; j < fields.dependsOn.length; j++) {
+      if (!Object.hasOwn(fields.dependsOn, j)) return unknown();
+      const desc = Object.getOwnPropertyDescriptor(fields.dependsOn, j);
+      if (!desc?.enumerable || !("value" in desc) || typeof desc.value !== "string") return unknown();
+      copiedDependsOn.push(desc.value);
+    }
+    const snap: LineageRecord = { revision, aliases: copiedAliases, dependsOn: copiedDependsOn };
+    canonical.set(revision, snap);
+    snapshotted.push(snap);
   }
   const children = new Map<string,string[]>(), indegree = new Map<string,number>();
-  for (const record of records) {
+  for (const record of snapshotted) {
     const parents = new Set<string>();
     for (let j = 0; j < record.dependsOn.length; j++) {
-      if (!Object.hasOwn(record.dependsOn, j)) return unknown();
-      const dependency = record.dependsOn[j];
+      const dependency = record.dependsOn[j]!;
       const parent = aliases.get(dependency);
       if (!parent || parents.has(parent)) return unknown();
       parents.add(parent);
