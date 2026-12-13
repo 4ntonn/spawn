@@ -636,4 +636,23 @@ describe("conservative exclusive deferred credit history snapshot", () => {
     x.f.state.finalized.number = hex(deployed + 131072);
     expect(await observeBaseBullExclusiveCreditHistory(terms, x.credit, x.rpc)).toBeNull();
   });
+  it("maps malformed terms, transaction hashes, claim hashes and destinations to DomainError instead of raw ZodError", async () => {
+    const x = await historyFixture();
+    const mismatch = { code: "BULL_BASE_FUNDING_EVIDENCE_MISMATCH", status: 409 };
+    await expect(
+      verifyBaseBullFunding({ ...terms, amount_micro: "0" }, tx, x.rpc),
+    ).rejects.toMatchObject(mismatch);
+    await expect(
+      verifyBaseBullFunding(terms, "not-a-tx-hash", x.rpc),
+    ).rejects.toMatchObject(mismatch);
+    await expect(
+      observeBaseBullSettlement(terms, "6", "release", "not-a-tx-hash", x.rpc),
+    ).rejects.toMatchObject(mismatch);
+    await expect(
+      verifyBaseBullCreditClaim(terms, x.credit, "not-a-claim-hash", terms.payer, x.rpc),
+    ).rejects.toMatchObject(mismatch);
+    await expect(
+      verifyBaseBullCreditClaim(terms, x.credit, digest("aa"), "not-an-address", x.rpc),
+    ).rejects.toMatchObject(mismatch);
+  });
 });
