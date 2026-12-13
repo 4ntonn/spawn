@@ -585,6 +585,13 @@ export class MonidHttpAdapter {
     if (!Array.isArray(json['items']) || typeof json['total'] !== 'number' || !Number.isInteger(json['total']) || json['total'] < 0) {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid discover response has no items/total.');
     }
+    // The request asked for at most `limit` cards: a response carrying more
+    // is malformed, not a longer page. Without this a provider controls how
+    // many cards (each keeping its raw payload) the caller normalizes and
+    // holds, no matter how small a limit the room asked for.
+    if (json['items'].length > limit) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid discover response has more items than the requested limit.');
+    }
     const cards: MonidDiscoveredEndpoint[] = [];
     for (const [index, rawCard] of json['items'].entries()) {
       try {
