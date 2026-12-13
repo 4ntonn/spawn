@@ -24,7 +24,7 @@ const reply=(prev,source,target,payload)=>{const e=make(source,target,prev.threa
 function harness(t){
   const dir=mkdtempSync(join(tmpdir(),'spawn-research-'));
   let now=1000; const opened=new Set();const revoked=new Set();const parents=new Set();
-  let failSecond=false, seen=0;
+  let failSecond=false, seen=0, failSecondAck=false, seenAck=0;
   function open(room){
     const db=new DatabaseSync(join(dir,`${room.project_ref}.sqlite`));opened.add(db);
     const sql={exec:(q,...args)=>db.prepare(q).all(...args)};
@@ -35,7 +35,7 @@ function harness(t){
       if(action==='specialist')return subject===actor(e.source)&&parents.has(e.payload.parent_thread)&&e.payload.capability?.descriptor_sha256===D;
       if(action==='dispatch')return subject==='dispatch:'+key(p.coordinator)&&!revoked.has(e.grant.ref);
       if(action==='receive'||action==='receive_replay')return subject==='dispatch:'+key(p.coordinator)&&(action==='receive_replay'||!revoked.has(e.grant.ref));
-      if(action==='ack')return subject==='ack:'+key(e.target);
+      if(action==='ack'){if(failSecondAck&&++seenAck===2)return false;return subject==='ack:'+key(e.target);}
       if(action==='read')return subject===actor(e.target)&&!revoked.has(e.grant.ref);
       if(action==='append_replay'||action==='status')return subject===actor(e.source);
       if(action==='retry')return subject===actor(e.source)&&!revoked.has(e.grant.ref);
@@ -49,7 +49,7 @@ function harness(t){
     return {transport,db,close(){opened.delete(db);db.close();}};
   }
   t.after(()=>{for(const db of opened)db.close();rmSync(dir,{recursive:true,force:true});});
-  return {open,parents,revoked,advance:n=>{now+=n;},failSecond:()=>{failSecond=true;seen=0;}};
+  return {open,parents,revoked,advance:n=>{now+=n;},failSecond:()=>{failSecond=true;seen=0;},failSecondAck:()=>{failSecondAck=true;seenAck=0;}};
 }
 function send(coordinator,sender,recipient,e){
   const a=coordinator.transport.append(e,actor(sender));
@@ -356,4 +356,17 @@ test('acknowledge refuses a packet stored under another delivery id', t => {
   const pkt3 = m.transport.next('dispatch:' + key(M), d3.delivery_id);
   const ack3 = a.transport.receive(pkt3, 'dispatch:' + key(M));
   assert.deepEqual(m.transport.acknowledge(ack3, 'ack:' + key(A)), { delivery_id: d3.delivery_id, envelope_sha256: pkt3.envelope_sha256 });
+});
+
+test('acknowledge rechecks authority after marking delivered', t => {
+  const h = harness(t), m = room(h, M), a = room(h, A);
+  const e = request(M, A);
+  const original = m.transport.append(e, actor(M));
+  const packet = m.transport.next('dispatch:' + key(M));
+  const ack = a.transport.receive(packet, 'dispatch:' + key(M));
+  h.failSecondAck();
+  assert.throws(() => m.transport.acknowledge(ack, 'ack:' + key(A)), /RESEARCH_NOT_AUTHORIZED/);
+  assert.equal(m.transport.status(original.delivery_id, actor(M)).state, 'leased');
+  assert.deepEqual(m.transport.acknowledge(ack, 'ack:' + key(A)), original);
+  assert.equal(m.transport.status(original.delivery_id, actor(M)).state, 'delivered');
 });
