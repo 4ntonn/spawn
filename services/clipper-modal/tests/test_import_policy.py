@@ -410,6 +410,32 @@ class ImporterHelpersTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, "IMPORT_URL_INVALID")
             redirect_response.close.assert_called_once()
 
+    def test_fetch_direct_refuses_redirect_to_platform_host(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        import httpx
+
+        from spawn_clipper import importer
+
+        redirect_response = mock.MagicMock(
+            status_code=302, headers={"location": "https://www.youtube.com/watch?v=x"}
+        )
+        ok_response = mock.MagicMock(status_code=200, headers={})
+        ok_response.iter_bytes.return_value = [b"<html>watch page</html>"]
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.object(importer, "resolve_public", return_value=["93.184.216.34"]),
+            mock.patch.object(
+                httpx.Client, "send", side_effect=[redirect_response, ok_response]
+            ) as send,
+        ):
+            with self.assertRaises(PolicyError) as caught:
+                importer._fetch_direct("https://cdn.example.com/talk.mp4", Path(tmpdir) / "out.mp4")
+            self.assertEqual(caught.exception.code, "IMPORT_URL_UNSUPPORTED")
+            send.assert_called_once()
+
     def test_fetch_direct_ignores_non_ascii_content_length_digits(self):
         import tempfile
         from pathlib import Path
