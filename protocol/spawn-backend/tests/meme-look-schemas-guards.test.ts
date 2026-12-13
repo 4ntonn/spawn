@@ -172,6 +172,8 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       ["Deep fried", "Deep\tfried"],
       ["STRASSE", "straße"],
       ["FFI look", "ﬃ look"],
+      ["Deep fried", "\uFF24\uFF45\uFF45\uFF50 fried"],
+      ["Look 1", "Look \u2460"],
     ])
       expect(
         memeLookCatalogue.safeParse(catalogue(first, second)).success,

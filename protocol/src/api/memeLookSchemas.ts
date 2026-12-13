@@ -73,12 +73,14 @@ const memeLookCatalogueObject = z
 // not Unicode full case folding ("STRASSE" and "straße" lower to
 // different strings, a word-final sigma lowers to ς while Σ lowers to
 // σ, and the Latin ligatures and long s do not lower at all), and a
-// whitespace run renders as one space in a listing. Fold exactly those
-// equivalences so "Deep  fried", "Deep\tfried" and "Deep fried" cannot
-// sit in one catalogue as three looks.
+// whitespace run renders as one space in a listing. Compatibility
+// spellings read as the same name too, so the key normalizes with NFKC:
+// a fullwidth "Ｄｅｅｐ fried" and a circled "①" are "Deep fried" and
+// "1". Fold exactly those equivalences so "Deep  fried", "Deep\tfried"
+// and "Deep fried" cannot sit in one catalogue as three looks.
 const lookNameKey = (name: string): string =>
   name
-    .normalize("NFC")
+    .normalize("NFKC")
     .toLowerCase()
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "Deep\tfried" as
@@ -106,7 +108,7 @@ const lookNameKey = (name: string): string =>
     .replaceAll("ﬄ", "ffl")
     .replaceAll("ﬅ", "st")
     .replaceAll("ﬆ", "st")
-    .normalize("NFC")
+    .normalize("NFKC")
     .replace(/\s+/gu, " ")
     .trim();
 
