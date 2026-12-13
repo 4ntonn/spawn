@@ -738,13 +738,30 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(vp8xOnlyWebp.status, 1, vp8xOnlyWebp.stdout);
     assert.match(vp8xOnlyWebp.stderr, /preview[.]webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
+    // A VP8X chunk naming a payload length other than the fixed 10 bytes
+    // is not a VP8X header, even with a VP8L image chunk after it.
+    writeFileSync(
+      join(modDir, "preview.webp"),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 30, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x58, 4, 0, 0, 0, 0, 0, 0, 0,
+        0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0,
+      ]),
+    );
+    const shortVp8x = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(shortVp8x.status, 1, shortVp8x.stdout);
+    assert.match(shortVp8x.stderr, /preview[.]webp: preview image must be a WebP file/);
+    rmSync(join(modDir, "preview.webp"));
     // The same VP8X header followed by a VP8L image chunk is a preview.
+    // The VP8L payload carries its full 5-byte header (1x1, version 0).
     writeFileSync(
       join(modDir, "preview.webp"),
       Buffer.concat([
-        Buffer.from([0x52, 0x49, 0x46, 0x46, 32, 0, 0, 0]),
+        Buffer.from([0x52, 0x49, 0x46, 0x46, 36, 0, 0, 0]),
         vp8xOnly.subarray(8),
-        Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]),
+        Buffer.from([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0]),
       ]),
     );
     const vp8xWithImage = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
@@ -756,15 +773,15 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // level: VP8X (animation flag set) + ANIM + one ANMF frame whose
     // VP8L subchunk follows the 16-byte frame header. That is a preview.
     const animatedWebp = Buffer.from([
-      0x52, 0x49, 0x46, 0x46, 70, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+      0x52, 0x49, 0x46, 0x46, 74, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
       // VP8X: animation flag, 1x1 canvas.
       0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       // ANIM: background colour + loop count.
       0x41, 0x4e, 0x49, 0x4d, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      // ANMF: frame header (1x1, 100 ms) + VP8L subchunk.
-      0x41, 0x4e, 0x4d, 0x46, 26, 0, 0, 0,
+      // ANMF: frame header (1x1, 100 ms) + VP8L subchunk (5-byte header).
+      0x41, 0x4e, 0x4d, 0x46, 30, 0, 0, 0,
       0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0,
-      0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0,
+      0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0,
     ]);
     writeFileSync(join(modDir, "preview.webp"), animatedWebp);
     const animated = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
@@ -826,12 +843,23 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
-    // first byte is not the 0x2f lossless signature, and a VP8 chunk
-    // with no keyframe start code, are payloads no decoder can render.
+    // first byte is not the 0x2f lossless signature, a VP8L payload too
+    // short to carry its 5-byte header (signature, image size, alpha
+    // hint, version), a VP8L header whose version bits are nonzero, and
+    // a VP8 chunk with no keyframe start code, are payloads no decoder
+    // can render.
     for (const garbage of [
       Buffer.from([
         0x52, 0x49, 0x46, 0x46, 14, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
         0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x00, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 16, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4c, 4, 0, 0, 0, 0x2f, 0, 0, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 18, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0x20, 0,
       ]),
       Buffer.from([
         0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
@@ -910,7 +938,9 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       0x56, 0x50, 0x38, 0x58, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
     const tinyWebpChunk = Buffer.from([0x58, 0x58, 0x58, 0x58, 0, 0, 0, 0]);
-    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]);
+    // The VP8L payload carries its full 5-byte header (1x1, version 0);
+    // a 1-byte payload names no image size and is not image data.
+    const vp8l = Buffer.from([0x56, 0x50, 0x38, 0x4c, 5, 0, 0, 0, 0x2f, 0, 0, 0, 0, 0]);
     const body = Buffer.concat([
       Buffer.from("WEBP"),
       vp8x,
