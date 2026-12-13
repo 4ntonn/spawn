@@ -791,6 +791,34 @@ export const characterStatus = z
       !value.job ||
       (value.workflow.job_id === value.job.job_id &&
         value.workflow.kind === value.job.kind),
+  )
+  .refine(
+    (value) => {
+      if (!value.job) return true;
+      const workflowState = value.workflow.state;
+      const jobState = value.job.state;
+      const terminalJobFor: Record<string, string> = {
+        succeeded: "completed",
+        failed: "failed",
+        cancelled: "cancelled",
+      };
+      if (
+        workflowState in terminalJobFor &&
+        (jobState === "completed" ||
+          jobState === "failed" ||
+          jobState === "cancelled") &&
+        terminalJobFor[workflowState] !== jobState
+      )
+        return false;
+      return !(
+        jobState === "expired" &&
+        (workflowState === "succeeded" || workflowState === "cancelled")
+      );
+    },
+    {
+      path: ["job", "state"],
+      message: "character workflow and job must not end opposite ways",
+    },
   );
 export const characterReview = z
   .object({

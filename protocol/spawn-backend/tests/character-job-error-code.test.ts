@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { characterJob } from "../../src/api/characterMediaSchemas";
+import {
+  characterJob,
+  characterStatus,
+} from "../../src/api/characterMediaSchemas";
 
 const baseJob = {
   job_id: "job_1",
@@ -140,6 +143,67 @@ describe("characterJob error_code matches terminal state", () => {
           error_code: "provider_timeout",
         }).success,
       ).toBe(true);
+    }
+  });
+});
+
+describe("characterStatus workflow and job terminal states", () => {
+  const workflow = {
+    workflow_id: "wf_1",
+    room_id: "room_1",
+    revision: 1,
+    kind: "image" as const,
+    execution_mode: "live" as const,
+    job_id: "job_1",
+    stopped: false,
+    result_access_allowed: true,
+    created_at: "2026-12-13T00:00:00Z",
+    updated_at: "2026-12-13T00:01:00Z",
+  };
+  const status = (workflowState: string, jobState: string) =>
+    characterStatus.safeParse({
+      workflow: { ...workflow, state: workflowState },
+      job: {
+        ...baseJob,
+        state: jobState,
+        error_code: jobState === "failed" ? "provider_timeout" : null,
+      },
+    });
+
+  it("accepts matching terminal states and a running workflow", () => {
+    for (const [workflowState, jobState] of [
+      ["succeeded", "completed"],
+      ["failed", "failed"],
+      ["failed", "expired"],
+      ["cancelled", "cancelled"],
+      ["running", "completed"],
+    ] as const) {
+      expect(status(workflowState, jobState).success).toBe(true);
+    }
+  });
+
+  it("rejects opposite terminal states", () => {
+    for (const [workflowState, jobState] of [
+      ["succeeded", "failed"],
+      ["succeeded", "cancelled"],
+      ["succeeded", "expired"],
+      ["failed", "completed"],
+      ["failed", "cancelled"],
+      ["cancelled", "completed"],
+      ["cancelled", "failed"],
+      ["cancelled", "expired"],
+    ] as const) {
+      const parsed = status(workflowState, jobState);
+      expect(parsed.success).toBe(false);
+      if (!parsed.success)
+        expect(
+          parsed.error.issues.some(
+            (issue) =>
+              issue.path.join(".") === "job.state" &&
+              issue.message ===
+                "character workflow and job must not end opposite ways",
+          ),
+        ).toBe(true);
     }
   });
 });
