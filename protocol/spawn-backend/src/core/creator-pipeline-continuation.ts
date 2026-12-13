@@ -95,8 +95,8 @@ export function creatorContinuations(
     body_hash: string;
     due_at: number;
     attempts: number;
-    schedule_run_id?: string;
-    record_room?: string;
+    schedule_run_id: string;
+    record_room: string;
   }>(
     sql,
     "SELECT r.body,r.body_hash,c.due_at,c.attempts,c.run_id AS schedule_run_id,r.room AS record_room FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
@@ -112,16 +112,14 @@ export function creatorContinuations(
     // different run or room (written before put() refused that mismatch)
     // would make failure recording look up the body id, find nothing, and
     // leave this schedule row due forever. Fail closed as corruption.
-    // The query above always selects both identity columns from real
-    // storage, so a present-but-different id is refused; a row source that
-    // does not surface the aliased columns at all (the existing fake-SQL
-    // fixtures return only body/body_hash/due_at) carries no row identity
-    // to bind against, so only the columns actually present are enforced.
+    // Both identity columns are projected by the query above for every
+    // row, legacy records included, so a continuation is returned only
+    // after both matches are established: a missing, null or different
+    // schedule run id or record room is incomplete row identity and is
+    // reported as corruption rather than delivered unchecked.
     assert(
-      (row.schedule_run_id === undefined ||
-        stored.run.run_id === row.schedule_run_id) &&
-        (row.record_room === undefined ||
-          stored.run.room_id === row.record_room),
+      stored.run.run_id === row.schedule_run_id &&
+        stored.run.room_id === row.record_room,
       "CREATOR_RECORD_CORRUPT",
       500,
     );

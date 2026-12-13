@@ -160,12 +160,12 @@ describe("creator-pipeline-continuation stored identity mismatch", () => {
     });
   }
 
-  it("delivers when a row source surfaces no identity columns, but refuses an explicit mismatch", () => {
-    // The pre-existing fake-SQL fixtures (e.g. the time-range suite) answer
-    // the due query with only body/body_hash/due_at, without the aliased
-    // schedule_run_id/record_room columns the real query selects. Such a
-    // row carries no identity to bind against and must still deliver, while
-    // a row that does name a different run or room fails closed.
+  it("refuses incomplete row identity and explicit mismatches, delivers a full matching projection", () => {
+    // The due query always projects schedule_run_id/record_room, for
+    // legacy records too, so a row source that omits either column (or
+    // names a different run or room) has not established the body's
+    // identity and must fail closed; only the full matching projection
+    // delivers.
     const payload = { run: baseRun(), continuation_session: SESSION };
     const fakeSql = (identity: Record<string, unknown>): SqlLike => ({
       exec(query: string) {
@@ -183,7 +183,6 @@ describe("creator-pipeline-continuation stored identity mismatch", () => {
         return [] as never;
       },
     });
-    expect(creatorContinuations(fakeSql({}), SCOPE, 2_000)).toHaveLength(1);
     expect(
       creatorContinuations(
         fakeSql({ schedule_run_id: "run-1", record_room: "room-1" }),
@@ -192,6 +191,11 @@ describe("creator-pipeline-continuation stored identity mismatch", () => {
       ),
     ).toHaveLength(1);
     for (const identity of [
+      {},
+      { schedule_run_id: "run-1" },
+      { record_room: "room-1" },
+      { schedule_run_id: null, record_room: "room-1" },
+      { schedule_run_id: "run-1", record_room: null },
       { schedule_run_id: "run-other", record_room: "room-1" },
       { schedule_run_id: "run-1", record_room: "room-other" },
     ]) {
