@@ -430,6 +430,7 @@ export const characterRecipe = z
     max_references: z.number().int().min(0).max(6),
     reference_types: z
       .array(z.enum(["image", "video"]))
+      .min(1)
       .max(2)
       .refine((types) => new Set(types).size === types.length)
       .optional(),
