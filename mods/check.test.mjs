@@ -825,7 +825,74 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(paletteResult.status, 0, paletteResult.stderr);
     rmSync(join(modDir, "preview.png"));
-    // The image chunk type alone is not image data: a VP8L chunk whose
+    // A PLTE chunk must also agree with the IHDR: PNG allows at most
+  // one PLTE, forbids it for grayscale types 0 and 4, requires a
+  // length that is a multiple of 3 (1-256 entries), and caps an
+  // indexed (type 3) palette at 2^bitDepth entries. Each bad case
+  // keeps a valid signature, IDAT and IEND, so only the palette
+  // contradiction can refuse it.
+  const plteChunk = (entries) =>
+    Buffer.concat([
+      Buffer.from([0, 0, 0, entries * 3, 0x50, 0x4c, 0x54, 0x45]),
+      Buffer.alloc(entries * 3),
+      Buffer.from([0, 0, 0, 0]),
+    ]);
+  const pltePng = ({ bitDepth = 8, colorType = 6, chunks = [plteChunk(1)] }) => {
+    const png = Buffer.concat([
+      validPng.subarray(0, 33),
+      ...chunks,
+      validPng.subarray(33),
+    ]);
+    png[24] = bitDepth;
+    png[25] = colorType;
+    return png;
+  };
+  for (const [name, png] of [
+    ["PLTE on grayscale type 0", pltePng({ colorType: 0 })],
+    ["PLTE on grayscale+alpha type 4", pltePng({ colorType: 4 })],
+    [
+      "3-entry PLTE at indexed bit depth 1",
+      pltePng({ bitDepth: 1, colorType: 3, chunks: [plteChunk(3)] }),
+    ],
+    [
+      "two PLTE chunks",
+      pltePng({ colorType: 3, chunks: [plteChunk(1), plteChunk(1)] }),
+    ],
+    [
+      "4-byte PLTE length",
+      pltePng({
+        chunks: [
+          Buffer.concat([
+            Buffer.from([0, 0, 0, 4, 0x50, 0x4c, 0x54, 0x45]),
+            Buffer.alloc(4),
+            Buffer.from([0, 0, 0, 0]),
+          ]),
+        ],
+      }),
+    ],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+  }
+  for (const [name, png] of [
+    [
+      "2-entry PLTE at indexed bit depth 1",
+      pltePng({ bitDepth: 1, colorType: 3, chunks: [plteChunk(2)] }),
+    ],
+    ["suggested PLTE for truecolor type 2", pltePng({ colorType: 2 })],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  }
+  rmSync(join(modDir, "preview.png"));
+  // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, and a VP8 chunk
     // with no keyframe start code, are payloads no decoder can render.
     for (const garbage of [

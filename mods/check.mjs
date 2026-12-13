@@ -264,6 +264,8 @@ async function main() {
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
       let hasPngPlte = false;
+    let pngPlteCount = 0;
+    let pngPlteLength = 0;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -315,10 +317,18 @@ async function main() {
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
-              if (chunk.toString("ascii", 4, 8) === "PLTE" &&
-                  chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
-                hasPngPlte = true;
-              }
+              if (chunk.toString("ascii", 4, 8) === "PLTE") {
+          // PNG allows at most one PLTE chunk, forbids it for color
+          // types 0 and 4, and caps its entries at 2^bitDepth for
+          // indexed color type 3; record every PLTE so the isPng
+          // conjunction below can refuse a palette that contradicts
+          // the IHDR instead of only noting a well-sized one.
+          pngPlteCount += 1;
+          pngPlteLength = chunkLength;
+          if (chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
+            hasPngPlte = true;
+          }
+        }
               if (chunkLength > 0 && chunk.toString("ascii", 4, 8) === "IDAT") {
                 hasPngIdat = true;
                 break;
@@ -392,6 +402,14 @@ async function main() {
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         hasPngIdat &&
         (header[25] !== 3 || hasPngPlte) &&
+      pngPlteCount <= 1 &&
+      (pngPlteCount === 0 ||
+        (pngPlteLength > 0 &&
+          pngPlteLength % 3 === 0 &&
+          pngPlteLength <= 768 &&
+          header[25] !== 0 &&
+          header[25] !== 4 &&
+          (header[25] !== 3 || pngPlteLength / 3 <= 2 ** header[24]))) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&
