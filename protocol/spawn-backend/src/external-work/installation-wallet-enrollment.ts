@@ -190,7 +190,7 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     } catch {
       throw Error("WALLET_CLOCK_INVALID");
     }
-    check(typeof now === "number" && Number.isSafeInteger(now) && now > 0 && Number.isSafeInteger(now + 300_000),
+    check(typeof now === "number" && Number.isSafeInteger(now) && now > 0 && now + 300_000 <= 8.64e15,
       "WALLET_CLOCK_INVALID");
     return now;
   }

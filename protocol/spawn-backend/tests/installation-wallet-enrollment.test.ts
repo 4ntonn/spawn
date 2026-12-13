@@ -192,4 +192,25 @@ it("snapshots wallet/scope fields once and fails closed on throwing authority, r
   expect(() =>
     throwingClockReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: randomUUID() }),
   ).toThrow("WALLET_CLOCK_INVALID");
+
+  // Boundary check against attachMessage() representable Date ceiling (8.64e15).
+  const dummyHost = {
+    listAgentWallets: async () => ({}),
+    rpc: async () => null,
+  };
+  const outOfRangeId = randomUUID();
+  const outOfRangeReg = new InstallationWalletEnrollments(store, authority, dummyHost, () => 8.64e15 - 300_000 + 1);
+  expect(() =>
+    outOfRangeReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: outOfRangeId }),
+  ).toThrow("WALLET_CLOCK_INVALID");
+  expect(outOfRangeReg.current(other, "i-b", network)).toBeNull();
+  expect([...store.sql.exec("SELECT intentId FROM agent_wallet_attach_controls_v1 WHERE intentId=?", outOfRangeId)]).toEqual([]);
+
+  const maxRepresentableId = randomUUID();
+  const maxRepresentableReg = new InstallationWalletEnrollments(store, authority, dummyHost, () => 8.64e15 - 300_000);
+  const reserved = maxRepresentableReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: maxRepresentableId });
+  expect(reserved.intentId).toBe(maxRepresentableId);
+  const challenge = maxRepresentableReg.circleAttachChallenge(other, maxRepresentableId);
+  expect(challenge.expires).toBe(8.64e15);
+  expect(challenge.message).toContain("Expires: +275760-09-13T00:00:00.000Z");
 });
