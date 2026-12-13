@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DomainError, hash } from "../src/common";
-import { termsSchema } from "../src/commissioning/contracts";
+import {
+  retainedTermsSchema,
+  termsSchema,
+} from "../src/commissioning/contracts";
 import {
   validateCandidateManifest,
   validateCommissionQuote,
@@ -109,6 +112,15 @@ describe("commissioning contracts trimmed acceptance_tests and protocol error-co
       termsSchema.safeParse({
         ...baseTerms,
         acceptance_tests: ["includes\u200cmethodology", "includes methodology"],
+      }).success,
+    ).toBe(true);
+    // Retained (prior-writer) terms keep the trim-only duplicate key:
+    // grandfathered acceptance_tests differing only by blank-rendering
+    // fillers still decode for lifecycle re-reads.
+    expect(
+      retainedTermsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: ["\u2800", "\u115f"],
       }).success,
     ).toBe(true);
   });

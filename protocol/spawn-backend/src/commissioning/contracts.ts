@@ -120,13 +120,14 @@ export const inputReferenceSchema = z
 // format controls) at the edges and beside interior whitespace, where
 // it joins and renders nothing. A joiner between two letters (as in
 // Persian/Arabic text) is kept, so genuinely different tests stay
-// distinct. Stored text is unchanged.
-const BLANK_RENDERING =
+// distinct. Stored text is unchanged. New-write only: retained terms
+// keep the prior trim-only duplicate key (see termsObject below).
+const ACCEPTANCE_TEST_BLANK_RENDERING =
   "[\\p{Default_Ignorable_Code_Point}\\u2800\\p{Cc}\\uFFF9-\\uFFFB\\u{13430}-\\u{1343F}]";
 const acceptanceTestKey = (value: string): string =>
   value
-    .replace(new RegExp(`${BLANK_RENDERING}+(?=\\p{White_Space})`, "gu"), "")
-    .replace(new RegExp(`(?<=\\p{White_Space})${BLANK_RENDERING}+`, "gu"), "")
+    .replace(new RegExp(`${ACCEPTANCE_TEST_BLANK_RENDERING}+(?=\\p{White_Space})`, "gu"), "")
+    .replace(new RegExp(`(?<=\\p{White_Space})${ACCEPTANCE_TEST_BLANK_RENDERING}+`, "gu"), "")
     .replace(
       /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
       "",
@@ -139,7 +140,11 @@ const acceptanceTestKey = (value: string): string =>
 // schemas are otherwise identical, so a retained term keeps its exact text
 // — and its digest — through the whole lifecycle (rndrntwrk review on
 // #1153). `text` is the rule for the field.
-const termsObject = (text: (max: number) => z.ZodType<string>) =>
+const termsObject = (
+  text: (max: number) => z.ZodType<string>,
+  acceptanceTestDuplicateKey: (value: string) => string = (value) =>
+    value.trim(),
+) =>
   z
   .object({
     schema_version: z.literal("work_order.v1"),
@@ -239,7 +244,7 @@ const termsObject = (text: (max: number) => z.ZodType<string>) =>
         message: "A required deliverable is necessary",
       });
     if (
-      new Set(v.acceptance_tests.map(acceptanceTestKey)).size !==
+      new Set(v.acceptance_tests.map(acceptanceTestDuplicateKey)).size !==
       v.acceptance_tests.length
     )
       ctx.addIssue({
@@ -249,7 +254,7 @@ const termsObject = (text: (max: number) => z.ZodType<string>) =>
       });
   });
 
-export const termsSchema = termsObject(boundedText);
+export const termsSchema = termsObject(boundedText, acceptanceTestKey);
 
 /** Read variant of the terms for lifecycle re-reads (quote, digest,
 acceptance, manifest, review): retained terms keep decoding with their
