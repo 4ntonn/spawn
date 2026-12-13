@@ -424,4 +424,53 @@ describe("Circle original buyer challenge provenance", () => {
     active = true;
     expect(challenges.status(subject, id, "approve").state).toBe("awaiting_result");
   });
+
+  it("rejects accessor-backed and prototype-inherited CircleBuyerScope values without double-reading", () => {
+    prepare();
+    let walletIdReads = 0;
+    const mutatingScope = { ...scope } as CircleBuyerScope;
+    Object.defineProperty(mutatingScope, "walletId", {
+      enumerable: true,
+      get() {
+        return ++walletIdReads === 1 ? scope.walletId : otherChallenge;
+      },
+    });
+    const mutatingJournal = new CircleBuyerChallengeJournal(sql, cb => sql.transaction(cb), buyer, {
+      resolve: () => mutatingScope,
+    }, () => now);
+    expect(() => mutatingJournal.reserve(subject, id, "approve")).toThrow(
+      expect.objectContaining({ code: "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", status: 409 }),
+    );
+    expect(walletIdReads).toBe(0);
+
+    const throwingScope = { ...scope } as CircleBuyerScope;
+    Object.defineProperty(throwingScope, "mandateId", {
+      enumerable: true,
+      get() { throw new Error("boom"); },
+    });
+    const throwingJournal = new CircleBuyerChallengeJournal(sql, cb => sql.transaction(cb), buyer, {
+      resolve: () => throwingScope,
+    }, () => now);
+    expect(() => throwingJournal.reserve(subject, id, "approve")).toThrow(
+      expect.objectContaining({ code: "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", status: 409 }),
+    );
+
+    const inheritedScope = Object.assign(Object.create({ walletId: scope.walletId }), {
+      ownerId: scope.ownerId,
+      installationId: scope.installationId,
+      hostId: scope.hostId,
+      epoch: scope.epoch,
+      mandateId: scope.mandateId,
+      providerUserId: scope.providerUserId,
+      walletAddress: scope.walletAddress,
+      accountType: scope.accountType,
+      blockchain: scope.blockchain,
+    }) as CircleBuyerScope;
+    const inheritedJournal = new CircleBuyerChallengeJournal(sql, cb => sql.transaction(cb), buyer, {
+      resolve: () => inheritedScope,
+    }, () => now);
+    expect(() => inheritedJournal.reserve(subject, id, "approve")).toThrow(
+      expect.objectContaining({ code: "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", status: 409 }),
+    );
+  });
 });

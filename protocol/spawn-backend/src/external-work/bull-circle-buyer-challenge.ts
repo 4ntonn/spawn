@@ -42,15 +42,36 @@ const ref = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9][
 const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 const address = (s: unknown): s is string => typeof s === "string" && /^0x[0-9a-f]{40}$/.test(s) && s !== "0x" + "0".repeat(40);
 function check(ok: unknown, code: string): asserts ok { assert(ok, code, 409); }
+function ownData(obj: object, key: string): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try { desc = Object.getOwnPropertyDescriptor(obj, key); } catch {
+    throw new DomainError("BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", 409);
+  }
+  check(desc && desc.enumerable && "value" in desc, "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+  return desc.value;
+}
 function scopeShape(s: CircleBuyerScope | null): CircleBuyerScope {
-  check(s && idSchema.safeParse(s.ownerId).success && idSchema.safeParse(s.installationId).success &&
-    [s.hostId, s.mandateId, s.providerUserId].every(ref) &&
-    Number.isSafeInteger(s.epoch) && s.epoch >= 0 && uuid(s.walletId) && address(s.walletAddress) &&
-    s.accountType === "EOA" && s.blockchain === "EVM", "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+  check(s !== null && typeof s === "object", "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
+  const ownerId = ownData(s, "ownerId");
+  const installationId = ownData(s, "installationId");
+  const hostId = ownData(s, "hostId");
+  const epoch = ownData(s, "epoch");
+  const mandateId = ownData(s, "mandateId");
+  const providerUserId = ownData(s, "providerUserId");
+  const walletId = ownData(s, "walletId");
+  const walletAddress = ownData(s, "walletAddress");
+  const accountType = ownData(s, "accountType");
+  const blockchain = ownData(s, "blockchain");
+  check(idSchema.safeParse(ownerId).success && idSchema.safeParse(installationId).success &&
+    [hostId, mandateId, providerUserId].every(ref) &&
+    typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0 && uuid(walletId) && address(walletAddress) &&
+    accountType === "EOA" && blockchain === "EVM", "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
   // Select only the documented nonsecret identity fields, never credentials.
-  return { ownerId: s.ownerId, installationId: s.installationId, hostId: s.hostId,
-    epoch: s.epoch, mandateId: s.mandateId, providerUserId: s.providerUserId, walletId: s.walletId,
-    walletAddress: s.walletAddress, accountType: s.accountType, blockchain: s.blockchain };
+  return {
+    ownerId: ownerId as string, installationId: installationId as string, hostId: hostId as string,
+    epoch, mandateId: mandateId as string, providerUserId: providerUserId as string, walletId,
+    walletAddress, accountType, blockchain,
+  };
 }
 function unsigned(request: BullBuyerWalletRequest) {
   const { request_id, ...rest } = request;
