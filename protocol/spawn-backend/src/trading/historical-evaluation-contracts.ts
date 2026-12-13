@@ -360,7 +360,36 @@ export const historicalReportSchema = z.object({
     // or hide a complete cell's equities.
     const chargeKeys = summary.aggregate_charges.map(
       charge => `${charge.kind}:${charge.asset_id}`);
-    return summary.filled + summary.no_fills + summary.refused +
+    // summarizeCell maps timing from the attempts themselves (one row
+    // per attempt, in decision order, outcome counts read off them),
+    // and only a complete cell carries net equity/return/drawdown,
+    // with net_return exactly net_equity / initial_equity - 1.
+    const timingCounts = (outcome: string) =>
+      summary.timing.filter(row => row.outcome === outcome).length;
+    const netReturnExact = summary.state !== "complete" ||
+      (summary.net_return !== null && summary.net_equity !== null &&
+        summary.initial_equity !== null &&
+        BigInt(summary.net_return.numerator) *
+            BigInt(summary.net_equity.denominator) *
+            BigInt(summary.initial_equity.numerator) ===
+          BigInt(summary.net_return.denominator) *
+            (BigInt(summary.net_equity.numerator) *
+              BigInt(summary.initial_equity.denominator) -
+              BigInt(summary.net_equity.denominator) *
+                BigInt(summary.initial_equity.numerator)));
+    return summary.timing.length === summary.attempts &&
+      summary.timing.every((row, index) =>
+        index === 0 || row.decision_at_ms >
+          summary.timing[index - 1].decision_at_ms) &&
+      summary.filled === timingCounts("filled") &&
+      summary.no_fills === timingCounts("no_fill") &&
+      summary.refused === timingCounts("refused") &&
+      summary.failed === timingCounts("failed") &&
+      netReturnExact &&
+      (summary.state === "complete" ||
+        (summary.net_equity === null && summary.net_return === null &&
+          summary.maximum_drawdown === null && summary.reason !== null)) &&
+      summary.filled + summary.no_fills + summary.refused +
         summary.failed <= summary.attempts &&
       (summary.state !== "complete" || (summary.reason === null &&
         summary.initial_equity !== null && summary.net_equity !== null &&

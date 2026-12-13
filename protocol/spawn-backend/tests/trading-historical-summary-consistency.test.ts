@@ -13,7 +13,13 @@ const summary = (overrides: Record<string, unknown> = {}) => ({
   final_exposures: [{ asset_id: "base", raw: "0" }, { asset_id: "quote", raw: "1100" }],
   aggregate_charges: [{ kind: "data" as const, asset_id: "quote", amount_raw: "5" }],
   mean_base_weight_bps: 4500, target_mismatch_bps: -500,
-  timing: [], attempts_hash: HASH, partition_input_hash: HASH,
+  timing: [
+    { decision_at_ms: 1000, actual_delay_ms: 500, outcome: "filled" as const, reason: "HISTORICAL_HYPOTHETICAL_FILL", input_hash: HASH },
+    { decision_at_ms: 2000, actual_delay_ms: 500, outcome: "filled" as const, reason: "HISTORICAL_HYPOTHETICAL_FILL", input_hash: HASH },
+    { decision_at_ms: 3000, actual_delay_ms: 500, outcome: "no_fill" as const, reason: "HISTORICAL_DEPTH_OR_MINIMUM_NO_FILL", input_hash: HASH },
+    { decision_at_ms: 4000, actual_delay_ms: 500, outcome: "held" as const, reason: "HISTORICAL_NEUTRAL_HOLD", input_hash: HASH },
+  ],
+  attempts_hash: HASH, partition_input_hash: HASH,
   ...overrides,
 });
 
@@ -57,5 +63,35 @@ describe("historical cell summary consistency", () => {
     expect(historicalCellSummarySchema.safeParse(summary({
       mean_base_weight_bps: null,
     })).success).toBe(false);
+  });
+
+  it("refuses timing that does not account for every attempt", () => {
+    expect(historicalCellSummarySchema.safeParse(summary({
+      timing: [],
+    })).success).toBe(false);
+    const rows = summary().timing;
+    expect(historicalCellSummarySchema.safeParse(summary({
+      timing: [rows[1], rows[0], rows[2], rows[3]],
+    })).success).toBe(false);
+    expect(historicalCellSummarySchema.safeParse(summary({
+      timing: rows.map((row, i) =>
+        i === 3 ? { ...row, outcome: "refused" as const } : row),
+    })).success).toBe(false);
+  });
+
+  it("refuses a net return its equities do not earn", () => {
+    expect(historicalCellSummarySchema.safeParse(summary({
+      net_return: ratio("0"),
+    })).success).toBe(false);
+    expect(historicalCellSummarySchema.safeParse(summary({
+      net_return: null,
+    })).success).toBe(false);
+    expect(historicalCellSummarySchema.safeParse(summary({
+      state: "partial", reason: "HISTORICAL_INCOMPLETE_COMPARABILITY",
+    })).success).toBe(false);
+    expect(historicalCellSummarySchema.safeParse(summary({
+      state: "partial", reason: "HISTORICAL_INCOMPLETE_COMPARABILITY",
+      net_equity: null, net_return: null, maximum_drawdown: null,
+    })).success).toBe(true);
   });
 });

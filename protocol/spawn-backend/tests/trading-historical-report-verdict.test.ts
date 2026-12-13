@@ -12,11 +12,16 @@ const summary = (partition: string, stress_id: string, arm: string) => ({
   attempts: 20, filled: 20, no_fills: 0, refused: 0, failed: 0,
   coverage_bps: 10000, initial_equity: ratio("1000"),
   net_equity: ratio(arm === "sentiment-flow" ? "1100" : "1000"),
-  net_return: ratio("0"), maximum_drawdown: ratio(arm === "sentiment-flow" ? "0" : "1", arm === "sentiment-flow" ? "1" : "10"),
+  net_return: ratio(arm === "sentiment-flow" ? "1" : "0", arm === "sentiment-flow" ? "10" : "1"), maximum_drawdown: ratio(arm === "sentiment-flow" ? "0" : "1", arm === "sentiment-flow" ? "1" : "10"),
   turnover_value: ratio("0"),
   final_exposures: [{ asset_id: "base", raw: "0" }, { asset_id: "quote", raw: "1000" }],
   aggregate_charges: [], mean_base_weight_bps: 5000, target_mismatch_bps: 0,
-  timing: [], attempts_hash: HASH, partition_input_hash: HASH,
+  timing: Array.from({ length: 20 }, (_, i) => ({
+    decision_at_ms: 1000 * (i + 1), actual_delay_ms: 500,
+    outcome: "filled" as const, reason: "HISTORICAL_HYPOTHETICAL_FILL",
+    input_hash: HASH,
+  })),
+  attempts_hash: HASH, partition_input_hash: HASH,
 });
 const cells = () => ["train", "calibration", "final"].flatMap(partition =>
   HISTORICAL_STRESSES.flatMap(stress =>
@@ -64,7 +69,9 @@ describe("historical report verdicts", () => {
   it("keeps a report whose contents earn both verdicts, and one that earns neither", () => {
     expect(historicalReportSchema.safeParse(report()).success).toBe(true);
     const incomplete = cells();
-    incomplete[0] = { ...incomplete[0], state: "partial" as never, coverage_bps: 5000 };
+''    incomplete[0] = { ...incomplete[0], state: "partial" as never,
+      reason: "HISTORICAL_INCOMPLETE_COMPARABILITY", coverage_bps: 5000,
+      net_equity: null, net_return: null, maximum_drawdown: null };
     expect(historicalReportSchema.safeParse(report({
       cells: incomplete, family_complete: false, mechanical_success: false,
     })).success).toBe(true);
