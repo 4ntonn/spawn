@@ -283,6 +283,9 @@ async function main() {
       let pngPlteCount = 0;
       let pngPlteLength = 0;
       let hasPngDuplicateIhdr = false;
+      let sawPngIdat = false;
+      let pngIdatEnded = false;
+      let hasPngSplitIdat = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -359,8 +362,12 @@ async function main() {
                   hasPngPlte = true;
                 }
               }
-              if (chunkLength > 0 && chunkType === "IDAT") {
-                hasPngIdat = true;
+              if (chunkType === "IDAT") {
+                if (pngIdatEnded) hasPngSplitIdat = true;
+                sawPngIdat = true;
+                if (chunkLength > 0) hasPngIdat = true;
+              } else if (sawPngIdat) {
+                pngIdatEnded = true;
               }
               offset += 12 + chunkLength;
             }
@@ -441,7 +448,7 @@ async function main() {
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        hasPngIdat && !hasPngDuplicateIhdr &&
+        hasPngIdat && !hasPngDuplicateIhdr && !hasPngSplitIdat &&
         (header[25] !== 3 || hasPngPlte) &&
         pngPlteCount <= 1 &&
         (pngPlteCount === 0 ||
