@@ -507,6 +507,32 @@ export const room = z
         });
       }
     }
+    // A code_diff_review bundles one code_diff and one code_review by id.
+    // When a referenced artifact is present in this room, its kind is
+    // known and immutable, so naming an image as the diff (or a text as
+    // the review) is a contradiction, not a trimmed projection. Absent
+    // references stay accepted: the projection may omit them.
+    const artifactKinds = new Map(
+      value.artifacts.map((entry) => [entry.artifact_id, entry.kind]),
+    );
+    for (let i = 0; i < value.artifacts.length; i++) {
+      const entry = value.artifacts[i]!;
+      if (entry.content.type !== "code_diff_review") continue;
+      const references = [
+        ["diff_artifact_id", entry.content.diff_artifact_id, "code_diff"],
+        ["review_artifact_id", entry.content.review_artifact_id, "code_review"],
+      ] as const;
+      for (const [field, referencedId, expectedKind] of references) {
+        const referencedKind = artifactKinds.get(referencedId);
+        if (referencedKind !== undefined && referencedKind !== expectedKind) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["artifacts", i, "content", field],
+            message: `code_diff_review ${field} must reference a ${expectedKind} artifact`,
+          });
+        }
+      }
+    }
   });
 const execution = z.object({
   mode: z.enum(["injected_test", "live"]),
