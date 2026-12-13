@@ -80,7 +80,12 @@ function unsigned(request: BullBuyerWalletRequest) {
     Number.isSafeInteger(request.quote_expiry_seconds) && request.quote_expiry_seconds > 0 &&
     typeof request.unsigned_transaction === "string" && request.unsigned_transaction.length <= 4098,
     "BULL_CIRCLE_CHALLENGE_REQUEST_MISMATCH");
-  const tx = Transaction.from(request.unsigned_transaction);
+  let tx: Transaction;
+  try {
+    tx = Transaction.from(request.unsigned_transaction);
+  } catch {
+    throw new DomainError("BULL_CIRCLE_CHALLENGE_REQUEST_MISMATCH", 409);
+  }
   check(!tx.isSigned() && tx.type === 2 && tx.chainId === 8453n &&
     tx.unsignedSerialized === request.unsigned_transaction, "BULL_CIRCLE_CHALLENGE_REQUEST_MISMATCH");
 }
@@ -110,14 +115,44 @@ export class CircleBuyerChallengeJournal<Subject> {
       challenge_id TEXT UNIQUE, signed TEXT, tx_hash TEXT UNIQUE
     )`);
   }
+  private nowSeconds(): number {
+    let ms: number;
+    try {
+      ms = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_CIRCLE_CHALLENGE_CLOCK_INVALID", 500);
+    }
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) {
+      throw new DomainError("BULL_CIRCLE_CHALLENGE_CLOCK_INVALID", 500);
+    }
+    const seconds = Math.floor(ms / 1000);
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+      throw new DomainError("BULL_CIRCLE_CHALLENGE_CLOCK_INVALID", 500);
+    }
+    return seconds;
+  }
+  private resolveAuthority(subject: Subject, request: Readonly<BullBuyerWalletRequest>): CircleBuyerScope {
+    let resolved: CircleBuyerScope | null;
+    try {
+      if (this.authority === null || typeof this.authority !== "object" || typeof this.authority.resolve !== "function") {
+        throw new DomainError("BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", 409);
+      }
+      resolved = this.authority.resolve(subject, request);
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", 409);
+    }
+    return scopeShape(resolved);
+  }
   private current(subject: Subject, orderId: string, step: BullBuyerStep) {
     const original = this.buyer.read(orderId, step);
     check(original && original.request.order_id === orderId && original.request.step === step,
       "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
     unsigned(original.request);
-    check(Math.floor(this.now() / 1000) < original.request.quote_expiry_seconds,
+    check(this.nowSeconds() < original.request.quote_expiry_seconds,
       "BULL_CIRCLE_CHALLENGE_EXPIRED");
-    const scope = scopeShape(this.authority.resolve(subject, Object.freeze({ ...original.request })));
+    const scope = this.resolveAuthority(subject, Object.freeze({ ...original.request }));
     check(scope.walletAddress === original.request.sender, "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED");
     return { ...original, scope };
   }
