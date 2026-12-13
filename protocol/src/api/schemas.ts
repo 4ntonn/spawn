@@ -62,6 +62,17 @@ export const model = z.object({
     path: ["unavailable_reason"],
     message: "Unavailable model must include an unavailable_reason",
   },
+).refine(
+  // Input and output token prices are one pricing fact (the provider
+  // display already treats token pricing as known only when both are
+  // present): exactly one null prices half a route.
+  (value) =>
+    (value.input_micro_usd_per_token === null) ===
+    (value.output_micro_usd_per_token === null),
+  {
+    path: ["output_micro_usd_per_token"],
+    message: "Model input and output token prices must be present together",
+  },
 );
 export const agent = z.object({
   agent_id: id,
