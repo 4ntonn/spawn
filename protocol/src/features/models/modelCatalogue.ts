@@ -313,14 +313,19 @@ export function executionRoute(
   );
   // Modality spellings vary by source ("Text", "IMAGE"); compare
   // case-insensitively, mirroring outputPriceSummary's normalization.
-  const inputModalities = model.architecture.input_modalities.map((value) =>
-    value.trim().toLowerCase(),
-  );
+  // Strip blank-rendering characters (e.g. a zero-width space attached to "text")
+  // before trimming/lowercasing, so such names still match the route modality.
+  const normalizeModality = (value: string) =>
+    value.replace(BLANK_RENDERING, "").trim().toLowerCase();
+  const inputModalities = model.architecture.input_modalities.map(normalizeModality);
   const outputModalities = [
     ...new Set(
-      model.architecture.output_modalities.map((value) =>
-        value.trim().toLowerCase(),
-      ),
+      model.architecture.output_modalities
+        .map(normalizeModality)
+        // Retained snapshots may carry empty output entries, and a
+        // blank-rendering entry names no modality; outputPriceSummary
+        // drops both, so they must not count as a second modality here.
+        .filter((value) => hasVisibleContent(value)),
     ),
   ];
   if (
