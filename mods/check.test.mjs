@@ -786,6 +786,28 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(vp8xWithImage.status, 0, vp8xWithImage.stderr);
     rmSync(join(modDir, "preview.webp"));
+    // The VP8X payload is exactly 10 bytes in the WebP spec (flags,
+    // reserved, canvas width-1 and height-1). A 4-byte VP8X carries no
+    // canvas size and a 16-byte one is not a header a decoder accepts,
+    // even with a valid VP8L image chunk after either.
+    for (const vp8xLength of [4, 16]) {
+      const body = Buffer.concat([
+        Buffer.from("WEBPVP8X"),
+        Buffer.from([vp8xLength, 0, 0, 0]),
+        Buffer.alloc(vp8xLength),
+        Buffer.from([0x56, 0x50, 0x38, 0x4c, 1, 0, 0, 0, 0x2f, 0]),
+      ]);
+      const riff = Buffer.alloc(8);
+      riff.write("RIFF");
+      riff.writeUInt32LE(body.length, 4);
+      writeFileSync(join(modDir, "preview.webp"), Buffer.concat([riff, body]));
+      const badVp8xLength = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(badVp8xLength.status, 1, `VP8X length ${vp8xLength}: ${badVp8xLength.stdout}`);
+      assert.match(badVp8xLength.stderr, /preview[.]webp: preview image must be a WebP file/);
+      rmSync(join(modDir, "preview.webp"));
+    }
     // An animated WebP keeps its frame data inside ANMF, not at the top
     // level: VP8X (animation flag set) + ANIM + one ANMF frame whose
     // VP8L subchunk follows the 16-byte frame header. That is a preview.
