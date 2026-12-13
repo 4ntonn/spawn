@@ -89,6 +89,21 @@ describe("acceptance test duplicate key folds compatibility spellings", () => {
         acceptance_tests: ["includes methodology", "cites sources"],
       }).success,
     ).toBe(true);
+    // A mixed number keeps its whole-number boundary and a
+    // superscript is not a subscript: NFKC alone would expand
+    // 1\u00BD to 11\u20442 and fold x\u00B2 and x\u2082 both to x2,
+    // rejecting different quantities as one test.
+    expect(
+      termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: [
+          "finishes within 1\u00BD hours",
+          "finishes within 11/2 hours",
+          "area is x\u00B2",
+          "area is x\u2082",
+        ],
+      }).success,
+    ).toBe(true);
     expect(
       retainedTermsSchema.safeParse({
         ...baseTerms,
