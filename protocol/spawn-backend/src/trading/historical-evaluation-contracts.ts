@@ -187,7 +187,47 @@ export const historicalReportSchema = z.object({
   inference: historicalInferenceSchema, economic_claim: z.literal("unavailable"),
   live_execution_available: z.literal(false), stress_attribution: z.literal("coupled-fee-and-minimum-delay-not-factorial"),
   exposure_comparator: z.literal("static-training-average-not-dynamic-matching"),
-}).strict();
+}).strict().refine(report => {
+  // summarize derives both verdicts from the cells and inference it
+  // embeds: family_complete needs a complete inference over the full
+  // 36-cell family at full coverage, and mechanical_success additionally
+  // needs every contrast to pass and the treatment to beat every final
+  // control on drawdown and net equity. A serialized report must not
+  // assert either verdict its own contents do not earn.
+  const family = new Set(report.cells.map(cell =>
+    `${cell.partition}:${cell.stress_id}:${cell.arm}`));
+  if (report.cells.length !== 36 || family.size !== 36) return false;
+  const familyComplete = report.inference.state === "complete" &&
+    report.cells.every(cell => cell.state === "complete" &&
+      cell.coverage_bps >= 10000);
+  if (report.family_complete !== familyComplete) return false;
+  const atMost = (a: { numerator: string; denominator: string },
+    b: { numerator: string; denominator: string }) =>
+    BigInt(a.numerator) * BigInt(b.denominator) <=
+      BigInt(b.numerator) * BigInt(a.denominator);
+  const greater = (a: { numerator: string; denominator: string },
+    b: { numerator: string; denominator: string }) => !atMost(a, b);
+  const statisticsPass =
+    report.inference.results.length === HISTORICAL_FAMILY.length &&
+    report.inference.results.every(result =>
+      result.conservative_union !== null && result.holm_adjusted_p !== null &&
+      greater(result.conservative_union.low,
+        { numerator: "1", denominator: "10000" }) &&
+      atMost(result.holm_adjusted_p, { numerator: "1", denominator: "20" }));
+  const drawdownPass = HISTORICAL_STRESSES.every(stress => {
+    const selected = report.cells.filter(cell =>
+      cell.partition === "final" && cell.stress_id === stress.id);
+    const treatment = selected.find(cell => cell.arm === "sentiment-flow");
+    return treatment !== undefined && treatment.maximum_drawdown !== null &&
+      treatment.net_equity !== null && selected.every(cell =>
+        cell.maximum_drawdown !== null && cell.net_equity !== null &&
+        atMost(treatment.maximum_drawdown!, cell.maximum_drawdown) &&
+        (cell.arm === "sentiment-flow" ||
+          greater(treatment.net_equity!, cell.net_equity)));
+  });
+  return report.mechanical_success ===
+    (familyComplete && statisticsPass && drawdownPass);
+});
 export type HistoricalReport = z.infer<typeof historicalReportSchema>;
 export const historicalCellSummarySchema = historicalReportSchema.shape.cells.element;
 export type HistoricalCellSummary = z.infer<typeof historicalCellSummarySchema>;
