@@ -292,9 +292,13 @@ export function executionRoute(
   const inputModalities = model.architecture.input_modalities.map((value) =>
     value.trim().toLowerCase(),
   );
-  const outputModalities = model.architecture.output_modalities.map((value) =>
-    value.trim().toLowerCase(),
-  );
+  const outputModalities = [
+    ...new Set(
+      model.architecture.output_modalities.map((value) =>
+        value.trim().toLowerCase(),
+      ),
+    ),
+  ];
   if (
     model.display.token_price_status !== "known" ||
     modelInputPrice === null ||

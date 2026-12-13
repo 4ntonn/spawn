@@ -58,6 +58,13 @@ function makeRoute(overrides: Partial<ModelRoute> = {}): ModelRoute {
 }
 
 describe("modelCatalogue executionRoute and outputPriceSummary", () => {
+  it("keeps a text-only route when the catalogue repeats the text modality", () => {
+    const model = makeModel({
+      architecture: { input_modalities: ["text"], output_modalities: ["Text", " text "] },
+    });
+    const route = makeRoute();
+    expect(executionRoute(model, [route])).toBe(route);
+  });
   it.each(["\u200C", "\u2800"])("keeps mixed catalogue and options rows with a retained price dimension: %s", dimension => {
     const good = makeModel();
     const other = makeModel({
