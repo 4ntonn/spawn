@@ -70,3 +70,61 @@ it("requires strict boolean true from authority.allows and valid EIP-1559 hex by
     ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_SIGNED_TRANSACTION_REQUIRED" && e.status === 409);
   }
 });
+
+it("snapshots connection and result fields once and fails closed on mutating getters, revoked Proxies, and throwing authority.allows", async () => {
+  const okAuthority: BullBaseBuyerAuthority = { allows: () => true };
+
+  // Mutating getter on connection.address: passes validation reads, swaps to zeroAddress on .toLowerCase().
+  let addressReads = 0;
+  const mutatingConn = {
+    product: "user-controlled" as const,
+    accountType: "EOA" as const,
+    blockchain: "EVM",
+    get address() {
+      return ++addressReads <= 3 ? payer : zeroAddress;
+    },
+    readOriginal: async (requestId: string) => ({ requestId, signedTransaction: "0x02deadbeef" }),
+  };
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", mutatingConn, okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_PAYER_REQUIRED" && e.status === 409);
+  expect(addressReads).toBe(0);
+
+  // Mutating getter on result.signedTransaction: passes regex check, swaps bytes on return.
+  let signedReads = 0;
+  const mutatingResultConn = connectionWith({
+    readOriginal: async (requestId) => ({
+      requestId,
+      get signedTransaction() {
+        return ++signedReads <= 3 ? "0x02deadbeef" : "0xbad";
+      },
+    }),
+  });
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", mutatingResultConn, okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_SIGNED_TRANSACTION_REQUIRED" && e.status === 409);
+  expect(signedReads).toBe(0);
+
+  // Revoked Proxy connection and authority must fail closed with typed 409 DomainError.
+  const revokedConn = Proxy.revocable(connectionWith(), {});
+  revokedConn.revoke();
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", revokedConn.proxy, okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE" && e.status === 409);
+
+  const revokedAuth = Proxy.revocable(okAuthority, {});
+  revokedAuth.revoke();
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", connectionWith(), revokedAuth.proxy, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
+
+  // Throwing authority.allows must fail closed with BULL_WALLET_MANDATE_REQUIRED (409).
+  const throwingAuth: BullBaseBuyerAuthority = {
+    allows: () => {
+      throw new Error("authority store offline");
+    },
+  };
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", connectionWith(), throwingAuth, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
+});
