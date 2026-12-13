@@ -41,3 +41,17 @@ test('capacity-perf CLI runs with valid minimal arguments and emits passing JSON
   assert.deepEqual(report.manifest.competing, { a: 2, b: 1, c: 1 });
   for (const ok of Object.values(report.checks)) assert.equal(ok, true);
 });
+
+test('capacity-perf CLI rejects a repeated flag instead of silently overriding it', () => {
+  for (const args of [
+    ['--samples', '1', '--samples', '2'],
+    ['--json', '--json'],
+    ['--histories', '0', '--histories', '1'],
+  ]) {
+    assert.throws(
+      () => runCli(args),
+      err => typeof err?.stderr === 'string' && err.stderr.includes('Usage: node protocol/workbench/capacity-perf.mjs'),
+      args.join(' '),
+    );
+  }
+});
