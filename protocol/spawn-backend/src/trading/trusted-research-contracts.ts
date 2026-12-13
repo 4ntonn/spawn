@@ -175,7 +175,16 @@ export const researchDatasetSchema = z.object({
   v.partitions[0].partition === "train" &&
   v.partitions[1].partition === "calibration" &&
   v.partitions[2].partition === "final" &&
-  v.assets[0].asset_id !== v.assets[1].asset_id,
+  v.assets[0].asset_id !== v.assets[1].asset_id &&
+  // A sealed dataset is the one the resolver and kernel will read: it
+  // must carry the seal time and manifest hash sealing produced, its
+  // positional intervals must not overlap the next partition's, and a
+  // source event listed twice is one event.
+  (v.state !== "sealed" ||
+    (v.seal_at_ms !== null && v.manifest_hash !== null)) &&
+  v.intervals[1].start_ms >= v.intervals[0].end_ms &&
+  v.intervals[2].start_ms >= v.intervals[1].end_ms &&
+  new Set(v.source_event_ids).size === v.source_event_ids.length,
   "Dataset partitions must be train, calibration, final with distinct assets");
 export type ResearchDataset = z.infer<typeof researchDatasetSchema>;
 export type ResearchDatasetSelector = Pick<ResearchDataset, "id" | "state" | "manifest_hash" | "qualification" | "reason">;
