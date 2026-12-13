@@ -16,8 +16,14 @@ const number = raw => {
   return n;
 };
 const numbers = raw => { if (typeof raw !== 'string') throw Error(usage); return raw.split(',').map(number); };
+const seen = new Set();
 for (let i = 0; i < args.length; i++) {
   const flag = args[i];
+  // A repeated flag silently overrode the earlier value, so the report's
+  // manifest could describe a different run than the one asked for first;
+  // workbench/check.mjs already refuses repeated flags the same way.
+  if (seen.has(flag)) throw Error(usage);
+  seen.add(flag);
   if (flag === '--json') json = true;
   else if (flag === '--samples') manifest.samples = number(args[++i]);
   else if (flag === '--capacity') manifest.capacity = number(args[++i]);
