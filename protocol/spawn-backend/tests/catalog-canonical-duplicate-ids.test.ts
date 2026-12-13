@@ -48,6 +48,26 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
     ).toBe(false);
   });
 
+  it("rejects compatibility spellings of the same preset, provider id or module id", () => {
+    // Fullwidth letters, a circled digit and a vulgar fraction read as
+    // the plain label, so each pair below is one entry written two ways.
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip one", "\uFF43lip one"] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ providers: [provider("comfyui1"), provider("comfyui\u2460")] }),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ modules: [moduleEntry("clip 1/2"), moduleEntry("clip \u00BD")] }),
+      ).success,
+    ).toBe(false);
+  });
+
   it("rejects ids differing only by interlinear annotation anchors or Egyptian format controls", () => {
     expect(
       contentWorkflowCatalog.safeParse(

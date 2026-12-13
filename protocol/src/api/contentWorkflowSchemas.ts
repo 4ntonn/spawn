@@ -164,14 +164,17 @@ const visibleText = (max: number) =>
       message: "Text must contain visible characters",
     });
 // Tags are display labels, so two spellings that render as one tag are
-// one tag: composed/decomposed Unicode, a whitespace run, and embedded
+// one tag: composed/decomposed Unicode, a compatibility spelling
+// (fullwidth letters, a circled or keycap digit, a vulgar fraction —
+// hence NFKC, with the fraction slash U+2044 folded back to "/" and
+// the keycap mark U+20E3 stripped), a whitespace run, and embedded
 // invisible format characters must not let the same tag sit twice in
 // one list (the shot-id and question rules in roomSchemas compare
 // after NFC for the same reason). Stored entries keep the previous
 // rule below, so a retained entry is not stranded by this write rule.
 const workflowTagKey = (tag: string): string =>
   tag
-    .normalize("NFC")
+    .normalize("NFKC")
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "deep\tfried" as
     // "deepfried" instead of "deep fried".
@@ -184,12 +187,13 @@ const workflowTagKey = (tag: string): string =>
     // happens after stripping and collapsing, so
     // "hero \u200b" and "\u200b hero" key the same as "hero".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
       "",
     )
     .replace(/\s+/gu, " ")
     .trim()
-    .normalize("NFC");
+    .normalize("NFKC")
+    .replaceAll("\u2044", "/");
 const workflowTags = z
   .array(visibleText(32))
   .max(8)
@@ -474,9 +478,14 @@ export const comfyGraphInspection = z
       });
     }
     const seenClasses = new Set<string>();
-    // Class types are labels: a spelling carrying an invisible format
-    // character (annotation/Egyptian format included) renders as the
-    // same class, so it is the same entry.
+    // A class_type is a Comfy registry identifier, not a display label:
+    // the inspector groups nodes by the exact class key it emits, so a
+    // compatibility spelling (fullwidth letters, a circled digit) names
+    // a different class and must stay round-trippable through this
+    // validator — unlike workflow tags, it is not NFKC-folded. Only a
+    // spelling carrying an invisible format character (annotation/
+    // Egyptian format included) renders as the same class, so that
+    // pre-existing fold stays.
     const classKey = (value: string): string =>
       value
         .normalize("NFC")
@@ -649,20 +658,26 @@ export const contentWorkflowCatalog = z
   })
   .strict()
   .superRefine((catalog, issue) => {
-    // Catalogue ids and presets are display labels: two spellings that
-    // render as one (composed/decomposed Unicode, a whitespace run, an
-    // embedded invisible format character) are one entry, not two.
+    // Catalogue ids and presets are authored entries in the shipped
+    // catalog (native_presets are copied from CREATOR_PRESETS; no
+    // producer emits arbitrary provider/module ids for a consumer to
+    // round-trip, unlike Comfy class types above), so two spellings
+    // that render as one (composed/decomposed Unicode, a compatibility
+    // spelling such as fullwidth letters or a circled digit — hence
+    // NFKC — a whitespace run, an embedded invisible format character)
+    // are one entry, not two.
     const catalogueKey = (value: string): string =>
       value
-        .normalize("NFC")
+        .normalize("NFKC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
-          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
           "",
         )
         .replace(/\s+/gu, " ")
         .trim()
-        .normalize("NFC");
+        .normalize("NFKC")
+        .replaceAll("\u2044", "/");
     if (
       new Set(catalog.native_presets.map(catalogueKey)).size !==
       catalog.native_presets.length

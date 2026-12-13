@@ -46,6 +46,20 @@ describe("comfyGraphInspection class_type", () => {
     ).toBe(false);
   });
 
+  it("keeps a fullwidth class distinct from its plain spelling", () => {
+    // class_type is a Comfy registry identifier, not a display label:
+    // the inspector groups by the exact class key, so a compatibility
+    // spelling is a different class and must stay round-trippable.
+    expect(
+      comfyGraphInspection.safeParse(
+        inspection([
+          { class_type: "KSampler", node_count: 1 },
+          { class_type: "\uFF2BSampler", node_count: 1 },
+        ]),
+      ).success,
+    ).toBe(true);
+  });
+
   it("keeps a padded class_type stored as written", () => {
     const parsed = comfyGraphInspection.safeParse(
       inspection([{ class_type: " KSampler ", node_count: 1 }]),
