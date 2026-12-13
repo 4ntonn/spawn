@@ -322,6 +322,7 @@ async function main() {
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
+    let vp8xFlagsAgree = false;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -525,6 +526,15 @@ async function main() {
             const vp8xLength = header.readUInt32LE(16);
             const animationFlag = (header[20] & 0x02) !== 0;
             let sawAnim = false;
+      let sawIccp = false;
+      let sawAlph = false;
+      let sawExif = false;
+      let sawXmp = false;
+      const iccFlag = (header[20] & 0x20) !== 0;
+      const alphaFlag = (header[20] & 0x10) !== 0;
+      const exifFlag = (header[20] & 0x08) !== 0;
+      const xmpFlag = (header[20] & 0x04) !== 0;
+      const vp8xAgreement = () => animationFlag === sawAnim && iccFlag === sawIccp && exifFlag === sawExif && xmpFlag === sawXmp && (!sawAlph || alphaFlag) && (header[20] & 0xc1) === 0;
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
               const chunk = await readAt(offset, 8);
@@ -536,10 +546,14 @@ async function main() {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
                 if (webpImageChunkOk(chunkType, head, chunkLength)) {
                   hasWebpImageChunk = true;
-                  break;
+                  if (!exifFlag && !xmpFlag) { vp8xFlagsAgree = vp8xAgreement(); break; }
                 }
               }
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
+        if (chunkType === "ICCP") sawIccp = true;
+        if (chunkType === "ALPH") sawAlph = true;
+        if (chunkType === "EXIF") sawExif = true;
+        if (chunkType === "XMP ") sawXmp = true;
               if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
                 const frameEnd = offset + 8 + chunkLength;
                 let subOffset = offset + 8 + 16;
@@ -553,14 +567,15 @@ async function main() {
                     const head = await readAt(subOffset + 8, Math.min(10, subLength));
                     if (webpImageChunkOk(subType, head, subLength)) {
                       hasWebpImageChunk = true;
-                      break;
+                      if (!exifFlag && !xmpFlag) { vp8xFlagsAgree = vp8xAgreement(); break; }
                     }
                   }
                   subOffset += 8 + subLength + (subLength % 2);
                 }
-                if (hasWebpImageChunk) break;
+                if (hasWebpImageChunk && !exifFlag && !xmpFlag) { vp8xFlagsAgree = vp8xAgreement(); break; }
               }
-              offset += 8 + chunkLength + (chunkLength % 2);
+              vp8xFlagsAgree = vp8xAgreement();
+        offset += 8 + chunkLength + (chunkLength % 2);
             }
           }
         } finally { await handle.close(); }
@@ -632,7 +647,7 @@ async function main() {
           // (flags, reserved, canvas width-1 and height-1): a shorter chunk
           // carries no canvas size and a longer one is not a VP8X header a
           // decoder accepts, however valid the image chunk after it is.
-          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk && vp8xFlagsAgree));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }
