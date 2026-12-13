@@ -366,7 +366,7 @@ export const monidRunResultSchema = v.variant('kind', [
     costMinor: v.optional(moneyMinor),
     currency: v.optional(v.literal('USD')),
     billedUnits: v.optional(v.pipe(v.number(), v.minValue(0))),
-    resultCount: v.optional(v.pipe(v.number(), v.minValue(0))),
+    resultCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
     stoppable: v.boolean(),
     rawRun: v.unknown(),
   }),
