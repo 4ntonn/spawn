@@ -327,6 +327,36 @@ export const researchPreregistration = z.object({
           });
       }
     }
+    if (
+      new Set(value.matching.map((item) => item.dimension)).size !==
+      value.matching.length
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["matching"],
+        message: "matching must name each dimension exactly once",
+        params: { researchCode: "RESEARCH_MATCHING_COVERAGE" },
+      });
+    }
+    if (value.assignment.unit !== value.assignment.analysis_unit) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "analysis_unit"],
+        message: "assignment analysis_unit must match assignment unit",
+        params: { researchCode: "RESEARCH_ANALYSIS_UNIT_MISMATCH" },
+      });
+    }
+    if (
+      value.assignment.sharing_interference &&
+      value.assignment.unit === "room"
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "unit"],
+        message: "Sharing interference requires a cluster assignment unit",
+        params: { researchCode: "RESEARCH_SHARING_REQUIRES_CLUSTER" },
+      });
+    }
     const practiceHashes = new Set(
       value.tasks
         .filter((task) => task.split === "practice")
@@ -341,6 +371,34 @@ export const researchPreregistration = z.object({
           message: "Heldout task artifact must not also be a practice task",
           params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
         });
+    }
+    if (value.phase !== value.sampling.kind) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sampling", "kind"],
+        message: "sampling kind must match phase",
+        params: { researchCode: "RESEARCH_PHASE_SAMPLING_MISMATCH" },
+      });
+    }
+    if (value.sampling.kind === "confirmatory") {
+      if (
+        Date.parse(value.sampling.locked_at) > Date.parse(value.registered_at)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sampling", "locked_at"],
+          message: "Confirmatory sample size must lock by registered_at",
+          params: { researchCode: "RESEARCH_SAMPLE_SIZE_NOT_FROZEN" },
+        });
+      }
+      if (!value.tasks.some((item) => item.split === "heldout")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks"],
+          message: "A confirmatory plan must carry a heldout task",
+          params: { researchCode: "RESEARCH_HOLDOUT_REQUIRED" },
+        });
+      }
     }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
