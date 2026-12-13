@@ -99,6 +99,13 @@ describe("common.ts guards", () => {
     expect(noSecrets('"password": "ab cd"')).toBe(true);
     expect(noSecrets('"password": "placeholder"')).toBe(true);
     expect(noSecrets('"password": "short", "note": "some long prose here"')).toBe(true);
+    // An unterminated quoted value (a truncated paste) is still refused
+    // once it reaches the threshold — the closing quote is optional, not
+    // the measurement — while an unterminated exact placeholder still passes.
+    expect(noSecrets('"password": "abcdefgh')).toBe(false);
+    expect(noSecrets("'password': 'abcdefgh")).toBe(false);
+    expect(noSecrets('"password": "correct horse battery')).toBe(false);
+    expect(noSecrets('"password": "placeholder')).toBe(true);
   });
 
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
