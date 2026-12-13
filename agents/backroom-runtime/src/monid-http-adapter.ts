@@ -105,7 +105,19 @@ function isRealCalendarTimestamp(value: string): boolean {
     date.getUTCDate() === day
   );
 }
-const timestamp = v.pipe(v.string(), v.isoTimestamp(), v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'));
+// valibot's isoTimestamp also admits offsets such as `+00` or ` +00:00` that
+// Date.parse cannot read (NaN). Sunset/inspected bounds are compared with
+// Date.parse, so a bound it cannot read must be refused here — otherwise a
+// past sunset compares as not-yet-passed and the endpoint stays qualified.
+function isReadableTimestamp(value: string): boolean {
+  return Number.isFinite(Date.parse(value));
+}
+const timestamp = v.pipe(
+  v.string(),
+  v.isoTimestamp(),
+  v.check(isRealCalendarTimestamp, 'INVALID_MONID_TIMESTAMP'),
+  v.check(isReadableTimestamp, 'INVALID_MONID_TIMESTAMP'),
+);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;

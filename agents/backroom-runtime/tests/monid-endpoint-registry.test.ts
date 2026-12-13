@@ -768,3 +768,52 @@ test('an endpoint past its sunset cannot qualify as admissible or admit (gl4sspr
   });
   assert.equal(beforeSunset.retainInFlight(record, { runId: 'x' }).unpinnedUpstreamChangeRisk, true);
 });
+
+test('a sunsetAt Date.parse cannot read is refused, not qualified past its sunset', async () => {
+  const inspected = await inspectedExa();
+  // valibot isoTimestamp admits these offset spellings, but Date.parse
+  // returns NaN for them, so the retirement comparisons in qualify /
+  // admitProposal would read a past sunset as not-yet-passed (fail-open).
+  // The sibling schemas in contracts.ts / monid-contracts.ts already
+  // refuse unreadable timestamps; the adapter and registry must too.
+  for (const sunsetAt of ['2026-11-01T00:00:00+00', '2026-11-01T00:00:00 +00:00']) {
+    assert.ok(Number.isNaN(Date.parse(sunsetAt)), `${sunsetAt} is unreadable by Date.parse`);
+    const sunset = structuredClone(inspected);
+    sunset.deprecation = {
+      target: 'exa#/search',
+      message: 'Replaced by /v2-search.',
+      deprecatedAt: '2026-10-01T00:00:00.000Z',
+      sunsetAt,
+      query: 'search the web',
+    };
+    const receipt = reviewReceiptFor(sunset, { kind: 'independent' });
+    const registry = new MonidEndpointRegistry(MONID_ADAPTER_REVISION, [], {
+      reviewVerifier: verifierFor(receipt),
+      now: () => NOW,
+    });
+    assert.throws(
+      () => registry.qualify(sunset, qualifyInput(sunset, { reviewReceipt: receipt })),
+      /INVALID_MONID_TIMESTAMP/,
+      `sunsetAt ${sunsetAt} must be refused`,
+    );
+  }
+  // Readable spellings of the same past sunset still parse and retire.
+  for (const sunsetAt of ['2026-11-01T00:00:00+0000', '2026-11-01T00:00:00.000Z']) {
+    const sunset = structuredClone(inspected);
+    sunset.deprecation = {
+      target: 'exa#/search',
+      message: 'Replaced by /v2-search.',
+      deprecatedAt: '2026-10-01T00:00:00.000Z',
+      sunsetAt,
+      query: 'search the web',
+    };
+    const receipt = reviewReceiptFor(sunset, { kind: 'independent' });
+    const registry = new MonidEndpointRegistry(MONID_ADAPTER_REVISION, [], {
+      reviewVerifier: verifierFor(receipt),
+      now: () => NOW,
+    });
+    const record = registry.qualify(sunset, qualifyInput(sunset, { reviewReceipt: receipt }));
+    assert.equal(record.lifecycle, 'retired', `sunsetAt ${sunsetAt} retires`);
+    assert.equal(registry.admitProposal(record, 'route-exa-search-01').admitted, false);
+  }
+});
