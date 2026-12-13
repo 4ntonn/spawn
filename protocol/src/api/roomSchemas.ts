@@ -77,10 +77,14 @@ export const config = z.discriminatedUnion("kind", [
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {
-          // Ids compare after trimming and NFC normalization, like
-          // backrooms/check.mjs: "intro" and " intro " (or composed /
-          // decomposed spellings) are one id.
-          const shotId = shots[i]!.shot_id.trim().normalize("NFC");
+          // Ids compare after trimming, NFC normalization and internal-
+          // whitespace collapsing, like backrooms/check.mjs (#1572):
+          // "intro" and " intro " (or composed / decomposed spellings, or
+          // "my shot" and "my  shot") are one id.
+          const shotId = shots[i]!.shot_id
+            .trim()
+            .normalize("NFC")
+            .replace(/\s+/gu, " ");
           if (seen.has(shotId)) {
             ctx.addIssue({
               code: "custom",
@@ -114,13 +118,14 @@ export const config = z.discriminatedUnion("kind", [
       // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
       // templates keep the 1-16 bound.
       .superRefine((questions, ctx) => {
-        // Questions compare after NFC normalization, like shot ids:
-        // composed/decomposed spellings of the same question are one
-        // question, and backrooms/check.mjs rejects duplicates in
-        // templates too.
+        // Questions compare after NFC normalization and internal-
+        // whitespace collapsing, like shot ids: composed/decomposed
+        // spellings of the same question are one question, and so is the
+        // same question asked with a double space or a tab.
+        // backrooms/check.mjs rejects both duplicates in templates too.
         const seen = new Set<string>();
         for (let i = 0; i < questions.length; i++) {
-          const key = questions[i]!.normalize("NFC");
+          const key = questions[i]!.normalize("NFC").replace(/\s+/gu, " ");
           if (seen.has(key)) {
             ctx.addIssue({
               code: "custom",
