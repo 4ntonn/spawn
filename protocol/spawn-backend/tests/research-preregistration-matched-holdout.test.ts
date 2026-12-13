@@ -76,4 +76,16 @@ describe("researchPreregistration precedence with tagged refusals", () => {
     plan.conditions[1]!.model_ids = ["fixture-model-2"];
     expect(refusalCode(plan)).toBe("RESEARCH_CONTROL_COVERAGE");
   });
+
+  it("keeps parse-stage order: duplicate reference before coverage", () => {
+    const plan = fixture().preregistration;
+    plan.controls[1]!.control = plan.controls[0]!.control;
+    plan.models.push({ ...plan.models[0]!, id: "fixture-model-2" });
+    plan.conditions[0]!.model_ids = [
+      plan.conditions[0]!.model_ids[0]!,
+      plan.conditions[0]!.model_ids[0]!,
+    ];
+    plan.conditions[1]!.model_ids = ["fixture-model-2"];
+    expect(refusalCode(plan)).toBe("RESEARCH_DUPLICATE_MODEL_REFERENCE");
+  });
 });
