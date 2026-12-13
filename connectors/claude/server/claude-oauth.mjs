@@ -278,17 +278,56 @@ function isLoopbackRedirect(uri) {
 
 function parseMaxAge(cacheControl) {
   if (!cacheControl) return null;
-  // no-cache (RFC 9111 §5.2.2.4) forbids reusing the stored response
-  // without successful validation; this cache keeps no validator, so the
-  // only compliant reuse is none — refetch, like no-store, even when a
-  // max-age rides along.
-  if (/\bno-(?:store|cache)\b/i.test(cacheControl)) return 0;
-  // Anchor on a directive boundary: s-maxage is the shared-cache lifetime,
-  // not this client's max-age, and /\bmax-age/ matches inside it, so
-  // "s-maxage=86400, max-age=120" cached the client metadata for a day
-  // instead of two minutes.
-  const match = /(?:^|,)\s*max-age\s*=\s*(\d+)/i.exec(cacheControl);
-  return match ? Number(match[1]) * 1000 : null;
+  // Split the directive list on commas outside quoted-strings: a quoted
+  // value may itself contain commas and directive-looking text
+  // (private="Set-Cookie, max-age=86400"), which is that directive's
+  // value, not a cache directive. An unterminated quote makes the list
+  // ambiguous, so nothing is cached.
+  const directives = [];
+  let current = "";
+  let inQuotes = false;
+  for (let index = 0; index < cacheControl.length; index++) {
+    const character = cacheControl[index];
+    if (inQuotes && character === "\\" && index + 1 < cacheControl.length) {
+      current += character + cacheControl[++index];
+      continue;
+    }
+    if (character === '"') inQuotes = !inQuotes;
+    if (character === "," && !inQuotes) {
+      directives.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (inQuotes) return 0;
+  directives.push(current);
+  let maxAge = null;
+  for (const directive of directives) {
+    const trimmed = directive.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    const name = (eq === -1 ? trimmed : trimmed.slice(0, eq)).trim().toLowerCase();
+    // no-cache (RFC 9111 §5.2.2.4) forbids reusing the stored response
+    // without successful validation; this cache keeps no validator, so
+    // the only compliant reuse is none — refetch, like no-store, even
+    // when a max-age rides along. The name must be the whole directive:
+    // s-maxage is the shared-cache lifetime, not this client's max-age,
+    // so "s-maxage=86400, max-age=120" is two minutes, not a day.
+    if (name === "no-store" || name === "no-cache") return 0;
+    if (name !== "max-age") continue;
+    const value = eq === -1 ? "" : trimmed.slice(eq + 1).trim();
+    // max-age is delta-seconds, bare digits: reading the digit prefix
+    // of "86400junk" or "86400.5" would cache for a day the origin
+    // never granted, so a malformed value caches nothing.
+    if (!/^\d+$/.test(value)) return 0;
+    // Combined Cache-Control fields can repeat the directive; the
+    // shortest stated lifetime wins, so a later max-age=0 is not
+    // overridden by an earlier day.
+    const seconds = Number(value);
+    maxAge = maxAge === null ? seconds : Math.min(maxAge, seconds);
+  }
+  return maxAge === null ? null : maxAge * 1000;
 }
 
 /**
