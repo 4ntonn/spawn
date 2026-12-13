@@ -773,6 +773,37 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(splitIdat.status, 1, splitIdat.stdout);
     assert.match(splitIdat.stderr, /preview[.]png: preview image must be a PNG file/);
     rmSync(join(modDir, "preview.png"));
+    // An unknown critical chunk (uppercase first letter, "ABCD") between
+    // IHDR and IDAT is a chunk a PNG decoder must refuse if it does not
+    // understand it, so the preview is not a renderable PNG even though
+    // IHDR, IDAT and IEND are all present and well formed.
+    const unknownCritical = Buffer.from([
+      0, 0, 0, 0, 0x41, 0x42, 0x43, 0x44, 0xdb, 0x17, 0x20, 0xa5,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([validPng.subarray(0, 33), unknownCritical, validPng.subarray(33)]),
+    );
+    const pngUnknownCritical = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(pngUnknownCritical.status, 1, pngUnknownCritical.stdout);
+    assert.match(pngUnknownCritical.stderr, /preview[.]png: preview image must be a PNG file/);
+    rmSync(join(modDir, "preview.png"));
+    // An unknown ancillary chunk (lowercase first letter, "abCD") may be
+    // skipped safely, so the same preview stays valid.
+    const unknownAncillary = Buffer.from([
+      0, 0, 0, 0, 0x61, 0x62, 0x43, 0x44, 0x43, 0x68, 0xc9, 0x7b,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([validPng.subarray(0, 33), unknownAncillary, validPng.subarray(33)]),
+    );
+    const pngUnknownAncillary = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(pngUnknownAncillary.status, 0, pngUnknownAncillary.stderr);
+    rmSync(join(modDir, "preview.png"));
     // A VP8X canvas header with no VP8/VP8L image chunk after it
     // carries no image data.
     const vp8xOnly = Buffer.from([
