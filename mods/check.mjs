@@ -204,6 +204,16 @@ async function manifests(errors) {
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
     else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
       errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
+    // Any other regular file at the root is never collected either: a
+    // "cover.png" preview under the wrong name, or a stray notes file,
+    // would pass the scan without ever publishing or being checked.
+    // Only the directory's own README and checker belong here, like
+    // backrooms/check.mjs reports every non-proposal file. A FIFO,
+    // socket or device is none of the above and is skipped the same way.
+    else if (entry.isFile() && !["README.md", "check.mjs", "check.test.mjs"].includes(entry.name))
+      errors.push(`${entry.name}: only mod folders, README.md and the checker belong in mods/`);
+    else if (!entry.isFile())
+      errors.push(`${entry.name}: only mod folders, README.md and the checker belong in mods/`);
   }
   return out.sort();
 }

@@ -1027,3 +1027,26 @@ test("CLI does not run when imported by an inline caller, but still runs preload
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI default scan rejects stray root files instead of skipping them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-stray-file-"));
+  try {
+    copyFileSync(join(here, "check.mjs"), join(dir, "check.mjs"));
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    // A preview under the wrong name at the root belongs to no mod folder,
+    // so it would silently never publish; only preview.png/preview.webp
+    // were reported before, and any other root file was skipped.
+    writeFileSync(join(dir, "cover.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    writeFileSync(join(dir, "notes.txt"), "todo\n");
+    const result = spawnSync(process.execPath, [join(dir, "check.mjs")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /cover\.png: only mod folders, README\.md and the checker belong in mods\//);
+    assert.match(result.stderr, /notes\.txt: only mod folders, README\.md and the checker belong in mods\//);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
