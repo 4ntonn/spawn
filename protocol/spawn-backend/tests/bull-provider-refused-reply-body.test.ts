@@ -196,7 +196,7 @@ describe("refused Bull provider replies are released", () => {
           track.cancelled++;
         },
       });
-      return new Response(body, { status: 200 });
+      return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
     });
     expect(view.observation).toBe("insufficient_evidence");
     expect(track.cancelled).toBe(0);
