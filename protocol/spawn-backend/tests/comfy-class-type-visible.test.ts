@@ -46,6 +46,17 @@ describe("comfyGraphInspection class_type", () => {
     ).toBe(false);
   });
 
+  it("rejects the same class written in fullwidth letters", () => {
+    expect(
+      comfyGraphInspection.safeParse(
+        inspection([
+          { class_type: "KSampler", node_count: 1 },
+          { class_type: "\uFF2BSampler", node_count: 1 },
+        ]),
+      ).success,
+    ).toBe(false);
+  });
+
   it("keeps a padded class_type stored as written", () => {
     const parsed = comfyGraphInspection.safeParse(
       inspection([{ class_type: " KSampler ", node_count: 1 }]),
