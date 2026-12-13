@@ -274,3 +274,79 @@ test("mapCorrection fails closed on getter TOCTOU or undeclared keys in lineage 
     affected: [DIGEST_A, DIGEST_B, DIGEST_C],
   });
 });
+
+test("deliverCorrection dispatches, authenticates, and completes using the validated sanitized claim snapshot", async () => {
+  const originalBytes = new TextEncoder().encode("validated-notice-body");
+  const noticeDigest = createHash("sha256").update(originalBytes).digest("hex");
+  const sharedClaim = {
+    fence: "fence_1",
+    packet: {
+      deliveryId: "del_1",
+      recipient: { ...SCOPE },
+      noticeDigest,
+      noticeBytes: originalBytes,
+    },
+  };
+  const seen: { dispatch?: unknown; authenticate?: unknown; complete?: unknown } = {};
+  const origDigest = crypto.subtle.digest.bind(crypto.subtle);
+  const digestSpy = async (algorithm: AlgorithmIdentifier, data: BufferSource) => {
+    const out = await origDigest(algorithm, data);
+    // Mutate retained claim and its buffers during the async sha256 await gap.
+    sharedClaim.fence = "tampered_fence";
+    sharedClaim.packet.recipient.childId = "tampered_child";
+    sharedClaim.packet.noticeBytes[0] ^= 0xff;
+    return out;
+  };
+  crypto.subtle.digest = digestSpy as typeof crypto.subtle.digest;
+  try {
+    const port: CorrectionDeliveryPort = {
+      async claim() {
+        return sharedClaim;
+      },
+      async dispatch(dispatchedClaim) {
+        seen.dispatch = structuredClone(dispatchedClaim);
+        // Mutating the dispatched copy must not affect authenticate/complete.
+        (dispatchedClaim as { fence: string }).fence = "mutated_by_dispatch";
+        dispatchedClaim.packet.noticeBytes[0] ^= 0xff;
+        return {
+          deliveryId: "del_1",
+          recipient: SCOPE,
+          noticeDigest,
+          outcome: "recorded" as const,
+          receiptDigest: DIGEST_A,
+        };
+      },
+      async authenticate(authClaim) {
+        seen.authenticate = structuredClone(authClaim);
+        return true;
+      },
+      async complete(completeClaim) {
+        seen.complete = structuredClone(completeClaim);
+        return true;
+      },
+      async retry() {
+        return true;
+      },
+      async hold() {
+        return true;
+      },
+    };
+
+    await expect(deliverCorrection(port)).resolves.toBe("recorded");
+    for (const observed of [seen.dispatch, seen.authenticate, seen.complete]) {
+      expect(observed).toMatchObject({
+        fence: "fence_1",
+        packet: {
+          deliveryId: "del_1",
+          recipient: SCOPE,
+          noticeDigest,
+        },
+      });
+      expect(
+        new TextDecoder().decode((observed as { packet: { noticeBytes: Uint8Array } }).packet.noticeBytes),
+      ).toBe("validated-notice-body");
+    }
+  } finally {
+    crypto.subtle.digest = origDigest;
+  }
+});

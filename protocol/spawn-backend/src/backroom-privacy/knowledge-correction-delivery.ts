@@ -94,23 +94,35 @@ export async function deliverCorrection(port: CorrectionDeliveryPort): Promise<D
   }
   const claimFields = snapshotDataFields(claim, ["packet", "fence"]);
   const p = claimFields ? snapshotDataFields(claimFields.packet, ["deliveryId", "recipient", "noticeDigest", "noticeBytes"]) : null;
-  const retry = async (): Promise<DeliveryStep> => {
-    try { return (await port.retry(structuredClone(claim))) === true ? "retry" : "stale"; } catch { return "unknown"; }
-  };
-  if (!claimFields || !p ||
-      !opaque(claimFields.fence) || !opaque(p.deliveryId) || !scope(p.recipient) || !digest(p.noticeDigest) ||
-      !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536 ||
-      await sha256(p.noticeBytes) !== p.noticeDigest) {
+  const recipient = p ? snapshotScope(p.recipient) : null;
+  if (!claimFields || !p || !recipient ||
+      !opaque(claimFields.fence) || !opaque(p.deliveryId) || !digest(p.noticeDigest) ||
+      !(p.noticeBytes instanceof Uint8Array) || p.noticeBytes.byteLength < 1 || p.noticeBytes.byteLength > 65536) {
     try { return (await port.hold(structuredClone(claim))) === true ? "held" : "stale"; } catch { return "unknown"; }
   }
-  const packet = claim.packet;
+  const noticeBytes = new Uint8Array(p.noticeBytes);
+  const sanitizedClaim: CorrectionClaim = {
+    fence: claimFields.fence,
+    packet: {
+      deliveryId: p.deliveryId,
+      recipient,
+      noticeDigest: p.noticeDigest,
+      noticeBytes,
+    },
+  };
+  if (await sha256(noticeBytes) !== sanitizedClaim.packet.noticeDigest) {
+    try { return (await port.hold(structuredClone(sanitizedClaim))) === true ? "held" : "stale"; } catch { return "unknown"; }
+  }
+  const retry = async (): Promise<DeliveryStep> => {
+    try { return (await port.retry(structuredClone(sanitizedClaim))) === true ? "retry" : "stale"; } catch { return "unknown"; }
+  };
   let receipt: CorrectionReceipt | null;
   try {
-    receipt = receiptFor(await port.dispatch(structuredClone(claim)),packet);
-    if (!receipt || (await port.authenticate(structuredClone(claim),structuredClone(receipt))) !== true) return retry();
+    receipt = receiptFor(await port.dispatch(structuredClone(sanitizedClaim)), sanitizedClaim.packet);
+    if (!receipt || (await port.authenticate(structuredClone(sanitizedClaim), structuredClone(receipt))) !== true) return retry();
   } catch { return retry(); }
   // If completion may already have committed, do not attempt another mutation.
-  try { return (await port.complete(structuredClone(claim),receipt)) === true ? "recorded" : "stale"; }
+  try { return (await port.complete(structuredClone(sanitizedClaim), receipt)) === true ? "recorded" : "stale"; }
   catch { return "unknown"; }
 }
 
