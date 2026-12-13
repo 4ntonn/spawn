@@ -35,7 +35,12 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
 // joiners inside visible text (emoji sequences, Persian and Arabic shaping)
 // keep working. Same rule as mods/check.mjs (#1314). New writes only:
 // validatePreparedLaunch re-reads stored launches and keeps the old rule.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu;
+// U+FFF9-U+FFFB (interlinear annotation anchors) and U+13430-U+1343F
+// (Egyptian hieroglyph format controls) are Cf but NOT Default_Ignorable,
+// so they survived this strip set: a description made only of them passed
+// requireVisibleText yet displays blank. Same gap mods/check.mjs and
+// backrooms/check.mjs closed for their visible-text rules.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
 export function requireVisibleText(value: string, code: string): void {
   requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
 }
