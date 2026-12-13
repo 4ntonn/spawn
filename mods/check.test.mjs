@@ -1132,7 +1132,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // 0/4 and a 6-byte RGB value otherwise; an hIST holds one 2-byte
     // frequency per palette entry and needs a PLTE to describe.
     const pngChunk = (type, data) =>
-      Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), data, Buffer.from([0, 0, 0, 0])]);
+      Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), Buffer.from(data), Buffer.from([0, 0, 0, 0])]);
     const afterIdat = (chunk) =>
       Buffer.concat([validPng.subarray(0, validPng.length - 12), chunk, validPng.subarray(validPng.length - 12)]);
     for (const [name, png] of [
@@ -1211,6 +1211,60 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(ancillaryCrc.status, 0, ancillaryCrc.stderr);
+    rmSync(join(modDir, "preview.png"));
+    // pHYs and tIME are singletons: pHYs is 9 bytes with a unit byte of
+    // 0 or 1 and must precede IDAT; tIME is 7 bytes naming a real time
+    // and may sit either side of IDAT. Duplicated or malformed copies
+    // are refused however valid the IDAT and IEND look.
+    const physChunk = (unit = 1) =>
+      pngChunk("pHYs", [0, 0, 0x0e, 0xc2, 0, 0, 0x0e, 0xc2, unit]);
+    const timeChunk = (fields = [0x07, 0xe9, 12, 14, 0, 44, 37]) =>
+      pngChunk("tIME", fields);
+    const pngWithChunks = (...chunks) =>
+      Buffer.concat([validPng.subarray(0, 33), ...chunks, validPng.subarray(33)]);
+    const pngWithLateChunks = (...chunks) =>
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        ...chunks,
+        validPng.subarray(validPng.length - 12),
+      ]);
+    for (const [name, png] of [
+      ["two pHYs chunks", pngWithChunks(physChunk(), physChunk())],
+      ["pHYs after IDAT", pngWithLateChunks(physChunk())],
+      ["8-byte pHYs", pngWithChunks(pngChunk("pHYs", [0, 0, 0, 1, 0, 0, 0, 1]))],
+      ["pHYs unit 2", pngWithChunks(physChunk(2))],
+      ["two tIME chunks", pngWithChunks(timeChunk(), timeChunk())],
+      ["two late tIME chunks", pngWithLateChunks(timeChunk(), timeChunk())],
+      ["6-byte tIME", pngWithChunks(pngChunk("tIME", [0x07, 0xe9, 12, 14, 0, 44]))],
+      ...[[2, 0], [2, 13], [3, 0], [3, 32], [4, 24], [5, 60], [6, 61]].map(
+        ([index, value]) => {
+          const fields = [0x07, 0xe9, 12, 14, 0, 44, 37];
+          fields[index] = value;
+          return ["tIME field " + index + "=" + value, pngWithChunks(timeChunk(fields))];
+        },
+      ),
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["pHYs unit 0", pngWithChunks(physChunk(0))],
+      ["pHYs unit 1", pngWithChunks(physChunk(1))],
+      ["tIME before IDAT", pngWithChunks(timeChunk())],
+      ["tIME after IDAT", pngWithLateChunks(timeChunk())],
+      ["tIME leap second", pngWithChunks(timeChunk([0x07, 0xe9, 12, 31, 23, 59, 60]))],
+      ["pHYs and tIME together", pngWithChunks(physChunk(), timeChunk())],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+    }
     rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too

@@ -314,6 +314,10 @@ async function main() {
       let pngIdatEnded = false;
       let hasPngSplitIdat = false;
       let hasPngBadChunkType = false;
+      let pngPhysCount = 0;
+      let pngPhysOk = true;
+      let pngTimeCount = 0;
+      let pngTimeOk = true;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -427,6 +431,31 @@ async function main() {
                 pngHistLength = chunkLength;
                 if (hasPngIdat || sawPngIdat) pngHistMisplaced = true;
               }
+              // pHYs and tIME are singletons. pHYs (9 bytes: two pixel counts
+              // and a unit byte, 0 or 1) must precede IDAT; tIME (7 bytes) may
+              // sit either side of IDAT, but its fields must be a real time.
+              if (chunkType === "pHYs") {
+                pngPhysCount += 1;
+                if (hasPngIdat || sawPngIdat || chunkLength !== 9) pngPhysOk = false;
+                else {
+                  const data = await readAt(offset + 8, 9);
+                  if (data.length < 9 || data[8] > 1) pngPhysOk = false;
+                }
+              }
+              if (chunkType === "tIME") {
+                pngTimeCount += 1;
+                if (chunkLength !== 7) pngTimeOk = false;
+                else {
+                  const data = await readAt(offset + 8, 7);
+                  if (
+                    data.length < 7 ||
+                    data[2] < 1 || data[2] > 12 ||
+                    data[3] < 1 || data[3] > 31 ||
+                    data[4] > 23 || data[5] > 59 || data[6] > 60
+                  )
+                    pngTimeOk = false;
+                }
+              }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
                 sawPngIdat = true;
@@ -521,6 +550,10 @@ async function main() {
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         pngCrc32(header.subarray(12, 29)) === header.readUInt32BE(29) &&
         hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType &&
+        pngPhysCount <= 1 &&
+        pngPhysOk &&
+        pngTimeCount <= 1 &&
+        pngTimeOk &&
         (header[25] !== 3 || hasPngPlte) &&
         !pngPlteMisplaced &&
           !pngBkgdMisplaced &&
