@@ -748,7 +748,12 @@ export const launch = z.object({
       platform_fee_lamports: lamports.optional(),
       estimated_total_lamports: lamports.optional(),
       wallet_balance_lamports: lamports.optional(),
-      quoted_at: str.optional(),
+      // Omission spells "no quote time"; a present quoted_at that
+      // renders as nothing names no moment the quote was priced.
+      quoted_at: requiredRunIdentifier(
+        "quote.quoted_at",
+        "launch.quote.quoted_at must contain visible text when present",
+      ).optional(),
     })
     .nullable()
     .optional(),
