@@ -156,6 +156,23 @@ test("rejects invisible format characters embedded in the name", () => {
   assert.deepEqual(checkManifest(m), []);
 });
 
+test("rejects Egyptian hieroglyph format controls embedded in the name", () => {
+    // U+13430-U+1343F render as nothing inside visible text, so
+    // "Neon\u{13430}Karaoke" displays as a different catalogue name than the
+    // one validated — the same spoof the U+00AD/U+034F/U+180E rule above
+    // refuses. Open PR #1769 claims the same for U+FFF9-U+FFFB, U+206A-U+206F
+    // and the tag characters, but not for this range.
+    for (const invisible of ["\u{13430}", "\u{13435}", "\u{1343F}"]) {
+          const m = structuredClone(validStyle);
+          m.name = `Neon${invisible}Karaoke`;
+          const errors = checkManifest(m);
+          assert.ok(
+                  errors.some((e) => e.includes(".name:") && e.includes("no invisible format characters")),
+                  `expected an invisible-format error for ${JSON.stringify(invisible)}, got: ${JSON.stringify(errors)}`,
+                );
+    }
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
@@ -164,6 +181,10 @@ test("rejects blank-rendering-only name and description", () => {
     ["name", "\u2800"],
     ["description", "\u200b\u200d"],
     ["description", "\ufe0f"],
+        ["name", "\uFFF9"],
+        ["name", "\u{13430}"],
+        ["description", "\uFFFB"],
+        ["description", "\u{1343F}"],
   ]) {
     const m = structuredClone(validStyle);
     m[field] = value;
