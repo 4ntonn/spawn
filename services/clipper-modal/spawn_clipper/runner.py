@@ -248,6 +248,28 @@ def _coerce_ms(value: object) -> int | None:
     return int(numeric)
 
 
+def _refused_transcript_text(text: str) -> bool:
+    """Text the v2 evidence path and render admission both refuse.
+
+    Bidi overrides/isolates and non-whitespace controls can make a
+    caption display differently from the reviewed transcript, and a
+    lone surrogate cannot be encoded into the suggestion document at
+    all. The legacy path below retained all three, so its suggestion
+    carried captions its own render request would reject.
+    """
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return any(
+        (ord(char) < 0x20 and char not in "\t\n\r")
+        or 0x7F <= ord(char) <= 0x9F
+        or 0x202A <= ord(char) <= 0x202E
+        or 0x2066 <= ord(char) <= 0x2069
+        for char in text
+    )
+
+
 def _transcript(raw: object, duration_ms: int) -> dict:
     payload = raw if isinstance(raw, dict) else {}
     raw_segments = payload.get("segments")
@@ -263,7 +285,7 @@ def _transcript(raw: object, duration_ms: int) -> dict:
         text = str(segment.get("text") or "").strip()[:500]
         # Visibility is tested on the 500 characters actually retained:
         # visible text past the cut cannot rescue a blank stored caption.
-        if text and has_visible_text(text) and 0 <= start < end <= duration_ms:
+        if text and has_visible_text(text) and not _refused_transcript_text(text) and 0 <= start < end <= duration_ms:
             normalized = {"start_ms": start, "end_ms": end, "text": text}
             words = _transcript_words(segment.get("words"), start, end)
             if words:
@@ -273,7 +295,11 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # transcriber is not guaranteed chronological, and window/caption
     # planning downstream assumes it is.
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
-    language = str(payload.get("language") or "unknown")[:32]
+    language = str(payload.get("language") or "unknown").strip()[:32]
+    if not language or not has_visible_text(language) or _refused_transcript_text(language) or any(
+        ord(char) < 0x20 for char in language
+    ):
+        language = "unknown"
     return {"language": language, "segments": segments[:512]}
 
 
@@ -292,7 +318,7 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
         if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
-        if not text or not has_visible_text(text) or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
+        if not text or not has_visible_text(text) or _refused_transcript_text(text) or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
             return []
         words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
         previous_end = word_end
