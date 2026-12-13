@@ -726,7 +726,17 @@ export class MonidHttpAdapter {
    * and notes are never consulted here — they are data, not instructions.
    */
   private validateRunInput(input: MonidRunInput | undefined, endpoint: string): MonidRunInput | undefined {
-    if (input === undefined) return undefined;
+    const placeholders = monidPathPlaceholders(endpoint);
+    if (input === undefined) {
+      // Omitting input entirely is not the same as an endpoint without
+      // placeholders: /users/{id} with no input at all skipped the
+      // missing-pathParam check below and sent a paid run the provider
+      // cannot route, while input: { pathParams: {} } was refused.
+      if (placeholders.length > 0) {
+        throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run is missing pathParam "${placeholders[0]}".`);
+      }
+      return undefined;
+    }
     if (!isPlainObject(input)) throw new MonidAdapterError('MONID_VALIDATION_FAILED', 'Monid run input must be an object.');
     const keys = Object.keys(input);
     if (keys.some((key) => key !== 'body' && key !== 'queryParams' && key !== 'pathParams')) {
@@ -738,7 +748,6 @@ export class MonidHttpAdapter {
     if (jsonSize(input) > 65_536) {
       throw new MonidAdapterError('MONID_VALIDATION_FAILED', 'Monid run input exceeds 64 KiB.');
     }
-    const placeholders = monidPathPlaceholders(endpoint);
     const pathParams = input.pathParams ?? {};
     for (const key of Object.keys(pathParams)) {
       if (!placeholders.includes(key)) {
@@ -746,7 +755,9 @@ export class MonidHttpAdapter {
       }
     }
     for (const name of placeholders) {
-      if (!(name in pathParams)) {
+      // Own keys only: `in` also sees Object.prototype, so a placeholder
+      // named {toString} or {constructor} passed with pathParams: {}.
+      if (!Object.hasOwn(pathParams, name)) {
         throw new MonidAdapterError('MONID_VALIDATION_FAILED', `Monid run is missing pathParam "${name}".`);
       }
     }

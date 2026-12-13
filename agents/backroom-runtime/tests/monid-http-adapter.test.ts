@@ -280,6 +280,8 @@ test('run validates input shape and cross-field constraints before calling', asy
   await assert.rejects(() => adapter.run({ ...base, input: { body: { query: 'spawn' }, bogus: {} } as never }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: { other: 'x' } } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{id}' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
+  await assert.rejects(() => adapter.run({ provider: 'exa', endpoint: '/users/{toString}', input: { pathParams: {} } }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, tag: 'has#hash' }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, idempotencyKey: 'x'.repeat(256) }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
   await assert.rejects(() => adapter.run({ ...base, maxCost: -1 }), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_VALIDATION_FAILED');
