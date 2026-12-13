@@ -456,22 +456,25 @@ export const comfyGraphInspection = z
       });
     }
     const seenClasses = new Set<string>();
-    // Class types are labels: a spelling carrying an invisible format
-    // character (annotation/Egyptian format included) or written with
-    // compatibility characters (fullwidth letters, hence NFKC) renders
-    // as the same class, so it is the same entry.
+    // A class_type is a Comfy registry identifier, not a display label:
+    // the inspector groups nodes by the exact class key it emits, so a
+    // compatibility spelling (fullwidth letters, a circled digit) names
+    // a different class and must stay round-trippable through this
+    // validator — unlike workflow tags, it is not NFKC-folded. Only a
+    // spelling carrying an invisible format character (annotation/
+    // Egyptian format included) renders as the same class, so that
+    // pre-existing fold stays.
     const classKey = (value: string): string =>
       value
-        .normalize("NFKC")
+        .normalize("NFC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
-          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
           "",
         )
         .replace(/\s+/gu, " ")
         .trim()
-        .normalize("NFKC")
-        .replaceAll("\u2044", "/");
+        .normalize("NFC");
     let classNodeTotal = 0;
     for (let i = 0; i < inspection.classes.length; i++) {
       const entry = inspection.classes[i]!;
@@ -633,8 +636,11 @@ export const contentWorkflowCatalog = z
   })
   .strict()
   .superRefine((catalog, issue) => {
-    // Catalogue ids and presets are display labels: two spellings that
-    // render as one (composed/decomposed Unicode, a compatibility
+    // Catalogue ids and presets are authored entries in the shipped
+    // catalog (native_presets are copied from CREATOR_PRESETS; no
+    // producer emits arbitrary provider/module ids for a consumer to
+    // round-trip, unlike Comfy class types above), so two spellings
+    // that render as one (composed/decomposed Unicode, a compatibility
     // spelling such as fullwidth letters or a circled digit — hence
     // NFKC — a whitespace run, an embedded invisible format character)
     // are one entry, not two.

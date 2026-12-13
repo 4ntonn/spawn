@@ -46,7 +46,10 @@ describe("comfyGraphInspection class_type", () => {
     ).toBe(false);
   });
 
-  it("rejects the same class written in fullwidth letters", () => {
+  it("keeps a fullwidth class distinct from its plain spelling", () => {
+    // class_type is a Comfy registry identifier, not a display label:
+    // the inspector groups by the exact class key, so a compatibility
+    // spelling is a different class and must stay round-trippable.
     expect(
       comfyGraphInspection.safeParse(
         inspection([
@@ -54,7 +57,7 @@ describe("comfyGraphInspection class_type", () => {
           { class_type: "\uFF2BSampler", node_count: 1 },
         ]),
       ).success,
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("keeps a padded class_type stored as written", () => {
