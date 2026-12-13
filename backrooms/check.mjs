@@ -115,6 +115,12 @@ export function roomNameKey(name) {
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
     .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFKC")
+    // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2 and leaves
+    // the keycap mark U+20E3 (with its U+FE0F presentation selector) behind;
+    // both still read as the plain spelling, like the workflow-tag and
+    // look-name keys, so fold them onto it.
+    .replaceAll("\u2044", "/")
+    .replace(/[\ufe0f\u20e3]/gu, "")
     .replace(/\s+/gu, " ");
 }
 
