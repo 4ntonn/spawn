@@ -430,7 +430,6 @@ export const characterRecipe = z
     max_references: z.number().int().min(0).max(6),
     reference_types: z
       .array(z.enum(["image", "video"]))
-      .min(1)
       .max(2)
       .refine((types) => new Set(types).size === types.length)
       .optional(),
@@ -494,6 +493,17 @@ export const characterRecipe = z
         code: "custom",
         path: ["reference_mode"],
         message: "Image recipe must not use a video reference mode",
+      });
+    }
+    // An empty reference_types list is the prompt-only spelling (with
+    // max_references 0, above); beside a positive reference budget it
+    // advertises references of no type, so refuse that pairing only.
+    if (value.max_references > 0 && value.reference_types?.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message:
+          "Recipe with a reference budget must name a reference type",
       });
     }
     if (value.max_references === 0 && (value.reference_types?.length ?? 0) > 0) {
