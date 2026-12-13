@@ -450,3 +450,34 @@ test('run input parts must be plain objects (fritzyy review on PR #1282)', async
   );
   assert.equal(calls.length, 0);
 });
+
+test('discover refuses a response with more items than the requested limit', async () => {
+  const card = (index: number) => ({
+    provider: 'acme',
+    endpoint: '/search',
+    displayName: `Search ${index}`,
+    displayDescription: 'd',
+    categories: ['search'],
+    tags: [],
+    price: { amount: { currency: 'USD', value: 0.01 }, default: { type: 'PER_CALL' } },
+    metrics: { status: 'healthy' },
+    score: 0.9,
+  });
+  const transportForItems = (count: number): MonidTransport => async () => ({
+    status: 200,
+    headers: {},
+    text: JSON.stringify({ items: Array.from({ length: count }, (_, i) => card(i)), total: count }),
+  });
+  // A provider returning 5,000 cards for a limit-5 request used to be
+  // normalized and returned in full, each keeping its raw payload.
+  const adapter = new MonidHttpAdapter(transportForItems(5000));
+  await assert.rejects(
+    () => adapter.discover({ q: 'search', limit: 5 }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  // Exactly the requested limit is still accepted.
+  const exact = new MonidHttpAdapter(transportForItems(5));
+  const result = await exact.discover({ q: 'search', limit: 5 });
+  assert.equal(result.cards.length, 5);
+  assert.equal(result.total, 5);
+});
