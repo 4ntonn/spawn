@@ -125,7 +125,7 @@ const lookNameKey = (name: string): string =>
     .normalize("NFKC")
     // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2; the
     // fraction slash reads as the plain slash in "1/2".
-    .replaceAll("\u2044", "/")
+    .replace(/[\u2044\u2215]/gu, "/")
     .replace(/\s+/gu, " ")
     .trim();
 

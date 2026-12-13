@@ -227,7 +227,7 @@ const workflowTagKey = (tag: string): string =>
     .replace(/\s+/gu, " ")
     .trim()
     .normalize("NFKC")
-    .replaceAll("\u2044", "/");
+    .replace(/[\u2044\u2215]/gu, "/");
 const workflowTags = z
   .array(visibleText(32))
   .max(8)
@@ -722,7 +722,7 @@ export const contentWorkflowCatalog = z
         .replace(/\s+/gu, " ")
         .trim()
         .normalize("NFKC")
-        .replaceAll("\u2044", "/");
+        .replace(/[\u2044\u2215]/gu, "/");
     if (
       new Set(catalog.native_presets.map(catalogueKey)).size !==
       catalog.native_presets.length

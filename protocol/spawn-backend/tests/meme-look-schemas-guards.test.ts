@@ -208,6 +208,10 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
           catalogue(`Look ${whole}\u00BD`, "Look 1\u00BD"),
         ).success,
       ).toBe(false);
+    expect(
+      memeLookCatalogue.safeParse(catalogue("Look 1\u22152", "Look 1/2"))
+        .success,
+    ).toBe(false);
   });
   it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
     const duplicate = {

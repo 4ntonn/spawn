@@ -107,5 +107,10 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
         ).success,
       ).toBe(true);
     }
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip 1\u22152", "clip 1/2"] }),
+      ).success,
+    ).toBe(false);
   });
 });

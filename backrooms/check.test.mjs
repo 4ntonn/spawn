@@ -60,6 +60,11 @@ test("a mixed number or a script position is a different room name", () => {
     assert.notEqual(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 11/2"));
   assert.equal(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 10\u00BD"));
   assert.notEqual(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 101/2"));
+  // The division slash U+2215 reads as the plain slash, and a
+  // word-internal U+FEFF/U+034F renders as nothing.
+  assert.equal(roomNameKey("Room 1\u22152"), roomNameKey("Room 1/2"));
+  assert.equal(roomNameKey("Room incl\ufeffudes"), roomNameKey("Room includes"));
+  assert.equal(roomNameKey("Room incl\u034fudes"), roomNameKey("Room includes"));
 });
 
 test("distinct room names stay distinct", () => {

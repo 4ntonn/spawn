@@ -108,5 +108,9 @@ describe("content workflow tag uniqueness", () => {
         ).success,
       ).toBe(true);
     }
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["1\u22152", "1/2"]))
+        .success,
+    ).toBe(false);
   });
 });

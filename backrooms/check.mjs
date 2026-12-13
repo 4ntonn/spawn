@@ -134,8 +134,8 @@ export function roomNameKey(name) {
     // the keycap mark U+20E3 (with its U+FE0E/U+FE0F presentation selectors) behind;
     // both still read as the plain spelling, like the workflow-tag and
     // look-name keys, so fold them onto it.
-    .replaceAll("\u2044", "/")
-    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
     .replace(/\s+/gu, " ");
 }
 
