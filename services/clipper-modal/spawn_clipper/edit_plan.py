@@ -225,6 +225,15 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
         comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
         if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
             _invalid()
+        if any(
+            not any(
+                caption["from_ms"] <= word["from_ms"]
+                and word["to_ms"] <= caption["to_ms"]
+                for caption in plan["captions"]
+            )
+            for word in plan["caption_words"]
+        ):
+            _invalid()
     return plan
 
 
