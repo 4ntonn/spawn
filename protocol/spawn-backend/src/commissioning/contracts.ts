@@ -231,7 +231,14 @@ const termsObject = (text: (max: number) => z.ZodType<string>) =>
       });
   });
 
-export const termsSchema = termsObject(boundedText);
+export const termsSchema = termsObject(boundedText).superRefine((v, ctx) => {
+  if (v.limits.max_depth === 0 && v.allowed_child_service_ids.length > 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["allowed_child_service_ids"],
+        message: "Child services require a positive max_depth",
+      });
+});
 
 /** Read variant of the terms for lifecycle re-reads (quote, digest,
 acceptance, manifest, review): retained terms keep decoding with their
