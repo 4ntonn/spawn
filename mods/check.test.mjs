@@ -980,7 +980,70 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(result.status, 0, `${name}: ${result.stderr}`);
     }
     rmSync(join(modDir, "preview.png"));
-    // PNG allows exactly one IHDR, as the first chunk: a second IHDR
+    // A tRNS chunk must agree with the IHDR too: PNG allows at most
+  // one, forbids it for alpha types 4 and 6, fixes its length by
+  // color type (2 bytes for grayscale, 6 for truecolor, at most one
+  // alpha per palette entry for indexed), and places it after PLTE
+  // and before IDAT. Each bad case keeps a valid signature, IDAT and
+  // IEND, so only the transparency contradiction can refuse it.
+  const trnsChunk = (length) =>
+    Buffer.concat([
+      Buffer.from([0, 0, 0, length, 0x74, 0x52, 0x4e, 0x53]),
+      Buffer.alloc(length),
+      Buffer.from([0, 0, 0, 0]),
+    ]);
+  const trnsAfterIdatPng = Buffer.concat([
+    validPng.subarray(0, validPng.length - 12),
+    trnsChunk(2),
+    validPng.subarray(validPng.length - 12),
+  ]);
+  trnsAfterIdatPng[25] = 0;
+  for (const [name, png] of [
+    ["tRNS on truecolor+alpha type 6", pltePng({ colorType: 6, chunks: [trnsChunk(6)] })],
+    ["tRNS on grayscale+alpha type 4", pltePng({ colorType: 4, chunks: [trnsChunk(2)] })],
+    [
+      "tRNS longer than the indexed palette",
+      pltePng({ colorType: 3, chunks: [plteChunk(1), trnsChunk(2)] }),
+    ],
+    [
+      "tRNS before PLTE on indexed type 3",
+      pltePng({ colorType: 3, chunks: [trnsChunk(1), plteChunk(1)] }),
+    ],
+    ["1-byte tRNS on grayscale type 0", pltePng({ colorType: 0, chunks: [trnsChunk(1)] })],
+    ["2-byte tRNS on truecolor type 2", pltePng({ colorType: 2, chunks: [trnsChunk(2)] })],
+    [
+      "two tRNS chunks",
+      pltePng({ colorType: 0, chunks: [trnsChunk(2), trnsChunk(2)] }),
+    ],
+    ["tRNS after IDAT", trnsAfterIdatPng],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, `${name}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+  }
+  for (const [name, png] of [
+    [
+      "tRNS within the indexed palette",
+      pltePng({ colorType: 3, chunks: [plteChunk(1), trnsChunk(1)] }),
+    ],
+    ["2-byte tRNS on grayscale type 0", pltePng({ colorType: 0, chunks: [trnsChunk(2)] })],
+    ["6-byte tRNS on truecolor type 2", pltePng({ colorType: 2, chunks: [trnsChunk(6)] })],
+    [
+      "tRNS after a suggested PLTE for truecolor type 2",
+      pltePng({ colorType: 2, chunks: [plteChunk(1), trnsChunk(6)] }),
+    ],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+  }
+  rmSync(join(modDir, "preview.png"));
+  // PNG allows exactly one IHDR, as the first chunk: a second IHDR
     // before or after IDAT is a file no decoder can render, however
     // valid the first header, IDAT and closing IEND look.
     for (const duplicateIhdrPng of [
