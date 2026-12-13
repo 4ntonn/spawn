@@ -812,6 +812,21 @@ test('a blank-rendering identity or set entry does not bind a capture', () => {
   blankClient.before.client_id = ' ';
   blankClient.after = structuredClone(blankClient.before);
   assert.throws(() => checkCatalog(blankClient, contract), /client_id_invalid/);
+  // Tool names, page cursors and a required capability name things too:
+  // a blank-rendering one names nothing, like a blank identity entry.
+  const blankTool = structuredClone(capture);
+  blankTool.pages[0].tools[0].name = '\u200b';
+  assert.throws(() => checkCatalog(blankTool, contract), /tool_invalid/);
+  const blankCursor = structuredClone(capture);
+  blankCursor.pages[0].nextCursor = '\u2800';
+  blankCursor.pages[1].cursor = '\u2800';
+  assert.throws(() => checkCatalog(blankCursor, contract), /cursor_invalid/);
+  const blankContractTool = structuredClone(contract);
+  blankContractTool.tools[0].name = ' ';
+  assert.throws(() => checkCatalog(capture, blankContractTool), /contract_invalid/);
+  const blankCapability = structuredClone(contract);
+  blankCapability.tools[0].required_host_capability = '\u3164';
+  assert.throws(() => checkCatalog(capture, blankCapability), /contract_invalid/);
   // A joiner inside a visible identifier still binds.
   const joined = structuredClone(capture);
   joined.before.owner_id = 'fixture\u200downer';
