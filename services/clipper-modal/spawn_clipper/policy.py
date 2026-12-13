@@ -415,7 +415,14 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
         )
 
     segments: list[str] = []
-    raw_segments = (parsed.path or "/").split("/")
+    # urlparse() splits a ";params" suffix off the final segment into
+    # .params; that suffix is part of the object name ("Café;take01.mov"
+    # is not "Caf%C3%A9;take02.mov"), so rejoin it before canonicalizing
+    # or distinct takes fold onto one key and a valid render is refused.
+    full_path = parsed.path or "/"
+    if parsed.params:
+        full_path = f"{full_path};{parsed.params}"
+    raw_segments = full_path.split("/")
     last_was_dot_segment = False
     for segment in raw_segments:
         decoded = decode_segment(segment)

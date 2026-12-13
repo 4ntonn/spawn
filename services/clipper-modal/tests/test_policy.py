@@ -579,6 +579,19 @@ class PolicyTest(unittest.TestCase):
             source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
             suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=put",
         ))
+        # A ";params" suffix on the final segment is part of the object
+        # name: distinct takes stay distinct objects even when the rest
+        # of the name is spelled differently, while the same suffix
+        # under an encoded spelling still names the same object.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/Café;take01.mov?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/Caf%C3%A9;take02.mov?X-Amz-Signature=put",
+        ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/Café;take01.mov?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/Caf%C3%A9;take01.mov?X-Amz-Signature=put",
+            ))
 
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (
