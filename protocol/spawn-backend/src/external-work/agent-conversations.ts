@@ -348,6 +348,11 @@ export class AgentConversationStore {
             409,
           );
         }
+        if (input.target.kind === "backroom")
+          this.bindBackroomRoom(
+            priorConversation,
+            this.target(actor, input.target, resolve),
+          );
         return view(priorConversation);
       }
       // Creating a new opening message: it must render visibly. (Exact
@@ -363,6 +368,7 @@ export class AgentConversationStore {
       let conversation = existing
         ? this.must(existing.id)
         : this.create(actor, target, pairKey);
+      if (existing) this.bindBackroomRoom(conversation, target);
       // A fresh opening must not adopt an existing ordinary message (or
       // an unrelated opening) just because its derived key and body match.
       // A failed collision rolls back the key, conversation and quota writes.
@@ -699,6 +705,24 @@ export class AgentConversationStore {
       room_id: bound ? directory.room_id : null,
       address_binding: bound ? "directory_room" : "public_alias",
     };
+  }
+
+  // A directory miss at first open stores the public alias with no room.
+  // Once the directory binds that alias, resume must heal the stored target:
+  // room members list and read by room_id, so an unbound snapshot would keep
+  // the thread invisible to the room it was addressed to. A later directory
+  // miss never downgrades an already bound room.
+  private bindBackroomRoom(conversation: Stored, target: Target) {
+    if (
+      conversation.target.kind !== "backroom" ||
+      target.kind !== "backroom" ||
+      conversation.target.alias !== target.alias ||
+      conversation.target.room_id !== null ||
+      target.room_id === null
+    )
+      return;
+    conversation.target = target;
+    this.save(conversation);
   }
 
   private create(
