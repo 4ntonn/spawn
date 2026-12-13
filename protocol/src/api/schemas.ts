@@ -953,4 +953,14 @@ export const session = z.object({
       live_inference: z.boolean(),
     })
     .optional(),
-});
+}).refine(
+  // A signed-out session names no project: project_id is the
+  // authenticated principal's project, so carrying one while
+  // authenticated is false attributes the session to a project it
+  // never authenticated into.
+  (value) => value.authenticated || value.project_id === null,
+  {
+    path: ["project_id"],
+    message: "Unauthenticated session must not carry a project_id",
+  },
+);
