@@ -89,6 +89,24 @@ function assertVisibleText(value: string) {
     422,
   );
 }
+// One criterion listed twice is one criterion, however respelled:
+// fold NFKC, blank-width fillers and whitespace runs before comparing,
+// while the stored criteria stay verbatim. Case stays distinct.
+function foldCriterion(criterion: string) {
+  return criterion
+    .normalize("NFKC")
+    .replace(/[\u2800\u115f\u1160\u3164\uffa0\u200b]/gu, " ")
+    .replace(/[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "")
+    .replace(/[\p{White_Space}\p{Cc}]+/gu, " ")
+    .trim();
+}
+function assertDistinctCriteria(criteria: readonly string[]) {
+  assert(
+    new Set(criteria.map(foldCriterion)).size === criteria.length,
+    "INVALID_EXTERNAL_REQUEST",
+    422,
+  );
+}
 export const conversationTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("backroom"), alias: z.enum(aliases) }).strict(),
   z
@@ -126,6 +144,9 @@ export const conversationDraftSchema = z
         title: z.string().trim().min(1).max(100),
         summary: z.string().trim().min(1).max(2000),
         deliverable: z.string().trim().min(1).max(4096),
+        // Duplicate criteria are refused in draft() when a new draft
+        // is created, not here: an exact retry of a draft saved before
+        // that rule must still replay (see assertVisibleText above).
         acceptance_criteria: z
           .array(z.string().trim().min(1).max(4096))
           .min(1)
@@ -583,6 +604,11 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      // Only a new draft is checked, after the authorized replay and
+      // digest-conflict checks above and before quota or writes: a
+      // retained draft with repeated criteria still replays exactly,
+      // and a changed body under the same key still conflicts first.
+      assertDistinctCriteria(input.proposal.acceptance_criteria);
       // Creating a new draft: its proposal must render visibly. (Exact
       // retries of an already-saved draft returned above.)
       for (const value of [
