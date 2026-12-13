@@ -611,6 +611,14 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       /setup_command_shell_operator_forbidden/,
     ],
     [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\nid`,
+      /setup_command_invalid/,
+    ],
+    [
+      `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT}\rid`,
+      /setup_command_invalid/,
+    ],
+    [
       `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} && id`,
       /setup_command_shell_operator_forbidden/,
     ],
