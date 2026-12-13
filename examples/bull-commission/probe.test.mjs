@@ -85,3 +85,17 @@ test('rejects a quote whose agreement expiry does not match the requested expiry
   const summary = summarizeFixtureQuote(plan, { ...response, expiresAt: response.expiresAt + 60 }, now);
   assert.equal(summary.agreementExpiresAt, response.expiresAt + 60);
 });
+
+test('readQuoteJson refuses duplicate object keys in a quote response', async () => {
+  // JSON.parse keeps only the last duplicate, so a quote naming amountRaw
+  // twice would be summarized as the second amount while a reader that
+  // keeps the first sees a different quote.
+  await assert.rejects(
+    () => readQuoteJson(new Response('{"amountRaw":"1","amountRaw":"25000000"}')),
+    /duplicate key "amountRaw"/,
+  );
+  await assert.rejects(
+    () => readQuoteJson(new Response('{"steps":[{"name":"other","name":"createAgreement"}]}')),
+    /duplicate key "name"/,
+  );
+});
