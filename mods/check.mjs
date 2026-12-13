@@ -184,7 +184,13 @@ export function checkManifest(m, at = "mod.json") {
 // non-zero 14-bit width/height). Anything else is a payload no WebP
 // decoder can render, however well-formed the RIFF framing around it is.
 function webpImageChunkOk(type, data, length) {
-  if (type === "VP8L") return length >= 1 && data[0] === 0x2f;
+  // The VP8L header is 5 bytes: the 0x2f signature, 14-bit width-1 and
+  // height-1, the alpha hint bit, and a 3-bit version that must be 0
+  // (the top 3 bits of byte 4). A shorter payload names no image size,
+  // and a nonzero version is an error every decoder must refuse, so
+  // neither is image data.
+  if (type === "VP8L")
+    return length >= 5 && data.length >= 5 && data[0] === 0x2f && (data[4] & 0xe0) === 0;
   if (type !== "VP8 " || length < 10 || data.length < 10) return false;
   return (data[0] & 1) === 0 &&
     data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
@@ -332,10 +338,14 @@ async function main() {
           // animated WebP the image chunk is not at the top level: it sits
           // inside an ANMF frame chunk, after the 16-byte frame header
           // (and an optional ALPH subchunk), so descend into ANMF too.
+          // The VP8X payload is exactly 10 bytes (flags, reserved bytes
+          // and the canvas size); a chunk naming any other length is not
+          // a VP8X header a decoder can read, whatever follows it.
           if (
             preview.name === "preview.webp" &&
             header.length >= 20 &&
-            header.toString("ascii", 12, 16) === "VP8X"
+            header.toString("ascii", 12, 16) === "VP8X" &&
+            header.readUInt32LE(16) === 10
           ) {
             const vp8xLength = header.readUInt32LE(16);
             let offset = 20 + vp8xLength + (vp8xLength % 2);
