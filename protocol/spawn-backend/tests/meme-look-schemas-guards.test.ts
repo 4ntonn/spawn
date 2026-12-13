@@ -164,6 +164,10 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
     for (const [first, second] of [
       ["Deepfried", "Deep\u200bfried"],
       ["Deep fried", "Deep\u00ad fried"],
+      ["Deep fried", "Deep fried\uFFF9"],
+      ["Deep fried", "\uFFFBDeep fried"],
+      ["Deep fried", "Deep fried\u{13430}"],
+      ["Deep fried", "Deep\u{1343F} fried"],
       ["Deep fried", "Deep  fried"],
       ["Deep fried", "Deep\tfried"],
       ["STRASSE", "straße"],
