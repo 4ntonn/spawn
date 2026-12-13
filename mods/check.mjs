@@ -283,6 +283,7 @@ async function main() {
       let pngPlteCount = 0;
       let pngPlteLength = 0;
       let hasPngDuplicateIhdr = false;
+      let hasPngBadChunkType = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -332,6 +333,17 @@ async function main() {
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) break;
               const chunkType = chunk.toString("ascii", 4, 8);
+              // PNG chunk types are four ASCII letters, and the case of the
+              // first letter is the ancillary bit: an unknown chunk with an
+              // uppercase first letter is critical, and a decoder that does
+              // not understand it must refuse the image, however valid the
+              // IHDR, IDAT and IEND look. Unknown ancillary chunks
+              // (lowercase first letter) may be skipped safely.
+              if (!/^[A-Za-z]{4}$/.test(chunkType) ||
+                  (/^[A-Z]/.test(chunkType) &&
+                    !["IHDR", "PLTE", "IDAT", "IEND"].includes(chunkType))) {
+                hasPngBadChunkType = true;
+              }
               // IEND ends the PNG datastream: an IDAT after it is outside
               // the image, so it cannot supply the image data required
               // above, however the file ends.
@@ -441,7 +453,7 @@ async function main() {
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        hasPngIdat && !hasPngDuplicateIhdr &&
+        hasPngIdat && !hasPngDuplicateIhdr && !hasPngBadChunkType &&
         (header[25] !== 3 || hasPngPlte) &&
         pngPlteCount <= 1 &&
         (pngPlteCount === 0 ||
