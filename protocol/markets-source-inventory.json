@@ -48,7 +48,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
-      "git_blob_sha1": "d78230d50971b75aa7096c166e52d126bd2fc743"
+      "git_blob_sha1": "379bde169f52b48604826e3a40183141c13c851f"
     },
     {
       "path": "protocol/spawn-backend/src/trading/offline-boundary.d.mts",
@@ -104,7 +104,7 @@
     },
     {
       "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",
-      "git_blob_sha1": "6d7100f66f1d1406c3779d881f84b24020bbc75d"
+      "git_blob_sha1": "9c6d2a64ee07a93946c86d7752980a3f9021ceeb"
     },
     {
       "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
