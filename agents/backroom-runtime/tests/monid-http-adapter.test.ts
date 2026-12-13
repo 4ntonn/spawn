@@ -524,3 +524,42 @@ test('discover refuses a response with more items than the requested limit', asy
   assert.equal(result.cards.length, 5);
   assert.equal(result.total, 5);
 });
+
+test('provider responses with duplicate JSON keys are refused, not last-wins', async () => {
+  // JSON.parse keeps only the last duplicate, so a run response naming
+  // "status" twice validates as the second value while a reader that keeps
+  // the first (or a log of the raw body) sees a different outcome. The
+  // registry restore path already refuses this shape; the live provider
+  // response must too.
+  const completed = JSON.stringify(fixture('run-completed').response.body);
+  const duplicateStatus = `{"status":"BLOCKED",${completed.slice(1)}`;
+  const runTransport: MonidTransport = async () => ({ status: 200, headers: {}, text: duplicateStatus });
+  await assert.rejects(
+    () => new MonidHttpAdapter(runTransport).run({ provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  // Nested duplicates count too: a discover card pricing itself twice
+  // would normalize at the second (cheaper) price.
+  const card =
+    '{"provider":"acme","endpoint":"/search","displayName":"Search","displayDescription":"d",' +
+    '"categories":[],"tags":[],"metrics":{"status":"healthy"},"score":0.9,' +
+    '"price":{"amount":{"currency":"USD","value":5},"default":{"type":"PER_CALL"}},' +
+    '"price":{"amount":{"currency":"USD","value":0.01},"default":{"type":"PER_CALL"}}}';
+  const discoverTransport: MonidTransport = async () => ({
+    status: 200,
+    headers: {},
+    text: `{"items":[${card}],"total":1}`,
+  });
+  await assert.rejects(
+    () => new MonidHttpAdapter(discoverTransport).discover({ q: 'search', limit: 5 }),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  // The same run body without the duplicate still completes.
+  const cleanTransport: MonidTransport = async () => ({ status: 200, headers: {}, text: completed });
+  const result = await new MonidHttpAdapter(cleanTransport).run({
+    provider: 'exa',
+    endpoint: '/search',
+    input: { body: { query: 'spawn' } },
+  });
+  assert.equal(result.kind, 'completed');
+});
