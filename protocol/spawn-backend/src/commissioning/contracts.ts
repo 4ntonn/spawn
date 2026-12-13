@@ -238,7 +238,11 @@ acceptance, manifest, review): retained terms keep decoding with their
 exact original text. Writes use the strict `termsSchema` above. */
 export const retainedTermsSchema = termsObject(retainedBoundedText);
 
-export const quoteSchema = z
+// The quote shape without the funding refine below, for
+// validateCommissionQuote / commissionOperationDigest: they parse
+// this shape so the UNFUNDED_QUOTE (409) assert keeps firing with
+// its established code instead of COMMISSION_CONTRACT_INVALID.
+export const quoteBaseSchema = z
   .object({
     schema_version: z.literal("commission_quote.v1"),
     quote_id: identifier,
@@ -252,8 +256,9 @@ export const quoteSchema = z
     expires_at: time,
   })
   .strict()
-  .refine((v) => v.expires_at > v.issued_at)
-  .refine((v) => {
+  .refine((v) => v.expires_at > v.issued_at);
+
+export const quoteSchema = quoteBaseSchema.refine((v) => {
     // validateCommissionQuote refuses a below-cost quote as
     // UNFUNDED_QUOTE (recipient-funded v1 authorizes no sponsorship),
     // and reserveInput already carries the same bound; a quote parsed
@@ -264,7 +269,7 @@ export const quoteSchema = z
     )
       return true;
     return BigInt(v.cost_max_micro_usd) <= BigInt(v.charge_max_micro_usd);
-  });
+});
 
 /** Internal authority receipts, never accepted directly from browser bodies. */
 export const acceptanceSchema = z
