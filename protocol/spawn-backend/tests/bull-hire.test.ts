@@ -324,6 +324,26 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
       await expect(f.route()).rejects.toThrow("BULL_HIRE_QUOTE_MISMATCH");
     }
   });
+  it("refuses a quote carrying two amountRaw values", async () => {
+    const f = fixture();
+    // JSON.parse keeps only the last duplicate, so the wrong first
+    // amountRaw would be silently discarded and the quote checked as
+    // the second value; a reader that keeps the first sees different
+    // quote terms than the ones checked against the plan.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, init) => {
+        const quote = provider(url, init);
+        return new Response(
+          '{"amountRaw":"1",' + JSON.stringify(quote).slice(1),
+          { headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    await expect(f.route()).rejects.toThrow(
+      "BULL_HIRE_PLANNER_UNAVAILABLE",
+    );
+  });
   it("rechecks the transcript and scope after the remote round trip", async () => {
     const f = fixture();
     vi.stubGlobal(
