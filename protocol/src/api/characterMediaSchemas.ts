@@ -3,6 +3,17 @@ import { context, role } from "./roomSchemas";
 import { modelRecommendationSchema } from "../features/models/modelCatalogue";
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
+// Default-ignorable format characters (U+200B, U+2060, U+FEFF, joiners on
+// their own, variation selectors) and the blank fillers outside that
+// property (U+2800, U+115F/U+1160/U+3164/U+FFA0) survive trim(), so text
+// made only of them passes a trim-based blank check while displaying as
+// nothing. Strip them from a validation copy only, so joiners inside
+// visible text keep working. Same rule affiliateExecutionSchemas and
+// memeLookSchemas apply.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 export const characterAmount = z.string().regex(/^(0|[1-9][0-9]{0,17})$/);
 const POSITIVE_AMOUNT_PATTERN = /^[1-9][0-9]{0,17}$/;
@@ -378,7 +389,7 @@ export const characterCapabilities = z
       z
         .object({
           artifact_id: id,
-          title: z.string(),
+          title: z.string().refine(hasVisibleText, "Text must contain visible characters"),
           pin: assetPin,
           origin: z.literal("uploaded").optional(),
         })
@@ -415,8 +426,8 @@ export const characterWorkflow = z
     job_id: id.nullable(),
     stopped: z.boolean(),
     result_access_allowed: z.boolean(),
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: z.string().refine(hasVisibleText, "Text must contain visible characters"),
+    updated_at: z.string().refine(hasVisibleText, "Text must contain visible characters"),
   })
   .strict();
 export const characterJob = z
@@ -537,7 +548,7 @@ export type CharacterStop = z.infer<typeof characterStop>;
 export const characterSharedBudget = z
   .object({
     budget_id: id,
-    name: z.string(),
+    name: z.string().refine(hasVisibleText, "Text must contain visible characters"),
     room_ids: z.array(id),
     limit_micro_usd: positiveAmount,
   })
