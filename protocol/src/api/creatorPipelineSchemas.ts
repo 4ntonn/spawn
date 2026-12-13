@@ -422,6 +422,24 @@ export const creatorReview = z
       });
   });
 export type CreatorReview = z.infer<typeof creatorReview>;
+// A proposal field that renders as nothing names no phase, route,
+// pricing revision or error, even though it satisfies the plain string
+// type; null is already the absent form for pricing_revision/error.
+// Same blank-rendering rule as the local source name guard; the stored
+// value is unchanged, so padding around visible text keeps working.
+const visibleProposalField = (field: string) =>
+  z
+    .string()
+    .refine(
+      (value) =>
+        value
+          .replace(
+            /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+            "",
+          )
+          .trim().length > 0,
+      { message: `creatorProposal.${field} must contain visible text` },
+    );
 export const creatorLocalOutput = z
   .object({
     provenance: z.literal("browser_reported_local"),
@@ -629,7 +647,7 @@ export const creatorProposal = z
     source_hash: digest,
     capability_hash: digest,
     coordinator_revision: revision,
-    phase: z.string(),
+    phase: visibleProposalField("phase"),
     renewal_allowed: z.boolean().default(false),
     quote_hash: digest,
     quote: z
@@ -637,8 +655,8 @@ export const creatorProposal = z
         max_budget_micro_usd: amount,
         per_call_maximum_micro_usd: amount,
         expires_at: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-        model_route_id: z.string(),
-        pricing_revision: z.string().nullable(),
+        model_route_id: visibleProposalField("quote.model_route_id"),
+        pricing_revision: visibleProposalField("quote.pricing_revision").nullable(),
       })
       .strict()
       .superRefine((quote, ctx) => {
@@ -656,7 +674,7 @@ export const creatorProposal = z
         }
       }),
     definition: creatorDefinition.nullable(),
-    error: z.string().nullable(),
+    error: visibleProposalField("error").nullable(),
   })
   .strict();
 export type CreatorProposal = z.infer<typeof creatorProposal>;
