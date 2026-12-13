@@ -96,6 +96,43 @@ function rejectDuplicateParams(params) {
   }
 }
 
+// JSON.parse keeps only the last duplicate object key, so a metadata
+// document carrying two client_id (or redirect_uris, grant_types, scope)
+// values would be validated as the second while a reader that keeps the
+// first sees a different client — the same parser differential
+// rejectDuplicateParams above refuses for request parameters. Reject
+// duplicate keys at any depth before trusting the document. The body is
+// already bounded to MAX_CIMD_BYTES, so this scan is bounded too. Same
+// guard connectors/check-catalog.mjs applies to catalog captures; it is
+// spelled out here because this module must stay framework-free (no
+// Node imports) for Cloudflare Workers and Deno hosts.
+function parseMetadataJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error(`duplicate key "${key}"`);
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === "{") stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === "[") stack.push({ object: false });
+    else if (ch === "}" || ch === "]") stack.pop();
+    else if (ch === ",") {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 function trimTrailingSlash(value) {
   return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
 }
@@ -495,7 +532,7 @@ export function createClaudeOAuth(config = {}) {
     const text = new TextDecoder().decode(bytes.subarray(0, length));
     let doc;
     try {
-      doc = JSON.parse(text);
+      doc = parseMetadataJson(text);
     } catch {
       throw new OAuthError("invalid_client", "Client metadata is not valid JSON");
     }
