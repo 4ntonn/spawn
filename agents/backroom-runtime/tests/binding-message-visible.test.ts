@@ -22,7 +22,7 @@ const binding = (message: string) => ({
 // is not the text the binding hash was taken over. The preference path
 // already refuses both for its task text.
 test('parseBinding refuses a blank-rendering work command', () => {
-  for (const message of ['   ', '\n\t ', '\u200b', '\u2060\ufeff', ' \u200b ', '\u200c', '\u200d', '\u00ad', '\u2800', '\u202e', '\u0000']) {
+  for (const message of ['   ', '\n\t ', '\u200b', '\u2060\ufeff', ' \u200b ', '\u200c', '\u200d', '\u00ad', '\u2800', '\u202e', '\u0000', '\uFFF9', '\uFFFA\uFFFB', '\u{13430}', '\u{1343F}']) {
     assert.throws(() => parseBinding(binding(message)), Error, JSON.stringify(message));
   }
 });
@@ -36,6 +36,9 @@ test('parseBinding refuses a work command with a lone surrogate', () => {
 test('parseBinding still accepts a visible work command', () => {
   assert.equal(parseBinding(binding('Run the bounded check.')).message, 'Run the bounded check.');
   assert.equal(parseBinding(binding('  padded task  ')).message, '  padded task  ');
+  // Invisible format controls inside visible text stay allowed; only a
+  // command with nothing visible at all is refused.
+  assert.equal(parseBinding(binding('Run \uFFF9the check.')).message, 'Run \uFFF9the check.');
 });
 
 test('an old admitted blank-rendering binding stays readable and abortable, fresh dispatch is refused', async () => {
