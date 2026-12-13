@@ -161,6 +161,33 @@ describe("pooled-credit conditional candidate",()=>{
     f.f.history.push(f.f.claimed);
     await expect(observeBaseBullPoolGuard(f.order,f.request,{verify:()=>f.layout},f.rpc)).resolves.toBeNull();
   });
+
+  it("maps malformed predicates, owed-slot inputs, throwing layout authority, and malformed RPC quantities/pools to DomainError",async()=>{
+    expect(()=>baseValidityTypedData("not-bytes32",[{type:"block_number",params:{op:">=",value:"0x1"}}])).toThrow(
+      expect.objectContaining({code:"BULL_BASE_VALIDITY_MISMATCH",status:409}),
+    );
+    expect(()=>baseValidityTypedData("0x"+"11".repeat(32),[{type:"block_number",params:{op:">=",value:"not-hex"}} as unknown as BaseValidityPredicate])).toThrow(
+      expect.objectContaining({code:"BULL_BASE_VALIDITY_MISMATCH",status:409}),
+    );
+    expect(()=>baseBullOwedSlot("not-an-address",terms.payer,"0x7")).toThrow(
+      expect.objectContaining({code:"BULL_BASE_VALIDITY_MISMATCH",status:409}),
+    );
+    expect(()=>baseBullOwedSlot(terms.token,terms.payer,"not-a-quantity")).toThrow(
+      expect.objectContaining({code:"BULL_BASE_VALIDITY_MISMATCH",status:409}),
+    );
+    const f=await creditFixture();
+    await expect(
+      observeBaseBullPoolGuard(f.order,f.request,{verify:()=>{throw new Error("layout store unavailable");}},f.rpc),
+    ).rejects.toMatchObject({code:"BULL_BASE_POOL_LAYOUT_REQUIRED",status:409});
+    const badNonceRpc=async(m:string,args:readonly unknown[])=>
+      m==="eth_getTransactionCount"?"not-a-quantity":f.rpc(m,args);
+    await expect(
+      observeBaseBullPoolGuard(f.order,f.request,{verify:()=>f.layout},badNonceRpc),
+    ).rejects.toMatchObject({code:"BULL_BASE_POOL_GUARD_MISMATCH",status:409});
+    expect(()=>prepareBaseBullValidityCandidate(f.entry,f.raw,window,{...f.order} as unknown as Parameters<typeof prepareBaseBullValidityCandidate>[3])).toThrow(
+      expect.objectContaining({code:"BULL_BASE_POOL_GUARD_MISMATCH",status:409}),
+    );
+  });
 });
 
 describe("retained Base v5 compiler layout and exact runtime match",()=>{
