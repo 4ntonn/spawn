@@ -734,7 +734,17 @@ export function createClaudeOAuth(config = {}) {
     if (resource != null && !isAcceptedResource(resource)) {
       throw fail("invalid_target", "resource is not this MCP server");
     }
-    const requested = parseScope(params.get("scope"));
+    const scopeParam = params.get("scope");
+    const requested = parseScope(scopeParam);
+    // An absent scope takes the client default, but a present scope that
+    // parses to no token ("", blanks) declares no usable scope at all --
+    // RFC 6749 section 3.3 requires at least one scope-token. Reading it
+    // as absent would widen a request that declared nothing to the full
+    // client scope set, the same empty-declaration widening
+    // checkMetadataDocument already refuses for the client document.
+    if (scopeParam != null && requested.length === 0) {
+      throw fail("invalid_scope", "scope declares no scopes");
+    }
     const scopes = requested.length > 0 ? requested : [...client.scopes];
     const outside = scopes.filter((s) => !client.scopes.includes(s));
     if (outside.length > 0) throw fail("invalid_scope", `Scopes not available to this client: ${outside.join(" ")}`);
