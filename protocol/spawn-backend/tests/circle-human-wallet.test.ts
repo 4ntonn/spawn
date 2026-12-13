@@ -160,6 +160,15 @@ describe("human Circle original user and wallet provisioning",()=>{
     try{await expect(store.verifyBoundEnrollment(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED");}
     finally{host.fetch=saved;}
   });
+  it("refuses a blank-rendering session reference in the resolved scope",async()=>{
+    for(const blank of ["","   ","\u200b","\u2800","\u0085","\u0007","\uFFF9","\u{13430}"]){
+      sessionRef=blank;
+      await expect(store.start(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED");
+    }
+    expect(calls).toHaveLength(0);
+    sessionRef="session-1";
+    expect(store.status(subject)).toBeNull();
+  });
   it("requires current owner, same provider namespace, and explicit setup approval",async()=>{
     approved=false;await expect(store.start(subject)).rejects.toThrow("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED");
     expect(calls).toHaveLength(0);approved=true;
