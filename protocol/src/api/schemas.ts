@@ -514,6 +514,29 @@ export const memory = z.object({
           "memory.provenance.attempt_id must contain visible text when present",
       }),
   ),
+  ).refine(
+    (entries) =>
+      new Set(
+        entries.map((entry) =>
+          JSON.stringify(
+            [entry.kind, entry.id, entry.run_id, entry.attempt_id].map(
+              (part) =>
+                part === undefined
+                  ? null
+                  : part
+                      // Padding alias only at the edges: interior
+                      // characters (a tab, a ZWNJ in a Persian id)
+                      // are part of the opaque identifier and stay.
+                      .replace(
+                        /^[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+|[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]+$/gu,
+                        "",
+                      ),
+            ),
+          ),
+        ),
+      ).size === entries.length,
+    { message: "Duplicate provenance entry in memory.provenance" },
+  ),
 });
 // All public objects are deliberately allowlisted; unknown/private fields are stripped.
 export const publicTask = z.object({
