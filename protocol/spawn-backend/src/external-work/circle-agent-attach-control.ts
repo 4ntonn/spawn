@@ -76,8 +76,35 @@ export async function observeCircleAttach(host: CircleAttachHost, row: WalletEnr
   const addressProp = ownData(row, "address");
   const address = addressProp.ok && typeof addressProp.value === "string" ? addressProp.value : null;
   check(address !== null && /^0x[0-9a-fA-F]{40}$/.test(address) && !/^0x0{40}$/.test(address), "WALLET_AGENT_INVENTORY_REQUIRED");
-  const chain: CircleChain = network === "eip155:8453" ? "BASE" : "BASE-SEPOLIA";
-  const inventory = await host.listAgentWallets(Object.freeze({ ...row }), chain);
+  const readRow = (key: keyof WalletEnrollment) => {
+    const prop = ownData(row, key);
+    check(prop.ok, "WALLET_AGENT_INVENTORY_REQUIRED");
+    return prop.value;
+  };
+  const snapshotRow: Readonly<WalletEnrollment> = Object.freeze({
+    intentId: readRow("intentId") as WalletEnrollment["intentId"],
+    ownerId: readRow("ownerId") as WalletEnrollment["ownerId"],
+    installationId: readRow("installationId") as WalletEnrollment["installationId"],
+    hostId: readRow("hostId") as WalletEnrollment["hostId"],
+    epoch: readRow("epoch") as WalletEnrollment["epoch"],
+    accountRef: readRow("accountRef") as WalletEnrollment["accountRef"],
+    network,
+    mode: readRow("mode") as WalletEnrollment["mode"],
+    state: readRow("state") as WalletEnrollment["state"],
+    setId: readRow("setId") as WalletEnrollment["setId"],
+    walletId: readRow("walletId") as WalletEnrollment["walletId"],
+    address,
+    proofRef: readRow("proofRef") as WalletEnrollment["proofRef"],
+    createDispatched: readRow("createDispatched") as WalletEnrollment["createDispatched"],
+  });
+  const snapshotChallenge: Readonly<AttachChallenge> = Object.freeze({
+    nonce: ownChallengeField(challenge, "nonce") as string,
+    expires: ownChallengeField(challenge, "expires") as number,
+  });
+  const digest = hashMessage(attachMessage(snapshotRow, snapshotChallenge));
+
+  const chain: CircleChain = snapshotRow.network === "eip155:8453" ? "BASE" : "BASE-SEPOLIA";
+  const inventory = await host.listAgentWallets(snapshotRow, chain);
   const dataProp = ownData(inventory, "data");
   const walletsProp = dataProp.ok ? ownData(dataProp.value, "wallets") : { ok: false as const };
   const wallets = walletsProp.ok ? walletsProp.value : undefined;
@@ -89,22 +116,21 @@ export async function observeCircleAttach(host: CircleAttachHost, row: WalletEnr
       chainProp.ok && chainProp.value === chain &&
       addrProp.ok && typeof addrProp.value === "string" &&
       /^0x[0-9a-fA-F]{40}$/.test(addrProp.value) &&
-      addrProp.value.toLowerCase() === address;
+      addrProp.value.toLowerCase() === snapshotRow.address;
   }).length === 1, "WALLET_AGENT_INVENTORY_REQUIRED");
 
-  const rpc = (method: string, params: readonly unknown[]) => host.rpc(network, method, params);
+  const rpc = (method: string, params: readonly unknown[]) => host.rpc(snapshotRow.network, method, params);
   check(await rpc("eth_chainId", []) === (chain === "BASE" ? "0x2105" : "0x14a34"), "WALLET_NETWORK_MISMATCH");
   const block = await rpc("eth_getBlockByNumber", ["finalized", false]);
   const blockHashProp = ownData(block, "hash");
   const blockHash = blockHashProp.ok ? blockHashProp.value : undefined;
   check(typeof blockHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(blockHash) && !/^0x0{64}$/.test(blockHash), "WALLET_FINALIZED_BLOCK_REQUIRED");
   const at = { blockHash, requireCanonical: true };
-  const code = await rpc("eth_getCode", [address, at]);
+  const code = await rpc("eth_getCode", [snapshotRow.address, at]);
   check(typeof code === "string" && /^0x(?:[0-9a-fA-F]{2})+$/.test(code), "WALLET_DEPLOYED_CONTRACT_REQUIRED");
-  const digest = hashMessage(attachMessage(row, challenge));
   const data = signatureContract.encodeFunctionData("isValidSignature", [digest, signature]);
-  const verified = await rpc("eth_call", [{ to: address, data }, at]);
+  const verified = await rpc("eth_call", [{ to: snapshotRow.address, data }, at]);
   check(typeof verified === "string" && verified.toLowerCase() === validReturn, "WALLET_CONTRACT_CONTROL_REQUIRED");
-  return hash({ format: "spawn.circle-agent-receive-control.v1", network, address,
+  return hash({ format: "spawn.circle-agent-receive-control.v1", network: snapshotRow.network, address: snapshotRow.address,
     digest, signature: signature.toLowerCase(), blockHash: blockHash.toLowerCase() });
 }

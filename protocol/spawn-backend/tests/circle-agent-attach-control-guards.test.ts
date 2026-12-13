@@ -1,4 +1,6 @@
+import { hashMessage, Interface } from "ethers";
 import { expect, it } from "vitest";
+import { hash } from "../src/core/offline-conversation.mjs";
 import { attachMessage, observeCircleAttach, type CircleAttachHost } from "../src/external-work/circle-agent-attach-control";
 import type { WalletEnrollment } from "../src/external-work/installation-wallet-enrollment";
 
@@ -134,4 +136,49 @@ it("snapshots finalized block.hash and inventory wallet fields once via own data
   await expect(observeCircleAttach(hostWithMutatingWallet, baseRow, validChallenge, validSig))
     .rejects.toThrow("WALLET_AGENT_INVENTORY_REQUIRED");
   expect(walletAddrReads).toBe(0);
+});
+
+it("captures one immutable enrollment and challenge at entry so mid-flight mutations cannot split scope, message, and evidence", async () => {
+  const validHash = "0x" + "11".repeat(32);
+  const mutableRow: WalletEnrollment = { ...baseRow };
+  const mutableChallenge = { ...validChallenge };
+  const expectedDigest = hashMessage(attachMessage(baseRow, validChallenge));
+  const sigIface = new Interface(["function isValidSignature(bytes32 digest,bytes signature) view returns (bytes4)"]);
+  let seenScope: Readonly<WalletEnrollment> | undefined;
+  let seenCallData: string | undefined;
+
+  const host: CircleAttachHost = {
+    async listAgentWallets(scope) {
+      seenScope = scope;
+      // Mutate caller's row and challenge mid-flight before RPC calls complete.
+      mutableRow.ownerId = "attacker-owner";
+      mutableRow.installationId = "attacker-install";
+      mutableRow.address = "0x" + "ff".repeat(20);
+      mutableChallenge.nonce = "attacker-nonce";
+      return { data: { wallets: [{ type: "agent", blockchain: "BASE-SEPOLIA", address: baseRow.address }] } };
+    },
+    async rpc(_network, method, params) {
+      if (method === "eth_chainId") return "0x14a34";
+      if (method === "eth_getBlockByNumber") return { hash: validHash };
+      if (method === "eth_getCode") return "0x6001";
+      if (method === "eth_call") {
+        seenCallData = (params[0] as { data: string }).data;
+        return "0x1626ba7e" + "0".repeat(56);
+      }
+      throw new Error("unexpected method " + method);
+    },
+  };
+
+  const controlRef = await observeCircleAttach(host, mutableRow, mutableChallenge, validSig);
+  expect(seenScope).toEqual(baseRow);
+  expect(Object.isFrozen(seenScope)).toBe(true);
+  expect(seenCallData).toBe(sigIface.encodeFunctionData("isValidSignature", [expectedDigest, validSig]));
+  expect(controlRef).toBe(hash({
+    format: "spawn.circle-agent-receive-control.v1",
+    network: baseRow.network,
+    address: baseRow.address,
+    digest: expectedDigest,
+    signature: validSig.toLowerCase(),
+    blockHash: validHash.toLowerCase(),
+  }));
 });
