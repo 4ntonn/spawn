@@ -77,4 +77,26 @@ describe("commissioning contracts termsSchema invariants", () => {
       expect(res.success, bad).toBe(false);
     }
   });
+  it("rejects authorized child services when max_depth forbids child orders", () => {
+    const base = makeTerms();
+    expect(
+      termsSchema.safeParse({
+        ...base,
+        allowed_child_service_ids: ["svc_child"],
+        limits: { ...base.limits, max_depth: 0 },
+      }).success,
+    ).toBe(false);
+    expect(
+      termsSchema.safeParse({
+        ...base,
+        limits: { ...base.limits, max_depth: 0 },
+      }).success,
+    ).toBe(true);
+    expect(
+      termsSchema.safeParse({
+        ...base,
+        allowed_child_service_ids: ["svc_child"],
+      }).success,
+    ).toBe(true);
+  });
 });
