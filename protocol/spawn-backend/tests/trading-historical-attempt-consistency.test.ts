@@ -33,6 +33,14 @@ describe("historical attempt consistency", () => {
       outcome: "refused", action: "refuse", comparable: false,
       costs_complete: false, period_return: null,
     })).success).toBe(true);
+    // Kernel-shaped no_fill: fillHash is set before fill() refuses, so the
+    // attempt carries fill_input_hash with fill_at_ms null.
+    expect(historicalAttemptSchema.safeParse(attempt({
+      outcome: "no_fill", reason: "HISTORICAL_DEPTH_OR_MINIMUM_NO_FILL",
+      action: "target", target_weight_bps: 5000,
+      actual_delay_ms: 2000, score_at_ms: DAY + 4000,
+      fill_at_ms: null, fill_input_hash: HASH,
+    })).success).toBe(true);
   });
 
   it("refuses comparability the attempt's own facts do not earn", () => {
@@ -69,6 +77,10 @@ describe("historical attempt consistency", () => {
     expect(historicalAttemptSchema.safeParse(attempt({
       outcome: "filled", action: "target", target_weight_bps: 5000,
       fill_at_ms: DAY + 400, fill_input_hash: HASH,
+    })).success).toBe(false);
+    expect(historicalAttemptSchema.safeParse(attempt({
+      outcome: "filled", action: "target", target_weight_bps: 5000,
+      fill_at_ms: DAY + 500, fill_input_hash: null,
     })).success).toBe(false);
   });
 

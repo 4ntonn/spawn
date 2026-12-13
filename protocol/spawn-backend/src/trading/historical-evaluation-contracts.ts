@@ -121,14 +121,18 @@ export const historicalAttemptSchema = z.object({
   if (attempt.comparable !== (attempt.costs_complete &&
     attempt.valuation_complete && attempt.period_return !== null)) return false;
   if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
-  // Paired facts are set together: the day opening and its input hash, the
-  // execution delay and its cost input, and a fill and its input hash.
+  // Paired facts are set together: the day opening and its input hash, and
+  // the execution delay and its cost input. A fill requires its input
+  // hash, but the converse does not hold: advanceCell sets fillHash from
+  // the fill valuation pair before fill() runs, so a no_fill attempt
+  // legitimately carries the hash of the fill that was attempted and
+  // refused, with fill_at_ms still null.
   if ((attempt.day_opening_equity === null) !==
     (attempt.day_opening_input_hash === null)) return false;
   if ((attempt.actual_delay_ms === null) !==
     (attempt.cost_input_hash === null)) return false;
-  if ((attempt.fill_at_ms === null) !==
-    (attempt.fill_input_hash === null)) return false;
+  if (attempt.fill_at_ms !== null && attempt.fill_input_hash === null)
+    return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
