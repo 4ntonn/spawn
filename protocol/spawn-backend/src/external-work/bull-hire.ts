@@ -8,6 +8,7 @@ import { BullProviderRateLimited } from "./bull-provider-rate";
 import type { AgentConversationStore } from "./agent-conversations";
 import { idSchema } from "./contracts";
 import { boundedBytes } from "./request-body";
+import { parseCommissioningJson } from "../commissioning/raw-json";
 
 // Deployment identities from Bull's /api/v1/trust and each chain's native stablecoin.
 // A changed deployment requires a new pin before this host accepts its preview.
@@ -216,7 +217,13 @@ export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) 
       throw new Error("Bull planner unavailable");
     }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
-    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    // Duplicate keys must refuse, not collapse last-wins: a quote
+    // carrying two amountRaw or termsHash values would be checked as
+    // the second while a reader that keeps the first sees different
+    // quote terms than the ones checked against the plan.
+    raw = parseCommissioningJson(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
   } catch (error) {
     if (error instanceof BullProviderRateLimited)
       throw new DomainError("BULL_PROVIDER_RATE_LIMITED", 429, true, "Bull provider rate limited", {
