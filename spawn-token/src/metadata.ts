@@ -57,6 +57,14 @@ export function validatePublicHttps(value: unknown, maxBytes = 2048): asserts va
   const host = validatedLaunchHost(value, maxBytes, true);
   // RFC 2606 reserves the .example TLD. Second-level names such as example.com remain valid.
   requireCondition(!host.endsWith('.example'), 'INVALID_PUBLIC_URL');
+  // Delegated TLDs are letters only (ccTLD/gTLD) or xn-- punycode for IDN
+  // TLDs, so a one-character final label, or one carrying a digit or a
+  // hyphen outside the xn-- prefix (example.x, example.c0m, example.co-m),
+  // names a TLD that cannot exist: it can never resolve publicly or carry
+  // a publicly trusted certificate, exactly like the .example names above.
+  // New writes only, like .example: stored launch/receipt reconstruction
+  // keeps the old rule. Digit-bearing subdomains stay valid.
+  requireCondition(/^(?:[a-z]{2,}|xn--[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)$/.test(host.split('.').at(-1)!), 'INVALID_PUBLIC_URL');
 }
 
 // Only for reconstructing a previously prepared creation during receipt verification.
