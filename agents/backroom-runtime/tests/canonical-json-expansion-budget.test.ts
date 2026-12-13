@@ -39,3 +39,11 @@ test('canonicalJson still encodes ordinary and large legitimate inputs', () => {
   const shared = { v: 'x' };
   assert.equal(canonicalJson({ a: shared, b: shared }), '{"a":{"v":"x"},"b":{"v":"x"}}');
 });
+
+test('canonicalJson charges number leaves at their encoded length', () => {
+  let dag: unknown = [1.7976931348623157e308];
+  for (let i = 0; i < 18; i++) dag = [dag, dag];
+  assert.throws(() => canonicalJson(dag), /NATIVE_JSON_TOO_LARGE/);
+  assert.equal(canonicalJson({ b: [1, null, true, false], a: 1.5 }),
+    '{"a":1.5,"b":[1,null,true,false]}');
+});
