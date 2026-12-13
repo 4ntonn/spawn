@@ -65,8 +65,14 @@ function exporter(): ImmutableMediaExporter {
   return new ImmutableMediaExporter({ reader, bucket, origin: ORIGIN, now: () => 1000 });
 }
 
-async function fetchMedia(range?: string) {
-  const headers = range === undefined ? undefined : { Range: range };
+async function fetchMedia(range?: string, ifRange?: string) {
+  const headers =
+    range === undefined && ifRange === undefined
+      ? undefined
+      : {
+          ...(range === undefined ? {} : { Range: range }),
+          ...(ifRange === undefined ? {} : { "If-Range": ifRange }),
+        };
   const response = await exporter().serve(
     new Request(`${ORIGIN}/_social/media/${TOKEN}`, { headers }),
   );
@@ -227,5 +233,36 @@ describe("leased social media serve: positions past the safe-integer range", () 
       status: 416,
       contentRange: "bytes */16",
     });
+  });
+});
+
+describe("leased social media serve: If-Range", () => {
+  // RFC 9110 section 13.1.5: a server MUST ignore the Range field when the
+  // If-Range validator does not match the current representation, so a client
+  // resuming a download never splices a slice of one representation onto
+  // another. This route issues no ETag or Last-Modified validator at all, so
+  // no If-Range value can match and the whole snapshot is served instead.
+  it("serves the full snapshot when If-Range carries an entity-tag", async () => {
+    expect(await fetchMedia("bytes=2-5", '"etag-1"')).toEqual(FULL);
+    expect(await fetchMedia("bytes=2-5", 'W/"etag-1"')).toEqual(FULL);
+    expect(await fetchMedia("bytes=-4", '"some-other-etag"')).toEqual(FULL);
+  });
+
+  it("serves the full snapshot when If-Range carries an HTTP-date", async () => {
+    expect(
+      await fetchMedia("bytes=2-5", "Thu, 01 Jan 1970 00:00:00 GMT"),
+    ).toEqual(FULL);
+  });
+
+  it("does not answer 416 to an unsatisfiable range guarded by If-Range", async () => {
+    expect(await fetchMedia("bytes=16-", '"etag-1"')).toEqual(FULL);
+  });
+
+  it("keeps the range answers when no If-Range field is sent", async () => {
+    expect(await fetchMedia("bytes=2-5")).toMatchObject({
+      status: 206,
+      contentRange: "bytes 2-5/16",
+    });
+    expect(await fetchMedia("bytes=16-")).toMatchObject({ status: 416 });
   });
 });

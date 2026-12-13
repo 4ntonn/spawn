@@ -1808,8 +1808,15 @@ export class ImmutableMediaExporter {
     headers.set("Accept-Ranges", "bytes");
     // RFC 9110 section 14.2: range handling is defined only for GET; a server
     // MUST ignore Range on other methods, so HEAD describes the whole snapshot.
+    // Section 13.1.5 likewise requires ignoring Range when the If-Range
+    // validator does not match the current representation, so a resuming
+    // client never splices a slice of one representation onto another. This
+    // route issues no ETag or Last-Modified validator, so no If-Range value
+    // can match and any such field leaves Range ignored.
     const rangeHeader =
-      request.method === "GET" ? request.headers.get("Range") : null;
+      request.method === "GET" && request.headers.get("If-Range") === null
+        ? request.headers.get("Range")
+        : null;
     const range =
       rangeHeader === null ? undefined : selectedRange(rangeHeader, head.size);
     if (range === null) {
