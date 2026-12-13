@@ -368,7 +368,7 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 // A run identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: message.run_id / chat.active_run_id
 // must be absent, null, or carry visible text, like every other id here.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankRunId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
@@ -447,7 +447,7 @@ export const task = z.object({
 // braille blank) is not an identifier: actor_agent_id / run_id / attempt_id
 // must be absent, null (actor only), or carry visible text, like event_id.
 const BLANK_RENDERING_EVENT_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankEventId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
