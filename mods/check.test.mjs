@@ -671,6 +671,24 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
+    // Mutating an IHDR field below must recompute the chunk CRC (bytes
+    // 29-32, over the type and data at bytes 12-28): a real preview
+    // carrying those fields stores the matching CRC, and the checker
+    // refuses a stored CRC that disagrees with its type+data, so
+    // without the fix-up a case would be refused for its stale CRC
+    // instead of the field or palette rule it means to exercise.
+    const pngCrcTable = Uint32Array.from({ length: 256 }, (_, initial) => {
+      let value = initial;
+      for (let bit = 0; bit < 8; bit++)
+        value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+      return value >>> 0;
+    });
+    const fixIhdrCrc = (png) => {
+      let crc = 0xffffffff;
+      for (let at = 12; at < 29; at++) crc = pngCrcTable[(crc ^ png[at]) & 0xff] ^ (crc >>> 8);
+      png.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 29);
+      return png;
+    };
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([validPng.subarray(0, 33), validPng.subarray(validPng.length - 12)]),
@@ -888,6 +906,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     for (const [offset, value] of [[25, 1], [25, 3], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
       const badIhdr = Buffer.from(validPng);
       badIhdr[offset] = value;
+      fixIhdrCrc(badIhdr);
       writeFileSync(join(modDir, "preview.png"), badIhdr);
       const badIhdrResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
         encoding: "utf8",
@@ -900,6 +919,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     // renderable preview and must still pass.
     const palettePng = Buffer.from(validPng);
     palettePng[25] = 3;
+    fixIhdrCrc(palettePng);
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([
@@ -933,7 +953,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       ]);
       png[24] = bitDepth;
       png[25] = colorType;
-      return png;
+      return fixIhdrCrc(png);
     };
     for (const [name, png] of [
       ["PLTE on grayscale type 0", pltePng({ colorType: 0 })],
@@ -995,6 +1015,38 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.match(duplicateIhdr.stderr, /preview[.]png: preview image must be a PNG file/);
       rmSync(join(modDir, "preview.png"));
     }
+    // The IHDR chunk CRC (bytes 29-32, over the type and data) must
+    // match: a CRC error in the critical IHDR chunk is one a decoder
+    // must refuse, so one flipped CRC byte makes the preview
+    // unrenderable however valid its signature, fields, IDAT and
+    // closing IEND look.
+    for (const crcOffset of [29, 32]) {
+      const corruptCrc = Buffer.from(validPng);
+      corruptCrc[crcOffset] ^= 0xff;
+      writeFileSync(join(modDir, "preview.png"), corruptCrc);
+      const corruptCrcResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(corruptCrcResult.status, 1, `IHDR CRC byte ${crcOffset}: ${corruptCrcResult.stdout}`);
+      assert.match(corruptCrcResult.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    rmSync(join(modDir, "preview.png"));
+    // An ancillary chunk's CRC stays unverified, as before: a tEXt
+    // chunk storing a wrong CRC does not stop a decoder rendering
+    // the image, so the preview still passes.
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        Buffer.from([0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x61, 0x00, 0x62, 0, 0, 0, 0]),
+        validPng.subarray(33),
+      ]),
+    );
+    const ancillaryCrc = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(ancillaryCrc.status, 0, ancillaryCrc.stderr);
+    rmSync(join(modDir, "preview.png"));
     // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
