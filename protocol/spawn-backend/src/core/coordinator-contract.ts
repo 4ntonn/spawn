@@ -89,7 +89,52 @@ export const planSchema = z
       .min(1)
       .max(maxSteps),
   })
-  .strict();
+  .strict()
+  .superRefine((plan, ctx) => {
+    // planReferencesValid refuses these before execution: a repeated
+    // specialist key or step id, a reserved step id, a step naming a
+    // specialist outside the plan, a specialist no step uses, a
+    // repeated or dangling dependency, and a dependency cycle. A plan
+    // parsed through this schema alone must not accept them either.
+    const specialistKeys = new Set(plan.specialists.map((entry) => entry.key));
+    const stepIds = new Set(plan.steps.map((step) => step.step_id));
+    if (specialistKeys.size !== plan.specialists.length)
+      ctx.addIssue({ code: "custom", path: ["specialists"], message: "Duplicate specialist key in plan" });
+    if (stepIds.size !== plan.steps.length)
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "Duplicate step_id in plan" });
+    const usedSpecialists = new Set(plan.steps.map((step) => step.specialist_key));
+    for (let i = 0; i < plan.specialists.length; i++) {
+      if (!usedSpecialists.has(plan.specialists[i]!.key))
+        ctx.addIssue({ code: "custom", path: ["specialists", i, "key"], message: "Every specialist must be used by a step" });
+    }
+    for (let i = 0; i < plan.steps.length; i++) {
+      const step = plan.steps[i]!;
+      if (step.step_id === "planning" || step.step_id.startsWith("review_"))
+        ctx.addIssue({ code: "custom", path: ["steps", i, "step_id"], message: "Reserved step_id in plan" });
+      if (!specialistKeys.has(step.specialist_key))
+        ctx.addIssue({ code: "custom", path: ["steps", i, "specialist_key"], message: "Step specialist_key must reference a specialist in the plan" });
+      if (new Set(step.depends_on).size !== step.depends_on.length)
+        ctx.addIssue({ code: "custom", path: ["steps", i, "depends_on"], message: "Duplicate dependency in plan step" });
+      for (const dep of step.depends_on) {
+        if (!stepIds.has(dep))
+          ctx.addIssue({ code: "custom", path: ["steps", i, "depends_on"], message: "Step depends_on must reference a step in the plan" });
+      }
+    }
+    const byId = new Map(plan.steps.map((step) => [step.step_id, step]));
+    const state = new Map<string, "visiting" | "done">();
+    const visit = (id: string): boolean => {
+      if (state.get(id) === "done") return true;
+      if (state.get(id) === "visiting") return false;
+      const step = byId.get(id);
+      if (!step) return false;
+      state.set(id, "visiting");
+      if (!step.depends_on.every(visit)) return false;
+      state.set(id, "done");
+      return true;
+    };
+    if (!plan.steps.every((step) => visit(step.step_id)))
+      ctx.addIssue({ code: "custom", path: ["steps"], message: "Plan dependencies must be acyclic" });
+  });
 
 export function allowedRoles(roomKind: RoomKind): readonly RoomRoleName[] {
   assert(roomKind !== "trading", "TRADING_PAPER_HOST_REQUIRED", 409);
