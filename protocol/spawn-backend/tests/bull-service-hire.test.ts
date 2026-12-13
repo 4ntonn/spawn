@@ -288,6 +288,21 @@ it("rejects malformed and duplicate Bull list cursors with DomainError 422", asy
   ).rejects.toMatchObject({ code: "INVALID_EXTERNAL_REQUEST", status: 422 });
 });
 
+it("fills a Bull list page past stale enrollments instead of returning an underfilled page", async () => {
+  await enroll();
+  for (let i = 1; i <= 11; i++)
+    sql.exec(
+      "INSERT INTO bull_service_enrollments VALUES('engineering',?,1,?,'seller-owner','seller-project')",
+      "a" + String(i).padStart(2, "0"),
+      hash("stale"),
+    );
+  const page = await call(servicePath);
+  expect(page.offers.map((o: any) => o.card.service_id)).toEqual([
+    "service.review",
+  ]);
+  expect(page.next_cursor).toBeNull();
+});
+
 it("requires affirmative owner enrollment and keeps reenrollment, withdrawal and forks distinct", async () => {
   expect(await call(servicePath)).toEqual({ offers: [], next_cursor: null });
   await expect(
