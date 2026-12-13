@@ -411,6 +411,64 @@ const analysis = z.object({
     }
     represented.add(excluded.attempt_id);
   }
+  // Mirror the domain validator's analysis result invariants so schema-alone
+  // parsing refuses contradictory analyses (unevaluated findings carrying a
+  // result, evaluated findings missing observations/estimate/evidence, decisive
+  // findings lacking an interval, or intervals that omit the point estimate).
+  // Tag each issue with researchDomainCode so validateResearchExperimentRecord
+  // preserves its specific domain refusal and ordering.
+  if (analysis.finding === "not_evaluated") {
+    if (
+      analysis.included_attempt_ids.length > 0 ||
+      analysis.estimate !== null ||
+      analysis.uncertainty.kind !== "not_estimated" ||
+      analysis.evidence !== null
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["finding"],
+        message:
+          "not_evaluated analysis must not carry included attempts, estimate, interval uncertainty, or evidence",
+        params: { researchDomainCode: "RESEARCH_UNEVALUATED_HAS_RESULT" },
+      });
+    }
+  } else if (
+    analysis.included_attempt_ids.length === 0 ||
+    analysis.estimate === null ||
+    analysis.evidence === null
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["finding"],
+      message:
+        "Evaluated analysis requires included attempts, estimate, and evidence",
+      params: { researchDomainCode: "RESEARCH_RESULT_WITHOUT_OBSERVATIONS" },
+    });
+  }
+  if (
+    (analysis.finding === "positive" || analysis.finding === "negative") &&
+    analysis.uncertainty.kind !== "interval"
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["uncertainty"],
+      message: "Decisive analysis requires interval uncertainty",
+      params: { researchDomainCode: "RESEARCH_DECISIVE_UNCERTAINTY_MISSING" },
+    });
+  }
+  if (
+    analysis.uncertainty.kind === "interval" &&
+    (analysis.estimate === null ||
+      analysis.uncertainty.lower > analysis.estimate ||
+      analysis.estimate > analysis.uncertainty.upper)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["uncertainty"],
+      message: "Uncertainty interval must contain the point estimate",
+      params: { researchDomainCode: "RESEARCH_UNCERTAINTY_INTERVAL" },
+    });
+  }
 });
 
 export const researchExperimentRecord = z.object({

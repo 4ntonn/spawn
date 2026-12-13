@@ -278,17 +278,18 @@ export function validateResearchExperimentRecord(
       );
       throw new DomainError(tagged[0]!.code as string, 422);
     }
-    // A record whose only schema problem is a duplicate id (the schema
-    // tags those issues with params.researchDuplicateCode) must keep the
-    // domain's specific RESEARCH_DUPLICATE_* refusal below, in the
-    // domain's own order, instead of the generic RESEARCH_RECORD_INVALID.
-    // Every tagged duplicate is refused by a unique() check below before
-    // this function can return. Preserve the owned snapshot for these checks.
-    const duplicateOnly = parsed.error.issues.length > 0 &&
+    // A record whose only schema problems are tagged duplicate-id or
+    // analysis-domain invariants must keep the domain's specific refusal
+    // below, in the domain's own order, instead of the generic
+    // RESEARCH_RECORD_INVALID. Every tagged failure is refused by the
+    // domain checks below before this function can return. Preserve the
+    // owned snapshot for these checks.
+    const domainTaggedOnly = parsed.error.issues.length > 0 &&
       parsed.error.issues.every((issue) =>
         issue.code === "custom" &&
-        typeof issue.params?.researchDuplicateCode === "string");
-    assert(duplicateOnly, "RESEARCH_RECORD_INVALID", 422);
+        (typeof issue.params?.researchDuplicateCode === "string" ||
+          typeof issue.params?.researchDomainCode === "string"));
+    assert(domainTaggedOnly, "RESEARCH_RECORD_INVALID", 422);
   }
   const record = parsed.success ? parsed.data : snapshot as ResearchExperimentRecord;
   bounded(record);
