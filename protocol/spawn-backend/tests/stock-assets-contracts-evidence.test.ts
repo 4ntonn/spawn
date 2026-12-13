@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  stockCandidateSchema,
   stockPumpEvidenceSchema,
   stockUnderlyingReferencePriceSchema,
 } from "../src/stock-assets/contracts";
@@ -108,5 +109,33 @@ describe("stock underlying reference price contract", () => {
       stockUnderlyingReferencePriceSchema.safeParse(referencePrice("1"))
         .success,
     ).toBe(true);
+  });
+});
+
+describe("stock visible text contract", () => {
+  const candidate = (overrides: Record<string, unknown> = {}) => ({
+    identity: {
+      chain: "solana:mainnet-beta",
+      mint: KEY,
+      issuer_id: "issuer-1",
+      instrument_id: "instrument-1",
+    },
+    symbol: "ACME",
+    name: "Acme Corp",
+    admission: "disabled",
+    reason: "CURRENT_EVIDENCE_REQUIRED",
+    ...overrides,
+  });
+
+  it("rejects blank-rendering evidence refs, symbols and names", () => {
+    for (const blank of ["   ", "\u2800", "\u200b", "\u00a0"]) {
+      expect(
+        stockPumpEvidenceSchema.safeParse(pumpEvidence({ evidence_ref: blank }))
+          .success,
+      ).toBe(false);
+      expect(stockCandidateSchema.safeParse(candidate({ symbol: blank })).success).toBe(false);
+      expect(stockCandidateSchema.safeParse(candidate({ name: blank })).success).toBe(false);
+    }
+    expect(stockCandidateSchema.safeParse(candidate()).success).toBe(true);
   });
 });
