@@ -220,11 +220,12 @@ export const diagnosticSchema = z
     structured_output_rejection: z.enum(["raw_json", "schema", "contract"]).optional(),
   })
   .strict()
-  // A gateway response cannot have been observed if the gateway was never
-  // invoked; legacy diagnostics keep both facts null instead.
+  // An observed gateway response requires an invoked gateway. Legacy
+  // diagnostics keep both facts null; the legacy spelling of the same
+  // contradiction (invoked null, response observed) is refused too.
   .refine(
     (value) =>
-      !(value.gateway_invoked === false && value.gateway_response_observed === true),
+      !(value.gateway_response_observed === true && value.gateway_invoked !== true),
   );
 export type ModelDiagnostic = z.infer<typeof diagnosticSchema>;
 export type DiagnosticUpdate = Partial<ModelDiagnostic>;
