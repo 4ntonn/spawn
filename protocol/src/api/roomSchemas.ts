@@ -332,16 +332,29 @@ const attempt = z.enum([
   "failed",
   "cancelled",
 ]);
+// A link identifier that renders as nothing (empty, whitespace, zero-width,
+// braille blank) names no task, run, role, agent, workflow or artifact: the
+// run schema already refuses blank-rendering run identifiers, and a link
+// carrying one could never match the run it claims to link. workflow_id
+// stays nullable for links with no workflow.
+const TASK_LINK_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const taskLinkId = (field: string) =>
+  s.refine(
+    (value) =>
+      value.replace(TASK_LINK_BLANK_RENDERING, "").trim().length > 0,
+    { message: `taskLink.${field} must contain visible text` },
+  );
 export const taskLink = z.object({
-  task_id: id,
-  run_id: id,
-  role_id: id,
-  agent_id: id,
+  task_id: taskLinkId("task_id"),
+  run_id: taskLinkId("run_id"),
+  role_id: taskLinkId("role_id"),
+  agent_id: taskLinkId("agent_id"),
   agent_version: pos,
-  workflow_id: s.nullable(),
+  workflow_id: taskLinkId("workflow_id").nullable(),
   state: attempt,
   artifact_ids: z
-    .array(id)
+    .array(taskLinkId("artifact_ids"))
     .refine((ids) => new Set(ids).size === ids.length, {
       message: "Duplicate artifact_id in taskLink.artifact_ids",
     }),
