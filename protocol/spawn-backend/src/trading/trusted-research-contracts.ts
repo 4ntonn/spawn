@@ -170,7 +170,20 @@ export const researchAccessSchema = z.object({
   registration_hash: researchHash, allocation_id: researchHash,
   phase: z.enum(["registered", "training", "fit_frozen", "calibration", "final_claimed", "complete", "failed", "stale"]),
   fit_hash: researchHash.nullable(), final_claim_hash: researchHash.nullable(),
-}).strict();
+}).strict().refine(access => {
+  // The phase is a progression: a fit hash exists exactly once the fit is
+  // frozen, and a final claim only after that. A registered/training row
+  // carrying a final claim, or a final_claimed/complete row with no claim
+  // (or no fit), asserts a stage the job never reached. Failed/stale rows
+  // may stop at any point, but a claim still implies a frozen fit.
+  const fitted = ["fit_frozen", "calibration", "final_claimed", "complete"]
+    .includes(access.phase);
+  const claimed = ["final_claimed", "complete"].includes(access.phase);
+  if (access.phase === "failed" || access.phase === "stale")
+    return access.final_claim_hash === null || access.fit_hash !== null;
+  return (access.fit_hash !== null) === fitted &&
+    (access.final_claim_hash !== null) === claimed;
+});
 export type ResearchAccess = z.infer<typeof researchAccessSchema>;
 export const researchFinalClaimSchema = z.object({
   job_id: researchId, dataset_id: researchId, dataset_hash: researchHash,
