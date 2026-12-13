@@ -42,8 +42,9 @@ function resolve(from, specifier) {
 // exactly like `new Function(code)`, so the `new` is optional there.
 const gap = String.raw`(?:\s|//[^\n\r\u2028\u2029]*[\n\r\u2028\u2029]|/\*[\s\S]*?\*/)*`;
 const callGap = String.raw`${gap}(?:\?\.${gap})?`;
+const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)${gap}(?:call|apply|bind)${callGap}\()`;
 const activeAuthority = new RegExp(
-  String.raw`\b(?:import${gap}\(|require${callGap}\(|eval${callGap}\(|(?:new${gap})?Function${callGap}\(|fetch${callGap}\(|new${gap}(?:WebSocket|XMLHttpRequest)${gap}\(|process${gap}(?:\.|\?\.)${gap}env\b|(?:signTransaction|signAllTransactions|sendTransaction|sendRawTransaction|broadcastTransaction|placeOrder|submitOrder)${callGap}\()`);
+  String.raw`\b(?:import${gap}\(|(?:require|eval|fetch)${callSuffix}|(?:new${gap})?Function${callSuffix}|new${gap}(?:WebSocket|XMLHttpRequest)${gap}\(|process${gap}(?:(?:\.|\?\.)${gap}env\b|\[${gap}(?:"env"|'env')${gap}\])|process${gap}(?:(?:\.|\?\.)${gap}env\b|\[${gap}(?:"env"|'env')${gap}\])|(?:signTransaction|signAllTransactions|sendTransaction|sendRawTransaction|broadcastTransaction|placeOrder|submitOrder)${callSuffix})`);
 const importSpecifier = new RegExp(String.raw`\b(?:from${gap}|import${gap})(["'])([^"'\n]+)\1`, "g");
 export function checkMarketsBoundary(sources) {
   const edges = [];
