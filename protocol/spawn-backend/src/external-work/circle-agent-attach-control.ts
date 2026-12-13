@@ -53,31 +53,58 @@ function object(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
+function ownData(value: unknown, key: string): { ok: true; value: unknown } | { ok: false } {
+  const rec = object(value);
+  if (!rec) return { ok: false };
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(rec, key);
+  } catch {
+    return { ok: false };
+  }
+  if (!desc || !desc.enumerable || !("value" in desc)) return { ok: false };
+  return { ok: true, value: desc.value };
+}
+
 /** Use a read-only ERC-1271 call for a deployed smart account. Never execute a
  * transaction or accept a bare EOA signature for an Agent CLI smart account. */
 export async function observeCircleAttach(host: CircleAttachHost, row: WalletEnrollment, challenge: AttachChallenge, signature: string) {
   check(typeof signature === "string" && signature.length <= 16386 && /^0x(?:[0-9a-fA-F]{2})+$/.test(signature), "WALLET_SIGNATURE_INVALID");
-  check(row.network === "eip155:8453" || row.network === "eip155:84532", "WALLET_NETWORK_MISMATCH");
-  const chain = row.network === "eip155:8453" ? "BASE" : "BASE-SEPOLIA";
-  const inventory = object(await host.listAgentWallets(Object.freeze({ ...row }), chain));
-  const wallets = object(inventory?.data)?.wallets;
+  const networkProp = ownData(row, "network");
+  const network = networkProp.ok ? networkProp.value : undefined;
+  check(network === "eip155:8453" || network === "eip155:84532", "WALLET_NETWORK_MISMATCH");
+  const addressProp = ownData(row, "address");
+  const address = addressProp.ok && typeof addressProp.value === "string" ? addressProp.value : null;
+  check(address !== null && /^0x[0-9a-fA-F]{40}$/.test(address) && !/^0x0{40}$/.test(address), "WALLET_AGENT_INVENTORY_REQUIRED");
+  const chain: CircleChain = network === "eip155:8453" ? "BASE" : "BASE-SEPOLIA";
+  const inventory = await host.listAgentWallets(Object.freeze({ ...row }), chain);
+  const dataProp = ownData(inventory, "data");
+  const walletsProp = dataProp.ok ? ownData(dataProp.value, "wallets") : { ok: false as const };
+  const wallets = walletsProp.ok ? walletsProp.value : undefined;
   check(Array.isArray(wallets) && wallets.filter(value => {
-    const wallet = object(value);
-    return wallet?.type === "agent" && wallet.blockchain === chain && typeof wallet.address === "string" &&
-      /^0x[0-9a-fA-F]{40}$/.test(wallet.address) && wallet.address.toLowerCase() === row.address;
+    const typeProp = ownData(value, "type");
+    const chainProp = ownData(value, "blockchain");
+    const addrProp = ownData(value, "address");
+    return typeProp.ok && typeProp.value === "agent" &&
+      chainProp.ok && chainProp.value === chain &&
+      addrProp.ok && typeof addrProp.value === "string" &&
+      /^0x[0-9a-fA-F]{40}$/.test(addrProp.value) &&
+      addrProp.value.toLowerCase() === address;
   }).length === 1, "WALLET_AGENT_INVENTORY_REQUIRED");
 
-  const rpc = (method: string, params: readonly unknown[]) => host.rpc(row.network, method, params);
+  const rpc = (method: string, params: readonly unknown[]) => host.rpc(network, method, params);
   check(await rpc("eth_chainId", []) === (chain === "BASE" ? "0x2105" : "0x14a34"), "WALLET_NETWORK_MISMATCH");
-  const block = object(await rpc("eth_getBlockByNumber", ["finalized", false]));
-  check(typeof block?.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(block.hash) && !/^0x0{64}$/.test(block.hash), "WALLET_FINALIZED_BLOCK_REQUIRED");
-  const at = { blockHash: block.hash, requireCanonical: true };
-  const code = await rpc("eth_getCode", [row.address, at]);
+  const block = await rpc("eth_getBlockByNumber", ["finalized", false]);
+  const blockHashProp = ownData(block, "hash");
+  const blockHash = blockHashProp.ok ? blockHashProp.value : undefined;
+  check(typeof blockHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(blockHash) && !/^0x0{64}$/.test(blockHash), "WALLET_FINALIZED_BLOCK_REQUIRED");
+  const at = { blockHash, requireCanonical: true };
+  const code = await rpc("eth_getCode", [address, at]);
   check(typeof code === "string" && /^0x(?:[0-9a-fA-F]{2})+$/.test(code), "WALLET_DEPLOYED_CONTRACT_REQUIRED");
   const digest = hashMessage(attachMessage(row, challenge));
   const data = signatureContract.encodeFunctionData("isValidSignature", [digest, signature]);
-  const verified = await rpc("eth_call", [{ to: row.address, data }, at]);
+  const verified = await rpc("eth_call", [{ to: address, data }, at]);
   check(typeof verified === "string" && verified.toLowerCase() === validReturn, "WALLET_CONTRACT_CONTROL_REQUIRED");
-  return hash({ format: "spawn.circle-agent-receive-control.v1", network: row.network, address: row.address,
-    digest, signature: signature.toLowerCase(), blockHash: block.hash.toLowerCase() });
+  return hash({ format: "spawn.circle-agent-receive-control.v1", network, address,
+    digest, signature: signature.toLowerCase(), blockHash: blockHash.toLowerCase() });
 }

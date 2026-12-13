@@ -83,3 +83,55 @@ it("snapshots challenge nonce and expires once via own data properties to preven
   ) as { nonce: string; expires: number };
   expect(() => attachMessage(baseRow, inheritedChallenge)).toThrow("WALLET_CHALLENGE_INVALID");
 });
+
+it("snapshots finalized block.hash and inventory wallet fields once via own data descriptors", async () => {
+  const validHash = "0x" + "11".repeat(32);
+  let blockHashReads = 0;
+  const mutatingBlock = {};
+  Object.defineProperty(mutatingBlock, "hash", {
+    enumerable: true,
+    get() {
+      return ++blockHashReads <= 3 ? validHash : "0x" + "00".repeat(32);
+    },
+  });
+
+  const hostWithMutatingBlock: CircleAttachHost = {
+    async listAgentWallets() {
+      return { data: { wallets: [{ type: "agent", blockchain: "BASE-SEPOLIA", address: baseRow.address }] } };
+    },
+    async rpc(_network, method) {
+      if (method === "eth_chainId") return "0x14a34";
+      if (method === "eth_getBlockByNumber") return mutatingBlock;
+      if (method === "eth_getCode") return "0x6001";
+      if (method === "eth_call") return "0x1626ba7e" + "0".repeat(56);
+      throw new Error("unexpected method " + method);
+    },
+  };
+  await expect(observeCircleAttach(hostWithMutatingBlock, baseRow, validChallenge, validSig))
+    .rejects.toThrow("WALLET_FINALIZED_BLOCK_REQUIRED");
+  expect(blockHashReads).toBe(0);
+
+  let walletAddrReads = 0;
+  const mutatingWallet = { type: "agent", blockchain: "BASE-SEPOLIA" };
+  Object.defineProperty(mutatingWallet, "address", {
+    enumerable: true,
+    get() {
+      return ++walletAddrReads <= 2 ? "0x" + "22".repeat(20) : baseRow.address;
+    },
+  });
+  const hostWithMutatingWallet: CircleAttachHost = {
+    async listAgentWallets() {
+      return { data: { wallets: [mutatingWallet] } };
+    },
+    async rpc(_network, method) {
+      if (method === "eth_chainId") return "0x14a34";
+      if (method === "eth_getBlockByNumber") return { hash: validHash };
+      if (method === "eth_getCode") return "0x6001";
+      if (method === "eth_call") return "0x1626ba7e" + "0".repeat(56);
+      throw new Error("unexpected method " + method);
+    },
+  };
+  await expect(observeCircleAttach(hostWithMutatingWallet, baseRow, validChallenge, validSig))
+    .rejects.toThrow("WALLET_AGENT_INVENTORY_REQUIRED");
+  expect(walletAddrReads).toBe(0);
+});
