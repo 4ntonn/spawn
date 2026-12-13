@@ -367,7 +367,7 @@ export const monidRunResultSchema = v.variant('kind', [
     currency: v.optional(v.literal('USD')),
     billedUnits: v.optional(v.pipe(v.number(), v.minValue(0))),
     resultCount: v.optional(v.pipe(v.number(), v.minValue(0))),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -375,7 +375,7 @@ export const monidRunResultSchema = v.variant('kind', [
     runId: shortText(64),
     status: v.literal('BLOCKED'),
     reason: v.optional(longText(2048)),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -389,7 +389,7 @@ export const monidRunResultSchema = v.variant('kind', [
     kind: v.literal('timed-out'),
     runId: shortText(64),
     status: v.literal('TIMED_OUT'),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -397,14 +397,14 @@ export const monidRunResultSchema = v.variant('kind', [
     runId: shortText(64),
     status: v.literal('FAILED'),
     providerError: v.optional(v.unknown()),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
     kind: v.literal('stopped'),
     runId: shortText(64),
     status: v.literal('STOPPED'),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
 ]);
