@@ -35,6 +35,17 @@ function checkedTxHash(value: string): string {
   assert(parsed.success, "INVALID_EXTERNAL_REQUEST", 422);
   return parsed.data;
 }
+
+function parseDomain<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  code: string,
+  status: number,
+): T {
+  const parsed = schema.safeParse(value);
+  assert(parsed.success, code, status);
+  return parsed.data;
+}
 // 78 decimal digits reach past 2**256. The Base signer encodes every one of
 // these as a uint256, so a larger value can be approved but never signed.
 const UINT = /^(0|[1-9][0-9]{0,77})$/;
@@ -355,7 +366,12 @@ export class BullFundedOrderStore {
       );
       const orderDigest = hash(terms);
       for (const role of ["buyer", "seller"] as const) {
-        const item = approval.parse(approvals[role]);
+        const item = parseDomain(
+          approval,
+          approvals[role],
+          "BULL_ORDER_APPROVAL_MISMATCH",
+          403,
+        );
         const buyer = role === "buyer";
         assert(
           item.role === role &&
@@ -453,7 +469,12 @@ export class BullFundedOrderStore {
     assert(original.funding_tx, "BULL_FUNDING_INTENT_REQUIRED", 409);
     const observed = await verify(original.terms, original.funding_tx);
     if (!observed) return this.must(orderId);
-    const receipt = chainReceipt.parse(observed);
+    const receipt = parseDomain(
+      chainReceipt,
+      observed,
+      "BULL_ORIGINAL_FUNDING_REQUIRED",
+      409,
+    );
     return this.change(orderId, (order) => {
       assert(
         receipt.transaction_hash === order.funding_tx,
@@ -506,12 +527,13 @@ export class BullFundedOrderStore {
     const current = await verify(original.terms, original.funding_tx);
     return this.change(orderId, (order) => {
       if (order.job_id) return;
+      const parsedCurrent = chainReceipt.safeParse(current);
       assert(
         order.status === "funded" &&
           order.lock &&
           !order.settlement_intent &&
-          current &&
-          hash(chainReceipt.parse(current)) === hash(order.lock),
+          parsedCurrent.success &&
+          hash(parsedCurrent.data) === hash(order.lock),
         "BULL_CURRENT_LOCK_REQUIRED",
         409,
       );
@@ -528,7 +550,12 @@ export class BullFundedOrderStore {
 
   /** Call from the host's authorized, byte-verified delivery path. */
   recordDelivery(orderId: string, value: BullDelivery) {
-    const delivery = deliverySchema.parse(value);
+    const delivery = parseDomain(
+      deliverySchema,
+      value,
+      "INVALID_EXTERNAL_REQUEST",
+      422,
+    );
     return this.change(orderId, (order) => {
       if (hash(order.delivery) === hash(delivery)) return;
       assert(
@@ -564,7 +591,12 @@ export class BullFundedOrderStore {
 
   /** The host verifies the arbiter's authority and retrieves the decision for exactly these bytes. */
   recordReview(orderId: string, value: BullReview) {
-    const review = reviewSchema.parse(value);
+    const review = parseDomain(
+      reviewSchema,
+      value,
+      "INVALID_EXTERNAL_REQUEST",
+      422,
+    );
     return this.change(orderId, (order) => {
       if (hash(order.review) === hash(review)) return;
       assert(
@@ -883,7 +915,15 @@ export class BullFundedOrderStore {
       throw error;
     }
     if (!observed) return this.must(orderId);
-    const receipt = terminalSchema.parse(observed);
+    const parsedReceipt = terminalSchema.safeParse(observed);
+    if (!parsedReceipt.success) {
+      this.change(orderId, (current) => {
+        if (!current.terminal && !current.deferred_credit)
+          current.settlement_check = "evidence_mismatch";
+      });
+      assert(false, "BULL_TERMINAL_MISMATCH", 409);
+    }
+    const receipt = parsedReceipt.data;
     const intent = original.settlement_intent;
     const order = original;
     const matches =
