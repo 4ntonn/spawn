@@ -214,6 +214,8 @@ export function createClaudeOAuth(config = {}) {
   const prmUrl = `${issuer}${WELL_KNOWN_PRM}${mcpPath}`;
   /** @type {Map<string, {client: object, expires: number}>} */
   const cache = new Map();
+  /** @type {Map<string, Promise<object>>} */
+  const inFlight = new Map();
 
   function protectedResourceMetadata() {
     return {
@@ -503,11 +505,28 @@ export function createClaudeOAuth(config = {}) {
     const url = checkClientIdUrl(clientId);
     const cached = cache.get(clientId);
     if (cached && cached.expires > now()) return cached.client;
-    const { doc, ttl } = await fetchMetadataDocument(url);
-    const client = checkMetadataDocument(clientId, doc);
-    if (ttl > 0) cache.set(clientId, { client, expires: now() + ttl });
-    else cache.delete(clientId);
-    return client;
+    // Single-flight: the authorize/token endpoints are reachable without a
+    // session, so a burst arriving on a cold cache (or under a no-store
+    // document, where every resolution fetches) must share one outbound
+    // fetch instead of amplifying into one fetch per request, each held
+    // for the metadata timeout. The entry is dropped when the fetch
+    // settles, so a failure is never cached and no-store still refetches
+    // on the next resolution after the burst.
+    const pending = inFlight.get(clientId);
+    if (pending) return pending;
+    const resolution = (async () => {
+      try {
+        const { doc, ttl } = await fetchMetadataDocument(url);
+        const client = checkMetadataDocument(clientId, doc);
+        if (ttl > 0) cache.set(clientId, { client, expires: now() + ttl });
+        else cache.delete(clientId);
+        return client;
+      } finally {
+        inFlight.delete(clientId);
+      }
+    })();
+    inFlight.set(clientId, resolution);
+    return resolution;
   }
 
   /**

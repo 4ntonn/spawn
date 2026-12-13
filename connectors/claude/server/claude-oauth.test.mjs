@@ -515,6 +515,49 @@ test("the cache ignores s-maxage and honours the max-age directive", async () =>
   }
 });
 
+test("concurrent resolutions share one in-flight metadata fetch", async () => {
+  // The authorize and token endpoints are reachable without a session, and
+  // resolving a CIMD client_id fetches claude.ai. Without single-flight, a
+  // burst arriving while the cache is cold (or the document is no-store)
+  // turns into one outbound fetch per request, each held for the fetch
+  // timeout, instead of one fetch the burst shares.
+  for (const outcome of ["ok", "http-error"]) {
+    const calls = [];
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const fetch = async (url) => {
+      calls.push(url);
+      await gate;
+      if (outcome === "http-error") return new Response("nope", { status: 503 });
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", "cache-control": "no-store" },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => 0 });
+    const pending = [
+      oauth.resolveMetadataClient(HOSTED_ID),
+      oauth.resolveMetadataClient(HOSTED_ID),
+      oauth.resolveMetadataClient(HOSTED_ID),
+    ];
+    // Let every resolution reach the fetch before releasing it.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.length, 1, outcome);
+    release();
+    if (outcome === "ok") {
+      const clients = await Promise.all(pending);
+      assert.ok(clients.every((client) => client === clients[0]));
+    } else {
+      for (const promise of pending) await rejects(promise, "invalid_client");
+    }
+    // The shared fetch is not a negative cache and no-store still refetches:
+    // the next resolution after the burst fetches again.
+    if (outcome === "ok") {
+      await oauth.resolveMetadataClient(HOSTED_ID);
+      assert.equal(calls.length, 2, outcome);
+    }
+  }
+});
+
 test("Claude Code loopback callbacks match on any port", async () => {
   const doc = {
     client_id: CODE_ID,
