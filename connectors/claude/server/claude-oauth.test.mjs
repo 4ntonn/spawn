@@ -494,6 +494,34 @@ test("a metadata document labelled non-JSON or non-UTF-8 is refused", async () =
   }
 });
 
+test("a metadata body that is not valid UTF-8 is refused", async () => {
+  // The body is decoded as UTF-8 whatever its label claims, but a
+  // non-fatal TextDecoder silently rewrites invalid bytes to U+FFFD, so
+  // a document whose bytes are not UTF-8 at all resolved as a mutated
+  // client instead of being refused — every other external JSON reader
+  // in the tree (commissioning raw-json, Circle, Bull, publisher)
+  // decodes with fatal: true. Corrupt one byte inside a string value,
+  // where the replacement character keeps the JSON parseable.
+  const good = new TextEncoder().encode(JSON.stringify(hostedDoc()));
+  const at = JSON.stringify(hostedDoc()).indexOf("Claude");
+  for (const byte of [0xff, 0xc0, 0x80]) {
+    const bad = Uint8Array.from(good);
+    bad[at + 2] = byte;
+    const res = new Response(bad, {
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+  // The uncorrupted document still resolves.
+  const oauth = createClaudeOAuth({
+    fetch: fakeFetch({
+      [HOSTED_ID]: new Response(good, { headers: { "content-type": "application/json" } }),
+    }),
+  });
+  assert.equal((await oauth.resolveMetadataClient(HOSTED_ID)).clientId, HOSTED_ID);
+});
+
 test("a metadata body of unbounded empty chunks is refused as too large", async () => {
   const stream = new ReadableStream({
     start(controller) {

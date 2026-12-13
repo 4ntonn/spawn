@@ -633,7 +633,17 @@ export function createClaudeOAuth(config = {}) {
       if (!complete) void reader.cancel().catch(() => {});
       reader.releaseLock();
     }
-    const text = new TextDecoder().decode(bytes.subarray(0, length));
+    // Fatal decoding: the default TextDecoder rewrites invalid bytes to
+    // U+FFFD, so a body that is not UTF-8 at all would resolve as a
+    // mutated document (a replacement character inside a string keeps
+    // the JSON parseable) instead of being refused. Every other
+    // external JSON reader in the tree decodes with fatal: true.
+    let text;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+    } catch {
+      throw new OAuthError("invalid_client", "Client metadata is not valid UTF-8");
+    }
     let doc;
     try {
       doc = parseMetadataJson(text);
