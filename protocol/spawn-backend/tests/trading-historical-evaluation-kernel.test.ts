@@ -558,7 +558,7 @@ describe("synthetic resampling mechanics without inference or economic qualifica
   it("retains every observation in transitively overlapping whole-event clusters", () => {
     const { registration, cells } = serializedInferenceFixture();
     for (const cell of cells.filter(value => value.partition === "final")) for (let i = 0; i < cell.attempts.length; i++)
-      replaceAttempt(cell, i, { cluster_ids: i ? [`event-${i}`, `event-${i - 1}`] : ["event-0"] });
+      replaceAttempt(cell, i, { cluster_ids: i ? [`event-${i}`, `event-${i - 1}`].sort() : ["event-0"] });
     const result = advanceInference(registration, cells, createInference(registration, cells));
     expect(result.state.results[0]).toMatchObject({ status: "unavailable", observations: 20, blocks: 20, clusters: 1,
       reason: "HISTORICAL_INSUFFICIENT_DEPENDENCE_UNITS", conservative_p: null, inference_qualification: "unavailable" });
