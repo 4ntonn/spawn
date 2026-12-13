@@ -404,7 +404,11 @@ async function main() {
         header.readUInt32LE(16) > 0 &&
         20 + header.readUInt32LE(16) <= size &&
         (webpImageChunkOk(header.toString("ascii", 12, 16), header.subarray(20), header.readUInt32LE(16)) ||
-          (header.toString("ascii", 12, 16) === "VP8X" && hasWebpImageChunk));
+          // The VP8X payload is fixed by the WebP spec at exactly 10 bytes
+          // (flags, reserved, canvas width-1 and height-1): a shorter chunk
+          // carries no canvas size and a longer one is not a VP8X header a
+          // decoder accepts, however valid the image chunk after it is.
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }
