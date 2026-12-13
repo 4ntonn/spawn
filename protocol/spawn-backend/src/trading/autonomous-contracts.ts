@@ -16,6 +16,19 @@ export const autonomousTime = z
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
 export const autonomousRaw = stockRawAmountSchema;
+// An asset symbol or name of only blank rendering identifies nothing in
+// a listing, and trim() alone lets it through.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleText = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine(
+      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
 const amount = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
 const signed = z.string().regex(/^(0|-?[1-9][0-9]{0,77})$/);
 const positiveRaw = autonomousRaw.refine((v) => v !== "0");
@@ -26,8 +39,8 @@ export const autonomousAssetSchema = z
     mint: stockPublicKeySchema,
     token_program: stockPublicKeySchema,
     decimals: z.number().int().min(0).max(18),
-    symbol: z.string().min(1).max(16),
-    name: z.string().min(1).max(100),
+    symbol: visibleText(16),
+    name: visibleText(100),
     kind: z.enum(["token", "stock_backed"]),
     issuer: z
       .object({ issuer_id: autonomousId, instrument_id: autonomousId })
@@ -522,3 +535,4 @@ export type AutonomousSchedule = (wake: AutonomousNextWake) => Promise<void>;
 export type AutonomousMoney = ExactRatio;
 // Retained for consumers that need strict signed metric parsing without floating point.
 export const autonomousSignedAmountSchema = signed;
+
