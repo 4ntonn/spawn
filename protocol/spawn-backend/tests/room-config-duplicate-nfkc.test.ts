@@ -92,6 +92,23 @@ describe("room config duplicate keys fold compatibility spellings", () => {
         shots: [shot("part 1\u00BD"), shot("part 11/2"), shot("x\u00B2"), shot("x\u2082")],
       }).success,
     ).toBe(true);
+    // A circled or keycap whole digit is still a mixed number.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+      expect(
+        config.safeParse({
+          kind: "research",
+          questions: [`After ${whole}\u00BD hours?`, "After 1\u00BD hours?"],
+          citation_policy: "provided_sources_only",
+        }).success,
+      ).toBe(false);
+      expect(
+        config.safeParse({
+          kind: "research",
+          questions: [`After ${whole}\u00BD hours?`, "After 11/2 hours?"],
+          citation_policy: "provided_sources_only",
+        }).success,
+      ).toBe(true);
+    }
     expect(
       room.safeParse({
         room_id: "room-1",

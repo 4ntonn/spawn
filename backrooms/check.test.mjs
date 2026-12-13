@@ -542,6 +542,26 @@ test("duplicate keys respelled with compatibility characters are one key", () =>
     ),
     [],
   );
+  // The whole digit may itself be circled or keycap: still one and a
+  // half, matching the plain spelling, distinct from eleven halves.
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+    assert.ok(
+      checkTemplate(
+        researchTemplate([`After ${whole}\u00BD hours?`, "After 1\u00BD hours?"]),
+        "test",
+        "proposed",
+      ).some((error) => error.includes("without duplicates")),
+      `expected duplicate for ${JSON.stringify(whole)}`,
+    );
+    assert.deepEqual(
+      checkTemplate(
+        researchTemplate([`After ${whole}\u00BD hours?`, "After 11/2 hours?"]),
+        "test",
+        "proposed",
+      ),
+      [],
+    );
+  }
 });
 
 test("sparse template lists are reported, not skipped", () => {
