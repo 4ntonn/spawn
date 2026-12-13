@@ -63,7 +63,7 @@ function profile(
 const route: MonidQualifiedRoute = {
   version: MONID_ROUTE_VERSION,
   routeId: 'route-pay-01',
-  endpointId: 'endpoint-pay-01',
+  endpointId: '/pay',
   providerId: 'provider-pay-01',
   adapterRevision: D('1'),
   inspectedMetadataDigest: D('2'),

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import * as v from 'valibot';
-import type { MonidQualifiedRoute } from './monid-contracts.ts';
+import { isValidMonidEndpointPath, type MonidQualifiedRoute } from './monid-contracts.ts';
+
+export { isValidMonidEndpointPath };
 
 /**
  * Monid hosted-service HTTP adapter + qualified endpoint registry support
@@ -228,21 +230,6 @@ export function canonicalJson(value: unknown): string {
 
 export function sha256Digest(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
-}
-
-/**
- * An endpoint path as Monid reports it (for example `/search` or
- * `/users/{id}`). Segments are safe path characters only: no `..`, no empty
- * segments, no query string or fragment, no absolute URL.
- */
-export function isValidMonidEndpointPath(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  if (value.length < 1 || value.length > 200) return false;
-  if (!value.startsWith('/')) return false;
-  if (value.includes('?') || value.includes('#') || value.includes('\\')) return false;
-  const segments = value.slice(1).split('/');
-  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) return false;
-  return segments.every((segment) => /^[A-Za-z0-9._~{}-]+$/.test(segment));
 }
 
 const endpointPath = v.pipe(

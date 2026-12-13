@@ -211,11 +211,36 @@ export const monidStageRequirementSchema = v.strictObject({
 });
 export type MonidStageRequirement = v.InferOutput<typeof monidStageRequirementSchema>;
 
+/**
+ * An endpoint path as Monid reports it (for example `/search` or
+ * `/users/{id}`). Segments are safe path characters only: no `..`, no empty
+ * segments, no query string or fragment, no absolute URL. Every Monid
+ * boundary carries `endpointId` in this grammar — discovered/inspected
+ * endpoints, review receipts, registry records and run requests — and
+ * qualify/run compare a route's endpointId against that path, so the route
+ * schema must accept the same grammar or no parsed route can ever qualify.
+ */
+export function isValidMonidEndpointPath(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.length < 1 || value.length > 200) return false;
+  if (!value.startsWith('/')) return false;
+  if (value.includes('?') || value.includes('#') || value.includes('\\')) return false;
+  const segments = value.slice(1).split('/');
+  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) return false;
+  return segments.every((segment) => /^[A-Za-z0-9._~{}-]+$/.test(segment));
+}
+const endpointPath = v.pipe(
+  v.string(),
+  v.minLength(1),
+  v.maxLength(200),
+  v.check((value: string) => isValidMonidEndpointPath(value), 'INVALID_MONID_ENDPOINT_PATH'),
+);
+
 /** A qualified tool route: endpoint identity, semantics, bounds and validity. */
 export const monidQualifiedRouteSchema = v.strictObject({
   version: v.literal(MONID_ROUTE_VERSION),
   routeId: identifier,
-  endpointId: identifier,
+  endpointId: endpointPath,
   providerId: identifier,
   adapterRevision: digest,
   inspectedMetadataDigest: digest,

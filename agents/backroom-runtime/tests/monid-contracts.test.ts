@@ -77,7 +77,7 @@ function route(overrides: Partial<MonidQualifiedRoute> = {}): MonidQualifiedRout
   return {
     version: MONID_ROUTE_VERSION,
     routeId: 'route-read-01',
-    endpointId: 'endpoint-read-01',
+    endpointId: '/search',
     providerId: 'provider-read-01',
     adapterRevision: D('1'),
     inspectedMetadataDigest: D('2'),
