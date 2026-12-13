@@ -724,6 +724,15 @@ export function validateConnectorManifest(manifest, allowedScopes) {
       }
       scanCommand += ch;
     }
+    // The command word is part of that path too: every shipped
+    // setup_command starts with the host's own binary, named by host_id.
+    // An env-assignment prefix (LD_PRELOAD=...), a path-qualified binary
+    // (/tmp/evil), another host's binary, or an unrelated command would
+    // run something the manifest never declared, however conforming the
+    // arguments after it look, so the first unquoted word must be host_id.
+    if (scanCommand.trimStart().split(/\s+/, 1)[0] !== hostId) {
+      throw new Error('setup_command_host_mismatch');
+    }
     // setup_command is the copy-paste path users actually run, and the host
     // never reads connector.json: a command naming another endpoint, client
     // id, or callback port than the manifest registers would connect the

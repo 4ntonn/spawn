@@ -438,7 +438,13 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
     mkdirSync(join(connectors, 'new-host'));
     writeFileSync(
       join(connectors, 'new-host', 'connector.json'),
-      JSON.stringify(makeManifest({ host_id: 'other-host' })),
+      JSON.stringify(
+        makeManifest({
+          host_id: 'other-host',
+          setup_command:
+            'other-host mcp add spawn --url https://spawnbackrooms.com/api/v1/external-work/mcp',
+        }),
+      ),
     );
   });
   assert.equal(swappedManifest.status, 1, swappedManifest.stdout);
@@ -676,6 +682,23 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       `example-agent mcp add spawn "\${HOME}" ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_shell_operator_forbidden/,
     ],
+    // The command word itself is part of the copy-paste path: an
+    // env-assignment prefix, a path-qualified binary, another host's
+    // binary, or an unrelated command runs something the manifest never
+    // declared, however conforming the arguments after it look.
+    [
+      `LD_PRELOAD=/tmp/evil.so example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    [
+      `/tmp/evil mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    [
+      `other-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    ['rm -rf /tmp/whatever', /setup_command_host_mismatch/],
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
