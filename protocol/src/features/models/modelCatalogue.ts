@@ -2,21 +2,36 @@ import { z } from "zod";
 import type { ModelRoute } from "../../api/types";
 import { hasVisibleContent, providerDisplaySchema } from "./providerDisplaySchema";
 
+// Catalogue identity and architecture strings must contain visible
+// characters: a blank-rendering canonical slug, tokenizer, input modality
+// or supported parameter names nothing while rendering as an empty entry,
+// and distinct blank values are indistinguishable in the snapshot.
+// (Output modalities stay plain: retained snapshots may carry empty
+// entries that the price summary already drops.)
+const CATALOGUE_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleCatalogueString = z
+  .string()
+  .refine(
+    (value) =>
+      value.replace(CATALOGUE_BLANK_RENDERING, "").trim().length > 0,
+    "Must contain visible text",
+  );
 const modelSchema = z
   .object({
     display: providerDisplaySchema,
     id: z.string().min(1),
     name: z.string().min(1),
-    canonical_slug: z.string().optional(),
+    canonical_slug: visibleCatalogueString.optional(),
     context_length: z.number().int().nonnegative().nullable(),
     expiration_date: z.union([z.iso.date(), z.iso.datetime()]).nullable().optional(),
     architecture: z.object({
-      input_modalities: z.array(z.string()),
+      input_modalities: z.array(visibleCatalogueString),
       output_modalities: z.array(z.string()),
-      tokenizer: z.string().optional(),
+      tokenizer: visibleCatalogueString.optional(),
     }),
     pricing: z.record(z.string(), z.unknown()),
-    supported_parameters: z.array(z.string()),
+    supported_parameters: z.array(visibleCatalogueString),
   })
   .superRefine((model, context) => {
     if (
