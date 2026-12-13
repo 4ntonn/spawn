@@ -334,11 +334,21 @@ async function main() {
         errors.push(`${relative(here, join(dir, preview.name))}: cannot read preview image (${error.message})`);
         continue;
       }
+      // The IHDR fields after the dimensions are not free bytes either: the
+      // PNG spec defines color types 0/2/3/4/6 with specific bit depths per
+      // type, compression and filter methods 0 only, and interlace 0 or 1.
+      // A preview naming e.g. color type 1, or bit depth 4 for truecolor
+      // with alpha, is a file no decoder can render, however plausible its
+      // signature, IDAT and IEND look.
+      const pngBitDepths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         hasPngIdat &&
-        header.readUInt32BE(16) > 0 && header.readUInt32BE(20) > 0 &&
+        header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
+        header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
+        (pngBitDepths[header[25]] ?? []).includes(header[24]) &&
+        header[26] === 0 && header[27] === 0 && header[28] <= 1 &&
         tail.equals(Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]));
       // A 16-byte RIFF/WEBP/VP8 header has no chunk-size field or image data.
       const isWebp = preview.name === "preview.webp" && header.length >= 20 &&

@@ -749,6 +749,24 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(framelessAnimated.status, 1, framelessAnimated.stdout);
     assert.match(framelessAnimated.stderr, /preview[.]webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
+    // The IHDR fields after the dimensions are defined values, not free
+    // bytes: color type 1 does not exist, bit depth 4 is not allowed for
+    // truecolor with alpha (type 6), compression/filter methods other
+    // than 0 are undefined, and interlace is 0 or 1; width and height are
+    // likewise bounded below 2^31, so setting either dimension's top byte
+    // to 0x80 is invalid too. Each mutation keeps
+    // the signature, IDAT and IEND, yet no decoder can render the file.
+    for (const [offset, value] of [[25, 1], [24, 4], [26, 1], [27, 1], [28, 2], [16, 0x80], [20, 0x80]]) {
+      const badIhdr = Buffer.from(validPng);
+      badIhdr[offset] = value;
+      writeFileSync(join(modDir, "preview.png"), badIhdr);
+      const badIhdrResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(badIhdrResult.status, 1, `IHDR byte ${offset}=${value}: ${badIhdrResult.stdout}`);
+      assert.match(badIhdrResult.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    rmSync(join(modDir, "preview.png"));
     writeFileSync(join(modDir, "preview.png"), Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64"));
