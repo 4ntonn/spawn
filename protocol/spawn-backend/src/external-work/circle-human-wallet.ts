@@ -41,8 +41,9 @@ function walletShape(v:unknown,pin:Pin){
   check(w&&uuid.safeParse(w.id).success&&uuid.safeParse(w.walletSetId).success&&w.userId===pin.userId&&
     w.refId===pin.metadataRef&&w.blockchain===pin.profile&&w.accountType==="EOA"&&
     w.custodyType==="ENDUSER"&&w.state==="LIVE"&&typeof w.address==="string","CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
-  const walletAddress=address.parse(w.address.toLowerCase());
-  return {walletId:w.id as string,walletSetId:w.walletSetId as string,address:walletAddress};
+  const parsedAddress=address.safeParse(w.address.toLowerCase());
+  check(parsedAddress.success,"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
+  return {walletId:w.id as string,walletSetId:w.walletSetId as string,address:parsedAddress.data};
 }
 
 /** Initial human PIN-backed EOA only. One shared host-owned durable store,
@@ -57,7 +58,10 @@ export class CircleHumanWalletProvisioning<Subject> {
     sql.exec("CREATE TABLE IF NOT EXISTS circle_human_wallets_v1 (owner_id TEXT NOT NULL,profile TEXT NOT NULL,user_id TEXT UNIQUE NOT NULL,request_id TEXT UNIQUE NOT NULL,pin TEXT NOT NULL,pin_digest TEXT NOT NULL,user_claimed INTEGER NOT NULL DEFAULT 0,user_ready INTEGER NOT NULL DEFAULT 0,init_claimed INTEGER NOT NULL DEFAULT 0,challenge_id TEXT UNIQUE,wallet_id TEXT UNIQUE,wallet_set_id TEXT,wallet_address TEXT,wallet_evidence TEXT,PRIMARY KEY(owner_id,profile),UNIQUE(profile,wallet_address))");
   }
   private scope(subject:Subject,action:Action){
-    const parsed=scopeSchema.safeParse(this.host.resolve(subject,action,this.profile));
+    let raw:CircleHumanScope|null;
+    try{raw=this.host.resolve(subject,action,this.profile);}
+    catch{throw new DomainError("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED",409);}
+    const parsed=scopeSchema.safeParse(raw);
     check(parsed.success);
     check((action!=="setup"&&action!=="present")||parsed.data.setupApproved);
     return parsed.data;
@@ -100,7 +104,9 @@ export class CircleHumanWalletProvisioning<Subject> {
   private context(subject:Subject,action:Action):Context {
     const scope=this.scope(subject,action),saved=this.read(scope.ownerId);
     check(saved,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");this.matching(scope,saved);
-    const apiKey=this.host.apiKey(Object.freeze({...scope}),this.profile);
+    let apiKey:string|null;
+    try{apiKey=this.host.apiKey(Object.freeze({...scope}),this.profile);}
+    catch{throw new DomainError("CIRCLE_HUMAN_WALLET_PROVIDER_REQUIRED",409);}
     check(credential(apiKey),"CIRCLE_HUMAN_WALLET_PROVIDER_REQUIRED");
     const context={scope,saved,apiKey};
     this.fresh(subject,action,context);
