@@ -33,6 +33,21 @@ describe("coordinator goal must contain visible text", () => {
     ).toThrow("COORDINATOR_GOAL_INVALID");
   });
 
+  it("rejects a control/format-only goal in both prompts", () => {
+    // Cc/Cf characters outside Default_Ignorable_Code_Point: BEL, NEL,
+    // an interlinear annotation anchor and an Egyptian hieroglyph format
+    // control. None is stripped by trim(), so each goal below rendered as
+    // nothing yet reached the model prompt.
+    for (const goal of ["\u0007", "\u0085", "\uFFF9", "\u{13430}", "\u0000\u0007\uFFF9"]) {
+      expect(() =>
+        coordinatorWorkDecisionPrompt(goal, "coding", "1000", "100"),
+      ).toThrow("COORDINATOR_GOAL_INVALID");
+      expect(() =>
+        coordinatorPlanningPrompt(goal, "research", "1000", "100"),
+      ).toThrow("COORDINATOR_GOAL_INVALID");
+    }
+  });
+
   it("still accepts a goal with visible text", () => {
     expect(
       coordinatorWorkDecisionPrompt(
@@ -45,5 +60,9 @@ describe("coordinator goal must contain visible text", () => {
     expect(
       coordinatorPlanningPrompt("Summarize S1.", "research", "1000", "100"),
     ).toContain("Summarize S1.");
+    // Visible text alongside a newline is still a real goal.
+    expect(
+      coordinatorPlanningPrompt("Summarize\nS1.", "research", "1000", "100"),
+    ).toContain("Summarize\nS1.");
   });
 });
