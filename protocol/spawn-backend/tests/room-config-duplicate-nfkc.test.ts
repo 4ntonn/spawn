@@ -19,6 +19,24 @@ describe("room config duplicate keys fold compatibility spellings", () => {
       );
   });
 
+  it("rejects an edge-padded respelling of a research question", () => {
+    for (const questions of [
+      ["What is X?", "　What is X?"],
+      ["What is X?", "　Ｗｈａｔ ｉｓ Ｘ?"],
+    ]) {
+      const result = config.safeParse({
+        kind: "research",
+        questions,
+        citation_policy: "provided_sources_only",
+      });
+      expect(result.success).toBe(false);
+      if (!result.success)
+        expect(result.error.issues.map((issue) => issue.message)).toContain(
+          "Duplicate question in questions",
+        );
+    }
+  });
+
   it("rejects circled, fraction and keycap respellings of a shot_id", () => {
     const shot = (shot_id: string) => ({
       shot_id,

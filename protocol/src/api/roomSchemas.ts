@@ -131,14 +131,16 @@ export const config = z.discriminatedUnion("kind", [
       // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
       // templates keep the 1-16 bound.
       .superRefine((questions, ctx) => {
-        // Questions compare after NFKC normalization and internal-
-        // whitespace collapsing, like shot ids: composed/decomposed or
-        // compatibility spellings of the same question are one question,
-        // and so is the same question asked with a double space or a tab.
-        // backrooms/check.mjs rejects both duplicates in templates too.
+        // Questions compare after trimming, NFKC normalization and
+        // internal-whitespace collapsing, like shot ids: composed/
+        // decomposed or compatibility spellings of the same question are
+        // one question, and so is the same question asked with a double
+        // space, a tab, or edge padding. backrooms/check.mjs rejects
+        // both duplicates in templates too.
         const seen = new Set<string>();
         for (let i = 0; i < questions.length; i++) {
           const key = questions[i]!
+            .trim()
             .normalize("NFKC")
             .replaceAll("\u2044", "/")
             .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
