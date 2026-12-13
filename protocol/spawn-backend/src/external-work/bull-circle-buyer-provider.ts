@@ -34,6 +34,14 @@ function requireWallet(data: ObjectValue, scope: Readonly<CircleBuyerScope>) {
     "BULL_CIRCLE_PROVIDER_WALLET_MISMATCH", 409);
 }
 
+function ownCredentialField(obj: object, key: "apiKey" | "userToken"): unknown {
+  let desc: PropertyDescriptor | undefined;
+  try { desc = Object.getOwnPropertyDescriptor(obj, key); }
+  catch { throw new DomainError("BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409); }
+  assert(desc && desc.enumerable && "value" in desc, "BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409);
+  return desc.value;
+}
+
 /** This host adapter is deliberately sign-only. The caller must separately
  * authenticate the subject, enforce the existing scope/mandate, and enable the
  * exact approved signing ceremony. No public route, SDK invocation, new wallet,
@@ -45,8 +53,11 @@ export class CircleBuyerSignOnlyProvider<Subject> {
     let result: Credentials | null;
     try { result = this.host.credentials(subject, scope); }
     catch { throw new DomainError("BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409); }
-    assert(result && credential(result.apiKey) && credential(result.userToken), "BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409);
-    return { apiKey: result.apiKey, userToken: result.userToken };
+    assert(result !== null && typeof result === "object", "BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409);
+    const apiKey = ownCredentialField(result, "apiKey");
+    const userToken = ownCredentialField(result, "userToken");
+    assert(credential(apiKey) && credential(userToken), "BULL_CIRCLE_PROVIDER_SESSION_REQUIRED", 409);
+    return { apiKey, userToken };
   }
 
   /** The exact wallet read precedes the durable claim. A failed read permits a
