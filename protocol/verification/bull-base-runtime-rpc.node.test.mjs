@@ -201,6 +201,23 @@ test('an occasional empty chunk is accepted, an empty-chunk flood is refused', a
   // the reader must stop there rather than draining every empty chunk.
   assert.ok(reads <= 131075, `reader drained ${reads} chunks`);
 });
+test('duplicate JSON keys in an RPC reply are refused, not last-wins', async () => {
+  // JSON.parse keeps only the last duplicate, so a reply naming the wrong
+  // chain (or a different anchor hash) first and the expected value second
+  // would be observed as a match while a first-value reader sees otherwise.
+  const dupResult = fixture(({side, req}) => side === 'a' && req.method === 'eth_chainId'
+    ? new Response(`{"jsonrpc":"2.0","id":${req.id},"result":"0x1","result":"0x2105"}`)
+    : undefined);
+  await assert.rejects(run(dupResult), /RPC_OBSERVATION_FAILED/);
+  const dupNested = fixture(({side, req}) => side === 'a' && req.method === 'eth_getBlockByNumber' && req.params[0] === '0x10'
+    ? new Response(`{"jsonrpc":"2.0","id":${req.id},"result":{"number":"0x10","hash":"${other}","hash":"${hash}"}}`)
+    : undefined);
+  await assert.rejects(run(dupNested), /RPC_OBSERVATION_FAILED/);
+  const dupEscaped = fixture(({side, req}) => side === 'a' && req.method === 'eth_chainId'
+    ? new Response(`{"jsonrpc":"2.0","id":${req.id},"result":"0x1","res\\u0075lt":"0x2105"}`)
+    : undefined);
+  await assert.rejects(run(dupEscaped), /RPC_OBSERVATION_FAILED/);
+});
 test('same host and unsafe URL fail before dispatch', async () => {
   for (const bad of [['https://a.example/1','https://a.example/2'],['https://a.example','https://a.example.'],['http://a.example','https://b.example'],['https://user:secret@a.example','https://b.example']]) {
     await assert.rejects(observeRuntime({endpoints:bad,expectedRuntime:code,fetchImpl:()=>assert.fail('unexpected network')}),/ENDPOINT/);
