@@ -382,4 +382,24 @@ describe("conversation negotiation conformance", () => {
       expect(conv.open({ idempotency_key: "o-ok", target_ref: "room-b", terms: { purpose: "A‌B" } }, sa).conversation_id).toBeTruthy();
     } finally { store.close(); }
   });
+
+  it("refuses blank, bidi or control text in message bodies and submitted results", () => {
+    const { store, conv } = openHost();
+    try {
+      const id = activePair(conv);
+      // The body is prose the counterparty reads and the transcript hash
+      // binds, so it takes the same visible-text rule as purpose and scope.
+      for (const [index, body] of [" ", "\u200C", "\u2800", "A\u202EB", "A\u0007B"].entries()) {
+        expect(errorOf(() => conv.send({ conversation_id: id, idempotency_key: `bad-${index}`, body }, sa))).toBe("CONVERSATION_INVALID");
+      }
+      // A joiner inside visible text and ordinary multiline prose still send.
+      const m = conv.send({ conversation_id: id, idempotency_key: "m1", body: "A\u200CB\nsecond line" }, sa);
+      conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
+      const requested = conv.request({ conversation_id: id, idempotency_key: "r1", transcript_hash: m.transcript_hash, scope }, sa);
+      for (const result of [" ", "\u200D", "A\u202EB"]) {
+        expect(errorOf(() => conv.submitResult(requested.request_id, result, sb))).toBe("CONVERSATION_INVALID");
+      }
+      expect(conv.submitResult(requested.request_id, "The retained evidence.", sb).state).toBe("submitted");
+    } finally { store.close(); }
+  });
 });
