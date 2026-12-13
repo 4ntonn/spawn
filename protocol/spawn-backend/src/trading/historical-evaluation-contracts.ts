@@ -186,6 +186,18 @@ export const historicalAttemptSchema = z.object({
   if (attempt.outcome === "no_fill" &&
     !((attempt.action === "target" || attempt.action === "reduce") &&
       attempt.fill_at_ms === null)) return false;
+  // Turnover is set only by a successful fill, to |delta| at the
+  // fill price with delta nonzero, so it is positive exactly for a
+  // filled attempt and zero otherwise; summary turnover sums it.
+  // A net equity is likewise only recorded once valuation produced
+  // a positive equity. (Achieved weight has no such pairing: a
+  // retained synthetic failed attempt carries achieved 0 with
+  // incomplete costs, so it is deliberately not constrained here.)
+  if (attempt.outcome === "filled"
+    ? BigInt(attempt.turnover_value.numerator) <= 0n
+    : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
+  if (attempt.net_equity !== null &&
+    BigInt(attempt.net_equity.numerator) <= 0n) return false;
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
     attempt.decision_at_ms < attempt.score_at_ms &&
     (attempt.donor_at_ms === null ||

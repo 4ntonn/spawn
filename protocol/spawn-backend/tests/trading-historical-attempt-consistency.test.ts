@@ -28,6 +28,7 @@ describe("historical attempt consistency", () => {
       outcome: "filled", reason: "HISTORICAL_HYPOTHETICAL_FILL",
       action: "target", target_weight_bps: 5000,
       fill_at_ms: DAY + 500, fill_input_hash: HASH,
+      turnover_value: { numerator: "250", denominator: "1" },
     })).success).toBe(true);
     expect(historicalAttemptSchema.safeParse(attempt({
       outcome: "refused", action: "refuse", comparable: false,
@@ -81,6 +82,29 @@ describe("historical attempt consistency", () => {
     expect(historicalAttemptSchema.safeParse(attempt({
       outcome: "filled", action: "target", target_weight_bps: 5000,
       fill_at_ms: DAY + 500, fill_input_hash: null,
+    })).success).toBe(false);
+  });
+
+  it("refuses turnover and net equity the outcome does not earn", () => {
+    // A fill always trades a nonzero delta at a positive price.
+    expect(historicalAttemptSchema.safeParse(attempt({
+      outcome: "filled", reason: "HISTORICAL_HYPOTHETICAL_FILL",
+      action: "target", target_weight_bps: 5000,
+      fill_at_ms: DAY + 500, fill_input_hash: HASH,
+    })).success).toBe(false);
+    // No other outcome sets turnover.
+    expect(historicalAttemptSchema.safeParse(attempt({
+      turnover_value: { numerator: "250", denominator: "1" },
+    })).success).toBe(false);
+    expect(historicalAttemptSchema.safeParse(attempt({
+      turnover_value: { numerator: "-1", denominator: "1" },
+    })).success).toBe(false);
+    // A recorded net equity is a positive valuation.
+    expect(historicalAttemptSchema.safeParse(attempt({
+      net_equity: { numerator: "0", denominator: "1" },
+    })).success).toBe(false);
+    expect(historicalAttemptSchema.safeParse(attempt({
+      net_equity: { numerator: "-5", denominator: "1" },
     })).success).toBe(false);
   });
 
