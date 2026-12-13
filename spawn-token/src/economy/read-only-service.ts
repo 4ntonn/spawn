@@ -120,21 +120,52 @@ async function body(request:Request):Promise<Record<string,unknown>> {
 // if unencoded, and a genuinely encoded one fails later as malformed JSON.
 // An absent label stays accepted: existing internal callers may construct
 // the request without headers, and only a contradicting label is refused.
+// RFC 9110 section 5.6.2: a parameter is name "=" (token / quoted-string),
+// and parameter names are case-insensitive. A malformed or repeated
+// parameter is ambiguous — another parser in the path may read a different
+// charset than this one — so it fails closed instead of being silently
+// skipped, as in the commissioning and external-work copies of this check.
+const PARAM_TOKEN=/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const PARAM_QUOTED=/^"(?:[\t !#-\[\]-~\u0080-\u00ff]|\\[\t !-~\u0080-\u00ff])*"$/;
+function splitMediaTypeParams(header:string):string[]|null {
+ const parts:string[]=[];let current='',inQuotes=false;
+ for(let index=0;index<header.length;index++){
+  const character=header[index]!;
+  if(inQuotes&&character==='\\'){
+   if(index+1>=header.length)return null;
+   current+=character+header[++index];continue;
+  }
+  if(character==='"')inQuotes=!inQuotes;
+  if(character===';'&&!inQuotes){parts.push(current);current='';continue;}
+  current+=character;
+ }
+ if(inQuotes)return null;
+ parts.push(current);return parts;
+}
 function requestLabelsPlainJson(request:Request):boolean {
  let contentType:unknown,contentEncoding:unknown;
  try{contentType=request.headers?.get('content-type');contentEncoding=request.headers?.get('content-encoding');}catch{return false;}
  if(contentEncoding)return false;
  if(contentType===null||contentType===undefined)return true;
  if(typeof contentType!=='string'||!contentType)return false;
- const [mediaType,...params]=contentType.split(';');
+ const split=splitMediaTypeParams(contentType);
+ if(!split)return false;
+ const [mediaType,...params]=split;
  if(mediaType!.trim().toLowerCase()!=='application/json')return false;
+ const seenParams=new Set<string>();
  for(const param of params){
   const trimmed=param.trim();if(!trimmed)continue;
   const eq=trimmed.indexOf('=');
-  if(eq===-1){if(trimmed.toLowerCase()==='charset')return false;continue;}
-  if(trimmed.slice(0,eq).trim().toLowerCase()!=='charset')continue;
-  let value=trimmed.slice(eq+1).trim();
-  if(value.length>=2&&value.startsWith('"')&&value.endsWith('"'))value=value.slice(1,-1);
+  if(eq===-1)return false;
+  const key=trimmed.slice(0,eq).trim().toLowerCase();
+  const rawValue=trimmed.slice(eq+1).trim();
+  if(!PARAM_TOKEN.test(key)||seenParams.has(key))return false;
+  seenParams.add(key);
+  if(!PARAM_TOKEN.test(rawValue)&&!PARAM_QUOTED.test(rawValue))return false;
+  if(key!=='charset')continue;
+  let value=rawValue;
+  if(value.length>=2&&value.startsWith('"')&&value.endsWith('"'))value=value.slice(1,-1).replace(/\\(.)/g,'$1');
+  if(!value)return false;
   try{if(new TextDecoder(value).encoding!=='utf-8')return false;}catch{return false;}
  }
  return true;
