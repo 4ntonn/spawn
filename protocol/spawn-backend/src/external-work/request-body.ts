@@ -116,7 +116,17 @@ export async function boundedBytes(
   let size = 0;
   try {
     for (;;) {
-      const item = await reader.read();
+      let item: ReadableStreamReadResult<Uint8Array>;
+      try {
+        item = await reader.read();
+      } catch {
+        // A stream that errors mid-body (a client disconnect, an aborted
+        // upstream reply) is a malformed body like every other refusal
+        // here: fail closed with the DomainError instead of leaking the
+        // raw stream error to the route.
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
       if (!item || typeof item !== "object") {
         cancelReader(reader);
         throw new DomainError("INVALID_EXTERNAL_BODY", 422);
