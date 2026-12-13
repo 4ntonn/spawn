@@ -199,25 +199,16 @@ function terminalPost(
 ): boolean {
   if (!targets?.length) return false;
   // A cancelled post is finished, as export cleanup already treats it:
-  // the publisher moves no target out of "cancelled".
+  // the publisher moves no target out of "cancelled". A failed target can
+  // still be retried, so "failed" and "partially_published" posts are not
+  // terminal either: the export they reference must stay retained, exactly
+  // as finished() in export-cleanup.ts already holds it.
   if (status === "cancelled")
     return targets.every((target) => target.status === "cancelled");
-  if (
-    !targets.every(
-      (target) => target.status === "published" || target.status === "failed",
-    )
-  )
-    return false;
-  const published = targets.filter(
-    (target) => target.status === "published",
-  ).length;
-  return status === "published"
-    ? published === targets.length
-    : status === "failed"
-      ? published === 0
-      : status === "partially_published" &&
-        published > 0 &&
-        published < targets.length;
+  return (
+    status === "published" &&
+    targets.every((target) => target.status === "published")
+  );
 }
 // Ordinal ID order: localeCompare would make the identity hash depend on the
 // host locale, and some locales ignore "-"/"_" so tied IDs keep input order.
