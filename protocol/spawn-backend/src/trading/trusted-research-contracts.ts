@@ -170,7 +170,14 @@ export const researchAccessSchema = z.object({
   registration_hash: researchHash, allocation_id: researchHash,
   phase: z.enum(["registered", "training", "fit_frozen", "calibration", "final_claimed", "complete", "failed", "stale"]),
   fit_hash: researchHash.nullable(), final_claim_hash: researchHash.nullable(),
-}).strict();
+}).strict().refine(v =>
+    v.phase === "failed" || v.phase === "stale" ||
+  ((v.phase === "registered" || v.phase === "training")
+     ? v.fit_hash === null && v.final_claim_hash === null
+   : (v.phase === "fit_frozen" || v.phase === "calibration")
+     ? v.fit_hash !== null && v.final_claim_hash === null
+   : v.fit_hash !== null && v.final_claim_hash !== null),
+  "Research access phase must match its fit and final claim hashes");
 export type ResearchAccess = z.infer<typeof researchAccessSchema>;
 export const researchFinalClaimSchema = z.object({
   job_id: researchId, dataset_id: researchId, dataset_hash: researchHash,
