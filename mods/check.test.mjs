@@ -742,6 +742,37 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(emptyThenRealIdat.status, 0, emptyThenRealIdat.stderr);
     rmSync(join(modDir, "preview.png"));
+    const textChunk = Buffer.from([
+      0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x6b, 0, 0x76, 0xcb, 0x04, 0xf3, 0x90,
+    ]);
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        textChunk,
+        validPng.subarray(validPng.length - 12),
+      ]),
+    );
+    const textAfterIdat = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(textAfterIdat.status, 0, textAfterIdat.stderr);
+    rmSync(join(modDir, "preview.png"));
+    writeFileSync(
+      join(modDir, "preview.png"),
+      Buffer.concat([
+        validPng.subarray(0, validPng.length - 12),
+        textChunk,
+        emptyIdat,
+        validPng.subarray(validPng.length - 12),
+      ]),
+    );
+    const splitIdat = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(splitIdat.status, 1, splitIdat.stdout);
+    assert.match(splitIdat.stderr, /preview[.]png: preview image must be a PNG file/);
+    rmSync(join(modDir, "preview.png"));
     // A VP8X canvas header with no VP8/VP8L image chunk after it
     // carries no image data.
     const vp8xOnly = Buffer.from([
