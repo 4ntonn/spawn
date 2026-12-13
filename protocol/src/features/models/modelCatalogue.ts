@@ -65,6 +65,13 @@ const nonBlankVisible = z
   .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
     message: "Must not be empty or whitespace-only",
   });
+// Record keys are validated without transforming them: trimming a key
+// would silently collapse two distinct keys (e.g. "default" and
+// " default ") into one entry, dropping a recommendation.
+const nonBlankVisibleKey = z.string().refine(
+  (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+  { message: "Must not be empty or whitespace-only" },
+);
 // Retained reasons keep the reader's previous shape; blank-rendering text
 // gets a display fallback without rejecting healthy rows in the snapshot.
 const nonBlankReason = z
@@ -129,7 +136,7 @@ export const modelOptionsSchema = z
           ),
       }),
     ),
-    recommendations: z.record(nonBlankVisible, modelRecommendationSchema).optional(),
+    recommendations: z.record(nonBlankVisibleKey, modelRecommendationSchema).optional(),
   })
   .superRefine((value, context) => {
     const modelIds = new Set(value.models.map((model) => model.model_selection_id));

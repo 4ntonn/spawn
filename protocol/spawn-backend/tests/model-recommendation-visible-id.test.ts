@@ -86,4 +86,32 @@ describe("model recommendation identifier visibility", () => {
       ).success,
     ).toBe(true);
   });
+
+  it("keeps distinct padded recommendation keys as separate entries", () => {
+    const parsed = modelOptionsSchema.safeParse(
+      makeOptions({
+        default: {
+          recommended_model_id: "openai/gpt-5",
+          alternative_model_ids: [],
+        },
+        " default ": {
+          recommended_model_id: null,
+          alternative_model_ids: [],
+        },
+      }),
+    );
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(Object.keys(parsed.data.recommendations ?? {}).sort()).toEqual([
+        " default ",
+        "default",
+      ]);
+      expect(
+        parsed.data.recommendations?.default.recommended_model_id,
+      ).toBe("openai/gpt-5");
+      expect(
+        parsed.data.recommendations?.[" default "].recommended_model_id,
+      ).toBeNull();
+    }
+  });
 });
