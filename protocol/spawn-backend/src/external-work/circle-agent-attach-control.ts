@@ -14,15 +14,27 @@ export interface CircleAttachHost {
   rpc(network: WalletEnrollment["network"], method: string, params: readonly unknown[]): Promise<unknown>;
 }
 
+function ownChallengeField(challenge: unknown, key: "nonce" | "expires"): unknown {
+  check(challenge !== null && typeof challenge === "object", "WALLET_CHALLENGE_INVALID");
+  let desc: PropertyDescriptor | undefined;
+  try { desc = Object.getOwnPropertyDescriptor(challenge, key); }
+  catch { check(false, "WALLET_CHALLENGE_INVALID"); }
+  check(desc && desc.enumerable && "value" in desc, "WALLET_CHALLENGE_INVALID");
+  return desc.value;
+}
+
 export type AttachChallenge = { nonce: string; expires: number };
 export function attachMessage(row: WalletEnrollment, challenge: AttachChallenge) {
+  const nonce = ownChallengeField(challenge, "nonce");
+  const expires = ownChallengeField(challenge, "expires");
   check(
-    typeof challenge?.nonce === "string" &&
-      challenge.nonce.length > 0 &&
-      !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(challenge.nonce) &&
-      Number.isSafeInteger(challenge.expires) &&
-      challenge.expires > 0 &&
-      challenge.expires <= 8.64e15,
+    typeof nonce === "string" &&
+      nonce.length > 0 &&
+      !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(nonce) &&
+      typeof expires === "number" &&
+      Number.isSafeInteger(expires) &&
+      expires > 0 &&
+      expires <= 8.64e15,
     "WALLET_CHALLENGE_INVALID",
   );
   return [
@@ -32,7 +44,7 @@ export function attachMessage(row: WalletEnrollment, challenge: AttachChallenge)
     "Installation epoch: " + row.epoch, "Provider account: " + row.accountRef,
     "Network: " + row.network, "Wallet set: " + row.setId, "Wallet ID: " + row.walletId,
     "Address: " + row.address, "Enrollment: " + row.intentId,
-    "Challenge: " + challenge.nonce, "Expires: " + new Date(challenge.expires).toISOString(),
+    "Challenge: " + nonce, "Expires: " + new Date(expires).toISOString(),
   ].join("\n");
 }
 
