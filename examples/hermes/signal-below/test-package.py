@@ -41,6 +41,23 @@ with tempfile.TemporaryDirectory() as tmp:
     candidate=tmp/'candidate.zip'
     subprocess.run(['python3',str(root/'build.py'),'--mode','candidate','--art',str(root/'fixture-art.json'),'--art-receipt',str(arp),'--qa-receipt',str(qrp),'--output',str(candidate)],check=True,capture_output=True)
     with zipfile.ZipFile(candidate) as z:assert json.loads(z.read('TEST-REPORT.json'))['provenance']['verification'].startswith('Structural consistency only')
+    # Naming an input as the output must refuse instead of destroying the
+    # evidence it just packaged, directly or through a symlink/hard-link alias.
+    receipt_bytes=arp.read_bytes();alias=tmp/'receipt-alias.json';alias.symlink_to(arp)
+    hard_link=tmp/'receipt-hard-link.json';hard_link.hardlink_to(arp)
+    for output in (arp,alias,hard_link):
+        refused=subprocess.run(['python3',str(root/'build.py'),'--mode','candidate','--art',str(root/'fixture-art.json'),'--art-receipt',str(arp),'--qa-receipt',str(qrp),'--output',str(output)],capture_output=True,text=True)
+        assert refused.returncode!=0 and 'must not overwrite' in refused.stderr,refused.stderr
+        assert arp.read_bytes()==receipt_bytes
+    # Checked-in build/test inputs must refuse as --output even when
+    # candidate mode is given custom art/receipt inputs.
+    for name in ("CONTROLS.txt","test.mjs","test-runtime.mjs","package.json",
+                 "fixture-art.json","fixture-art-receipt.json",
+                 "fixture-qa-receipt.json"):
+        refused=subprocess.run(["python3",str(root/"build.py"),"--mode","candidate",
+            "--art",str(arp),"--art-receipt",str(arp),"--qa-receipt",str(qrp),
+            "--output",str(root/name)],capture_output=True,text=True)
+        assert refused.returncode!=0 and "must not overwrite" in refused.stderr,(name,refused.stderr)
     if args.output_dir:(args.output_dir/'exact-final-source.zip').write_bytes(candidate.read_bytes())
     cases=[]
     v=copy.deepcopy(qr);v['children'][0]['state']='awaiting_result_review';cases.append(v)

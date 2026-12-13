@@ -184,7 +184,13 @@ export function checkManifest(m, at = "mod.json") {
 // non-zero 14-bit width/height). Anything else is a payload no WebP
 // decoder can render, however well-formed the RIFF framing around it is.
 function webpImageChunkOk(type, data, length) {
-  if (type === "VP8L") return length >= 1 && data[0] === 0x2f;
+  // The VP8L header is 5 bytes: the 0x2f signature, 14-bit width-1 and
+  // height-1, the alpha hint bit, and a 3-bit version that must be 0
+  // (the top 3 bits of byte 4). A shorter payload names no image size,
+  // and a nonzero version is an error every decoder must refuse, so
+  // neither is image data.
+  if (type === "VP8L")
+    return length >= 5 && data.length >= 5 && data[0] === 0x2f && (data[4] & 0xe0) === 0;
   if (type !== "VP8 " || length < 10 || data.length < 10) return false;
   return (data[0] & 1) === 0 &&
     data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
@@ -204,6 +210,16 @@ async function manifests(errors) {
       errors.push(`${entry.name}: mod manifests belong in mods/<id>/mod.json, not directly in mods/`);
     else if (entry.isFile() && ["preview.png", "preview.webp"].includes(entry.name))
       errors.push(`${entry.name}: preview images belong in mods/<id>/, not directly in mods/`);
+    // Any other regular file at the root is never collected either: a
+    // "cover.png" preview under the wrong name, or a stray notes file,
+    // would pass the scan without ever publishing or being checked.
+    // Only the directory's own README and checker belong here, like
+    // backrooms/check.mjs reports every non-proposal file. A FIFO,
+    // socket or device is none of the above and is skipped the same way.
+    else if (entry.isFile() && !["README.md", "check.mjs", "check.test.mjs"].includes(entry.name))
+      errors.push(`${entry.name}: only mod folders, README.md and the checker belong in mods/`);
+    else if (!entry.isFile())
+      errors.push(`${entry.name}: only mod folders, README.md and the checker belong in mods/`);
   }
   return out.sort();
 }
@@ -264,6 +280,9 @@ async function main() {
       let header = Buffer.alloc(0);
       let hasPngIdat = false;
       let hasPngPlte = false;
+      let pngPlteCount = 0;
+      let pngPlteLength = 0;
+      let hasPngDuplicateIhdr = false;
       let hasWebpImageChunk = false;
       let tail = Buffer.alloc(0);
       let size = 0;
@@ -312,16 +331,36 @@ async function main() {
               // The complete chunk (header, declared data, CRC) must end
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) break;
+              const chunkType = chunk.toString("ascii", 4, 8);
+              // IEND ends the PNG datastream: an IDAT after it is outside
+              // the image, so it cannot supply the image data required
+              // above, however the file ends.
+              if (chunkType === "IEND") break;
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
-              if (chunk.toString("ascii", 4, 8) === "PLTE" &&
-                  chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
-                hasPngPlte = true;
+              // PNG allows exactly one IHDR, as the first chunk (already
+              // checked above): a second one anywhere before the closing
+              // IEND, before or after IDAT, is not a renderable preview.
+              // Keep walking past IDAT so a duplicate after it is seen too.
+              if (chunkType === "IHDR") {
+                hasPngDuplicateIhdr = true;
               }
-              if (chunkLength > 0 && chunk.toString("ascii", 4, 8) === "IDAT") {
+              if (chunkType === "PLTE") {
+                // PNG allows at most one PLTE chunk (and it must precede the
+                // first IDAT), forbids it for color types 0 and 4, and caps
+                // its entries at 2^bitDepth for indexed color type 3; record
+                // every PLTE so the isPng conjunction below can refuse a
+                // palette that contradicts the IHDR instead of only noting a
+                // well-sized one.
+                pngPlteCount += 1;
+                pngPlteLength = chunkLength;
+                if (!hasPngIdat && chunkLength > 0 && chunkLength % 3 === 0 && chunkLength <= 768) {
+                  hasPngPlte = true;
+                }
+              }
+              if (chunkLength > 0 && chunkType === "IDAT") {
                 hasPngIdat = true;
-                break;
               }
               offset += 12 + chunkLength;
             }
@@ -332,12 +371,23 @@ async function main() {
           // animated WebP the image chunk is not at the top level: it sits
           // inside an ANMF frame chunk, after the 16-byte frame header
           // (and an optional ALPH subchunk), so descend into ANMF too.
+          // The VP8X payload is exactly 10 bytes (flags, reserved bytes
+          // and the canvas size); a chunk naming any other length is not
+          // a VP8X header a decoder can read, whatever follows it.
+          // Frame data only counts for an animated image, though: RFC 9649
+          // requires the VP8X Animation flag and an ANIM chunk (the
+          // 6-byte background colour + loop count) before the frames.
+          // With the flag clear a decoder ignores ANIM/ANMF, so a still
+          // image whose only image data sits in ANMF renders nothing.
           if (
             preview.name === "preview.webp" &&
             header.length >= 20 &&
-            header.toString("ascii", 12, 16) === "VP8X"
+            header.toString("ascii", 12, 16) === "VP8X" &&
+            header.readUInt32LE(16) === 10
           ) {
             const vp8xLength = header.readUInt32LE(16);
+            const animationFlag = (header[20] & 0x02) !== 0;
+            let sawAnim = false;
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
               const chunk = await readAt(offset, 8);
@@ -352,7 +402,8 @@ async function main() {
                   break;
                 }
               }
-              if (chunkType === "ANMF" && chunkLength >= 16) {
+              if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
+              if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
                 const frameEnd = offset + 8 + chunkLength;
                 let subOffset = offset + 8 + 16;
                 while (subOffset + 8 <= frameEnd) {
@@ -390,8 +441,16 @@ async function main() {
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        hasPngIdat &&
+        hasPngIdat && !hasPngDuplicateIhdr &&
         (header[25] !== 3 || hasPngPlte) &&
+        pngPlteCount <= 1 &&
+        (pngPlteCount === 0 ||
+          (pngPlteLength > 0 &&
+            pngPlteLength % 3 === 0 &&
+            pngPlteLength <= 768 &&
+            header[25] !== 0 &&
+            header[25] !== 4 &&
+            (header[25] !== 3 || pngPlteLength / 3 <= 2 ** header[24]))) &&
         header.readUInt32BE(16) > 0 && header.readUInt32BE(16) < 0x80000000 &&
         header.readUInt32BE(20) > 0 && header.readUInt32BE(20) < 0x80000000 &&
         (pngBitDepths[header[25]] ?? []).includes(header[24]) &&
@@ -404,7 +463,11 @@ async function main() {
         header.readUInt32LE(16) > 0 &&
         20 + header.readUInt32LE(16) <= size &&
         (webpImageChunkOk(header.toString("ascii", 12, 16), header.subarray(20), header.readUInt32LE(16)) ||
-          (header.toString("ascii", 12, 16) === "VP8X" && hasWebpImageChunk));
+          // The VP8X payload is fixed by the WebP spec at exactly 10 bytes
+          // (flags, reserved, canvas width-1 and height-1): a shorter chunk
+          // carries no canvas size and a longer one is not a VP8X header a
+          // decoder accepts, however valid the image chunk after it is.
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }

@@ -129,13 +129,38 @@ function requirePlainObject(raw: unknown, code: string): asserts raw is Record<s
   if (!isPlainObject(raw)) throw new Error(code);
 }
 
-/** Stable JSON: object keys sorted recursively, so digests are reproducible. */
+/** Stable JSON: object keys sorted recursively, so digests are reproducible.
+ * Bounded like the contracts.ts canonicalJson (fixed by #1390): depth at most
+ * 32 and a 1,000,000-unit output budget, so a provider-supplied value nested
+ * thousands deep — or a shared-object DAG — cannot throw a raw RangeError
+ * out of inspect()/digest paths that promise typed MonidAdapterError
+ * failures. A value past either bound is malformed provider data. */
 export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`;
+  let budget = 1_000_000;
+  const charge = (units: number): void => {
+    budget -= units;
+    if (budget < 0) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON size bound.');
+    }
+  };
+  const encode = (input: unknown, depth: number): string => {
+    if (depth > 32) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid value exceeds the canonical JSON depth bound.');
+    }
+    charge(1);
+    if (typeof input === 'string') charge(input.length);
+    if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
+    if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
+    const record = input as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return `{${keys
+      .map((key) => {
+        charge(key.length);
+        return `${JSON.stringify(key)}:${encode(record[key], depth + 1)}`;
+      })
+      .join(',')}}`;
+  };
+  return encode(value, 0);
 }
 
 export function sha256Digest(value: string): string {
@@ -366,8 +391,8 @@ export const monidRunResultSchema = v.variant('kind', [
     costMinor: v.optional(moneyMinor),
     currency: v.optional(v.literal('USD')),
     billedUnits: v.optional(v.pipe(v.number(), v.minValue(0))),
-    resultCount: v.optional(v.pipe(v.number(), v.minValue(0))),
-    stoppable: v.boolean(),
+    resultCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -375,7 +400,7 @@ export const monidRunResultSchema = v.variant('kind', [
     runId: shortText(64),
     status: v.literal('BLOCKED'),
     reason: v.optional(longText(2048)),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -389,7 +414,7 @@ export const monidRunResultSchema = v.variant('kind', [
     kind: v.literal('timed-out'),
     runId: shortText(64),
     status: v.literal('TIMED_OUT'),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
@@ -397,14 +422,14 @@ export const monidRunResultSchema = v.variant('kind', [
     runId: shortText(64),
     status: v.literal('FAILED'),
     providerError: v.optional(v.unknown()),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
   v.strictObject({
     kind: v.literal('stopped'),
     runId: shortText(64),
     status: v.literal('STOPPED'),
-    stoppable: v.boolean(),
+    stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
 ]);
@@ -559,6 +584,13 @@ export class MonidHttpAdapter {
     requirePlainObject(json, 'MONID_MALFORMED_RESPONSE');
     if (!Array.isArray(json['items']) || typeof json['total'] !== 'number' || !Number.isInteger(json['total']) || json['total'] < 0) {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid discover response has no items/total.');
+    }
+    // The request asked for at most `limit` cards: a response carrying more
+    // is malformed, not a longer page. Without this a provider controls how
+    // many cards (each keeping its raw payload) the caller normalizes and
+    // holds, no matter how small a limit the room asked for.
+    if (json['items'].length > limit) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid discover response has more items than the requested limit.');
     }
     const cards: MonidDiscoveredEndpoint[] = [];
     for (const [index, rawCard] of json['items'].entries()) {

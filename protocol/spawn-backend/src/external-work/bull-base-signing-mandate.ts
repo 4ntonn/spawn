@@ -39,6 +39,25 @@ type Pin = z.infer<typeof pinSchema>;
 type Row = { grant_id: string; request_id: string; expires_at_ms: number; pin: string; pin_digest: string; revoked_at_ms: number | null };
 function check(ok: unknown, code = "BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED"): asserts ok { assert(ok, code, 409); }
 
+function snapshotRequest(raw: unknown): Request {
+  check(raw !== null && typeof raw === "object" && !Array.isArray(raw));
+  const snap: Record<string, unknown> = {};
+  let keys: (string | symbol)[];
+  try { keys = Reflect.ownKeys(raw); } catch {
+    throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+  }
+  for (const key of keys) {
+    check(typeof key === "string");
+    let desc: PropertyDescriptor | undefined;
+    try { desc = Object.getOwnPropertyDescriptor(raw, key); } catch {
+      throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+    }
+    check(desc && desc.enumerable && "value" in desc);
+    Object.defineProperty(snap, key, { value: desc.value, enumerable: true, writable: true, configurable: true });
+  }
+  return snap as Request;
+}
+
 function binding(order: BullOrder, request: Request, now: number) {
   const terms = order.terms;
   const { request_id, ...body } = request;
@@ -141,15 +160,16 @@ export class BaseBullSigningMandates<Subject> {
     } catch { throw new DomainError("BULL_WALLET_MANDATE_CORRUPT", 500); }
   }
   private resolve(subject: Subject, grantId: string, request: Request): Pin {
-    const initial = this.orders.read(request.order_id);
+    const snap = snapshotRequest(request);
+    const initial = this.orders.read(snap.order_id);
     check(initial);
-    binding(initial, request, this.now());
-    const scope = scopeSchema.parse(this.authority.resolve(subject, grantId, Object.freeze({ ...request })));
-    const order = this.orders.read(request.order_id);
+    binding(initial, snap, this.now());
+    const scope = scopeSchema.parse(this.authority.resolve(subject, grantId, Object.freeze({ ...snap })));
+    const order = this.orders.read(snap.order_id);
     check(order && hash(order) === hash(initial));
     const now = this.now();
-    const expected = binding(order, request, now);
-    check(scope.grantId === grantId && scope.requestId === request.request_id && scope.orderDigest === order.order_digest &&
+    const expected = binding(order, snap, now);
+    check(scope.grantId === grantId && scope.requestId === snap.request_id && scope.orderDigest === order.order_digest &&
       scope.ownerId === expected.ownerId && scope.wallet === expected.wallet && scope.expiresAtMs > now &&
       (expected.installationId !== null ? scope.installationId === expected.installationId :
         scope.installationId !== order.terms.buyer_installation && scope.installationId !== order.terms.seller_installation));

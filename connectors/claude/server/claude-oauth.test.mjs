@@ -429,6 +429,24 @@ test("fetch failures, non-JSON, oversize and HTTP errors are refused", async () 
   await rejects(throwing.resolveMetadataClient(HOSTED_ID), "invalid_client");
 });
 
+test("a metadata document with duplicate JSON keys is refused", async () => {
+  // JSON.parse keeps only the last duplicate, so a document carrying two
+  // client_id (or redirect_uris) values would be validated as the second
+  // while a reader that keeps the first sees a different client — the
+  // same parser differential rejectDuplicateParams refuses for request
+  // parameters. The valid value is second in both bodies, so plain
+  // JSON.parse would resolve them.
+  const bodies = [
+    '{"client_id":"https://claude.ai/other",' + JSON.stringify(hostedDoc()).slice(1),
+    '{"redirect_uris":["https://evil.example/cb"],' + JSON.stringify(hostedDoc()).slice(1),
+  ];
+  for (const body of bodies) {
+    const res = new Response(body, { headers: { "content-type": "application/json" } });
+    const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: res }) });
+    await rejects(oauth.resolveMetadataClient(HOSTED_ID), "invalid_client");
+  }
+});
+
 test("a metadata body of unbounded empty chunks is refused as too large", async () => {
   const stream = new ReadableStream({
     start(controller) {
@@ -598,7 +616,7 @@ test("redirectUriMatches only relaxes the port for loopback hosts", () => {
 
 test("token endpoint: CIMD clients are public, need a verifier and a matching resource", async () => {
   const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
-  const base = { client_id: HOSTED_ID, grant_type: "authorization_code", code: "c", code_verifier: "v", redirect_uri: CLAUDE_HOSTED_CALLBACK };
+  const base = { client_id: HOSTED_ID, grant_type: "authorization_code", code: "c", code_verifier: "a".repeat(43), redirect_uri: CLAUDE_HOSTED_CALLBACK };
   assert.equal((await oauth.validateTokenClient(base)).clientId, HOSTED_ID);
   assert.equal(
     (await oauth.validateTokenClient({ client_id: HOSTED_ID, grant_type: "refresh_token", refresh_token: "r" })).clientId,
@@ -607,6 +625,17 @@ test("token endpoint: CIMD clients are public, need a verifier and a matching re
   await rejects(oauth.validateTokenClient({ ...base, client_secret: "s" }), "invalid_client");
   await rejects(oauth.validateTokenClient(base, new Headers({ authorization: "Basic eDp5" })), "invalid_client");
   await rejects(oauth.validateTokenClient({ ...base, code_verifier: "" }), "invalid_grant");
+  // RFC 7636 section 4.1: a verifier is 43-128 unreserved characters. A
+  // shorter one can still hash to the canonical S256 challenge the
+  // authorize step accepted, so presence alone would let a guessable
+  // verifier redeem the code; an overlong or non-unreserved one can never
+  // be the verifier a conforming client generated.
+  for (const verifier of ["v", "a".repeat(42), "a".repeat(129), `${"a".repeat(42)}+`, `${"a".repeat(42)}/`, `${"a".repeat(42)}=`]) {
+    await rejects(oauth.validateTokenClient({ ...base, code_verifier: verifier }), "invalid_grant");
+  }
+  for (const verifier of ["a".repeat(43), "A0-._~".repeat(21) + "ab", "a".repeat(128)]) {
+    assert.equal((await oauth.validateTokenClient({ ...base, code_verifier: verifier })).clientId, HOSTED_ID);
+  }
   await rejects(oauth.validateTokenClient({ ...base, grant_type: "client_credentials" }), "unauthorized_client");
   await rejects(oauth.validateTokenClient({ ...base, resource: "https://elsewhere.example" }), "invalid_target");
 });

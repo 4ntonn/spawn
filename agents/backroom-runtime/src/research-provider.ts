@@ -110,7 +110,8 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
         result.output_hash === await sha256(result.output) &&
         // The binding caps this single funded call; a reply reporting more
         // output tokens than the cap cannot describe the authorized call.
-        result.output_tokens <= binding.max_output_tokens, 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
+        result.output_tokens <= binding.max_output_tokens &&
+        result.input_tokens <= 131_072, 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
       requireCondition(!signalAborted(signal), 'NATIVE_RESEARCH_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
       const message: AssistantMessage = {

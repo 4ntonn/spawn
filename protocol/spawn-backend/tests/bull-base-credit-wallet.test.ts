@@ -208,4 +208,56 @@ describe("deferred-credit sign-only wallet journal", () => {
     const badMandate: BullBaseCreditMandate = { allows: () => true, signOnly: async () => "0x02ff" };
     await expect(credit.sign(id, badMandate, pool, f.rpc)).rejects.toThrow("BULL_CREDIT_SIGNATURE_MISMATCH");
   });
+
+  it("snapshots gas own data properties once in prepare and rejects getter TOCTOU, null/undefined, extra keys, and hidden/symbol keys", async () => {
+    await defer();
+
+    // Mutating gas.nonce getter: on unpatched code, build() reads gas.nonce to build the
+    // unsigned tx while prepare() re-reads gas.nonce for requireUnusedBullWalletNonce and
+    // SQL INSERT, corrupting the persisted row.
+    let reads = 0;
+    const toctouGas = {
+      gas_limit: claimGas.gas_limit,
+      max_fee_per_gas_wei: claimGas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: claimGas.max_priority_fee_per_gas_wei,
+      get nonce() {
+        reads++;
+        return reads <= 5 ? claimGas.nonce : claimGas.nonce + 1;
+      },
+    };
+    expect(() => credit.prepare(id, toctouGas, "0", mandate)).toThrow("BULL_CREDIT_WALLET_GAS_MISMATCH");
+    expect(reads).toBe(0);
+    expect(credit.read(id)).toBeNull();
+
+    // Throwing getter must be rejected without invoking it.
+    let threw = false;
+    const throwingGas = {
+      gas_limit: claimGas.gas_limit,
+      max_fee_per_gas_wei: claimGas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: claimGas.max_priority_fee_per_gas_wei,
+      get nonce(): number {
+        threw = true;
+        throw new Error("getter exploded");
+      },
+    };
+    expect(() => credit.prepare(id, throwingGas, "0", mandate)).toThrow("BULL_CREDIT_WALLET_GAS_MISMATCH");
+    expect(threw).toBe(false);
+
+    // Null/undefined, arrays, extra keys, non-enumerable keys, and symbol keys must fail closed.
+    const extraGas = { ...claimGas, extra: 1 };
+    const hiddenGas = { ...claimGas };
+    Object.defineProperty(hiddenGas, "hidden", { value: 1, enumerable: false });
+    const symGas = { ...claimGas, [Symbol("s")]: 1 };
+
+    for (const badGas of [null, undefined, [], extraGas, hiddenGas, symGas]) {
+      expect(() =>
+        credit.prepare(id, badGas as unknown as typeof claimGas, "0", mandate),
+      ).toThrow("BULL_CREDIT_WALLET_GAS_MISMATCH");
+      expect(credit.read(id)).toBeNull();
+    }
+
+    // Valid plain gas control succeeds cleanly.
+    const valid = credit.prepare(id, { ...claimGas }, "0", mandate);
+    expect(credit.read(id)?.request.request_id).toBe(valid.request_id);
+  });
 });

@@ -6,6 +6,7 @@ import type { BullBaseRpc } from "./bull-base-funding";
 import type { BullBaseGas } from "./bull-base-signed";
 import {
   prepareBaseBullSettlementRequest,
+  snapshotBaseBullSettlementGas,
   verifyBaseBullSettlementSignature,
   type BullBaseSettlementRequest,
 } from "./bull-base-settlement-signed";
@@ -129,20 +130,21 @@ export class BullBaseSettlementWalletJournal {
   prepare(id: string, kind: BullSettlementKind, gas: BullBaseGas, additionalFeeBoundWei: string,
     mandate: BullBaseSettlementMandate) {
     return this.tx(() => {
+      const safeGas = snapshotBaseBullSettlementGas(gas);
       const order = this.orders.read(id);
       check(order, "BULL_ORDER_NOT_FOUND");
       const old = this.entry(id);
       const projected = old ? this.prePinOrder(order, old, decoded(old)) : order;
-      const request = prepareBaseBullSettlementRequest(projected, kind, gas, additionalFeeBoundWei,
+      const request = prepareBaseBullSettlementRequest(projected, kind, safeGas, additionalFeeBoundWei,
         this.buyer, Math.floor(this.now() / 1000));
       this.allowed(mandate, request);
       if (old) {
         check(decoded(old).request_id === request.request_id, "BULL_ORIGINAL_SETTLEMENT_REQUIRED");
         return request;
       }
-      requireUnusedBullWalletNonce(this.sql, request.sender, gas.nonce);
+      requireUnusedBullWalletNonce(this.sql, request.sender, safeGas.nonce);
       this.sql.exec("INSERT INTO bull_settlement_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",
-        id, request.sender, gas.nonce, JSON.stringify(request));
+        id, request.sender, safeGas.nonce, JSON.stringify(request));
       return request;
     });
   }

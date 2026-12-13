@@ -16,7 +16,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/autonomous-contracts.ts",
-      "git_blob_sha1": "cd63cfceda3ddeb3564cb8255a1c332e60cd92a8"
+      "git_blob_sha1": "95cc2045cc984ad4aa120a751c9f82a424950664"
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",
@@ -24,11 +24,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/domain.ts",
-      "git_blob_sha1": "5f72e67cd992d62fe83d591aede7a2c82b936d80"
+      "git_blob_sha1": "7bd8fcf73203c88d5635850b6727e83ffef94bb3"
     },
     {
       "path": "protocol/spawn-backend/src/trading/contracts.ts",
-      "git_blob_sha1": "0b72a63d5e62b2892d093008566acaa599e43b75"
+      "git_blob_sha1": "97b850ca9509a57af933f243df64b63561c5e89e"
     },
     {
       "path": "protocol/spawn-backend/src/trading/fixtures.ts",
@@ -44,11 +44,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/historical-evaluation-contracts.ts",
-      "git_blob_sha1": "29d8b33714f51217a1f4e38e70c13fbe5ec41c7f"
+      "git_blob_sha1": "a8755ae218119414957de500e8e14d71591ad076"
     },
     {
       "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
-      "git_blob_sha1": "bf1652940fc7c8b1cdd1a0fe026453747ba6733b"
+      "git_blob_sha1": "d78230d50971b75aa7096c166e52d126bd2fc743"
     },
     {
       "path": "protocol/spawn-backend/src/trading/offline-boundary.d.mts",
@@ -76,11 +76,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/research-resolution.ts",
-      "git_blob_sha1": "fb0e5ebd65d12a6b682a86873e57b6be9ad0de92"
+      "git_blob_sha1": "158452fd87825615d43a69d98a8ee0e584b783bc"
     },
     {
       "path": "protocol/spawn-backend/src/trading/trusted-research-contracts.ts",
-      "git_blob_sha1": "ff84d380b9e1c3b5e8b5351dbb22e06aae213729"
+      "git_blob_sha1": "afa149ff17ced1d5ef0e112edb5df7657c4f8dad"
     },
     {
       "path": "protocol/spawn-backend/src/trading/trusted-research-fixtures.ts",
@@ -104,7 +104,7 @@
     },
     {
       "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",
-      "git_blob_sha1": "d8314ed1956f8b2f9b3961968a528205ad4d16c9"
+      "git_blob_sha1": "6d7100f66f1d1406c3779d881f84b24020bbc75d"
     },
     {
       "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
@@ -164,7 +164,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "95eb1468e95e78f3ede426afa1311815c145d193",
+    "public_blob": "0b33e169a4fc377f7b3f40a979516482d0c408ea",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },

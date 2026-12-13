@@ -645,7 +645,7 @@ export const characterCapabilities = z
       z
         .object({
           artifact_id: id,
-          title: z.string(),
+          title: z.string().refine(hasVisibleText, "Text must contain visible characters"),
           pin: assetPin,
           origin: z.literal("uploaded").optional(),
         })
@@ -691,8 +691,8 @@ export const characterWorkflow = z
     job_id: id.nullable(),
     stopped: z.boolean(),
     result_access_allowed: z.boolean(),
-    created_at: z.string(),
-    updated_at: z.string(),
+    created_at: z.string().refine(hasVisibleText, "Text must contain visible characters"),
+    updated_at: z.string().refine(hasVisibleText, "Text must contain visible characters"),
   })
   .strict();
 export const characterJob = z
@@ -700,7 +700,7 @@ export const characterJob = z
     job_id: id,
     revision,
     kind: z.enum(["image", "video"]),
-    model: z.string().min(1),
+    model: z.string().min(1).refine(hasVisibleText, "Model must contain visible characters"),
     state: z.enum([
       "reserved",
       "submitting",
@@ -897,7 +897,7 @@ export type CharacterStop = z.infer<typeof characterStop>;
 export const characterSharedBudget = z
   .object({
     budget_id: id,
-    name: z.string(),
+    name: z.string().refine(hasVisibleText, "Text must contain visible characters"),
     room_ids: z.array(id),
     limit_micro_usd: positiveAmount,
   })

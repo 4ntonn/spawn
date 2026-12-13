@@ -1,6 +1,26 @@
 import { z } from "zod";
 import { creatorDefinition } from "./creatorPipelineSchemas";
 
+// A summary may be omitted (empty after trimming stays allowed), but a
+// non-empty summary made only of blank-rendering fillers (zero-width,
+// Braille blank, NEL, control, interlinear-annotation or Egyptian-format
+// characters) renders as no summary at all while storing a value
+// distinct from the empty one.
+const summaryHasVisibleCharacters = (value: string): boolean =>
+  value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0;
+const refuseBlankSummary = (
+  summary: string,
+  ctx: { addIssue: (issue: { code: "custom"; path: string[]; message: string }) => void },
+): void => {
+  if (summary.length > 0 && !summaryHasVisibleCharacters(summary)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["summary"],
+      message: "Text must contain visible characters",
+    });
+  }
+};
+
 export const CONTENT_WORKFLOW_LIMITS = {
   workflowsPerRoom: 100,
   evaluationsPerRoom: 500,
@@ -164,14 +184,17 @@ const visibleText = (max: number) =>
       message: "Text must contain visible characters",
     });
 // Tags are display labels, so two spellings that render as one tag are
-// one tag: composed/decomposed Unicode, a whitespace run, and embedded
+// one tag: composed/decomposed Unicode, a compatibility spelling
+// (fullwidth letters, a circled or keycap digit, a vulgar fraction —
+// hence NFKC, with the fraction slash U+2044 folded back to "/" and
+// the keycap mark U+20E3 stripped), a whitespace run, and embedded
 // invisible format characters must not let the same tag sit twice in
 // one list (the shot-id and question rules in roomSchemas compare
 // after NFC for the same reason). Stored entries keep the previous
 // rule below, so a retained entry is not stranded by this write rule.
 const workflowTagKey = (tag: string): string =>
   tag
-    .normalize("NFC")
+    .normalize("NFKC")
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "deep\tfried" as
     // "deepfried" instead of "deep fried".
@@ -184,12 +207,13 @@ const workflowTagKey = (tag: string): string =>
     // happens after stripping and collapsing, so
     // "hero \u200b" and "\u200b hero" key the same as "hero".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
       "",
     )
     .replace(/\s+/gu, " ")
     .trim()
-    .normalize("NFC");
+    .normalize("NFKC")
+    .replaceAll("\u2044", "/");
 const workflowTags = z
   .array(visibleText(32))
   .max(8)
@@ -231,6 +255,9 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, na
   })
   .strict()
   .superRefine((entry, ctx) => {
+    // Fresh entries refuse a blank-rendering summary; the stored reader
+    // (storedWorkflowTags) keeps the trim-only rule so it still replays.
+    if (tags === workflowTags) refuseBlankSummary(entry.summary, ctx);
     const nodeKinds = new Map(
       entry.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
@@ -272,7 +299,8 @@ export const contentWorkflowSaveCommand = z
     summary: z.string().trim().max(2_000),
     tags: workflowTags,
   })
-  .strict();
+  .strict()
+  .superRefine((command, ctx) => refuseBlankSummary(command.summary, ctx));
 export const contentWorkflowEvaluateCommand = z
   .object({
     workflow_id: id,
@@ -290,8 +318,29 @@ const storedEvaluationNotes = z.string().refine((value) => {
   const length = value.trim().length;
   return length >= 1 && length <= 2_000;
 });
+// A fresh evaluation's reviewer must name someone: an owner_id made only of
+// blank-rendering fillers (Default_Ignorable / U+2800 / White_Space / Cc /
+// U+FFF9-U+FFFB / U+13430-U+1343F, which trim() does not strip) identifies
+// no reviewer. Stored evaluations pass the previous plain rule explicitly
+// below, so a historically stored blank-rendering owner_id is still read back.
+const visibleOwnerId = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .refine(
+    (value) =>
+      value
+        .replace(
+          /[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          "",
+        )
+        .trim().length > 0,
+    { message: "Text must contain visible characters" },
+  );
 const contentWorkflowEvaluationBase = (
   notes: z.ZodType<string>,
+  ownerId: z.ZodType<string> = visibleOwnerId,
 ) =>
   z
   .object({
@@ -308,7 +357,7 @@ const contentWorkflowEvaluationBase = (
     reviewer: z
       .object({
         kind: z.literal("owner"),
-        owner_id: z.string().trim().min(1).max(200),
+        owner_id: ownerId,
       })
       .strict(),
     evidence_class: z.literal("server_recorded_run_with_manual_review"),
@@ -344,6 +393,7 @@ export const contentWorkflowEvaluation =
  * must not. Stored evaluations are returned byte for byte. */
 export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase(
   storedEvaluationNotes,
+  z.string().trim().min(1).max(200),
 );
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
@@ -452,9 +502,14 @@ export const comfyGraphInspection = z
       });
     }
     const seenClasses = new Set<string>();
-    // Class types are labels: a spelling carrying an invisible format
-    // character (annotation/Egyptian format included) renders as the
-    // same class, so it is the same entry.
+    // A class_type is a Comfy registry identifier, not a display label:
+    // the inspector groups nodes by the exact class key it emits, so a
+    // compatibility spelling (fullwidth letters, a circled digit) names
+    // a different class and must stay round-trippable through this
+    // validator — unlike workflow tags, it is not NFKC-folded. Only a
+    // spelling carrying an invisible format character (annotation/
+    // Egyptian format included) renders as the same class, so that
+    // pre-existing fold stays.
     const classKey = (value: string): string =>
       value
         .normalize("NFC")
@@ -627,20 +682,26 @@ export const contentWorkflowCatalog = z
   })
   .strict()
   .superRefine((catalog, issue) => {
-    // Catalogue ids and presets are display labels: two spellings that
-    // render as one (composed/decomposed Unicode, a whitespace run, an
-    // embedded invisible format character) are one entry, not two.
+    // Catalogue ids and presets are authored entries in the shipped
+    // catalog (native_presets are copied from CREATOR_PRESETS; no
+    // producer emits arbitrary provider/module ids for a consumer to
+    // round-trip, unlike Comfy class types above), so two spellings
+    // that render as one (composed/decomposed Unicode, a compatibility
+    // spelling such as fullwidth letters or a circled digit — hence
+    // NFKC — a whitespace run, an embedded invisible format character)
+    // are one entry, not two.
     const catalogueKey = (value: string): string =>
       value
-        .normalize("NFC")
+        .normalize("NFKC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
-          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+          /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20E3]/gu,
           "",
         )
         .replace(/\s+/gu, " ")
         .trim()
-        .normalize("NFC");
+        .normalize("NFKC")
+        .replaceAll("\u2044", "/");
     if (
       new Set(catalog.native_presets.map(catalogueKey)).size !==
       catalog.native_presets.length

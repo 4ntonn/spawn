@@ -86,7 +86,16 @@ export function isOutsideTemplate(
   outputDir,
   pathOps = { relative, isAbsolute, sep },
 ) {
-  const relation = pathOps.relative(templateDir, outputDir);
+  // APFS and NTFS are case-insensitive, and APFS is also
+  // normalization-insensitive, while canonicalPath retains the typed casing
+  // of existing components. A case- or normalization-variant spelling of
+  // the template directory is therefore the same directory there, and a
+  // lexical relative() would read an output inside it as outside, letting
+  // the template be copied into itself. Fold both sides before comparing;
+  // on a case-sensitive filesystem this only refuses an output that differs
+  // from a template ancestor by casing or normalization alone.
+  const fold = (path) => path.normalize("NFC").toLowerCase();
+  const relation = pathOps.relative(fold(templateDir), fold(outputDir));
   return Boolean(
     relation &&
       (relation === ".." ||

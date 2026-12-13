@@ -72,6 +72,17 @@ describe("blank-rendering creator proposal fields", () => {
           ]),
         );
 
+      const byInstruction = makeProposal();
+      byInstruction.instruction = bad;
+      const instructionParsed = creatorProposal.safeParse(byInstruction);
+      expect(instructionParsed.success, `instruction ${JSON.stringify(bad)}`).toBe(false);
+      if (!instructionParsed.success)
+        expect(instructionParsed.error.issues).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ path: ["instruction"] }),
+          ]),
+        );
+
       const byError = makeProposal();
       byError.error = bad;
       const errorParsed = creatorProposal.safeParse(byError);

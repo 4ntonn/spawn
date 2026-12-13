@@ -468,7 +468,8 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
     // must be the sum it claims to total, not a second, disagreeing figure
     // silently dropped in favour of the computed one.
     (raw.usage.total_tokens === undefined ||
-      raw.usage.total_tokens === raw.usage.prompt_tokens + raw.usage.completion_tokens),
+      raw.usage.total_tokens === raw.usage.prompt_tokens + raw.usage.completion_tokens) &&
+    (content.length === 0 || raw.usage.completion_tokens > 0),
   'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,

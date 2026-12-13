@@ -327,6 +327,36 @@ export const researchPreregistration = z.object({
           });
       }
     }
+    if (
+      new Set(value.matching.map((item) => item.dimension)).size !==
+      value.matching.length
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["matching"],
+        message: "matching must name each dimension exactly once",
+        params: { researchCode: "RESEARCH_MATCHING_COVERAGE" },
+      });
+    }
+    if (value.assignment.unit !== value.assignment.analysis_unit) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "analysis_unit"],
+        message: "assignment analysis_unit must match assignment unit",
+        params: { researchCode: "RESEARCH_ANALYSIS_UNIT_MISMATCH" },
+      });
+    }
+    if (
+      value.assignment.sharing_interference &&
+      value.assignment.unit === "room"
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "unit"],
+        message: "Sharing interference requires a cluster assignment unit",
+        params: { researchCode: "RESEARCH_SHARING_REQUIRES_CLUSTER" },
+      });
+    }
     const practiceHashes = new Set(
       value.tasks
         .filter((task) => task.split === "practice")
@@ -341,6 +371,34 @@ export const researchPreregistration = z.object({
           message: "Heldout task artifact must not also be a practice task",
           params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
         });
+    }
+    if (value.phase !== value.sampling.kind) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sampling", "kind"],
+        message: "sampling kind must match phase",
+        params: { researchCode: "RESEARCH_PHASE_SAMPLING_MISMATCH" },
+      });
+    }
+    if (value.sampling.kind === "confirmatory") {
+      if (
+        Date.parse(value.sampling.locked_at) > Date.parse(value.registered_at)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sampling", "locked_at"],
+          message: "Confirmatory sample size must lock by registered_at",
+          params: { researchCode: "RESEARCH_SAMPLE_SIZE_NOT_FROZEN" },
+        });
+      }
+      if (!value.tasks.some((item) => item.split === "heldout")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks"],
+          message: "A confirmatory plan must carry a heldout task",
+          params: { researchCode: "RESEARCH_HOLDOUT_REQUIRED" },
+        });
+      }
     }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
@@ -430,6 +488,21 @@ const attempt = z.object({
   // second measurement for one endpoint, which readers using find()
   // silently drop in favour of the first. Tag the issue with the domain
   // code so the record parse boundary keeps that specific refusal.
+  // One listing per evidence class: the domain validator refuses a
+  // repeated class (RESEARCH_DUPLICATE_EVIDENCE_CLASS), so the schema
+  // alone must not accept an attempt listing the same class twice.
+  const seenClasses = new Set<string>();
+  for (const [i, evidenceClass] of attempt.evidence_classes.entries()) {
+    if (seenClasses.has(evidenceClass)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["evidence_classes", i],
+        message: "Duplicate evidence class in evidence_classes",
+        params: { researchDuplicateCode: "RESEARCH_DUPLICATE_EVIDENCE_CLASS" },
+      });
+    }
+    seenClasses.add(evidenceClass);
+  }
   const seen = new Set<string>();
   for (const [i, measurement] of attempt.measurements.entries()) {
     if (seen.has(measurement.endpoint_id)) {
@@ -464,7 +537,24 @@ const resourceEntry = z.object({
   }).strict()).max(8),
   money,
   source: researchArtifactReference,
-}).strict();
+}).strict().superRefine((entry, ctx) => {
+  // One amount per usage unit: the domain validator refuses a repeated
+  // unit (RESEARCH_DUPLICATE_USAGE_UNIT), so the schema alone must not
+  // accept an entry splitting one unit across two rows, which readers
+  // using find() would silently under-count.
+  const seen = new Set<string>();
+  for (const [i, usage] of entry.usage.entries()) {
+    if (seen.has(usage.unit)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["usage", i, "unit"],
+        message: "Duplicate unit in usage",
+        params: { researchDuplicateCode: "RESEARCH_DUPLICATE_USAGE_UNIT" },
+      });
+    }
+    seen.add(usage.unit);
+  }
+});
 const analysis = z.object({
   endpoint_id: id,
   finding: z.enum(["positive", "negative", "inconclusive", "not_evaluated"]),

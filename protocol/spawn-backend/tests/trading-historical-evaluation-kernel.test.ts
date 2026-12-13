@@ -601,6 +601,9 @@ describe("synthetic resampling mechanics without inference or economic qualifica
     expect(report.cells).toHaveLength(36);
     expect(report.qualification).toEqual(RESEARCH_FIXTURE_QUALIFICATION);
     expect(() => summarize(registration, cells, fit, inference, summaries.slice(1))).toThrow("HISTORICAL_SUMMARY_MISMATCH");
+    const forged = summaries.map((summary, index) => index ? summary :
+      { ...summary, coverage_bps: summary.coverage_bps === 10000 ? 0 : 10000 });
+    expect(() => summarize(registration, cells, fit, inference, forged)).toThrow("HISTORICAL_SUMMARY_MISMATCH");
   }, 120_000);
 
   it("makes undeclared dependence unavailable and keeps the registered family unchanged", () => {
@@ -609,6 +612,23 @@ describe("synthetic resampling mechanics without inference or economic qualifica
     expect(next.state.results[0]).toMatchObject({ status: "unavailable", reason: "HISTORICAL_DEPENDENCE_UNAVAILABLE",
       conservative_p: null, inference_qualification: "unavailable", economic_claim: "unavailable" });
     expect(registration.inference.family).toEqual(HISTORICAL_FAMILY);
+  });
+});
+
+describe("superseded revision availability", () => {
+  it("resolves when a selected revision supersedes one with unknown first availability", () => {
+    const fixture = pureFixture(part => {
+      for (const record of part.records) {
+        if (record.id.endsWith("ordinary-base-mark-0"))
+          record.clocks = { ...record.clocks, historical_first_available_at_ms: null, available_at_ms: null };
+      }
+    });
+    // At +10s the second mark revision is available and selected; the first
+    // revision's unknown availability must not refuse the whole cut.
+    const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
+      TRUSTED_RESEARCH_FIXTURE_TIME + 10_000);
+    expect(result.status).toBe("resolved");
+    expect(result.reason).toBeNull();
   });
 });
 

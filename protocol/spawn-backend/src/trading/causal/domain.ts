@@ -15,7 +15,19 @@ export const LIMITS = {
   derivationWork: 20000000,
 } as const;
 const time = z.number().int().nonnegative().max(8e15);
-const id = z.string().min(1).max(160);
+// Identifiers and evidence text must contain visible characters: a value
+// of only blank rendering (zero-width, Braille blank, NEL, control or
+// format controls) passes min(1) while naming no chain, mint, record or
+// claim, and distinct blank values render as the same empty label.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+const id = z
+  .string()
+  .min(1)
+  .max(160)
+  .refine(hasVisibleText, "Must contain visible text");
 export const assetSchema = z
   .object({
     chain: id,
@@ -73,7 +85,7 @@ export const recordSchema = z.discriminatedUnion("kind", [
       asset: assetSchema,
       claim_group: id,
       source: id,
-      text: z.string().max(2048),
+      text: z.string().max(2048).refine(hasVisibleText, "Must contain visible text"),
       direction: z
         .union([z.literal(-1), z.literal(0), z.literal(1)])
         .nullable(),

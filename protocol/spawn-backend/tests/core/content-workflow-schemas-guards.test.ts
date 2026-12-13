@@ -294,6 +294,20 @@ describe("contentWorkflowSchemas entry, inspection, and reviewer guards", () => 
         tags: ["promo", " promo "],
       }).success,
     ).toBe(false);
+    // Compatibility spellings read as the same tag: fullwidth letters
+    // and a keycap digit must not let one tag sit twice in the list.
+    expect(
+      contentWorkflowEntry.safeParse({
+        ...baseEntry,
+        tags: ["promo", "\uFF50\uFF52\uFF4F\uFF4D\uFF4F"],
+      }).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse({
+        ...baseSave,
+        tags: ["promo1", "promo1\uFE0F\u20E3"],
+      }).success,
+    ).toBe(false);
   });
 
   it("rejects blank-rendering-only workflow names and tags, but keeps stored entries readable", () => {

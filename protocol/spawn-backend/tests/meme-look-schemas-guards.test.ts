@@ -172,6 +172,12 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       ["Deep fried", "Deep\tfried"],
       ["STRASSE", "straße"],
       ["FFI look", "ﬃ look"],
+      ["Deep fried", "\uFF24\uFF45\uFF45\uFF50 fried"],
+      ["Look 1", "Look \u2460"],
+      // NFKC expands ½ to 1 + U+2044 + 2 and leaves the keycap
+      // enclosing mark U+20E3 behind; both still read as the plain name.
+      ["Look 1/2", "Look \u00bd"],
+      ["Look 1", "Look 1\ufe0f\u20e3"],
     ])
       expect(
         memeLookCatalogue.safeParse(catalogue(first, second)).success,

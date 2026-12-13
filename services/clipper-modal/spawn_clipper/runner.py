@@ -566,7 +566,8 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
                 str(cut),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             timeout=180,
         )
         aspect = 9 / 16 if job["aspect"] == "9:16" else 16 / 9
@@ -699,7 +700,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
                 "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
                 "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
                 "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", str(cut),
-            ], check=True, capture_output=True, timeout=180)
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
             print(f"SPAWN clip framing: {actual}", flush=True)
             subprocess.run([
@@ -708,7 +709,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
                 "-movflags", "+faststart", str(output),
-            ], check=True, capture_output=True, timeout=180)
+            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
         finally:
             cut.unlink(missing_ok=True)
             reframed.unlink(missing_ok=True)
@@ -727,7 +728,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             # can start before the whole clip has downloaded.
             "-movflags", "+faststart", str(output),
         ],
-        check=True, capture_output=True, timeout=180,
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180,
     )
 
 

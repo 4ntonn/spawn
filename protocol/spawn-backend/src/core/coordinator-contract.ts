@@ -32,6 +32,15 @@ export const maxSpecialists = Math.min(2, LIMITS.helpers);
  * specialist and one step, so the single step must do both jobs. */
 const oneStepResearchInstruction =
   "Use one researcher only. Cite supplied source IDs, flag missing evidence, never claim browsing. That single step must research the supplied sources and synthesize the final cited findings in one deliverable; no separate synthesis step fits this budget.";
+// A goal with no visible content must not reach the model: trim() does not
+// strip blank-rendering characters, so a goal of only U+2800, zero-width,
+// Hangul filler, soft hyphen, grapheme joiner or word joiner characters
+// passes a trim() gate while rendering as nothing. Same set as the
+// BLANK_RENDERING rule in commissioning/contracts.ts: Default_Ignorable
+// code points plus U+2800, which is not in that property.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const hasVisibleText = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 const identifier = z
   .string()
   .regex(/^[A-Za-z0-9_-]{1,80}$/)
@@ -334,7 +343,7 @@ export function coordinatorWorkDecisionPrompt(
   );
   const contract = coordinatorWorkDecisionContract(kind, cap, perCall);
   assert(
-    typeof goal === "string" && goal.trim().length > 0 && bytes(goal) <= 16384,
+    typeof goal === "string" && hasVisibleText(goal) && bytes(goal) <= 16384,
     "COORDINATOR_GOAL_INVALID",
     422,
   );
@@ -641,7 +650,7 @@ export function coordinatorPlanningPrompt(
     affordable < BigInt(maxSteps) ? affordable : BigInt(maxSteps),
   );
   assert(
-    typeof goal === "string" && goal.trim().length > 0 && bytes(goal) <= 16384,
+    typeof goal === "string" && hasVisibleText(goal) && bytes(goal) <= 16384,
     "COORDINATOR_GOAL_INVALID",
     422,
   );

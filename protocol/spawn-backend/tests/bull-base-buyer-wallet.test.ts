@@ -724,4 +724,83 @@ describe("Base buyer mandate and original wallet requests", () => {
     ).rejects.toThrow("BULL_WALLET_MANDATE_REQUIRED");
     expect(truthyMandate.submitWithinFeeBound).not.toHaveBeenCalled();
   });
+
+  it("snapshots gas own data properties once in prepare and rejects getter TOCTOU, null/undefined, extra keys, and hidden/symbol keys", () => {
+    // Mutating gas.nonce getter: on unpatched code, prepareBaseBullBuyerTransaction reads
+    // gas.nonce to build the unsigned tx while BullBaseBuyerWalletJournal.prepare re-reads
+    // gas.nonce for requireUnusedBullWalletNonce, peer ordering, and SQL INSERT.
+    let nonceReads = 0;
+    const toctouNonceGas = {
+      gas_limit: gas.gas_limit,
+      max_fee_per_gas_wei: gas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: gas.max_priority_fee_per_gas_wei,
+      get nonce() {
+        nonceReads++;
+        return nonceReads <= 2 ? gas.nonce : gas.nonce + 1;
+      },
+    };
+    expect(() =>
+      journal.prepare(id, "approve", toctouNonceGas, quote, "2000", mandate),
+    ).toThrow("BULL_BASE_SIGNING_MISMATCH");
+    expect(nonceReads).toBe(0);
+    expect(journal.read(id, "approve")).toBeNull();
+
+    // Mutating gas.gas_limit getter: on unpatched code, re-reading gas_limit when computing
+    // `bound` lets a smaller second read slip past BULL_AGGREGATE_GAS_LIMIT / corrupt gas_bound.
+    let limitReads = 0;
+    const toctouLimitGas = {
+      nonce: gas.nonce,
+      max_fee_per_gas_wei: gas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: gas.max_priority_fee_per_gas_wei,
+      get gas_limit() {
+        limitReads++;
+        return limitReads === 1 ? gas.gas_limit : "21000";
+      },
+    };
+    expect(() =>
+      journal.prepare(id, "approve", toctouLimitGas, quote, "2000", mandate),
+    ).toThrow("BULL_BASE_SIGNING_MISMATCH");
+    expect(limitReads).toBe(0);
+    expect(journal.read(id, "approve")).toBeNull();
+
+    // Throwing getter must be rejected without invoking it.
+    let threw = false;
+    const throwingGas = {
+      gas_limit: gas.gas_limit,
+      max_fee_per_gas_wei: gas.max_fee_per_gas_wei,
+      max_priority_fee_per_gas_wei: gas.max_priority_fee_per_gas_wei,
+      get nonce(): number {
+        threw = true;
+        throw new Error("getter exploded");
+      },
+    };
+    expect(() =>
+      journal.prepare(id, "approve", throwingGas, quote, "2000", mandate),
+    ).toThrow("BULL_BASE_SIGNING_MISMATCH");
+    expect(threw).toBe(false);
+
+    // Null/undefined, arrays, extra keys, non-enumerable keys, and symbol keys must fail closed.
+    const extraGas = { ...gas, extra: 1 };
+    const hiddenGas = { ...gas };
+    Object.defineProperty(hiddenGas, "hidden", { value: 1, enumerable: false });
+    const symGas = { ...gas, [Symbol("s")]: 1 };
+
+    for (const badGas of [null, undefined, [], extraGas, hiddenGas, symGas]) {
+      expect(() =>
+        journal.prepare(
+          id,
+          "approve",
+          badGas as unknown as typeof gas,
+          quote,
+          "2000",
+          mandate,
+        ),
+      ).toThrow("BULL_BASE_SIGNING_MISMATCH");
+      expect(journal.read(id, "approve")).toBeNull();
+    }
+
+    // Valid plain gas control succeeds cleanly.
+    const valid = journal.prepare(id, "approve", { ...gas }, quote, "2000", mandate);
+    expect(journal.read(id, "approve")?.request.request_id).toBe(valid.request_id);
+  });
 });

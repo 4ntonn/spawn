@@ -40,6 +40,13 @@ const previewSchema = z.object({
   message: z.string().min(1).max(32768), terms: termsSchema,
   deliverable: z.string().min(1).max(32768), acceptance_criteria: z.array(z.string().min(1).max(32768)).min(1).max(100),
 }).strict();
+// min(1) alone accepts a preview that renders as nothing (zero-width,
+// braille blank, interlinear annotation, Egyptian format controls): the
+// human would sign a blank message for a blank deliverable. Enforced only
+// when a new pin is claimed in create(), so an exact replay of a pin stored
+// before this rule still returns its original summary instead of stranding.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) => value.replace(BLANK_RENDERING, "").trim().length > 0;
 const nativeSchema = z.object({
   ownerId: idSchema, projectId: idSchema, epoch: z.number().int().nonnegative().safe(), approval: previewSchema,
 }).strict();
@@ -244,6 +251,11 @@ export class CircleHumanBullOrderConsent<Subject> {
         bound.assertCurrent(); this.unexpired(initial);
         let saved = this.read(key);
         if (!saved) {
+          check(
+            [initial.approval.message, initial.approval.deliverable, ...initial.approval.acceptance_criteria]
+              .every(hasVisibleText),
+            "NATIVE_BINDING_MISMATCH",
+          );
           const pin: Pin = { ...initial, schema: "spawn.bull-circle-order-consent.v1", input, enrollment: e, traceId: crypto.randomUUID() };
           this.sql.exec("INSERT INTO bull_circle_order_consents_v1(operation_key,request_id,pin,state) VALUES(?,?,?,'reserved')",
             key, hash(pin), JSON.stringify(pin));

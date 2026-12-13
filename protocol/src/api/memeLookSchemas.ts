@@ -73,12 +73,14 @@ const memeLookCatalogueObject = z
 // not Unicode full case folding ("STRASSE" and "straße" lower to
 // different strings, a word-final sigma lowers to ς while Σ lowers to
 // σ, and the Latin ligatures and long s do not lower at all), and a
-// whitespace run renders as one space in a listing. Fold exactly those
-// equivalences so "Deep  fried", "Deep\tfried" and "Deep fried" cannot
-// sit in one catalogue as three looks.
+// whitespace run renders as one space in a listing. Compatibility
+// spellings read as the same name too, so the key normalizes with NFKC:
+// a fullwidth "Ｄｅｅｐ fried" and a circled "①" are "Deep fried" and
+// "1". Fold exactly those equivalences so "Deep  fried", "Deep\tfried"
+// and "Deep fried" cannot sit in one catalogue as three looks.
 const lookNameKey = (name: string): string =>
   name
-    .normalize("NFC")
+    .normalize("NFKC")
     .toLowerCase()
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "Deep\tfried" as
@@ -93,7 +95,7 @@ const lookNameKey = (name: string): string =>
     // and collapsing) folds boundary padding such as "Deep fried \u200b"
     // and "\u200b Deep fried" onto "deep fried".
     .replace(
-      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
+      /[\p{Default_Ignorable_Code_Point}\u2800\u0000-\u001f\u007f-\u009f\uFFF9-\uFFFB\u{13430}-\u{1343F}\u20e3]/gu,
       "",
     )
     .replaceAll("ß", "ss")
@@ -106,7 +108,10 @@ const lookNameKey = (name: string): string =>
     .replaceAll("ﬄ", "ffl")
     .replaceAll("ﬅ", "st")
     .replaceAll("ﬆ", "st")
-    .normalize("NFC")
+    .normalize("NFKC")
+    // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2; the
+    // fraction slash reads as the plain slash in "1/2".
+    .replaceAll("\u2044", "/")
     .replace(/\s+/gu, " ")
     .trim();
 

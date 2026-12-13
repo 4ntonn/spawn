@@ -13,6 +13,7 @@ from spawn_clipper.policy import (
     MAX_CLIP_MS,
     MAX_DURATION_MS,
     PolicyError,
+    has_visible_text,
     validate_caption_style,
 )
 
@@ -137,7 +138,7 @@ def _cues(values: object, duration: int, words: bool = False) -> None:
         start, end, text = cue["from_ms"], cue["to_ms"], cue["text"]
         if not _integer(start, previous if words else 0, duration) or not _integer(end, start + 1, duration):
             _invalid()
-        if not isinstance(text, str) or not text or text != text.strip():
+        if not isinstance(text, str) or not text or text != text.strip() or not has_visible_text(text):
             _invalid()
         if any(
             (ord(char) < 0x20 and ord(char) not in (9, 10, 13))
@@ -224,6 +225,15 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
         # "straße" and final sigma with sigma, or valid manifests are rejected.
         comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
         if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
+            _invalid()
+        if any(
+            not any(
+                caption["from_ms"] <= word["from_ms"]
+                and word["to_ms"] <= caption["to_ms"]
+                for caption in plan["captions"]
+            )
+            for word in plan["caption_words"]
+        ):
             _invalid()
     return plan
 

@@ -9,8 +9,16 @@ const uuid=z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const v4=z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 const address=z.string().regex(/^0x[0-9a-f]{40}$/).refine(v=>!/^0x0{40}$/.test(v));
 const digest=z.string().regex(/^sha256:[0-9a-f]{64}$/);
+// The session reference names the authenticated session the scope was
+// resolved for: a value of only blank rendering (zero-width, Braille
+// blank, NEL, control or format controls) passes min(1) while naming
+// no session, unlike the strict id rules beside it.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText=(value:string)=>value.replace(BLANK_RENDERING,"").trim().length>0;
 const scopeSchema=z.object({ownerId:idSchema,projectId:idSchema,providerAccountRef:idSchema,
-  sessionRef:z.string().min(1).max(256),setupApproved:z.boolean()}).strict();
+  sessionRef:z.string().min(1).max(256).refine(hasVisibleText,"Must contain visible text"),
+  setupApproved:z.boolean()}).strict();
 export type CircleHumanScope=z.infer<typeof scopeSchema>;
 type Action="status"|"setup"|"present"|"reconcile";
 export interface CircleHumanWalletHost<Subject> extends CircleUserHttpHost {
@@ -41,8 +49,9 @@ function walletShape(v:unknown,pin:Pin){
   check(w&&uuid.safeParse(w.id).success&&uuid.safeParse(w.walletSetId).success&&w.userId===pin.userId&&
     w.refId===pin.metadataRef&&w.blockchain===pin.profile&&w.accountType==="EOA"&&
     w.custodyType==="ENDUSER"&&w.state==="LIVE"&&typeof w.address==="string","CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
-  const walletAddress=address.parse(w.address.toLowerCase());
-  return {walletId:w.id as string,walletSetId:w.walletSetId as string,address:walletAddress};
+  const parsedAddress=address.safeParse(w.address.toLowerCase());
+  check(parsedAddress.success,"CIRCLE_HUMAN_WALLET_INVENTORY_MISMATCH");
+  return {walletId:w.id as string,walletSetId:w.walletSetId as string,address:parsedAddress.data};
 }
 
 /** Initial human PIN-backed EOA only. One shared host-owned durable store,
@@ -57,7 +66,10 @@ export class CircleHumanWalletProvisioning<Subject> {
     sql.exec("CREATE TABLE IF NOT EXISTS circle_human_wallets_v1 (owner_id TEXT NOT NULL,profile TEXT NOT NULL,user_id TEXT UNIQUE NOT NULL,request_id TEXT UNIQUE NOT NULL,pin TEXT NOT NULL,pin_digest TEXT NOT NULL,user_claimed INTEGER NOT NULL DEFAULT 0,user_ready INTEGER NOT NULL DEFAULT 0,init_claimed INTEGER NOT NULL DEFAULT 0,challenge_id TEXT UNIQUE,wallet_id TEXT UNIQUE,wallet_set_id TEXT,wallet_address TEXT,wallet_evidence TEXT,PRIMARY KEY(owner_id,profile),UNIQUE(profile,wallet_address))");
   }
   private scope(subject:Subject,action:Action){
-    const parsed=scopeSchema.safeParse(this.host.resolve(subject,action,this.profile));
+    let raw:CircleHumanScope|null;
+    try{raw=this.host.resolve(subject,action,this.profile);}
+    catch{throw new DomainError("CIRCLE_HUMAN_WALLET_AUTHORITY_REQUIRED",409);}
+    const parsed=scopeSchema.safeParse(raw);
     check(parsed.success);
     check((action!=="setup"&&action!=="present")||parsed.data.setupApproved);
     return parsed.data;
@@ -100,7 +112,9 @@ export class CircleHumanWalletProvisioning<Subject> {
   private context(subject:Subject,action:Action):Context {
     const scope=this.scope(subject,action),saved=this.read(scope.ownerId);
     check(saved,"CIRCLE_HUMAN_WALLET_ORIGINAL_REQUIRED");this.matching(scope,saved);
-    const apiKey=this.host.apiKey(Object.freeze({...scope}),this.profile);
+    let apiKey:string|null;
+    try{apiKey=this.host.apiKey(Object.freeze({...scope}),this.profile);}
+    catch{throw new DomainError("CIRCLE_HUMAN_WALLET_PROVIDER_REQUIRED",409);}
     check(credential(apiKey),"CIRCLE_HUMAN_WALLET_PROVIDER_REQUIRED");
     const context={scope,saved,apiKey};
     this.fresh(subject,action,context);

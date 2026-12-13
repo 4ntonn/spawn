@@ -95,3 +95,20 @@ test('nativeResearchConversation normalizes revoked and throwing Proxy selectors
     );
   }
 });
+
+test('nativeResearchSystem rejects a date that renders as nothing', () => {
+  // trim() strips none of these and CONTROL_OR_LINE_BREAK catches only
+  // some, so a blank-rendering-only date used to be embedded verbatim
+  // after "Date: " in the sealed system prompt.
+  for (const date of ['\u2800', '\u200b', '\u115f\u1160', '\ufff9', '\u{13430}', '\u0086', ' \u2800 ']) {
+    assert.throws(
+      () => nativeResearchSystem('Sealed instructions', date),
+      /NATIVE_RESEARCH_SYSTEM_INVALID/,
+    );
+  }
+  // A visible date carrying a joiner is unchanged.
+  assert.ok(
+    nativeResearchSystem('Sealed instructions', 'Thu, Nov 12, 2026\u200d')
+      .endsWith('Date: Thu, Nov 12, 2026\u200d'),
+  );
+});
