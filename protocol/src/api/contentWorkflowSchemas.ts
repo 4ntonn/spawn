@@ -1,6 +1,26 @@
 import { z } from "zod";
 import { creatorDefinition } from "./creatorPipelineSchemas";
 
+// A summary may be omitted (empty after trimming stays allowed), but a
+// non-empty summary made only of blank-rendering fillers (zero-width,
+// Braille blank, NEL, control, interlinear-annotation or Egyptian-format
+// characters) renders as no summary at all while storing a value
+// distinct from the empty one.
+const summaryHasVisibleCharacters = (value: string): boolean =>
+  value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0;
+const refuseBlankSummary = (
+  summary: string,
+  ctx: { addIssue: (issue: { code: "custom"; path: string[]; message: string }) => void },
+): void => {
+  if (summary.length > 0 && !summaryHasVisibleCharacters(summary)) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["summary"],
+      message: "Text must contain visible characters",
+    });
+  }
+};
+
 export const CONTENT_WORKFLOW_LIMITS = {
   workflowsPerRoom: 100,
   evaluationsPerRoom: 500,
@@ -235,6 +255,9 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, na
   })
   .strict()
   .superRefine((entry, ctx) => {
+    // Fresh entries refuse a blank-rendering summary; the stored reader
+    // (storedWorkflowTags) keeps the trim-only rule so it still replays.
+    if (tags === workflowTags) refuseBlankSummary(entry.summary, ctx);
     const nodeKinds = new Map(
       entry.definition.nodes.map((node) => [node.node_id, node.kind] as const),
     );
@@ -276,7 +299,8 @@ export const contentWorkflowSaveCommand = z
     summary: z.string().trim().max(2_000),
     tags: workflowTags,
   })
-  .strict();
+  .strict()
+  .superRefine((command, ctx) => refuseBlankSummary(command.summary, ctx));
 export const contentWorkflowEvaluateCommand = z
   .object({
     workflow_id: id,
