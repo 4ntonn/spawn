@@ -133,6 +133,72 @@ function parseMetadataJson(text) {
   return value;
 }
 
+// The metadata body is decoded as UTF-8 below whatever its label claims,
+// so the label must actually say JSON in UTF-8: application/json or a
+// +json structured suffix, with no non-UTF-8 charset. A prefix match that
+// stops at a word boundary lets application/json-foo through, and never
+// looking at parameters lets charset=utf-16 (or a malformed/repeated
+// parameter another parser reads differently) through — the same parser
+// differential the external-work and commissioning JSON readers refuse
+// (isJsonMediaType / isUtf8JsonContentType). RFC 9110 section 5.6.2: a
+// parameter is name "=" (token / quoted-string), names case-insensitive;
+// malformed or repeated parameters fail closed instead of being skipped.
+// Spelled out here because this module must stay framework-free.
+const PARAM_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+const PARAM_QUOTED = /^"(?:[\t !#-\[\]-~\u0080-\u00ff]|\\[\t !-~\u0080-\u00ff])*"$/;
+
+function isJsonMetadataContentType(header) {
+  if (!header) return false;
+  const parts = [];
+  let current = "";
+  let inQuotes = false;
+  for (let index = 0; index < header.length; index++) {
+    const character = header[index];
+    if (inQuotes && character === "\\") {
+      if (index + 1 >= header.length) return false;
+      current += character + header[++index];
+      continue;
+    }
+    if (character === '"') inQuotes = !inQuotes;
+    if (character === ";" && !inQuotes) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  if (inQuotes) return false;
+  parts.push(current);
+  const [mediaType, ...params] = parts;
+  if (!/^application\/([a-z0-9][\w.-]*\+)?json$/.test(mediaType.trim().toLowerCase())) return false;
+  const seenParams = new Set();
+  for (const param of params) {
+    const trimmed = param.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) return false;
+    const key = trimmed.slice(0, eq).trim().toLowerCase();
+    const rawValue = trimmed.slice(eq + 1).trim();
+    if (!PARAM_TOKEN.test(key) || seenParams.has(key)) return false;
+    seenParams.add(key);
+    if (!PARAM_TOKEN.test(rawValue) && !PARAM_QUOTED.test(rawValue)) return false;
+    if (key !== "charset") continue;
+    let value = rawValue;
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      value = value.slice(1, -1).replace(/\\(.)/g, "$1");
+    }
+    if (!value) return false;
+    let encoding;
+    try {
+      encoding = new TextDecoder(value).encoding;
+    } catch {
+      return false;
+    }
+    if (encoding !== "utf-8") return false;
+  }
+  return true;
+}
+
 function trimTrailingSlash(value) {
   return value.length > 1 && value.endsWith("/") ? value.slice(0, -1) : value;
 }
@@ -489,8 +555,7 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Could not fetch client metadata");
     }
     if (!response.ok) throw new OAuthError("invalid_client", `Client metadata returned HTTP ${response.status}`);
-    const type = response.headers.get("content-type") ?? "";
-    if (!/^application\/([\w.+-]+\+)?json\b/i.test(type)) {
+    if (!isJsonMetadataContentType(response.headers.get("content-type"))) {
       throw new OAuthError("invalid_client", "Client metadata is not JSON");
     }
     const declared = Number(response.headers.get("content-length"));
