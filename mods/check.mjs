@@ -374,6 +374,11 @@ async function main() {
           // The VP8X payload is exactly 10 bytes (flags, reserved bytes
           // and the canvas size); a chunk naming any other length is not
           // a VP8X header a decoder can read, whatever follows it.
+          // Frame data only counts for an animated image, though: RFC 9649
+          // requires the VP8X Animation flag and an ANIM chunk (the
+          // 6-byte background colour + loop count) before the frames.
+          // With the flag clear a decoder ignores ANIM/ANMF, so a still
+          // image whose only image data sits in ANMF renders nothing.
           if (
             preview.name === "preview.webp" &&
             header.length >= 20 &&
@@ -381,6 +386,8 @@ async function main() {
             header.readUInt32LE(16) === 10
           ) {
             const vp8xLength = header.readUInt32LE(16);
+            const animationFlag = (header[20] & 0x02) !== 0;
+            let sawAnim = false;
             let offset = 20 + vp8xLength + (vp8xLength % 2);
             while (offset + 8 <= size) {
               const chunk = await readAt(offset, 8);
@@ -395,7 +402,8 @@ async function main() {
                   break;
                 }
               }
-              if (chunkType === "ANMF" && chunkLength >= 16) {
+              if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
+              if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
                 const frameEnd = offset + 8 + chunkLength;
                 let subOffset = offset + 8 + 16;
                 while (subOffset + 8 <= frameEnd) {
