@@ -686,6 +686,39 @@ export function validateConnectorManifest(manifest, allowedScopes) {
       }
     }
     if (quote !== null) throw new Error('setup_command_shell_operator_forbidden');
+    // The endpoint/client/port scans below must see the words the shell
+    // will pass, not the raw spelling: a backslash escape or quote
+    // concatenation hides the joined word from a raw scan, so
+    // `https\://evil.example.com/mcp`, `--client\-id attacker` and
+    // `"https"://evil.example.com/mcp` all reach the host as the drifted
+    // value while no scan matches. Build the unquoted form the way the
+    // shell does: outside quotes a backslash quotes the next character,
+    // inside double quotes it only escapes $ ` " \ and newline, and
+    // inside single quotes it is literal. Quote characters themselves
+    // join their neighbours and drop out.
+    let scanCommand = '';
+    quote = null;
+    for (let i = 0; i < setupCommand.length; i += 1) {
+      const ch = setupCommand[i];
+      if (quote === "'") {
+        if (ch === "'") quote = null;
+        else scanCommand += ch;
+        continue;
+      }
+      if (ch === '\\' && i + 1 < setupCommand.length) {
+        const next = setupCommand[i + 1];
+        if (quote === '"' && !'$`"\\'.includes(next)) scanCommand += ch;
+        else { scanCommand += next; i += 1; }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        if (quote === ch) quote = null;
+        else if (quote === null) quote = ch;
+        else scanCommand += ch;
+        continue;
+      }
+      scanCommand += ch;
+    }
     // setup_command is the copy-paste path users actually run, and the host
     // never reads connector.json: a command naming another endpoint, client
     // id, or callback port than the manifest registers would connect the
@@ -698,7 +731,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // Lowercase only the scheme and authority before comparing, so the
     // declared endpoint in uppercase spelling stays accepted while the
     // case-sensitive path must still match exactly.
-    for (const url of setupCommand.match(/https?:\/\/[^\s'"]+/gi) ?? []) {
+    for (const url of scanCommand.match(/https?:\/\/[^\s'"]+/gi) ?? []) {
       const candidate = url
         .replace(/[),.;]+$/, '')
         .replace(/^https?:\/\/[^/?#]*/i, (authority) => authority.toLowerCase());
@@ -706,12 +739,12 @@ export function validateConnectorManifest(manifest, allowedScopes) {
         throw new Error('setup_command_endpoint_mismatch');
       }
     }
-    for (const match of setupCommand.matchAll(/--(?:oauth-)?client-id(?:=|\s+)(\S+)/g)) {
+    for (const match of scanCommand.matchAll(/--(?:oauth-)?client-id(?:=|\s+)(\S+)/g)) {
       if (match[1].replace(/^['"]|['"]$/g, '') !== clientId) {
         throw new Error('setup_command_client_id_mismatch');
       }
     }
-    for (const match of setupCommand.matchAll(
+    for (const match of scanCommand.matchAll(
       /--callback-port(?:=|\s+)("[^"]*"|'[^']*'|\S+)/g,
     )) {
       // The shell strips quotes, so a quoted port is still the port the
