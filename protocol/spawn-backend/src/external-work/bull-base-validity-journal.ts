@@ -40,6 +40,13 @@ type Pin = {slot:BaseValiditySlot; window:Window; pool:BaseBullPoolGuardObservat
 type Row = {order_id:string;slot:string;request_id:string;tx_hash:string;pin:string;pin_digest:string;
   claimed:number;signature:string|null;signature_digest:string|null};
 function check(ok:unknown,code="BULL_BASE_VALIDITY_AUTHORITY_REQUIRED"):asserts ok {assert(ok,code,409);}
+function ownResolutionField(obj:object,key:"scope"|"observedBlock"):unknown {
+  let desc:PropertyDescriptor|undefined;
+  try {desc=Object.getOwnPropertyDescriptor(obj,key);}
+  catch {throw new DomainError("BULL_BASE_VALIDITY_AUTHORITY_REQUIRED",409);}
+  check(desc&&desc.enumerable&&"value" in desc);
+  return desc.value;
+}
 function normalizeSignature(candidate:Candidate,raw:string) {
   verifyBaseValidityAuthorization(candidate.transaction_hash,candidate.sender,candidate.predicates,raw);
   return Signature.from(raw).serialized;
@@ -157,12 +164,18 @@ export class BaseBullValidityJournal<Subject> {
     const order=this.currentOrder(orderId,slot,original.entry);
     // The resolver receives copies; a reentrant update must not silently
     // authorize a new review or original. No authority writes in wallet tx.
-    const resolved=this.authority.resolve(subject,JSON.parse(JSON.stringify(original.entry)),
-      JSON.parse(JSON.stringify(original.candidate)));
-    check(resolved);
-    const scope=scopeSchema.parse(resolved.scope);
-    const observedBlock=resolved.observedBlock;
-    check(Number.isSafeInteger(observedBlock)&&observedBlock>=0&&observedBlock<=window.lastBlock&&
+    let resolved:{scope:BaseValidityScope;observedBlock:number}|null;
+    try {
+      resolved=this.authority.resolve(subject,JSON.parse(JSON.stringify(original.entry)),
+        JSON.parse(JSON.stringify(original.candidate)));
+    } catch {throw new DomainError("BULL_BASE_VALIDITY_AUTHORITY_REQUIRED",409);}
+    check(resolved!==null&&typeof resolved==="object");
+    const rawScope=ownResolutionField(resolved,"scope");
+    const observedBlock=ownResolutionField(resolved,"observedBlock");
+    const parsed=scopeSchema.safeParse(rawScope);
+    check(parsed.success);
+    const scope=parsed.data;
+    check(typeof observedBlock==="number"&&Number.isSafeInteger(observedBlock)&&observedBlock>=0&&observedBlock<=window.lastBlock&&
       this.scopeMatches(scope,original.candidate)&&scope.expiresAtMs>this.now()&&this.ownerMatches(scope,order,slot));
     return {scope,orderDigest:hash(order),entryDigest:hash(original.entry),candidate:original.candidate,observedBlock};
   }
