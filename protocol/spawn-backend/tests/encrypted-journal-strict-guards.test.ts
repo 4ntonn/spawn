@@ -137,4 +137,34 @@ describe("EncryptedRoomMemory strict scope, CryptoKey, and locator guards", () =
       memory.read("actor-1", SCOPE, { ...record, object: arrayLocator }),
     ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
   });
+
+  it("rejects whitespace, blank-rendering, and control-only key_ref and object locator fields", async () => {
+    const realKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]);
+    const blanks = ["   ", "\u2800", "\u200b", "\u3164", "\u0085", "\u0000", "\u0007"];
+
+    for (const blank of blanks) {
+      const { memory: badKeyMem } = makeFixture(async () => ({ key_ref: blank, key: realKey }));
+      await expect(
+        badKeyMem.write("actor-1", SCOPE, new TextEncoder().encode("secret")),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_KEY_INVALID");
+    }
+
+    const { memory } = makeFixture(async () => ({ key_ref: "key-v1", key: realKey }));
+    const record = await memory.write("actor-1", SCOPE, new TextEncoder().encode("secret"));
+
+    for (const blank of blanks) {
+      await expect(
+        memory.read("actor-1", SCOPE, { ...record, key_ref: blank }),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_KEY_INVALID");
+      await expect(
+        memory.read("actor-1", SCOPE, { ...record, object: { ...record.object, version: blank } }),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
+      await expect(
+        memory.read("actor-1", SCOPE, { ...record, object: { ...record.object, etag: blank } }),
+      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
+    }
+  });
 });

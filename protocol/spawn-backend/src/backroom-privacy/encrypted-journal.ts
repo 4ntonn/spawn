@@ -85,8 +85,12 @@ async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}]/gu;
+function visibleText(x: unknown): x is string {
+  return typeof x === 'string' && x.replace(BLANK_RENDERING, '').length > 0;
+}
 function validKeyRef(x: unknown): x is string {
-  return typeof x === 'string' && x.length > 0 && x.length <= 512;
+  return visibleText(x) && x.length <= 512;
 }
 function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemoryRecord['object'] {
   if (!isPlainObject(x)) return false;
@@ -97,10 +101,8 @@ function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemo
     Object.hasOwn(x, 'version') &&
     Object.hasOwn(x, 'etag') &&
     x.key === expectedKey &&
-    typeof x.version === 'string' &&
-    x.version.length > 0 &&
-    typeof x.etag === 'string' &&
-    x.etag.length > 0
+    visibleText(x.version) &&
+    visibleText(x.etag)
   );
 }
 function requireAesKey(key: unknown, usage: 'encrypt' | 'decrypt'): asserts key is CryptoKey {
