@@ -117,6 +117,13 @@ const violations: [
     "RESEARCH_SAMPLE_SIZE_NOT_FROZEN",
   ],
   [
+    "duplicated control hiding another control",
+    (plan) => {
+      plan.controls[1]!.control = plan.controls[0]!.control;
+    },
+    "RESEARCH_CONTROL_COVERAGE",
+  ],
+  [
     "duplicated matching dimension hiding another dimension",
     (plan) => {
       plan.matching[1]!.dimension = plan.matching[0]!.dimension;
@@ -174,6 +181,15 @@ describe("validateResearchPreregistration domain invariants (boundary)", () => {
     record.preregistration.conditions[0]!.model_ids = ["no-such-model"];
     expect(refusalCode(() => validateResearchExperimentRecord(record))).toBe(
       "RESEARCH_COMPONENT_REFERENCE",
+    );
+  });
+
+  it("preserves the control coverage code through record validation", () => {
+    const record = fixture();
+    record.preregistration.controls[1]!.control =
+      record.preregistration.controls[0]!.control;
+    expect(refusalCode(() => validateResearchExperimentRecord(record))).toBe(
+      "RESEARCH_CONTROL_COVERAGE",
     );
   });
 
