@@ -84,6 +84,25 @@ describe("common.ts guards", () => {
     expect(noSecrets("'password': 'say\"hi123456'")).toBe(false);
   });
 
+  it("noSecrets rejects generic values under the AWS secret-access-key and session-token labels", () => {
+    // aws_secret_access_key / secret_access_key / session_token are the
+    // canonical AWS config labels. The bare-secret alternative cannot
+    // reach them: after "secret" it allows only an optional "key", so
+    // "_access_key" (and the underscore before "secret", which defeats
+    // the word boundary) left a pasted AWS credential unrefused, and
+    // session_token was not a listed label at all.
+    expect(noSecrets("aws_secret_access_key = a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("secret_access_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "a1b2c3d4e5f6a7b8"')).toBe(false);
+    expect(noSecrets("aws_session_token = a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("session_token: a1b2c3d4e5f6a7b8")).toBe(false);
+    // Short values, markers and prose mentioning the labels still pass.
+    expect(noSecrets("aws_secret_access_key = short")).toBe(true);
+    expect(noSecrets("aws_secret_access_key = redacted")).toBe(true);
+    expect(noSecrets("the secret access key is required in the config")).toBe(true);
+    expect(noSecrets("session_token is required in the config")).toBe(true);
+  });
+
   it("noSecrets refuses a quoted multi-word passphrase under a secret label", () => {
     // A quoted value is one pasted config value, so the whole quoted
     // string — spaces included — is measured against the 8-character
