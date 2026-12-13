@@ -270,9 +270,12 @@ const MAX_JSON_BYTES = 131072;
 const MAX_DEPTH = 64;
 
 /** Validate raw JSON before JSON.parse can discard duplicate object members. */
-export function parseCommissioningJson(source: string): unknown {
+export function parseCommissioningJson(
+  source: string,
+  maxBytes: number = MAX_JSON_BYTES,
+): unknown {
   if (typeof source !== "string") throw new DomainError("INVALID_JSON", 400);
-  if (bytes(source) > MAX_JSON_BYTES) throw new DomainError("BODY_TOO_LARGE", 413);
+  if (bytes(source) > maxBytes) throw new DomainError("BODY_TOO_LARGE", 413);
   let offset = 0;
   const invalid = (): never => {
     throw new DomainError("INVALID_JSON", 400);
