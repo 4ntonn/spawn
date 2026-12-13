@@ -124,6 +124,26 @@ class TranscriptEvidenceTest(unittest.TestCase):
         changed["segments"][0]["words"][1]["start"] = 10 ** 500
         self.assertNotIn("words", normalized(changed)["segments"][0])
 
+    def test_word_timing_at_exact_half_millisecond_matches_segment_rounding(self):
+        # 0.0625s is exactly 62.5ms in binary. Segment boundaries round
+        # half-up to 63ms (transcript._milliseconds); word boundaries must
+        # use the same rule, or the word starts before its segment and
+        # every word timing is dropped.
+        raw = {"segments": [{"start": .0625, "end": 1, "text": "Hello", "words": [
+            {"start": .0625, "end": .5, "word": "Hello"},
+        ]}]}
+        value = normalized(raw)
+        self.assertEqual(value["segments"][0]["start_ms"], 63)
+        self.assertEqual(value["segments"][0]["words"], [
+            {"start_ms": 63, "end_ms": 500, "text": "Hello"},
+        ])
+        self.assertEqual(value["evidence"]["word_timed_segments"], 1)
+        legacy = _transcript(raw, 2000)
+        self.assertEqual(legacy["segments"][0]["start_ms"], 63)
+        self.assertEqual(legacy["segments"][0]["words"], [
+            {"start_ms": 63, "end_ms": 500, "text": "Hello"},
+        ])
+
     def test_invalid_or_excessive_evidence_refuses_instead_of_slicing(self):
         for segment in (
             {"start": math.nan, "end": 1, "text": "invalid"},
