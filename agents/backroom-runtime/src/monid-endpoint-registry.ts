@@ -388,6 +388,19 @@ function sunsetPassed(record: MonidQualifiedEndpointRecord, nowMs: number): bool
   return sunsetAt !== undefined && Date.parse(sunsetAt) <= nowMs;
 }
 
+function assertFreshInspectionMatches(
+  record: MonidQualifiedEndpointRecord,
+  fresh: MonidInspectedEndpoint,
+): void {
+  if (fresh.providerId !== record.providerId || fresh.endpointId !== record.endpointId) {
+    throw new MonidAdapterError(
+      'MONID_REGISTRY_MISMATCH',
+      'Monid fresh inspection does not name the record endpoint.',
+    );
+  }
+}
+
+
 /**
  * The qualified endpoint registry. Records are plain validated JSON, so a
  * registry can be serialized, stored, and re-parsed without losing the
@@ -552,6 +565,7 @@ export class MonidEndpointRegistry {
     fresh: MonidInspectedEndpoint,
     nowMs: number = Date.now(),
   ): MonidDriftAssessment {
+    assertFreshInspectionMatches(record, fresh);
     const details: string[] = [];
     let drift: MonidDriftKind = 'none';
     if (record.adapterRevision !== this.adapterRevision) {
@@ -595,6 +609,10 @@ export class MonidEndpointRegistry {
   ): MonidQualifiedEndpointRecord {
     const stored = this.records.get(record.recordId);
     if (stored === undefined) throw new MonidAdapterError('MONID_REGISTRY_NOT_FOUND', 'Monid record is not in this registry.');
+    assertFreshInspectionMatches(stored, fresh);
+    if (assessment.recordId !== stored.recordId) {
+      throw new MonidAdapterError('MONID_REGISTRY_MISMATCH', 'Monid drift assessment does not name the stored record.');
+    }
     let updated: MonidQualifiedEndpointRecord;
     if (assessment.drift === 'retired') {
       updated = { ...stored, lifecycle: 'retired', invalidationReason: 'MONID_ENDPOINT_RETIRED' };
