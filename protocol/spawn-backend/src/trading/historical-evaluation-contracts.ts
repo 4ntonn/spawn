@@ -281,25 +281,33 @@ const ratioAtMost = (a: { numerator: string; denominator: string },
   BigInt(a.numerator) * BigInt(b.denominator) <= BigInt(b.numerator) * BigInt(a.denominator);
 // retainReplicate inserts every replicate into both tails (capped at the
 // tail size, kept sorted) and counts at most one exceedance per replicate.
+const sharedRanksConsistent = (tail: HistoricalTails, replicate: number) => {
+  const shared = 2 * Math.min(replicate, HISTORICAL_LIMITS.tail_size) -
+    replicate;
+  if (shared > 0 &&
+    JSON.stringify(tail.lower.slice(tail.lower.length - shared)) !==
+      JSON.stringify(tail.upper.slice(0, shared))) return false;
+  return replicate < 2 * HISTORICAL_LIMITS.tail_size ||
+    ratioAtMost(tail.lower[tail.lower.length - 1], tail.upper[0]);
+};
 const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.lower.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
   tail.upper.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
   tail.exceedances <= replicate &&
   tail.lower.every((value, index) => index === 0 || ratioAtMost(tail.lower[index - 1], value)) &&
   tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value)) &&
-  // retainReplicate inserts every replicate into both tails: until
-  // the tail cap bites they hold the same sorted replicates, and
-  // once twice the cap have been retained the smallest cap and the
-  // largest cap can no longer overlap. A serialized inference whose
-  // tails disagree in either regime is not a resampling state the
-  // kernel reached, and finishContrast would read order statistics
-  // off it. (Exceedances count sampled >= 2 * observed, but the
-  // current contrast's observed mean is not in this schema, so no
-  // exceedance bound beyond the replicate count is checkable here.)
-  (replicate > HISTORICAL_LIMITS.tail_size ||
-    JSON.stringify(tail.lower) === JSON.stringify(tail.upper)) &&
-  (replicate < 2 * HISTORICAL_LIMITS.tail_size ||
-    ratioAtMost(tail.lower[tail.lower.length - 1], tail.upper[0]));
+  // retainReplicate inserts every replicate into both tails, so the
+  // smallest and largest retained replicates are two windows over one
+  // sorted sample: they share their overlapping ranks exactly (all of
+  // them until the cap bites, then a shrinking middle overlap), and
+  // once twice the cap have been retained the windows can at most
+  // touch. A serialized inference whose tails disagree on the shared
+  // ranks is not a resampling state the kernel reached, and
+  // finishContrast would read order statistics off it. (Exceedances
+  // count sampled >= 2 * observed, but the current contrast's
+  // observed mean is not in this schema, so no exceedance bound
+  // beyond the replicate count is checkable here.)
+  sharedRanksConsistent(tail, replicate);
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
