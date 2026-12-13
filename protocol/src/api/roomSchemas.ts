@@ -276,6 +276,19 @@ export const artifact = z.object({
       message: "Artifact provenance agent_version requires agent_id",
     });
   }
+  // A run is one attempt of one task: provenance naming a run
+  // without its task attributes the artifact to an attempt of
+  // nothing (the same rule workflow steps follow for run_id).
+  if (
+    value.provenance.run_id !== null &&
+    value.provenance.task_id === null
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "run_id"],
+      message: "Artifact provenance run_id requires task_id",
+    });
+  }
   const checkUniqueProvenanceIds = (
     items: readonly string[],
     field: string,
