@@ -44,6 +44,15 @@ test("fraction-slash and keycap spellings of a room name share a key", () => {
   assert.notEqual(roomNameKey("Room 1"), roomNameKey("Room 2\ufe0f\u20e3"));
 });
 
+test("a mixed number or a script position is a different room name", () => {
+  // NFKC alone expands 1\u00BD to 11\u20442 and folds x\u00B2 and
+  // x\u2082 both to x2, so different quantities shared one catalogue
+  // key and the second room was refused as a duplicate name.
+  assert.notEqual(roomNameKey("Room 1\u00BD"), roomNameKey("Room 11/2"));
+  assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x\u2082"));
+  assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x2"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));

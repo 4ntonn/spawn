@@ -110,7 +110,20 @@ export function roomNameKey(name) {
   // a key: "FFI-04" and "ﬃ-04" are one name. This is deliberately not
   // complete Unicode case folding (for example Armenian և is not folded
   // to եւ); it covers the Latin/Greek equivalences above only.
-  return String(name).trim().normalize("NFKC").toLowerCase()
+  return String(name).trim()
+    // Narrow the fold so different quantities stay different entries:
+    // a vulgar fraction directly after a digit is a mixed number
+    // (1\u00BD is one and a half, not 11/2), so mark the whole-number
+    // boundary NFKC would erase, and a superscript or subscript is not
+    // its baseline character (x\u00B2 is not x\u2082 or x2), so mark
+    // its position. The private-use marks are stripped from the input
+    // first so literal text cannot forge them; a standalone fraction
+    // still folds to 1/2.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/([0-9\uff10-\uff19])(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC").toLowerCase()
     .replaceAll("ß", "ss").replaceAll("ς", "σ").replaceAll("ſ", "s")
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")

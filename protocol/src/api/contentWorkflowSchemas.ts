@@ -194,6 +194,18 @@ const visibleText = (max: number) =>
 // rule below, so a retained entry is not stranded by this write rule.
 const workflowTagKey = (tag: string): string =>
   tag
+    // Narrow the fold so different quantities stay different entries:
+    // a vulgar fraction directly after a digit is a mixed number
+    // (1\u00BD is one and a half, not 11/2), so mark the whole-number
+    // boundary NFKC would erase, and a superscript or subscript is not
+    // its baseline character (x\u00B2 is not x\u2082 or x2), so mark
+    // its position. The private-use marks are stripped from the input
+    // first so literal text cannot forge them; a standalone fraction
+    // still folds to 1/2.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/([0-9\uff10-\uff19])(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
     .normalize("NFKC")
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "deep\tfried" as
@@ -692,6 +704,13 @@ export const contentWorkflowCatalog = z
     // are one entry, not two.
     const catalogueKey = (value: string): string =>
       value
+        // Same narrowing as workflowTagKey above: a mixed number or a
+        // script position is a different catalogue entry, not a
+        // respelling of the plain quantity.
+        .replace(/[\ue000-\ue002]/gu, "")
+        .replace(/([0-9\uff10-\uff19])(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+        .replace(/[\u00b9\u00b2\u00b3\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+        .replace(/[\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
         .normalize("NFKC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(

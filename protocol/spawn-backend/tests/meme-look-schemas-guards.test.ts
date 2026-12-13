@@ -188,6 +188,17 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       memeLookCatalogue.safeParse(catalogue("Deep fried", "Deep-fried"))
         .success,
     ).toBe(true);
+    // Different quantities stay two names: NFKC alone expands the
+    // mixed number 1\u00BD to 11\u20442 and folds x\u00B2 and
+    // x\u2082 both to x2.
+    for (const [first, second] of [
+      ["Look 1\u00BD", "Look 11/2"],
+      ["Look x\u00B2", "Look x\u2082"],
+    ])
+      expect(
+        memeLookCatalogue.safeParse(catalogue(first, second)).success,
+        `${JSON.stringify(first)} vs ${JSON.stringify(second)}`,
+      ).toBe(true);
   });
   it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
     const duplicate = {

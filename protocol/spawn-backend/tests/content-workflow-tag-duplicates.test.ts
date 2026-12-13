@@ -81,4 +81,18 @@ describe("content workflow tag uniqueness", () => {
       ).success,
     ).toBe(false);
   });
+  it("accepts tags that are different quantities", () => {
+    // NFKC alone expands the mixed number 1\u00BD to 11\u20442 and
+    // folds x\u00B2 and x\u2082 both to x2, refusing distinct tags
+    // as duplicates; a standalone fraction still folds to 1/2.
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["1\u00BD hours", "11/2 hours", "x\u00B2", "x\u2082"]),
+      ).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["1/2", "\u00BD"]))
+        .success,
+    ).toBe(false);
+  });
 });

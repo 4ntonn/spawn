@@ -80,4 +80,19 @@ describe("contentWorkflowCatalog canonical duplicates", () => {
       ).success,
     ).toBe(false);
   });
+  it("accepts presets and ids that are different quantities", () => {
+    // NFKC alone expands the mixed number 1\u00BD to 11\u20442 and
+    // folds x\u00B2 and x\u2082 both to x2, refusing distinct
+    // catalogue entries as duplicates.
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ native_presets: ["clip 1\u00BD", "clip 11/2"] }),
+      ).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowCatalog.safeParse(
+        catalog({ providers: [provider("x\u00B2"), provider("x\u2082")] }),
+      ).success,
+    ).toBe(true);
+  });
 });
