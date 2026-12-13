@@ -165,6 +165,39 @@ function fundingCall(
   };
 }
 
+const GAS_FIELDS = [
+  "nonce",
+  "gas_limit",
+  "max_fee_per_gas_wei",
+  "max_priority_fee_per_gas_wei",
+] as const;
+
+export function snapshotBaseBullBuyerGas(gas: unknown): BullBaseGas {
+  check(isObject(gas));
+  let ownKeys: (string | symbol)[];
+  try {
+    ownKeys = Reflect.ownKeys(gas);
+  } catch {
+    check(false);
+  }
+  const allowed = new Set<string | symbol>(GAS_FIELDS);
+  for (const key of ownKeys) {
+    check(allowed.has(key));
+  }
+  const out: Record<string, unknown> = {};
+  for (const field of GAS_FIELDS) {
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(gas, field);
+    } catch {
+      check(false);
+    }
+    check(desc !== undefined && desc.enumerable === true && "value" in desc);
+    out[field] = desc.value;
+  }
+  return out as unknown as BullBaseGas;
+}
+
 /** Reconstruct the canonical payer request from the reserved terms and the fee authority's signed quote. */
 export function prepareBaseBullBuyerTransaction(
   t: BullSigningTerms,
@@ -189,13 +222,13 @@ export function prepareBaseBullBuyerTransaction(
           value: 0n,
           data: abi.encodeFunctionData("approve", [t.contract, t.amount_micro]),
         };
-  check(isObject(gas));
-  const gasLimit = amount(gas.gas_limit),
-    maxFee = amount(gas.max_fee_per_gas_wei);
-  const priority = amount(gas.max_priority_fee_per_gas_wei);
+  const safeGas = snapshotBaseBullBuyerGas(gas);
+  const gasLimit = amount(safeGas.gas_limit),
+    maxFee = amount(safeGas.max_fee_per_gas_wei);
+  const priority = amount(safeGas.max_priority_fee_per_gas_wei);
   check(
-    Number.isSafeInteger(gas.nonce) &&
-      gas.nonce >= 0 &&
+    Number.isSafeInteger(safeGas.nonce) &&
+      safeGas.nonce >= 0 &&
       gasLimit >= 21000n &&
       maxFee > 0n &&
       priority <= maxFee &&
@@ -204,7 +237,7 @@ export function prepareBaseBullBuyerTransaction(
   return Transaction.from({
     type: 2,
     chainId: base.id,
-    nonce: gas.nonce,
+    nonce: safeGas.nonce,
     ...call,
     gasLimit,
     maxFeePerGas: maxFee,
