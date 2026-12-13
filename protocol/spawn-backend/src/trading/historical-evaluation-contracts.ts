@@ -289,13 +289,43 @@ const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
+type Ratio = { numerator: string; denominator: string };
+// intervals() reflects the percentile interval around the observed
+// mean for the basic interval: basic = [2*observed - percentile.high,
+// 2*observed - percentile.low], exactly, in rational arithmetic.
+const basicReflects = (percentile: { low: Ratio; high: Ratio },
+  basic: { low: Ratio; high: Ratio }, observed: Ratio) => {
+  const sumsToTwiceObserved = (a: Ratio, b: Ratio) =>
+    (BigInt(a.numerator) * BigInt(b.denominator) +
+      BigInt(b.numerator) * BigInt(a.denominator)) *
+        BigInt(observed.denominator) ===
+      2n * BigInt(observed.numerator) * BigInt(a.denominator) *
+        BigInt(b.denominator);
+  return sumsToTwiceObserved(basic.low, percentile.high) &&
+    sumsToTwiceObserved(basic.high, percentile.low);
+};
+// intervals() emits p = (exceedances + 1) / (replicates + 1), and
+// Holm adjustment only multiplies such a p by an integer and caps
+// at one: every emitted p is a positive multiple of 1/2000.
+const onPGrid = (p: Ratio) =>
+  BigInt(p.numerator) > 0n &&
+  (BigInt(p.numerator) * BigInt(HISTORICAL_LIMITS.replicates + 1)) %
+    BigInt(p.denominator) === 0n;
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
   const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
     result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
     result.conservative_p];
   return result.status === "descriptive"
     ? result.reason === null && statistics.every(value => value !== null) &&
-      (terminal ? result.holm_adjusted_p !== null : result.holm_adjusted_p === null)
+      result.observed_mean !== null &&
+      basicReflects(result.block_percentile!, result.block_basic!,
+        result.observed_mean) &&
+      basicReflects(result.cluster_percentile!, result.cluster_basic!,
+        result.observed_mean) &&
+      onPGrid(result.block_p!) && onPGrid(result.cluster_p!) &&
+      (terminal
+        ? result.holm_adjusted_p !== null && onPGrid(result.holm_adjusted_p)
+        : result.holm_adjusted_p === null)
     : result.reason !== null && statistics.every(value => value === null) &&
       result.holm_adjusted_p === null;
 };
