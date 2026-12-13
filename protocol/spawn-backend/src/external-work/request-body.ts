@@ -67,7 +67,7 @@ export function isJsonMediaType(header: string | null): boolean {
   const seenParams = new Set<string>();
   for (const param of params) {
     const trimmed = param.trim();
-    if (!trimmed) continue;
+    if (!trimmed) return false;
     const eq = trimmed.indexOf("=");
     if (eq === -1) return false;
     const key = trimmed.slice(0, eq).trim().toLowerCase();

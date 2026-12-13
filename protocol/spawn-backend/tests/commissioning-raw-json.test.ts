@@ -83,6 +83,13 @@ describe("commissioning raw-json guards", () => {
       "application/json; =iso-8859-1",
       "application/json; boundary",
       "application/json; charset=utf-8 junk",
+      // An empty parameter is not a parameter at all (RFC 9110 section
+      // 8.3.1); skipping one lets a malformed label through that stricter
+      // parsers in the path refuse.
+      "application/json;; charset=utf-8",
+      "application/json; charset=utf-8;",
+      "application/json;",
+      "application/json; ; charset=utf-8",
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",
