@@ -624,10 +624,7 @@ async function verifyBaseBullCreditClaimEvidence(
   );
   const history = exclusive
     ? await boundedClaimHistory([claimed, "0x" + asset], firstBlock, block.number, rpc)
-    : nodeReply(z.array(positionedLog), await rpc("eth_getLogs", [{
-      address: agreement, topics: [claimed, "0x" + asset],
-      fromBlock: "0x" + firstBlock.toString(16), toBlock: "0x" + block.number.toString(16),
-    }]));
+    : await chunkedClaimHistory([claimed, "0x" + asset], firstBlock, block.number, rpc);
   if (!history) return null;
   const interval = history.filter((log) => {
     requireMatch(
@@ -700,6 +697,26 @@ async function boundedClaimHistory(topics: string[], first: bigint, last: bigint
   for (let from = first; from <= last; from += creditHistoryChunk) {
     const to = from + creditHistoryChunk - 1n < last ? from + creditHistoryChunk - 1n : last;
     const page = nodeReply(parse, await rpc("eth_getLogs", [{
+      address: agreement, topics, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
+    }]));
+    if (logs.length + page.length > creditHistoryMaxLogs) return null;
+    requireMatch(page.every(log => log.address === agreement && log.blockNumber >= from &&
+      log.blockNumber <= to && topics.every((topic, i) => log.topics[i] === topic)));
+    logs.push(...page);
+  }
+  return logs;
+}
+
+/** Non-exclusive claim history. A beneficiary may claim long after the
+ * credit, so unlike boundedClaimHistory there is no total range cap; the
+ * scan is still chunked because hosted RPCs reject wide eth_getLogs
+ * ranges, and an overlong history holds (null) like the bounded scan. */
+async function chunkedClaimHistory(topics: string[], first: bigint, last: bigint, rpc: BullBaseRpc) {
+  if (first < 0n || last < first) return null;
+  const logs: z.infer<typeof positionedLog>[] = [];
+  for (let from = first; from <= last; from += creditHistoryChunk) {
+    const to = from + creditHistoryChunk - 1n < last ? from + creditHistoryChunk - 1n : last;
+    const page = nodeReply(z.array(positionedLog), await rpc("eth_getLogs", [{
       address: agreement, topics, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
     }]));
     if (logs.length + page.length > creditHistoryMaxLogs) return null;
