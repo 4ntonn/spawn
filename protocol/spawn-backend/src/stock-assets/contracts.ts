@@ -12,10 +12,12 @@ const BLANK_RENDERING =
 // newline corrupts the single-line listing these fields are shown in, and
 // a lone surrogate (not blank-rendering, so it survives the strip even on
 // its own) is written as U+FFFD by UTF-8 encoding, colliding distinct
-// values. Refuse them anywhere, like mods/check.mjs and spawn-token's
+// values. U+2028/U+2029 are Zl/Zp rather than Cc, but break the
+// single-line listing exactly as a newline does, so they are refused too.
+// Refuse them anywhere, like mods/check.mjs and spawn-token's
 // validateText do for display text. ZWNJ/ZWJ shaping and bidi marks stay
 // allowed inside visible text.
-const SPOOFING = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+const SPOOFING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 function hasLoneSurrogate(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);

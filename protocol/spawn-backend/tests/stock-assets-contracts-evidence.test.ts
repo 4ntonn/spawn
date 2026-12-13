@@ -150,6 +150,8 @@ describe("stock visible text contract", () => {
       "Acme\u2066Corp\u2069",
       "fixture\u0007-1",
       "Acme\nCorp",
+      "Acme\u2028Corp",
+      "Acme\u2029Corp",
       "SPY\uD800x",
       "\uD800",
       "\uDC00",
