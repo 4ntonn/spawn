@@ -69,4 +69,58 @@ describe("model diagnostic explicit-false contradictions", () => {
       provider_request_id_hash: HASH,
     }).success).toBe(false);
   });
+
+  it("refuses facts respelled through a legacy null below an explicit false", () => {
+    // Explicit never-invoked, downstream flags legacy-null.
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(true),
+      gateway_invoked: false,
+      http_status: 200,
+      usage_valid: true,
+    }).success).toBe(false);
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(true),
+      gateway_invoked: false,
+      identity_match: true,
+    }).success).toBe(false);
+    // Gateway response not observed, provider flag legacy-null.
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(true),
+      gateway_invoked: true,
+      gateway_response_observed: false,
+      usage_valid: true,
+      provider_request_id_hash: HASH,
+    }).success).toBe(false);
+  });
+
+  it("refuses a parsed gateway error beside no observed response", () => {
+    const gateway_error = {
+      format: "cloudflare_errors" as const, code: 429,
+      message_hint: "rate_limit" as const, body_state: "json" as const,
+    };
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(),
+      gateway_invoked: true,
+      gateway_response_observed: false,
+      gateway_error,
+    }).success).toBe(false);
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(),
+      gateway_invoked: true,
+      gateway_response_observed: true,
+      gateway_error,
+    }).success).toBe(true);
+    // Transport-only states need no observed body.
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(),
+      gateway_invoked: true,
+      gateway_response_observed: false,
+      gateway_error: { ...gateway_error, body_state: "timeout" as const },
+    }).success).toBe(true);
+    // Legacy nulls keep their meaning.
+    expect(diagnosticSchema.safeParse({
+      ...initialDiagnostic(true),
+      gateway_error,
+    }).success).toBe(true);
+  });
 });
