@@ -245,7 +245,14 @@ export const historicalFitSchema = z.object({
   samples: z.array(fitSample).min(1).max(HISTORICAL_LIMITS.decisions),
   target_weight_bps: z.number().int().min(0).max(10000).nullable(),
   scope: z.literal("static-training-average-not-dynamic-matching"), fit_hash: researchHash,
-}).strict().refine(fit => fit.status === "frozen"
+}).strict().refine(fit =>
+  // freezeFit maps the canonical training cell's attempts in decision
+  // order, and registration decisions strictly increase, so sample
+  // times never go backwards; a reordered sample list is not the fit
+  // the training cell produced (its mean would still match).
+  fit.samples.every((sample, index) =>
+    index === 0 || sample.at_ms >= fit.samples[index - 1].at_ms) &&
+  (fit.status === "frozen"
   // freezeFit only freezes when every training sample has an achieved
   // weight, and the target is the floor of their mean; assertFit checks
   // only the unkeyed fit_hash, so a forged frozen fit could otherwise
@@ -254,7 +261,7 @@ export const historicalFitSchema = z.object({
     fit.samples.every(sample => sample.achieved_base_weight_bps !== null) &&
     fit.target_weight_bps === Math.floor(fit.samples.reduce(
       (total, sample) => total + sample.achieved_base_weight_bps!, 0) / fit.samples.length)
-  : fit.target_weight_bps === null && fit.reason !== null);
+: fit.target_weight_bps === null && fit.reason !== null));
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
 const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
