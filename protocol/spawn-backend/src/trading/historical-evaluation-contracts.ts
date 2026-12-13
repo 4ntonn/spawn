@@ -90,7 +90,33 @@ export const historicalRegistrationSchema = z.object({
     intervals: z.literal("union-of-percentile-and-basic-over-both-methods"),
     p_value: z.literal("one-plus-null-centered-exceedances-over-2000"), correction: z.literal("Holm-complete-family"),
     family: z.array(researchId).length(10) }).strict(),
-}).strict();
+}).strict().refine(registration => {
+  // validateRegistration refuses all of these against a dataset, but the
+  // schema alone accepted them: splits out of train/calibration/final
+  // order, decisions before their split or inside the label+purge tail,
+  // overlapping splits inside the embargo, duplicated trailing offsets,
+  // one asset listed as both legs, and an inference family that is not
+  // the frozen ten contrasts in order. A registration is the frozen
+  // preregistration; none of those shapes can be validated or run.
+  const partitions = ["train", "calibration", "final"];
+  return registration.assets[0].asset_id !== registration.assets[1].asset_id &&
+    new Set(registration.trailing_offsets_ms).size ===
+      registration.trailing_offsets_ms.length &&
+    registration.inference.family.every((id, index) =>
+      id === HISTORICAL_FAMILY[index]) &&
+    registration.splits.every((split, index) =>
+      split.partition === partitions[index] &&
+      split.start_ms < split.end_ms &&
+      (index === 0 || split.start_ms >=
+        registration.splits[index - 1].end_ms + registration.embargo_ms) &&
+      split.decisions.every((at, decision) =>
+        at >= split.start_ms &&
+        at + registration.label_horizon_ms + registration.purge_ms <
+          split.end_ms &&
+        (decision === 0 ||
+          at > split.decisions[decision - 1] +
+            registration.label_horizon_ms)));
+});
 export type HistoricalRegistration = z.infer<typeof historicalRegistrationSchema>;
 
 export const historicalBalanceSchema = z.object({ asset_id: researchId, raw }).strict();
