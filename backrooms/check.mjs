@@ -113,15 +113,22 @@ export function roomNameKey(name) {
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
     .replaceAll("ﬅ", "st").replaceAll("ﬆ", "st").normalize("NFC")
+    .replace(/\s+/gu, " ")
+    // Invisible format characters render as nothing: strip them from the
+    // key, then collapse again so one sitting between two spaces leaves no
+    // double space in the key.
+    .replace(/[\u2800\u115F\u1160\u3164\uFFA0\u00AD\u034F\u180E\uFFF9-\uFFFB\u{13430}-\u{1343F}\u2060\uFEFF\u200B\u2061-\u2064]/gu, "")
     .replace(/\s+/gu, " ");
 }
 
 /** Duplicate key for entries that identify a slot, section or shot
  * (research questions, output section headings, shot ids): they render
  * with whitespace collapsed, so internal whitespace runs — a double
- * space, a tab, a non-breaking space — are one key, like room names. */
+ * space, a tab, a non-breaking space — are one key, like room names.
+ * Invisible format characters render as nothing too, so they are stripped
+ * from the key as well, like room names (see roomNameKey). */
 function duplicateTextKey(value) {
-  return value.trim().normalize("NFC").replace(/\s+/gu, " ");
+  return value.trim().normalize("NFC").replace(/[\u2800\u115F\u1160\u3164\uFFA0\u00AD\u034F\u180E\uFFF9-\uFFFB\u{13430}-\u{1343F}\u2060\uFEFF\u200B\u2061-\u2064]/gu, "").replace(/\s+/gu, " ");
 }
 
 function check(errors, where, condition, message) {
@@ -142,8 +149,11 @@ function exactKeys(errors, where, value, required, optional = []) {
 // names would defeat the uniqueness rule. Strip them from a validation
 // copy only, so joiners inside visible text keep working. Same rule
 // mods/check.mjs applies to mod display text since #1314.
+// Interlinear annotation anchors (U+FFF9–U+FFFB) and Egyptian hieroglyph
+// format controls (U+13430–U+1343F) are invisible format characters
+// outside that property too, so they are stripped here as well.
 function hasVisibleText(value) {
-  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0;
 }
 // U+200B can separate words in sentence or instruction prose (e.g. Thai).
 // Names, headings and identifiers must reject it even within visible text.
