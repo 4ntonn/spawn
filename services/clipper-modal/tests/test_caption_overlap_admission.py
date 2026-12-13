@@ -5,6 +5,7 @@ from pathlib import Path
 
 from spawn_clipper.edit_plan import read_edit_manifest
 from spawn_clipper.policy import PolicyError, validate_captions
+from spawn_clipper.runner import _captions_between
 
 
 def _manifest_with_captions(captions):
@@ -56,6 +57,39 @@ class CaptionOverlapAdmissionTest(unittest.TestCase):
         self.assertEqual(
             read_edit_manifest(_manifest_with_captions(OUT_OF_ORDER))["captions"],
             OUT_OF_ORDER)
+
+
+    def test_suggested_overlapping_voices_round_trip_through_admission(self):
+        # Two synthetic voices spanning 0-2 s and 1-3 s in one 3 s clip:
+        # the suggestion must not carry overlapping rows its own render
+        # admission refuses, and neither voice may be lost.
+        transcript = {"segments": [
+            {"start_ms": 0, "end_ms": 2000, "text": "First voice"},
+            {"start_ms": 1000, "end_ms": 3000, "text": "Second voice"},
+        ]}
+        captions = _captions_between(transcript, 0, 3000)
+        rows = [{"from_ms": caption["start_ms"], "to_ms": caption["end_ms"],
+                 "text": caption["text"]} for caption in captions]
+        validate_captions(rows, 3000)
+        self.assertEqual(rows, [{"from_ms": 0, "to_ms": 3000,
+                                 "text": "First voice Second voice"}])
+
+    def test_suggested_long_overlapping_voices_keep_both_texts_whole(self):
+        # Joined text would exceed the 240-unit admission cap, so the
+        # union interval is partitioned instead of truncating either
+        # voice's transcript.
+        transcript = {"segments": [
+            {"start_ms": 0, "end_ms": 2000, "text": "a" * 200},
+            {"start_ms": 1000, "end_ms": 3000, "text": "b" * 200},
+        ]}
+        captions = _captions_between(transcript, 0, 3000)
+        rows = [{"from_ms": caption["start_ms"], "to_ms": caption["end_ms"],
+                 "text": caption["text"]} for caption in captions]
+        validate_captions(rows, 3000)
+        self.assertEqual(rows, [
+            {"from_ms": 0, "to_ms": 1500, "text": "a" * 200},
+            {"from_ms": 1500, "to_ms": 3000, "text": "b" * 200},
+        ])
 
 
 if __name__ == "__main__":
