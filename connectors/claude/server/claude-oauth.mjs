@@ -413,6 +413,14 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Client scope must be a string");
     }
     const declaredScopes = parseScope(doc.scope);
+    // An absent scope takes the ceiling default, but a declared scope that
+    // parses to no token ("", blanks) declares no usable scope at all --
+    // the same empty-declaration refusal grant_types: [] and
+    // response_types: [] already get. Reading it as absent would widen a
+    // client that declared nothing to the full ceiling.
+    if (doc.scope != null && declaredScopes.length === 0) {
+      throw new OAuthError("invalid_client", "Client scope declares no scopes");
+    }
     const clientScopes = declaredScopes.length > 0 ? declaredScopes.filter((s) => scopeSet.has(s)) : [...scopeCeiling];
     if (clientScopes.length === 0) {
       throw new OAuthError("invalid_client", "None of the client's scopes are available for SPAWN");

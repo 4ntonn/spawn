@@ -389,6 +389,10 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     // A declared scope with no overlap with the ceiling leaves the client
     // with no scopes at all, and a non-string scope is not client metadata.
     hostedDoc({ scope: FORBIDDEN_SCOPES.join(" ") }),
+    // A declared-but-empty scope names no scope at all; it must not be
+    // read as an absent scope and widened to the full ceiling.
+    hostedDoc({ scope: "" }),
+    hostedDoc({ scope: "   " }),
     hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],
