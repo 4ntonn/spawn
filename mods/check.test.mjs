@@ -1561,3 +1561,58 @@ test("CLI default scan rejects stray root files instead of skipping them", () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test("CLI rejects a preview WebP with trailing bytes or a frame outside its canvas", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-canvas-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const chunk = (type, payload) => {
+      const header = Buffer.alloc(8);
+      header.write(type, 0, "ascii");
+      header.writeUInt32LE(payload.length, 4);
+      return payload.length % 2
+        ? Buffer.concat([header, payload, Buffer.from([0])])
+        : Buffer.concat([header, payload]);
+    };
+    const webp = (...chunks) => {
+      const body = Buffer.concat([Buffer.from("WEBP", "ascii"), ...chunks]);
+      const header = Buffer.alloc(8);
+      header.write("RIFF", 0, "ascii");
+      header.writeUInt32LE(body.length, 4);
+      return Buffer.concat([header, body]);
+    };
+    const vp8l = (width) =>
+      chunk("VP8L", Buffer.from([0x2f, width - 1, 0, 0, 0]));
+    const vp8x = (width, flags = 0) =>
+      chunk("VP8X", Buffer.from([flags, 0, 0, 0, width - 1, 0, 0, 0, 0, 0]));
+    const check = (bytes) => {
+      writeFileSync(join(modDir, "preview.webp"), bytes);
+      return spawnSync(
+        process.execPath,
+        [join(here, "check.mjs"), join(modDir, "mod.json")],
+        { encoding: "utf8" },
+      );
+    };
+    assert.equal(check(webp(vp8l(1))).status, 0);
+    assert.notEqual(
+      check(webp(vp8l(1), chunk("JUNK", Buffer.from([1, 2])))).status,
+      0,
+    );
+    assert.equal(check(webp(vp8x(1), vp8l(1))).status, 0);
+    assert.notEqual(check(webp(vp8x(2), vp8l(1))).status, 0);
+    const frameHeader = Buffer.from([
+      0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    const animated = webp(
+      vp8x(1, 0x02),
+      chunk("ANIM", Buffer.alloc(6)),
+      chunk("ANMF", Buffer.concat([frameHeader, vp8l(2)])),
+    );
+    assert.notEqual(check(animated).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
