@@ -289,6 +289,51 @@ const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
+type Ratio = { numerator: string; denominator: string };
+// The ratio refinements are continuable, so this refinement can run on
+// operands the ratio schema already refused (a zero or negative
+// denominator, say): guard the arithmetic so an invalid ratio is a
+// validation failure, never a thrown RangeError from safeParse.
+const validRatio = (value: Ratio) =>
+  /^(0|-?[1-9][0-9]{0,617})$/.test(value.numerator) &&
+  /^[1-9][0-9]{0,617}$/.test(value.denominator);
+// holm() sorts the conservative p-values (unavailable counting as
+// one), multiplies the i-th smallest by the remaining family size,
+// caps at one and takes the running maximum; descriptive results
+// carry exactly that adjusted value and unavailable results none.
+// summarize trusts a terminal inference's holm_adjusted_p against the
+// mechanical-success threshold, so a forged adjustment below the
+// conservative p it adjusts must not parse.
+const holmConsistent = (results: HistoricalContrastResult[]) => {
+  const pOf = (result: HistoricalContrastResult): Ratio =>
+    result.conservative_p ?? { numerator: "1", denominator: "1" };
+  if (!results.every(result => validRatio(pOf(result)) &&
+    (result.holm_adjusted_p === null || validRatio(result.holm_adjusted_p))))
+    return false;
+  const sorted = results.map((result, index) => ({ index, p: pOf(result) }))
+    .sort((a, b) => {
+      const left = BigInt(a.p.numerator) * BigInt(b.p.denominator);
+      const right = BigInt(b.p.numerator) * BigInt(a.p.denominator);
+      return left < right ? -1 : left > right ? 1 : a.index - b.index;
+    });
+  let running: Ratio = { numerator: "0", denominator: "1" };
+  const adjusted = new Map<number, Ratio>();
+  sorted.forEach((entry, rank) => {
+    const scaled: Ratio = {
+      numerator: (BigInt(entry.p.numerator) *
+        BigInt(HISTORICAL_FAMILY.length - rank)).toString(),
+      denominator: entry.p.denominator,
+    };
+    const capped = ratioAtMost(scaled, { numerator: "1", denominator: "1" })
+      ? scaled : { numerator: "1", denominator: "1" };
+    running = ratioAtMost(running, capped) ? capped : running;
+    adjusted.set(entry.index, running);
+  });
+  return results.every((result, index) => result.status !== "descriptive" ||
+    (result.holm_adjusted_p !== null &&
+      ratioAtMost(result.holm_adjusted_p, adjusted.get(index)!) &&
+      ratioAtMost(adjusted.get(index)!, result.holm_adjusted_p)));
+};
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
   const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
     result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
@@ -317,6 +362,7 @@ export const historicalInferenceSchema = z.object({
     return false;
   const terminal = value.state === "complete" || value.state === "unavailable";
   if (!value.results.every(result => resultConsistent(result, terminal))) return false;
+  if (terminal && !holmConsistent(value.results)) return false;
   if (!tailConsistent(value.block, value.replicate) ||
     !tailConsistent(value.cluster, value.replicate)) return false;
   if (value.state === "pending")
