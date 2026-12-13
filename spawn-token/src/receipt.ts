@@ -1,7 +1,7 @@
 import { Message,PublicKey,Transaction } from '@solana/web3.js';
 import { BorshInstructionCoder,type Idl } from '@coral-xyz/anchor';
 import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { pumpIdl,PUMP_SDK,bondingCurvePda } from '@pump-fun/pump-sdk';
+import { pumpIdl,PUMP_SDK,bondingCurvePda,feeSharingConfigPda } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validateHistoricalPreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
 import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateStoredReceiptUri,validateText } from './metadata.js';
@@ -127,7 +127,12 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     requireCondition(curveExecutable===false && ownerBase58(curveOwner)===OFFICIAL_PUMP_PROGRAM,'BONDING_CURVE_OWNER_MISMATCH');
     const curveAccount={...rawCurveAccount,executable:curveExecutable,owner:curveOwner,data:snapshotAccountData(curveData)};
     const curve=PUMP_SDK.decodeBondingCurve(curveAccount);
-    requireCondition(curve.creator.toBase58()===launch.wallet_public_key && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
+    // Fee-sharing setup rewrites the curve creator to the mint's sharing-config PDA
+    // (the economy state resolver expects exactly that), so delayed reconciliation of a
+    // finalized creation must accept it; the create_v2 instruction creator checked above
+    // remains the wallet recorded on the receipt.
+    const curveCreator=curve.creator.toBase58();
+    requireCondition((curveCreator===launch.wallet_public_key || curveCreator===feeSharingConfigPda(new PublicKey(launch.mint_address)).toBase58()) && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
     requireCondition(isRecord(clock),'INVALID_VERIFICATION_CLOCK');
     // Like prepareLaunch's quoteTime: duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm.
     const nowFn=clock.now;

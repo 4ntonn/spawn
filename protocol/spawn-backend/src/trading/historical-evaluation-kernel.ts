@@ -806,8 +806,16 @@ export function summarize(registration: HistoricalRegistration, cells: readonly 
   const fit = assertFit(registration, fitInput)!, inference = historicalInferenceSchema.parse(inferenceInput);
   assert(["complete", "unavailable"].includes(inference.state) && inference.registration_hash === hash(registration) &&
     inference.cells_hash === cellSetHash(cells) && inference.results.length === HISTORICAL_FAMILY.length, "HISTORICAL_INFERENCE_NOT_TERMINAL", 409);
-  const summaries = precomputedSummaries ? precomputedSummaries.map(value => historicalCellSummarySchema.parse(value)) :
-    cells.map(cell => summarizeCell(registration, cell, fit).summary);
+  const summaries = cells.map(cell => summarizeCell(registration, cell, fit).summary);
+  if (precomputedSummaries) {
+    // A supplied summary is serialized state, not evidence: its coverage and
+    // outcome counts feed family_complete/mechanical_success below, so it
+    // must match the summary recomputed from the cell attempts exactly.
+    const supplied = precomputedSummaries.map(value => historicalCellSummarySchema.parse(value));
+    assert(supplied.length === summaries.length && supplied.every(value =>
+      summaries.some(summary => summary.id === value.id && hash(summary) === hash(value))),
+      "HISTORICAL_SUMMARY_MISMATCH", 500);
+  }
   assert(summaries.length === cells.length && new Set(summaries.map(value => value.id)).size === cells.length &&
     cells.every(cell => summaries.some(value => value.id === cell.id && value.attempts_hash === hash(cell.attempts) &&
       value.partition_input_hash === cell.partition_input_hash && value.state === cell.state)), "HISTORICAL_SUMMARY_MISMATCH", 500);

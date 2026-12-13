@@ -846,6 +846,38 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(framelessAnimated.status, 1, framelessAnimated.stdout);
     assert.match(framelessAnimated.stderr, /preview[.]webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
+    // Frame data inside ANMF only counts as image data for an animated
+    // WebP: RFC 9649 requires the VP8X Animation flag and an ANIM chunk
+    // (background colour + loop count, 6 bytes) before the frames. With
+    // the flag clear a decoder ignores ANIM/ANMF and the still image has
+    // no image data at all; with the flag set but ANIM missing or the
+    // wrong size, the animation has no global parameters to render with.
+    const flagClearAnimated = Buffer.from(animatedWebp);
+    flagClearAnimated[20] = 0;
+    const animMissing = Buffer.concat([
+      Buffer.from([0x52, 0x49, 0x46, 0x46, 56, 0, 0, 0]),
+      animatedWebp.subarray(8, 30),
+      animatedWebp.subarray(44),
+    ]);
+    const animShort = Buffer.concat([
+      Buffer.from([0x52, 0x49, 0x46, 0x46, 68, 0, 0, 0]),
+      animatedWebp.subarray(8, 30),
+      Buffer.from([0x41, 0x4e, 0x49, 0x4d, 4, 0, 0, 0, 0, 0, 0, 0]),
+      animatedWebp.subarray(44),
+    ]);
+    for (const [label, bytes] of [
+      ["animation flag clear", flagClearAnimated],
+      ["ANIM missing", animMissing],
+      ["ANIM not 6 bytes", animShort],
+    ]) {
+      writeFileSync(join(modDir, "preview.webp"), bytes);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, `${label}: ${result.stdout}`);
+      assert.match(result.stderr, /preview[.]webp: preview image must be a WebP file/);
+    }
+    rmSync(join(modDir, "preview.webp"));
     // The IHDR fields after the dimensions are defined values, not free
     // bytes: color type 1 does not exist, bit depth 4 is not allowed for
     // truecolor with alpha (type 6), compression/filter methods other

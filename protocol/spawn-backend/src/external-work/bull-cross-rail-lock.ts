@@ -77,6 +77,7 @@ export function requireBaseBullCrossRailMount(sql:SqlLike){
   // malformed historical rows; NULL-safe IS NOT detects missing/moved pins.
   const bad=rows(sql,`SELECT 1 FROM bull_funded_orders WHERE
     CASE WHEN json_valid(body)=0 THEN 1
+      WHEN EXISTS(SELECT 1 FROM json_tree(body) WHERE key IS NOT NULL GROUP BY path,key HAVING count(*)>1) THEN 1
       WHEN json_type(body,'$.terms') IS NOT 'object' THEN 1
       WHEN json_type(body,'$.terms.order_id') IS NOT 'text' THEN 1
       WHEN json_extract(body,'$.terms.order_id') IS NOT order_id THEN 1

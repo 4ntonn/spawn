@@ -52,6 +52,7 @@ describe("commissioning raw-json guards", () => {
       'application/json; charset="UTF-8"',
       "application/json; version=1; charset=utf-8",
       'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
+      'application/json; note="a b"; charset=utf-8',
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",
@@ -72,6 +73,16 @@ describe("commissioning raw-json guards", () => {
       'application/json; charset="utf-8',
       'application/json; note="a; charset=iso-8859-1',
       'application/json; note="a\\',
+      // A malformed or repeated parameter is ambiguous: another parser
+      // may read a different charset than this one, so it fails closed
+      // instead of being silently skipped (the external-work copy of
+      // this check, isJsonMediaType, refuses the same shapes in #1977).
+      "application/json; charset=utf-8; charset=utf-8",
+      "application/json; charset=utf-8; CHARSET=iso-8859-1",
+      "application/json; foo bar=iso-8859-1",
+      "application/json; =iso-8859-1",
+      "application/json; boundary",
+      "application/json; charset=utf-8 junk",
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",

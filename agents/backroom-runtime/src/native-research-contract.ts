@@ -123,6 +123,15 @@ export interface NativeResearchRuntimePort {
 
 const SCOPE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const CONTROL_OR_LINE_BREAK = /[\x00-\x1f\x7f\u0085\u2028\u2029]/;
+// Blank-rendering characters trim() does not strip and the control check
+// above only partly covers (U+2800, zero-width/Hangul fillers, U+FFF9,
+// Egyptian format controls, U+0086-U+009F): a date made only of them
+// renders as nothing after "Date: " in the sealed system prompt. Same
+// set as the neighbouring visible-text rules.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
 
 function isScopeComponent(value: unknown): value is string {
   return typeof value === "string" && SCOPE_COMPONENT.test(value);
@@ -162,7 +171,7 @@ export function nativeResearchDate(timestamp: number): string {
 
 export function nativeResearchSystem(instructions: string, date: string): string {
   if (typeof instructions !== "string" || typeof date !== "string" ||
-    date.trim().length === 0 || date !== date.trim() || date === "Invalid Date" ||
+    !hasVisibleText(date) || date !== date.trim() || date === "Invalid Date" ||
     CONTROL_OR_LINE_BREAK.test(date))
     throw new Error("NATIVE_RESEARCH_SYSTEM_INVALID");
   return instructions + "\n\n" + NATIVE_RESEARCH_EMPTY_ROSTER + "\n\nDate: " + date;
