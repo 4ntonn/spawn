@@ -354,21 +354,29 @@ export const monidToolResultSchema = v.pipe(
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 
 /** A financial receipt: authenticated billing disposition for one original. */
-export const monidToolReceiptSchema = v.strictObject({
-  version: v.literal(MONID_RECEIPT_VERSION),
-  receiptId: identifier,
-  accountRef: identifier,
-  tenantRef: identifier,
-  runId: identifier,
-  originalId: identifier,
-  liabilityMinor: moneyMinor,
-  disposition: v.picklist(['estimated', 'provisional', 'final']),
-  currency: v.literal('USD'),
-  units: moneyMinor,
-  refundMinor: v.optional(moneyMinor),
-  disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8))),
-  reservationReconciliation: v.strictObject({ reservationRef: identifier, reconciled: v.boolean() }),
-});
+export const monidToolReceiptSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_RECEIPT_VERSION),
+    receiptId: identifier,
+    accountRef: identifier,
+    tenantRef: identifier,
+    runId: identifier,
+    originalId: identifier,
+    liabilityMinor: moneyMinor,
+    disposition: v.picklist(['estimated', 'provisional', 'final']),
+    currency: v.literal('USD'),
+    units: moneyMinor,
+    refundMinor: v.optional(moneyMinor),
+    disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8))),
+    reservationReconciliation: v.strictObject({ reservationRef: identifier, reconciled: v.boolean() }),
+  }),
+  v.check(
+    (receipt) =>
+      receipt.refundMinor === undefined ||
+      BigInt(receipt.refundMinor) <= BigInt(receipt.liabilityMinor),
+    'INVALID_MONID_RECEIPT_REFUND',
+  ),
+);
 export type MonidToolReceipt = v.InferOutput<typeof monidToolReceiptSchema>;
 
 export function parseRoomCapabilityProfile(raw: unknown): MonidRoomCapabilityProfile {
