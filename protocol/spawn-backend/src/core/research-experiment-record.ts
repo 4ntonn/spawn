@@ -95,6 +95,29 @@ export function validateResearchPreregistration(value: unknown): ResearchPreregi
       "RESEARCH_PREREGISTRATION_INVALID",
       422,
     );
+    // Pre-existing parse-stage precedence: a duplicate-reference or
+    // endpoint-comparison refusal wins over the cross-field invariants
+    // mirrored above, exactly as before they were schema issues. Only a
+    // plan whose failures are solely those invariants falls through to
+    // the domain checks below.
+    const referenceCode = (issue: (typeof issues)[number]): string | null => {
+      if (!referenceDuplicate(issue)) return null;
+      if (issue.path[0] === "controls")
+        return "RESEARCH_DUPLICATE_CONTROL_REFERENCE";
+      return issue.path[2] === "model_ids"
+        ? "RESEARCH_DUPLICATE_MODEL_REFERENCE"
+        : "RESEARCH_DUPLICATE_TOOL_REFERENCE";
+    };
+    const endpointComparison = issues.some(
+      (issue) =>
+        issue.code === "custom" &&
+        (issue as { params?: { research_endpoint_comparison?: unknown } })
+          .params?.research_endpoint_comparison === true,
+    );
+    const precedence =
+      issues.map(referenceCode).find((code) => code !== null) ??
+      (endpointComparison ? "RESEARCH_ENDPOINT_COMPARISON" : null);
+    if (precedence !== null) throw new DomainError(precedence, 422);
   }
   // Every tagged refusal above is rechecked by a domain check below
   // before this function can return, so the snapshot only ever reaches
@@ -277,6 +300,7 @@ export function validateResearchExperimentRecord(
       RESEARCH_CONTROL_REFERENCE: [0, 0],
       RESEARCH_CONTROL_DISPOSITION: [0, 0],
       RESEARCH_MATCHED_COMPONENTS_DIFFER: [0, 0],
+      RESEARCH_MATCHING_COVERAGE: [0, 0],
       RESEARCH_ANALYSIS_UNIT_MISMATCH: [0, 0],
       RESEARCH_SHARING_REQUIRES_CLUSTER: [0, 0],
       RESEARCH_HOLDOUT_OVERLAP: [0, 0],
