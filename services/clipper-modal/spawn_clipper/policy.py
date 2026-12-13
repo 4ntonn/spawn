@@ -863,13 +863,16 @@ def has_visible_text(text: str) -> bool:
     selectors, or the blank fillers outside Cf (U+2800 Braille blank,
     U+115F/U+1160/U+3164/U+FFA0 Hangul fillers, U+17B4/U+17B5, U+034F,
     U+180B-U+180D/U+180F), so text made only of those passes a non-empty
-    check yet displays as nothing. They stay allowed inside visible text
-    (word-break hints, joiners in real scripts); only a value with no
-    visible character at all is refused.
+    check yet displays as nothing. Mn/Me combining marks are the same:
+    a lone mark has no base character to render on, so text of only
+    combining marks is blank even though the marks are not Cf. They stay
+    allowed inside visible text (word-break hints, joiners in real
+    scripts, marks on a base); only a value with no visible character
+    at all is refused.
     """
     return any(
         not char.isspace()
-        and unicodedata.category(char) != "Cf"
+        and unicodedata.category(char) not in ("Cf", "Mn", "Me")
         and char not in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
         and not 0xFE00 <= ord(char) <= 0xFE0F
         and not 0xE0100 <= ord(char) <= 0xE01EF

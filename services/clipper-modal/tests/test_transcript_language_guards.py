@@ -141,5 +141,28 @@ class TranscriptLanguageGuardTest(unittest.TestCase):
                 self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
 
 
+    def test_rejects_lone_combining_mark_language_labels(self):
+        # Mn/Me marks only modify a visible base character; a label of
+        # nothing but those renders blank, like the joiner-only labels
+        # above, but the marks are not Cf so they passed the guard.
+        for bad_language in ("\u0301", "\u20d0", " \u0301 ", "\u0301\u093c"):
+            with self.subTest(language=bad_language):
+                with self.assertRaises(PolicyError) as caught:
+                    normalize_transcript(
+                        {"language": bad_language, "segments": []},
+                        10_000,
+                        _transcript_words,
+                    )
+                self.assertEqual(caught.exception.code, "TRANSCRIPT_LANGUAGE_INVALID")
+
+    def test_combining_mark_on_a_visible_language_label_stays_allowed(self):
+        result = normalize_transcript(
+            {"language": "e\u0301n", "segments": []},
+            10_000,
+            _transcript_words,
+        )
+        self.assertEqual(result["language"], "e\u0301n")
+
+
 if __name__ == "__main__":
     unittest.main()
