@@ -193,4 +193,15 @@ describe("common.ts guards", () => {
     cyclicToJson.toJSON = () => ({ self: cyclicToJson });
     expect(() => canonical(cyclicToJson)).toThrow(TypeError);
   });
+
+  it("noSecrets refuses aws_secret_access_key and passwd labels", () => {
+    expect(noSecrets("aws_secret_access_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "a1b2c3d4e5f6a7b8"')).toBe(false);
+    expect(noSecrets("secret_access_key: a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("passwd=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"passwd": "correct horse battery staple"')).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "redacted"')).toBe(true);
+    expect(noSecrets("passwd: short")).toBe(true);
+    expect(noSecrets("passwd is required in the config")).toBe(true);
+  });
 });
