@@ -185,6 +185,69 @@ describe("characterMediaSchemas validation guards", () => {
     ).toBe(false);
   });
 
+  it("refuses a create carrying references without reference-disclosure consent", () => {
+    const pin = {
+      artifact_id: "art_1",
+      owner_id: "owner_1",
+      project_id: "proj_1",
+      sha256: validSha,
+      mime_type: "image/png" as const,
+    };
+    const create = {
+      expected_room_revision: 1,
+      role_id: "role_1",
+      client_key: "key_1",
+      request: validRequest,
+      consent: validConsent,
+      context_ids: [],
+      input_artifact_ids: ["art_1"],
+    };
+    // Prompt-only with disclosure refused stays valid, as before.
+    expect(characterCreate.safeParse(create).success).toBe(true);
+    const withReference = {
+      ...create,
+      request: {
+        ...validRequest,
+        input_references: [
+          { type: "image" as const, role: "identity" as const, artifact: pin },
+        ],
+      },
+    };
+    const refused = characterCreate.safeParse(withReference);
+    expect(refused.success).toBe(false);
+    if (!refused.success) {
+      expect(refused.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["consent", "allow_reference_disclosure"],
+          }),
+        ]),
+      );
+    }
+    expect(
+      characterCreate.safeParse({
+        ...withReference,
+        consent: { ...validConsent, allow_reference_disclosure: true },
+      }).success,
+    ).toBe(true);
+    // Keyframes are disclosed the same way.
+    expect(
+      characterCreate.safeParse({
+        ...create,
+        request: {
+          kind: "video" as const,
+          model: "bytedance/seedance-2.5",
+          duration: 4,
+          resolution: "720p",
+          aspect_ratio: "16:9",
+          generate_audio: false,
+          prompt: "Slow push-in on the portrait.",
+          frame_images: [{ frame_type: "first_frame" as const, artifact: pin }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it("enforces strict model_recommendations and matching reference pin artifact_id in characterCapabilities", () => {
     const baseCapabilities = {
       version: "character-room-capabilities-v1" as const,
