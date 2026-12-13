@@ -476,7 +476,10 @@ def _ffmpeg(args: list[str]) -> None:
     at = guarded.index("-i") if "-i" in guarded else 0
     guarded[at:at] = ["-protocol_whitelist", "file,pipe"]
     try:
-        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *guarded], check=True, capture_output=True, timeout=35 * 60)
+        # The captured output was discarded; a crafted source can make
+        # ffmpeg emit errors for the whole encode, and capture_output
+        # would buffer all of it in memory. Discard it instead.
+        subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *guarded], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35 * 60)
     except subprocess.SubprocessError as error:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
 
