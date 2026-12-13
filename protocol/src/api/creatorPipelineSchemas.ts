@@ -658,6 +658,26 @@ export const creatorRunWrite = creatorRun.superRefine((value, ctx) => {
       message:
         "Terminal creator run must not carry automation.next_attempt_at",
     });
+  // The continuation writer only pairs a next attempt with "ready":
+  // blocked_authority, blocked_review and outcome_unknown are written
+  // with next_attempt_at null and their schedule row deleted (see
+  // creator-pipeline-continuation.ts), and "finished" is the settled
+  // default with no next attempt. A fresh write combining one of those
+  // states with a timestamp would be scheduled as due work by the
+  // record store even though automation says it must not run.
+  if (
+    value.automation.next_attempt_at !== null &&
+    (value.automation.state === "blocked_authority" ||
+      value.automation.state === "blocked_review" ||
+      value.automation.state === "outcome_unknown" ||
+      value.automation.state === "finished")
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["automation", "next_attempt_at"],
+      message:
+        "Blocked, outcome-unknown or finished automation must not carry automation.next_attempt_at",
+    });
 });
 export const creatorProposal = z
   .object({
