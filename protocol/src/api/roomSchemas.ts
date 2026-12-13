@@ -813,6 +813,19 @@ export const projection = z
 
 /** Immutable, public META-00 export; no room or owner data. */
 const metaVersion = z.union([z.literal(1), z.literal(2)]);
+// Provenance identifiers and the source identity they bind must render:
+// a room/owner/project id or token name/symbol of only blank rendering
+// (zero-widths, braille blank, controls, interlinear/Egyptian format
+// controls) names nothing, yet the plain z.string() fields below parsed
+// it clean -- including a blank source identity whose export_snapshot
+// copy matched it exactly. Same blank-rendering set used elsewhere in
+// the protocol schemas.
+const META_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleIdentity = s.refine(
+  (value) => value.replace(META_BLANK_RENDERING, "").trim().length > 0,
+  { message: "Must contain visible text" },
+);
 const metaProfile = z.enum(["dbc-spl-metaplex-owner-v1", "dbc-spl-metaplex-dfs-v2"]);
 const matchingMetaProfile = (value: {template_version: number; launch_profile: string}) =>
   value.template_version === 1 ? value.launch_profile === "dbc-spl-metaplex-owner-v1" :
@@ -842,7 +855,7 @@ export const publishedMetaTemplate = z.object({
     ),
   examples: z.array(z.string()), export_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
 }).strict().refine(matchingMetaProfile);
-export const metaTemplateProvenance = z.object({ room_id: z.string(), owner_id: z.string(), project_id: z.string(), template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: z.string(), symbol: z.string()}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
+export const metaTemplateProvenance = z.object({ room_id: visibleIdentity, owner_id: visibleIdentity, project_id: visibleIdentity, template_id: z.literal("meta-00"), template_version: metaVersion, export_hash: z.string(), source_identity: z.object({name: visibleIdentity, symbol: visibleIdentity}).strict(), launch_profile: metaProfile, provisioning: z.enum(["ready", "pending", "failed"]), export_snapshot: publishedMetaTemplate }).strict().refine(matchingMetaProfile).refine(value =>
   value.export_snapshot.template_version === value.template_version &&
   value.export_snapshot.launch_profile === value.launch_profile &&
   value.export_snapshot.export_hash === value.export_hash &&
