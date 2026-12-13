@@ -237,6 +237,149 @@ export const researchPreregistration = z.object({
         });
       }
     }
+    // The rest of the domain validator's preregistration invariants are
+    // cross-field too: condition/control references must resolve against
+    // the roster, a control's disposition must match its condition list,
+    // "matched" components must be the same set in every condition, the
+    // assignment and analysis units must agree (and sharing interference
+    // needs a cluster unit), heldout material must not overlap practice
+    // material, and the phase, sampling lock and heldout roster must
+    // agree. A plan parsed through the schema alone must not accept any
+    // of those either; each issue is tagged with the domain code so the
+    // parse boundary keeps the typed refusal.
+    const modelIds = new Set(value.models.map((item) => item.id));
+    const toolIds = new Set(value.tools.map((item) => item.id));
+    for (let i = 0; i < value.conditions.length; i++) {
+      const condition = value.conditions[i]!;
+      for (const [field, refs, roster] of [
+        ["model_ids", condition.model_ids, modelIds],
+        ["tool_ids", condition.tool_ids, toolIds],
+      ] as const) {
+        for (let j = 0; j < refs.length; j++) {
+          if (!roster.has(refs[j]!)) {
+            ctx.addIssue({
+              code: "custom",
+              path: ["conditions", i, field, j],
+              message: `${field} must reference the preregistration roster`,
+              params: { researchCode: "RESEARCH_COMPONENT_REFERENCE" },
+            });
+          }
+        }
+      }
+    }
+    for (let i = 0; i < value.controls.length; i++) {
+      const control = value.controls[i]!;
+      for (let j = 0; j < control.condition_ids.length; j++) {
+        if (!conditionIds.has(control.condition_ids[j]!)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["controls", i, "condition_ids", j],
+            message: "control condition_ids must reference a condition in conditions",
+            params: { researchCode: "RESEARCH_CONTROL_REFERENCE" },
+          });
+        }
+      }
+      if (
+        control.disposition === "included"
+          ? control.condition_ids.length === 0
+          : control.condition_ids.length > 0
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["controls", i, "condition_ids"],
+          message:
+            "An included control must name conditions; a not_applicable control must not",
+          params: { researchCode: "RESEARCH_CONTROL_DISPOSITION" },
+        });
+      }
+    }
+    for (const [dimension, field] of [
+      ["model_versions", "model_ids"],
+      ["tool_versions", "tool_ids"],
+    ] as const) {
+      if (
+        value.matching.find((item) => item.dimension === dimension)
+          ?.status !== "matched"
+      )
+        continue;
+      const first = new Set(value.conditions[0]![field]);
+      const differs = value.conditions.some(
+        (condition) =>
+          condition[field].length !== first.size ||
+          condition[field].some((item) => !first.has(item)),
+      );
+      if (differs) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["matching"],
+          message: `Matched ${dimension} must name the same components in every condition`,
+          params: { researchCode: "RESEARCH_MATCHED_COMPONENTS_DIFFER" },
+        });
+      }
+    }
+    if (value.assignment.unit !== value.assignment.analysis_unit) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "analysis_unit"],
+        message: "assignment analysis_unit must match assignment unit",
+        params: { researchCode: "RESEARCH_ANALYSIS_UNIT_MISMATCH" },
+      });
+    }
+    if (
+      value.assignment.sharing_interference &&
+      value.assignment.unit === "room"
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assignment", "unit"],
+        message: "Sharing interference requires a cluster assignment unit",
+        params: { researchCode: "RESEARCH_SHARING_REQUIRES_CLUSTER" },
+      });
+    }
+    const practiceHashes = new Set(
+      value.tasks
+        .filter((item) => item.split === "practice")
+        .map((item) => item.artifact.sha256),
+    );
+    for (let i = 0; i < value.tasks.length; i++) {
+      const task = value.tasks[i]!;
+      if (task.split === "heldout" && practiceHashes.has(task.artifact.sha256)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks", i, "artifact", "sha256"],
+          message: "A heldout task must not reuse practice material",
+          params: { researchCode: "RESEARCH_HOLDOUT_OVERLAP" },
+        });
+      }
+    }
+    if (value.phase !== value.sampling.kind) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sampling", "kind"],
+        message: "sampling kind must match phase",
+        params: { researchCode: "RESEARCH_PHASE_SAMPLING_MISMATCH" },
+      });
+    }
+    if (value.sampling.kind === "confirmatory") {
+      if (
+        Date.parse(value.sampling.locked_at) > Date.parse(value.registered_at)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sampling", "locked_at"],
+          message: "Confirmatory sample size must lock by registered_at",
+          params: { researchCode: "RESEARCH_SAMPLE_SIZE_NOT_FROZEN" },
+        });
+      }
+      if (!value.tasks.some((item) => item.split === "heldout")) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["tasks"],
+          message: "A confirmatory plan must carry a heldout task",
+          params: { researchCode: "RESEARCH_HOLDOUT_REQUIRED" },
+        });
+      }
+    }
   });
 export type ResearchPreregistration = z.infer<typeof researchPreregistration>;
 
