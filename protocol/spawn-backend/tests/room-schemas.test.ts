@@ -193,6 +193,58 @@ describe("failed workflow steps carry an error_code", () => {
   });
 });
 
+describe("terminal workflow steps are not still active", () => {
+  it("rejects a terminal workflow with a running or awaiting-input step", () => {
+    for (const state of ["succeeded", "failed", "cancelled"] as const) {
+      for (const stepState of ["running", "awaiting_input"] as const) {
+        const parsed = workflow.safeParse(
+          makeWorkflow({
+            state,
+            steps: [{ ...step("step-1", "role-1"), state: stepState }],
+          }),
+        );
+        expect(parsed.success).toBe(false);
+        if (!parsed.success) {
+          expect(parsed.error.issues).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                path: ["steps", 0, "state"],
+                message:
+                  "terminal workflow steps must not still be running or awaiting input",
+              }),
+            ]),
+          );
+        }
+      }
+    }
+  });
+
+  it("accepts terminal workflows with settled or never-started steps", () => {
+    for (const [state, stepState] of [
+      ["succeeded", "succeeded"],
+      ["failed", "failed"],
+      ["failed", "pending"],
+      ["cancelled", "queued"],
+      ["running", "running"],
+    ] as const) {
+      expect(
+        workflow.safeParse(
+          makeWorkflow({
+            state,
+            steps: [
+              {
+                ...step("step-1", "role-1"),
+                state: stepState,
+                error_code: stepState === "failed" ? "provider_timeout" : null,
+              },
+            ],
+          }),
+        ).success,
+      ).toBe(true);
+    }
+  });
+});
+
 describe("metaTemplateProvenance matches export_snapshot source_identity", () => {
   const hash = `sha256:${"a".repeat(64)}`;
   const makeProvenance = (source_identity: { name: string; symbol: string }) => ({
