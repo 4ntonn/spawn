@@ -251,7 +251,10 @@ export const historicalAttemptSchema = z.object({
         attempt.score_at_ms - attempt.decision_at_ms)) return false;
   // score_at_ms is the decision plus the registration label
   // horizon, which every registration sets to at least 2000ms.
+  // feature_at_ms is the decision or the decision minus the semantic
+  // delay, which every registration caps at 60000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
+    attempt.feature_at_ms >= attempt.decision_at_ms - 60000 &&
     attempt.score_at_ms >= attempt.decision_at_ms + 2000 &&
     (attempt.donor_at_ms === null ||
       attempt.donor_at_ms < attempt.decision_at_ms) &&
