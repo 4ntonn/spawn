@@ -642,6 +642,13 @@ function png(bytes: Uint8Array): Measurement {
                   length >= 1 &&
                   length <= paletteEntries),
         );
+        // The grey/RGB samples are stored in 2 bytes whatever the depth,
+        // but each value runs 0 to 2^depth - 1: a grey value of 2 at
+        // depth 1, or a red value of 256 at depth 8, names no pixel the
+        // image can contain. Palette alpha bytes are not samples.
+        if (color !== 3)
+          for (let at = start; at < end; at += 2)
+            requireValue(view.getUint16(at) < 2 ** depth);
         transparency = true;
       } else if (
         ["gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "hIST", "pHYs", "tIME"].includes(type)
@@ -671,6 +678,11 @@ function png(bytes: Uint8Array): Measurement {
             requireValue(length === 1 && bytes[start] < paletteEntries);
           } else {
             requireValue(length === (color === 0 || color === 4 ? 2 : 6));
+            // Like the tRNS samples, the background grey/RGB values are
+            // stored in 2 bytes but run 0 to 2^depth - 1; a larger value
+            // names no background colour the image can contain.
+            for (let at = start; at < end; at += 2)
+              requireValue(view.getUint16(at) < 2 ** depth);
           }
         } else if (type === "pHYs") {
           requireValue(

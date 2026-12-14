@@ -92,7 +92,18 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
         attempts.delete(envelope.intent_id);
         throw error;
       }
-      requireCondition(await confirmReview.call(options,structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
+      let approved:boolean;
+      try {
+        approved=await confirmReview.call(options,structuredClone(launch.review));
+      } catch (error) {
+        // A rejected review callback is an infrastructure failure before any
+        // signing, like signer resolution below: nothing was approved, signed
+        // or submitted, so it must not use up the intent. Resolving false is
+        // the decline verdict and still fences the intent, as before.
+        attempts.delete(envelope.intent_id);
+        throw error;
+      }
+      requireCondition(approved===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
       let mint_signer:ClientMintSigner;
       try {
         mint_signer=await resolveMintSigner.call(options,structuredClone(launch));

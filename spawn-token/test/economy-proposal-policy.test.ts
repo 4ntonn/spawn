@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {createEconomyLedger,createEconomyPolicy,evaluateEconomyProposal} from '../src/economy-policy.js';
+import {createEconomyLedger,createEconomyPolicy,evaluateEconomyProposal,recordEconomyProposal} from '../src/economy-policy.js';
 import {LaunchError} from '../src/metadata.js';
 import type {EconomyBinding,EconomyPolicy,EconomyProposal} from '../src/economy/types.js';
 import {MINT,WALLET} from './fixtures.js';
@@ -53,5 +53,17 @@ describe('evaluateEconomyProposal reads the stored policy like createEconomyLedg
   const legacyPolicy=legacy as unknown as EconomyPolicy;
   expect(evaluate(legacyPolicy)().reason).toBe('ACTION_NOT_PERMITTED');
   expect(evaluate(legacyPolicy,{...proposal,action:'report',requested_lamports:'0'})()).toMatchObject({status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED'});
+ });
+});
+
+describe('evaluateEconomyProposal proposal_id conflict', () => {
+ it('blocks a changed proposal reusing a recorded proposal_id, while an identical re-evaluation stays eligible',()=>{
+  const original:EconomyProposal={...proposal,requested_lamports:'9'};
+  const recorded=recordEconomyProposal([],evaluateEconomyProposal(binding,policy,original,[]));
+  expect(evaluateEconomyProposal(binding,policy,original,recorded)).toMatchObject({status:'eligible_human_review',reason:'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
+  const control:EconomyProposal={...proposal,proposal_id:'p2',requested_lamports:'2'};
+  expect(evaluateEconomyProposal(binding,policy,control,recorded)).toMatchObject({status:'blocked',reason:'RESERVED_BUDGET_EXCEEDED'});
+  const changed:EconomyProposal={...original,requested_lamports:'10'};
+  expect(evaluateEconomyProposal(binding,policy,changed,recorded)).toMatchObject({status:'blocked',reason:'PROPOSAL_CONFLICT',can_sign:false,can_execute:false});
  });
 });

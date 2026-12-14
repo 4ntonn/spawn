@@ -11,11 +11,13 @@ FRAME = {"width": 1920, "height": 1080}
 
 def attach(box):
     capture = types.SimpleNamespace(
-        get=lambda *_: 30, set=lambda *_: None,
+        # The decoded sample is at the midpoint of the 0-2000 ms clip.
+        get=lambda prop: 1000 if prop == cv2.CAP_PROP_POS_MSEC else 30,
+        set=lambda *_: True,
         read=lambda: (True, object()), release=lambda: None,
     )
     cv2 = types.SimpleNamespace(
-        VideoCapture=lambda _: capture, CAP_PROP_FPS=1, CAP_PROP_POS_FRAMES=0)
+        VideoCapture=lambda _: capture, CAP_PROP_FPS=1, CAP_PROP_POS_MSEC=0)
     main = types.SimpleNamespace(
         detect_face_candidates=lambda _: [{"score": 1, "box": box}])
     clip = {

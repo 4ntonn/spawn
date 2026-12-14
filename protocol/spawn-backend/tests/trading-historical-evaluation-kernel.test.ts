@@ -307,7 +307,7 @@ describe("pure historical accounting over explicit synthetic records", () => {
       const { attempt_hash: ignored, ...body } = attempt;
       attempt.attempt_hash = hash(body);
       expect(() => advanceCell(fixture.registration, fixture.dataset, fixture.records.get("train")!, corrupted, null))
-        .toThrow("HISTORICAL_DAILY_OPENING_CHANGED");
+        .toThrow(index === 0 ? "HISTORICAL_DAILY_OPENING_CHANGED" : "Invalid input");
     }
   });
 

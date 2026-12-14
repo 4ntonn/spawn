@@ -459,6 +459,14 @@ async function observeSettlementFromProof(
   tx: string, proof: FinalizedBullReceipt, rpc: BullBaseRpc,
 ) {
   const { receipt, block, finalized } = proof;
+  // Same expiry chronology the discovery reader enforces: a release settles
+  // at or before expiry, a refund only after it. A terminal block on the
+  // wrong side is not paid/credit evidence for this agreement.
+  requireMatch(
+    kind === "release"
+      ? block.timestamp <= BigInt(terms.expires_at_seconds)
+      : block.timestamp > BigInt(terms.expires_at_seconds),
+  );
   const { recipient, disposition } = matchBaseBullTerminalReceiptEvents(terms, agreementId, kind, receipt);
   await verifyAgreementState(
     terms,

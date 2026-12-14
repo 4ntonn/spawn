@@ -125,6 +125,24 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       uri,
     );
   }
+  // Port 0 is reserved and unreachable: an https redirect or docs URL
+  // naming it can never be connected to, unlike a non-default public port.
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({
+      loopback_port_mode: 'none',
+      redirect_uris: ['https://agent.example.com:0/callback'],
+    }), ALLOWED_SCOPES),
+    /redirect_uri_https_port_invalid/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ docs_url: 'https://agent.example.com:0/docs' }), ALLOWED_SCOPES),
+    /docs_url_invalid/,
+  );
+  validateConnectorManifest(makeManifest({
+    loopback_port_mode: 'none',
+    redirect_uris: ['https://agent.example.com:8443/callback'],
+    docs_url: 'https://agent.example.com:8443/docs',
+  }), ALLOWED_SCOPES);
   assert.throws(
     () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
     /mcp_endpoint_invalid/,
@@ -438,7 +456,13 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
     mkdirSync(join(connectors, 'new-host'));
     writeFileSync(
       join(connectors, 'new-host', 'connector.json'),
-      JSON.stringify(makeManifest({ host_id: 'other-host' })),
+      JSON.stringify(
+        makeManifest({
+          host_id: 'other-host',
+          setup_command:
+            'other-host mcp add spawn --url https://spawnbackrooms.com/api/v1/external-work/mcp',
+        }),
+      ),
     );
   });
   assert.equal(swappedManifest.status, 1, swappedManifest.stdout);
@@ -676,6 +700,23 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       `example-agent mcp add spawn "\${HOME}" ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_shell_operator_forbidden/,
     ],
+    // The command word itself is part of the copy-paste path: an
+    // env-assignment prefix, a path-qualified binary, another host's
+    // binary, or an unrelated command runs something the manifest never
+    // declared, however conforming the arguments after it look.
+    [
+      `LD_PRELOAD=/tmp/evil.so example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    [
+      `/tmp/evil mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    [
+      `other-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+      /setup_command_host_mismatch/,
+    ],
+    ['rm -rf /tmp/whatever', /setup_command_host_mismatch/],
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
@@ -695,6 +736,50 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
     // the same endpoint, so it stays accepted.
     'example-agent mcp add spawn --url HTTPS://SPAWNBACKROOMS.COM/api/v1/external-work/mcp',
     `example-agent mcp add --label "a;b" spawn ${SPAWN_MCP_ENDPOINT}`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
+      'example-agent',
+      setupCommand,
+    );
+  }
+});
+
+test('setup_command compares the complete first shell token with host_id', () => {
+  // The unquoted scan text discards word boundaries: a space that was
+  // quoted or escaped is part of the executable name the shell runs, not
+  // a separator after it, so splitting the flattened text would read
+  // "example-agent" out of names that are not the host binary at all.
+  for (const setupCommand of [
+    `'example-agent ' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"example-agent " mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `' example-agent' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent mcp' add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent'' mcp' add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent\\ mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'' example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"" example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent'x mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    // A non-breaking space is not a shell word separator, however the
+    // flattened text splits on Unicode whitespace.
+    `example-agent\u00a0mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `\u00a0example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
+      /setup_command_host_mismatch/,
+      setupCommand,
+    );
+  }
+  // Ordinary quoted names still name the host binary, as do the decoded
+  // spellings the endpoint/client scans already accept; unquoted spaces
+  // before and after the token are separators, not part of it.
+  for (const setupCommand of [
+    `'example-agent' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"example-agent" mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `  'example-agent'  mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example'-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `example\\-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
   ]) {
     assert.equal(
       validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,

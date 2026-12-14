@@ -49,7 +49,10 @@ describe("historical cell reachable states", () => {
     })).success).toBe(true);
     expect(historicalCellSchema.safeParse(cell({
       state: "failed", reason: "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED",
-      cursor: 1, attempts: [attempt(0, false, "failed")],
+      cursor: 1, attempts: [{ ...attempt(0, false, "failed"),
+        action: "refuse", achieved_base_weight_bps: null,
+        valuation_complete: false, net_equity: null,
+        reason: "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED" }],
     })).success).toBe(true);
   });
 

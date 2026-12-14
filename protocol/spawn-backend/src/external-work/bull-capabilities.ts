@@ -26,7 +26,9 @@ const registrySchema = z.object({
       z.object({
         key,
         name: label,
-        id: z.number().int().nullable(),
+        // A numeric chain id is an EIP-155 identity: zero or negative
+        // names no chain, so it must not be published as chain_id.
+        id: z.number().int().positive().nullable(),
         status: key,
         stable: label,
         gas: label,
@@ -132,10 +134,21 @@ async function loadCatalog(read: typeof fetch) {
     registryChainNames.add(chain.name);
   }
   const supportedChainKeys = new Set<string>();
+  const supportedChainIds = new Set<number>();
   for (const chain of registry.supportedChains) {
     if (supportedChainKeys.has(chain.key))
       throw new Error("Duplicate supported chain key");
     supportedChainKeys.add(chain.key);
+    // The numeric id is the chain's identity just as the key is: two
+    // entries under different keys naming one chain id can carry
+    // conflicting stable/gas/contract facts for the same chain, and
+    // both would be published with that chain_id. Null (a non-EVM
+    // chain) is not an identity and may repeat.
+    if (chain.id !== null) {
+      if (supportedChainIds.has(chain.id))
+        throw new Error("Duplicate supported chain id");
+      supportedChainIds.add(chain.id);
+    }
   }
   const connectivityByKey = new Map<
     string,

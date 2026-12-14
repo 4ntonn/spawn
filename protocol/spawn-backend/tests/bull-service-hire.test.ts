@@ -935,6 +935,24 @@ it("bounds offer and sample work and preserves explicit owner withdrawal", async
   await expect(assessBullRoomCoverage(catalogue, reader, { maxPages: -1 })).rejects.toThrow("budget");
 });
 
+it("does not charge duplicate room bindings against the binding budget", async () => {
+  const blueprint = { ...atlas.rooms[0], exchanges: [] };
+  const catalogue = { version: 1, rooms: [blueprint], native_targets: [] };
+  const scanned: string[] = [];
+  const reader: BullCoverageReader = {
+    bindings: async () => ["engineering", "engineering", "other"],
+    page: async (room_id) => {
+      scanned.push(room_id);
+      return { offers: [], next_cursor: null };
+    },
+    acceptedQualification: async () => { throw Error("no candidate"); },
+  };
+  const report = await assessBullRoomCoverage(catalogue, reader, { maxBindings: 2 });
+  expect(scanned).toEqual(["engineering", "other"]);
+  expect(report.rooms[0].status).toBe("no_available_offer");
+  expect(report.census).toMatchObject({ complete: true, used: { maxBindings: 2 } });
+});
+
 it("distinguishes full and unknown hosted capacity and permits exact budget completion", async () => {
   const blueprint = { ...atlas.rooms[0], exchanges: [] };
   const catalogue = { version: 1, rooms: [blueprint], native_targets: [] };

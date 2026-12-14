@@ -201,4 +201,27 @@ describe("durable original validity authorization",()=>{
     );
     expect(blockReads).toBe(0);
   });
+  it("fails closed on non-positive, non-integer, or throwing clocks across reserve and status",async()=>{
+    await approve();
+    const reserved=journal.reserve(subject,id,"approve",window);
+    expect(reserved.state).toBe("reserved");
+    // Advance past expiry first so only a broken clock could revive it.
+    now=expiresAtMs+10_000;
+    expect(journal.status(id,"approve")?.state).toBe("expired_hold");
+    for(const badNow of [0,-1,Number.NaN,Number.POSITIVE_INFINITY,1.5]){
+      now=badNow;
+      expect(()=>journal.reserve(subject,id,"approve",window)).toThrow(
+        expect.objectContaining({code:"BULL_BASE_VALIDITY_AUTHORITY_REQUIRED",status:409}),
+      );
+      expect(()=>journal.status(id,"approve")).toThrow(
+        expect.objectContaining({code:"BULL_BASE_VALIDITY_AUTHORITY_REQUIRED",status:409}),
+      );
+    }
+    const throwingJournal=new BaseBullValidityJournal(sql,<T>(fn:()=>T)=>sql.transaction(fn),{
+      resolve:()=>null,
+    },()=>{throw new Error("clock unavailable");});
+    expect(()=>throwingJournal.status(id,"approve")).toThrow(
+      expect.objectContaining({code:"BULL_BASE_VALIDITY_AUTHORITY_REQUIRED",status:409}),
+    );
+  });
 });

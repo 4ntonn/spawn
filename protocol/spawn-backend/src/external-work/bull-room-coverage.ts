@@ -361,11 +361,14 @@ export async function assessBullRoomCoverage(
         hasVisibleBinding = bindings.length > 0;
         const seen = new Set<string>();
         for (const room_id of bindings) {
+          // Dedupe before charging: a repeated binding is not extra
+          // census work, so it must not consume the binding budget or
+          // starve a later distinct room into census_incomplete.
+          if (seen.has(room_id)) continue;
           if (!budget.take("maxBindings")) {
             complete = false;
             break;
           }
-          if (seen.has(room_id)) continue;
           seen.add(room_id);
           const scan = await publicOffers(room_id, reader);
           complete = complete && scan.complete;

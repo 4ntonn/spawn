@@ -189,6 +189,10 @@ export const historicalAttemptSchema = z.object({
   // ids from a sorted Set. A duplicated balance row would be counted by
   // equity() but collapsed by quantities() on the next advance, and a
   // duplicated charge kind or cluster id double-counts cost/membership.
+  // Charges are the venue fee plus at most four cost kinds (the
+  // failed-attempt kind replaces, never adds). Balances stay at the
+  // asset cap: successive native fee assets can each join them.
+  if (attempt.charges.length > 5) return false;
   if (new Set(attempt.balances.map(balance => balance.asset_id)).size !==
     attempt.balances.length) return false;
   if (new Set(attempt.charges.map(charge => charge.kind)).size !==
@@ -209,6 +213,54 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // causal_input_hash is the feature input when features were computed
+  // and the decision valuation otherwise, and features (and any donor)
+  // are only computed after that valuation succeeds.
+  if (attempt.feature_hash !== null && attempt.decision_input_hash === null)
+    return false;
+  if (attempt.donor_at_ms !== null && attempt.feature_hash === null)
+    return false;
+  if ((attempt.decision_input_hash !== null ||
+    attempt.feature_hash !== null) && attempt.causal_input_hash === null)
+    return false;
+  // chargeCosts skips the failed-attempt kind for held/filled
+  // attempts and charges the native kind only on a fill, where
+  // fill() also adds the venue charge.
+  if (attempt.charges.some(charge =>
+    (charge.kind === "failed_attempt" &&
+      attempt.outcome !== "no_fill" && attempt.outcome !== "refused") ||
+    ((charge.kind === "native" || charge.kind === "venue") &&
+      attempt.outcome !== "filled"))) return false;
+  // One attempt's charges are denominated in the base, quote or
+  // that execution's native asset (cost assets are restricted to
+  // those three; venue is quote, native is the native asset).
+  if (new Set(attempt.charges.map(charge => charge.asset_id)).size > 3)
+    return false;
+  // feature_at_ms is the feature cut only when features were
+  // computed; otherwise advanceCell records the decision time.
+  if (attempt.feature_hash === null &&
+    attempt.feature_at_ms !== attempt.decision_at_ms) return false;
+  // Only the earlier-semantic-donor arm donors, and its feature
+  // cut is the decision time; the earlier cut belongs to the
+  // delayed-residual arm, which never donors.
+  if (attempt.donor_at_ms !== null &&
+    attempt.feature_at_ms !== attempt.decision_at_ms) return false;
+  // causal_input_hash falls back to the decision valuation input,
+  // and features only compute after that valuation succeeds, so a
+  // causal hash always implies decision evidence.
+  if (attempt.causal_input_hash !== null &&
+    attempt.decision_input_hash === null) return false;
+  // Achieved weight is read off the decision valuation and
+  // cluster ids come from its resolution (and later features), so
+  // either one implies decision evidence.
+  if (attempt.decision_input_hash === null &&
+    (attempt.achieved_base_weight_bps !== null ||
+      attempt.cluster_ids.length > 0)) return false;
+  // The only failed outcome is the bytes-exhausted rewrite,
+  // which clears every completeness flag.
+  if (attempt.outcome === "failed" &&
+    (attempt.comparable || attempt.costs_complete ||
+      attempt.valuation_complete)) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
@@ -324,13 +376,58 @@ export const historicalCellSchema = z.object({
   // null when that valuation was unavailable), and assertCell checks
   // the equality: a cell whose initial equity disagrees with its
   // first day opening prices its first return off a different base.
+  // The day opening is read from the first attempt of a risk day and
+  // reused all day: attempts sharing a risk_day share its equity and
+  // input hash, or the daily-risk checks price off two bases.
+  for (const attempt of cell.attempts) {
+    const first = cell.attempts.find(value =>
+      value.risk_day === attempt.risk_day)!;
+    if (JSON.stringify(attempt.day_opening_equity) !==
+        JSON.stringify(first.day_opening_equity) ||
+      attempt.day_opening_input_hash !== first.day_opening_input_hash)
+      return false;
+  }
   if (cell.attempts.length &&
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
+  // The initial equity values the starting balances (zero base,
+  // positive initial quote) at positive prices, so a recorded one is
+  // positive; it stays null only when that valuation was unavailable.
+  if (cell.initial_equity !== null &&
+    (!ratioLexical(cell.initial_equity) ||
+      BigInt(cell.initial_equity.numerator) <= 0n)) return false;
+  // fill() refuses an execution inside the stress minimum delay, so
+  // a filled attempt always clears its cell's stress floor.
+  if (cell.attempts.some(attempt => attempt.outcome === "filled" &&
+    (attempt.actual_delay_ms === null || attempt.actual_delay_ms <
+      (cell.stress_id === "fee2-min-delay2000" ? 2000 : 500))))
+    return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  // Balances carry forward keyed by asset and rows are never
+  // dropped: each attempt keeps every asset the previous carried.
+  if (!cell.attempts.every((attempt, index) => index === 0 ||
+    cell.attempts[index - 1].balances.every(balance =>
+      attempt.balances.some(value => value.asset_id === balance.asset_id))))
+    return false;
+  // policy targets the fixed 5000 bps for every arm except
+  // training-average-exposure, whose target is the frozen fit's.
+  if (cell.arm !== "training-average-exposure" &&
+    cell.attempts.some(attempt => attempt.action === "target" &&
+      attempt.target_weight_bps !== 5000)) return false;
+  // Only the earlier-semantic-donor arm selects a donor; every
+  // other arm records donor_at_ms null.
+  if (cell.arm !== "earlier-semantic-donor" &&
+    cell.attempts.some(attempt => attempt.donor_at_ms !== null))
+    return false;
   if (cell.state === "pending")
+    // createCells seeds exactly the two registration assets: zero
+    // base and the positive initial quote.
     return cell.cursor === 0 && cell.reason === null &&
-      cell.partition_input_hash === null && cell.initial_equity === null;
+      cell.partition_input_hash === null && cell.initial_equity === null &&
+      cell.balances.length === 2 &&
+      cell.balances[0].raw === "0" &&
+      /^[1-9][0-9]*$/.test(cell.balances[1].raw) &&
+      cell.balances[0].asset_id !== cell.balances[1].asset_id;
   if (cell.cursor === 0 || cell.partition_input_hash === null) return false;
   if (cell.state === "running") return cell.reason === null;
   if (cell.state === "complete")
@@ -512,6 +609,9 @@ const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) =
   // max/min-max of the block and cluster statistics.
   const countsConsistent =
     result.blocks <= result.observations &&
+    // Blocks chunk observations at the registered block size,
+    // capped at 32 decisions in every registration.
+    result.observations <= 32 * result.blocks &&
     result.clusters <= result.observations &&
     (result.observations === 0) === (result.observed_mean === null) &&
     (result.observations === 0) === (result.blocks === 0) &&
@@ -561,6 +661,14 @@ export const historicalInferenceSchema = z.object({
   if (value.contrast_index !== value.results.length) return false;
   if (!value.results.every((result, index) => result.id === HISTORICAL_FAMILY[index]))
     return false;
+  // Every contrast pairs the same final-split decisions at the same
+  // block size, so results that read a pairing agree on the
+  // observation and block counts (unpaired results report zero).
+  const paired = value.results.filter(result => result.observations > 0);
+  const firstPaired = paired[0];
+  if (firstPaired && !paired.every(result =>
+    result.observations === firstPaired.observations &&
+    result.blocks === firstPaired.blocks)) return false;
   const terminal = value.state === "complete" || value.state === "unavailable";
   if (!value.results.every(result => resultConsistent(result, terminal))) return false;
   if (terminal && !holmConsistent(value.results)) return false;
@@ -575,7 +683,8 @@ export const historicalInferenceSchema = z.object({
     return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
       value.reason === null && value.results.every(result => result.status === "descriptive");
   return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
-    value.reason !== null && value.results.some(result => result.status === "unavailable");
+    value.reason === "HISTORICAL_COMPLETE_FAMILY_UNAVAILABLE" &&
+    value.results.some(result => result.status === "unavailable");
 });
 export type HistoricalInference = z.infer<typeof historicalInferenceSchema>;
 
@@ -644,6 +753,29 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      (summary.initial_equity === null ||
+        (ratioLexical(summary.initial_equity) &&
+          BigInt(summary.initial_equity.numerator) > 0n)) &&
+      // Only a pending cell has no partition input hash, and summaries
+      // are terminal: advanceCell sets it on the first advance.
+      summary.partition_input_hash !== null &&
+      // Coverage counts comparable filled/held attempts: none are
+      // comparable in an incomparable cell, and a partial cell
+      // finished with at least one incomparable attempt.
+      (summary.state !== "incomparable" || summary.coverage_bps === 0) &&
+      (summary.state !== "partial" || summary.coverage_bps < 10000) &&
+      // Timing copies the attempts, and a fill clears the stress
+      // minimum delay (500ms fee1, 2000ms fee2).
+      summary.timing.every(row => row.outcome !== "filled" ||
+        (row.actual_delay_ms !== null && row.actual_delay_ms >=
+          (summary.stress_id === "fee2-min-delay2000" ? 2000 : 500))) &&
+      // Aggregate charges sum attempt charges: native/venue only
+      // from fills, failed-attempt only from no_fill/refused.
+      summary.aggregate_charges.every(charge =>
+        ((charge.kind !== "native" && charge.kind !== "venue") ||
+          summary.filled > 0) &&
+        (charge.kind !== "failed_attempt" ||
+          summary.no_fills + summary.refused > 0)) &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
@@ -704,6 +836,15 @@ export const historicalReportSchema = z.object({
   const family = new Set(report.cells.map(cell =>
     `${cell.partition}:${cell.stress_id}:${cell.arm}`));
   if (report.cells.length !== 36 || family.size !== 36) return false;
+  // Finished (complete/partial/incomparable) cells ran every
+  // planned decision of their split, so same-partition finished
+  // summaries share the planned attempt count.
+  for (const partition of ["train", "calibration", "final"]) {
+    const finished = report.cells.filter(cell =>
+      cell.partition === partition && cell.state !== "failed");
+    if (finished.some(cell => cell.attempts !== finished[0].attempts))
+      return false;
+  }
   const familyComplete = report.inference.state === "complete" &&
     report.cells.every(cell => cell.state === "complete" &&
       cell.coverage_bps >= 10000);

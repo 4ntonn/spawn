@@ -35,7 +35,8 @@ def _whole_frame(source: Path, output: Path) -> None:
         "-vf", "scale='if(gte(dar,1080/1920),1080,max(2,trunc(1920*dar/2)*2))':"
         "'if(gte(dar,1080/1920),max(2,trunc(1080/dar/2)*2),1920)',"
         "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
-        "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast",
+        "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+        "-c:v", "libx264", "-preset", "veryfast",
         "-pix_fmt", "yuv420p",
         "-crf", "20", "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
         "-movflags", "+faststart", str(output),

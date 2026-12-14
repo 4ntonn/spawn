@@ -838,6 +838,12 @@ test('a blank-rendering identity or set entry does not bind a capture', () => {
   marked.before.owner_id = 'fixture\u0301owner';
   marked.after = structuredClone(marked.before);
   assert.equal(checkCatalog(marked, contract).overallMatch, true);
+  for (const spoof of ['fixture\u{e0061}_owner', 'fixture\u206a_owner', 'fixture\u206f_owner']) {
+    const spoofed = structuredClone(capture);
+    spoofed.before.owner_id = spoof;
+    spoofed.after = structuredClone(spoofed.before);
+    assert.throws(() => checkCatalog(spoofed, contract), /identity_binding_missing/);
+  }
 });
 
 test('bounded read returns the identity of the same handle it read', async () => {

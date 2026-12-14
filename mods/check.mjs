@@ -174,6 +174,13 @@ export function checkManifest(m, at = "mod.json") {
   // allowed above: real scripts and emoji sequences need them.)
   if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
     errors.push(`${at}.name: no invisible format characters`);
+  // The rest of the Specials block (U+FFF0-U+FFFF) has no glyph of its
+  // own either: unassigned code points, the object replacement and
+  // replacement characters, and the U+FFFE/U+FFFF noncharacters all
+  // render as the same box or nothing, so distinct names collapse to
+  // one display. U+FFF9-U+FFFB are refused just above.
+  if (typeof m.name === "string" && /[\ufff0-\ufff8\ufffc-\uffff]/u.test(m.name))
+    errors.push(`${at}.name: no Specials characters`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
   if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
   if (!LICENSES.includes(m.license)) errors.push(`${at}.license: one of ${LICENSES.join(", ")}`);
@@ -341,6 +348,8 @@ async function main() {
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
+      let hasPngBadHdrExifChunk = false;
+      const pngHdrExifChunkCounts = { cICP: 0, mDCV: 0, cLLI: 0, eXIf: 0 };
       let hasWebpImageChunk = false;
       let hasBadWebpFrame = false;
       let tail = Buffer.alloc(0);
@@ -391,6 +400,7 @@ async function main() {
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) {
                 if (Object.hasOwn(pngProfileChunkCounts, chunkType)) hasPngBadProfileChunk = true;
+                if (Object.hasOwn(pngHdrExifChunkCounts, chunkType)) hasPngBadHdrExifChunk = true;
                 break;
               }
               // PNG chunk types are four ASCII letters, and the case of the
@@ -544,6 +554,47 @@ async function main() {
                 )
                   hasPngBadProfileChunk = true;
               }
+              // PNG third-edition HDR/EXIF ancillary chunks, as the sibling
+              // social media validator requires: each appears at most once,
+              // cICP/mDCV/cLLI precede PLTE and IDAT, and eXIf precedes
+              // IDAT. Their payloads have fixed shapes (cICP 4 bytes with
+              // matrix coefficients 0 for RGB and a 0/1 range flag, mDCV
+              // 24 bytes with chromaticities stored x50000, cLLI 8 bytes,
+              // eXIf a TIFF header), so a duplicated, misplaced or
+              // truncated one is not a preview a decoder can use as named.
+              if (Object.hasOwn(pngHdrExifChunkCounts, chunkType)) {
+                pngHdrExifChunkCounts[chunkType] += 1;
+                const data = await readAt(offset + 8, Math.min(chunkLength, 24));
+                let shapeOk;
+                if (chunkType === "cICP")
+                  shapeOk = chunkLength === 4 && data.length >= 4 && data[2] === 0 && data[3] <= 1;
+                else if (chunkType === "cLLI")
+                  shapeOk = chunkLength === 8;
+                else if (chunkType === "mDCV")
+                  shapeOk = chunkLength === 24 && data.length >= 24 &&
+                    Array.from({ length: 8 }, (_, i) => data.readUInt16BE(2 * i))
+                      .every((value) => value <= 50000);
+                else {
+                  const little = data[0] === 0x49 && data[1] === 0x49;
+                  const big = data[0] === 0x4d && data[1] === 0x4d;
+                  const ifd = data.length >= 8
+                    ? (little ? data.readUInt32LE(4) : data.readUInt32BE(4))
+                    : 0;
+                  shapeOk = chunkLength >= 8 && data.length >= 8 && (little || big) &&
+                    (little
+                      ? data[2] === 42 && data[3] === 0
+                      : data[2] === 0 && data[3] === 42) &&
+                    ifd >= 8 && ifd + 2 <= chunkLength;
+                }
+                if (
+                  pngHdrExifChunkCounts[chunkType] > 1 ||
+                  (chunkType !== "eXIf" && pngPlteCount > 0) ||
+                  hasPngIdat ||
+                  sawPngIdat ||
+                  !shapeOk
+                )
+                  hasPngBadHdrExifChunk = true;
+              }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
                 sawPngIdat = true;
@@ -647,7 +698,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         pngCrc32Final(pngCrc32(header.subarray(12, 29))) === header.readUInt32BE(29) &&
-        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadHdrExifChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
         pngPhysCount <= 1 &&
         pngPhysOk &&
         pngTimeCount <= 1 &&

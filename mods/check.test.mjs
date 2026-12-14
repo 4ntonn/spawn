@@ -215,6 +215,22 @@ test("rejects Egyptian hieroglyph format controls embedded in the name", () => {
     }
 });
 
+test("rejects Specials characters embedded in the name", () => {
+  // U+FFF0-U+FFF8 are unassigned, U+FFFC/U+FFFD are replacement
+  // characters and U+FFFE/U+FFFF are noncharacters: none has a glyph of
+  // its own, so names differing only by one display as the same name.
+  // U+FFF9-U+FFFB are already refused as invisible format characters.
+  for (const special of ["\ufff0", "\ufff8", "\ufffc", "\ufffd", "\ufffe", "\uffff"]) {
+    const m = structuredClone(validStyle);
+    m.name = `Neon${special}Karaoke`;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(".name:") && e.includes("no Specials characters")),
+      `expected a Specials error for ${JSON.stringify(special)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
@@ -1490,6 +1506,71 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       encoding: "utf8",
     });
     assert.equal(signed.status, 0, signed.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI validates HDR and EXIF chunks in a preview PNG", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-hdr-exif-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const chunk = (type, data) => {
+      const bytes = Buffer.alloc(12 + data.length);
+      bytes.writeUInt32BE(data.length, 0);
+      bytes.write(type, 4, "ascii");
+      data.copy(bytes, 8);
+      return bytes;
+    };
+    const beforeIdat = (...chunks) =>
+      Buffer.concat([validPng.subarray(0, 33), ...chunks, validPng.subarray(33)]);
+    const afterIdat = (bytes) => Buffer.concat([
+      validPng.subarray(0, validPng.length - 12), bytes,
+      validPng.subarray(validPng.length - 12),
+    ]);
+    const cicp = chunk("cICP", Buffer.from([9, 13, 0, 1]));
+    const mdcvData = Buffer.alloc(24);
+    for (let i = 0; i < 8; i++) mdcvData.writeUInt16BE(10000, 2 * i);
+    const mdcv = chunk("mDCV", mdcvData);
+    const badMdcvData = Buffer.from(mdcvData);
+    badMdcvData.writeUInt16BE(50001, 0);
+    const clli = chunk("cLLI", Buffer.alloc(8));
+    // Little-endian TIFF header ("II", 42, first IFD at offset 8) plus an
+    // empty IFD entry count, so the IFD offset lies inside the chunk.
+    const exif = chunk("eXIf", Buffer.from([0x49, 0x49, 42, 0, 8, 0, 0, 0, 0, 0]));
+    for (const [label, png, status] of [
+      ["cICP, mDCV, cLLI and eXIf before IDAT", beforeIdat(cicp, mdcv, clli, exif), 0],
+      ["duplicate cICP", beforeIdat(cicp, cicp), 1],
+      ["cICP after IDAT", afterIdat(cicp), 1],
+      ["cICP matrix coefficients nonzero", beforeIdat(chunk("cICP", Buffer.from([9, 13, 1, 1]))), 1],
+      ["cICP range flag 2", beforeIdat(chunk("cICP", Buffer.from([9, 13, 0, 2]))), 1],
+      ["cICP truncated", beforeIdat(chunk("cICP", Buffer.from([9, 13, 0]))), 1],
+      ["duplicate mDCV", beforeIdat(mdcv, mdcv), 1],
+      ["mDCV chromaticity over 50000", beforeIdat(chunk("mDCV", badMdcvData)), 1],
+      ["mDCV truncated", beforeIdat(chunk("mDCV", Buffer.alloc(23))), 1],
+      ["duplicate cLLI", beforeIdat(clli, clli), 1],
+      ["cLLI truncated", beforeIdat(chunk("cLLI", Buffer.alloc(7))), 1],
+      ["duplicate eXIf", beforeIdat(exif, exif), 1],
+      ["eXIf after IDAT", afterIdat(exif), 1],
+      ["eXIf without a TIFF header", beforeIdat(chunk("eXIf", Buffer.alloc(10))), 1],
+      ["eXIf IFD offset outside the chunk",
+        beforeIdat(chunk("eXIf", Buffer.from([0x49, 0x49, 42, 0, 10, 0, 0, 0, 0, 0]))), 1],
+    ["eXIf IFD offset leaving one byte",
+      beforeIdat(chunk("eXIf", Buffer.from([0x49, 0x49, 42, 0, 9, 0, 0, 0, 0, 0]))), 1],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, status, label + ": " + result.stderr);
+      rmSync(join(modDir, "preview.png"));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

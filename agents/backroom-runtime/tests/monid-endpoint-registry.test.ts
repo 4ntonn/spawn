@@ -892,3 +892,42 @@ test('applyAssessment refuses a stale assessment after re-qualification under th
   assert.equal(refreshed.lifecycle, 'qualified');
   assert.equal(refreshed.inspectedMetadataDigest, D('e'));
 });
+
+test('applyAssessment refuses an assessment computed against a different fresh inspection', async () => {
+  const inspected = await inspectedExa();
+  const registry = new MonidEndpointRegistry();
+  const record = registry.qualify(inspected, qualifyInput(inspected));
+  const expectMismatch = (error: unknown) =>
+    error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_MISMATCH';
+
+  // A metadata-only assessment paired with a later schema-drifted inspection
+  // of the same endpoint must not refresh the record past the schema drift:
+  // the assessment was never computed against this fresh inspection.
+  const metadataChanged = structuredClone(inspected);
+  metadataChanged.metadataDigest = D('e');
+  const metadataAssessment = registry.assess(record, metadataChanged, NOW);
+  assert.equal(metadataAssessment.drift, 'metadata');
+  const schemaChanged = structuredClone(inspected);
+  schemaChanged.schemaDigest = D('f');
+  assert.throws(() => registry.applyAssessment(record, schemaChanged, metadataAssessment), expectMismatch);
+  assert.equal(registry.get('exa', '/search')?.lifecycle, 'qualified');
+  assert.equal(registry.get('exa', '/search')?.inspectedMetadataDigest, inspected.metadataDigest);
+
+  // The reverse swap is refused too: a schema assessment must not invalidate
+  // the record when the fresh inspection paired with it only moved metadata.
+  const schemaAssessment = registry.assess(record, schemaChanged, NOW);
+  assert.equal(schemaAssessment.drift, 'schema');
+  assert.throws(() => registry.applyAssessment(record, metadataChanged, schemaAssessment), expectMismatch);
+  assert.equal(registry.get('exa', '/search')?.lifecycle, 'qualified');
+
+  // A metadata assessment for one digest does not refresh to another digest.
+  const otherMetadata = structuredClone(inspected);
+  otherMetadata.metadataDigest = D('9');
+  assert.throws(() => registry.applyAssessment(record, otherMetadata, metadataAssessment), expectMismatch);
+  assert.equal(registry.get('exa', '/search')?.inspectedMetadataDigest, inspected.metadataDigest);
+
+  // The correctly paired assessment still applies.
+  const refreshed = registry.applyAssessment(record, metadataChanged, metadataAssessment);
+  assert.equal(refreshed.lifecycle, 'qualified');
+  assert.equal(refreshed.inspectedMetadataDigest, D('e'));
+});
