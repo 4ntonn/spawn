@@ -15,11 +15,25 @@ export function exists(sql: SqlLike, name: string) {
 // a room, issue a lease, migrate a caller's state or trigger funding recovery.
 export function power(sql: SqlLike, room: string) {
   if (!exists(sql, "room_lifecycle")) return undefined;
-  return rows<RoomPower>(
+  const row = rows<RoomPower>(
     sql,
     "SELECT state,power_generation,lease_generation,skill_snapshot_hash FROM room_lifecycle WHERE room_id=?",
     room,
   )[0];
+  if (!row) return undefined;
+  assert(
+    (row.state === "running" || row.state === "stopping" ||
+      row.state === "off" || row.state === "restarting") &&
+      Number.isSafeInteger(row.power_generation) &&
+      row.power_generation >= initialGeneration &&
+      Number.isSafeInteger(row.lease_generation) &&
+      row.lease_generation >= initialGeneration &&
+      typeof row.skill_snapshot_hash === "string" &&
+      /^sha256:[a-f0-9]{64}$/.test(row.skill_snapshot_hash),
+    "ROOM_LIFECYCLE_CORRUPT",
+    500,
+  );
+  return row;
 }
 
 export function roomLeaseCurrent(sql: SqlLike, room: string, lease?: number) {
@@ -56,7 +70,18 @@ export function readOwnedPrivateRoom(
     id,
   );
   assert(row, "ROOM_NOT_OWNER", 403);
-  const room = JSON.parse(row.body) as RoomWorkspace & {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.body);
+  } catch {
+    parsed = null;
+  }
+  assert(
+    parsed !== null && typeof parsed === "object" && !Array.isArray(parsed),
+    "ROOM_WORKSPACE_CORRUPT",
+    500,
+  );
+  const room = parsed as RoomWorkspace & {
     is_canonical_platform_room?: boolean;
   };
   const seeded =
