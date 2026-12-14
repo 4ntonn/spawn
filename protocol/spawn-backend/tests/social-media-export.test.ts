@@ -100,6 +100,7 @@ interface Audio {
   entry?: { type: string; description?: Buffer };
   /** Audio tkhd track_ID; defaults to 2. */
   trackId?: number;
+  flags?: number;
 }
 
 function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE, trackId = 1 }: Fixture = {}): Uint8Array {
@@ -195,7 +196,7 @@ function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE, trackId
         "trak",
         box(
           "tkhd",
-          u32(3 /* enabled, in movie */, 0, 0, audio.trackId ?? 2, 0, audio.trackDuration ?? segment),
+          u32(audio.flags ?? 3 /* enabled, in movie */, 0, 0, audio.trackId ?? 2, 0, audio.trackDuration ?? segment),
           u32(0, 0, 0, 0),
           u32(...MATRIX),
           u32(0, 0),
@@ -688,6 +689,20 @@ describe("MP4 track identity", () => {
     );
     expect(
       inspectGeneratedMediaBytes(mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, trackId: 7 } })),
+    ).toEqual(MEASURED);
+  });
+
+  it("refuses a disabled audio track", () => {
+    for (const flags of [0, 2])
+      refusal(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, flags } }),
+        "SOCIAL_MEDIA_INVALID",
+        422,
+      );
+    expect(
+      inspectGeneratedMediaBytes(
+        mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, flags: 1 } }),
+      ),
     ).toEqual(MEASURED);
   });
 });
