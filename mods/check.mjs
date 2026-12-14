@@ -557,7 +557,7 @@ async function main() {
                     (little
                       ? data[2] === 42 && data[3] === 0
                       : data[2] === 0 && data[3] === 42) &&
-                    ifd >= 8 && ifd < chunkLength;
+                    ifd >= 8 && ifd + 2 <= chunkLength;
                 }
                 if (
                   pngHdrExifChunkCounts[chunkType] > 1 ||

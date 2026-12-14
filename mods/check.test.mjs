@@ -1509,6 +1509,8 @@ test("CLI validates HDR and EXIF chunks in a preview PNG", () => {
       ["eXIf without a TIFF header", beforeIdat(chunk("eXIf", Buffer.alloc(10))), 1],
       ["eXIf IFD offset outside the chunk",
         beforeIdat(chunk("eXIf", Buffer.from([0x49, 0x49, 42, 0, 10, 0, 0, 0, 0, 0]))), 1],
+    ["eXIf IFD offset leaving one byte",
+      beforeIdat(chunk("eXIf", Buffer.from([0x49, 0x49, 42, 0, 9, 0, 0, 0, 0, 0]))), 1],
     ]) {
       writeFileSync(join(modDir, "preview.png"), png);
       const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
