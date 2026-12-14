@@ -217,6 +217,27 @@ test("a callback that admits the room-reserved original releases the room reserv
   assert.deepEqual([next.queued, next.roomFull, next.deferred], [2, 1, 1]);
   assert.deepEqual([serve(queue, 100), serve(queue, 110)], ["b1", "a1"]);
 }, { maxPending: 4, maxPendingPerRoom: 1 }));
+test("a callback that admits the globally reserved original releases the global reservation", () => fixture(open => {
+  const queue = open(), source = journal(["a1", "b1", "c1"]);
+  // a1 and b1 fill the queue; c1 is globally blocked and reserves admission.
+  const first = queue.sweep(source.page, 0, 10);
+  assert.deepEqual([first.queued, first.globalFull, first.wrapped], [2, true, false]);
+  // While the queue is still full the reserved original itself is refused,
+  // and so is a hint for another original.
+  assert.equal(queue.wake("c1", "rc", 1), "full");
+  assert.equal(queue.wake("d1", "rd", 1), "full");
+  assert.equal(serve(queue, 2), "a1");
+  // The freed slot is c1's: another original cannot steal it, but a provider
+  // callback for c1 itself fills it, as with a room reservation.
+  assert.equal(queue.wake("d1", "rd", 3), "full");
+  assert.equal(queue.wake("c1", "rc", 3), "queued");
+  assert.deepEqual([serve(queue, 12), serve(queue, 22)], ["b1", "c1"]);
+  // Before the fix the callback for c1 was refused until the next sweep,
+  // and admitting it left the global reservation refusing later callbacks.
+  assert.equal(queue.wake("d1", "rd", 24), "queued");
+  assert.equal(serve(queue, 32), "d1");
+  assert.equal(queue.stats(40).pending, 0);
+}, { maxPending: 2, maxPendingPerRoom: 2 }));
 test("a corrupt gate next_at is rejected", () => fixture((open, dir) => {
   const queue = open();
   queue.wake("a", "r", 0);

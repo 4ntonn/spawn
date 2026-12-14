@@ -102,7 +102,7 @@ export class BullObservationQueue {
     if (dirty && parked) return "coalesced";
     const global = this.globalPriority();
     if (global?.order_id === orderId && global.room_id !== roomId) throw new Error("Bull observation room mismatch");
-    if (dirty && global) return "global_full";
+    if (dirty && global && global.order_id !== orderId) return "global_full";
     const priority = this.roomPriority(roomId);
     if (dirty && priority && priority.order_id !== orderId) return "room_full";
     const roomCount = this.one<{ n: number }>("SELECT count(*) n FROM bull_obs_queue WHERE room_id=?", roomId)!.n;
@@ -112,9 +112,11 @@ export class BullObservationQueue {
     this.sql.exec("INSERT OR IGNORE INTO bull_obs_rooms VALUES(?,0)", roomId);
     this.sql.exec("INSERT INTO bull_obs_queue(order_id,room_id,first_at,due_at) VALUES(?,?,?,?)", orderId, roomId, parked?.first_at ?? now, parked?.due_at ?? now);
     this.sql.exec("DELETE FROM bull_obs_parked WHERE order_id=?", orderId);
-    // An admitted original no longer needs its room reservation, as in the
-    // sweep. A callback that admits it must not leave the room reserved.
+    // An admitted original no longer needs its room or global reservation,
+    // as in the sweep. A callback that admits it must not leave either
+    // reserved: the global row would refuse every later callback.
     this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", orderId);
+    this.sql.exec("DELETE FROM bull_obs_global_priority WHERE order_id=?", orderId);
     return "queued";
   }
   /** A trusted, synchronous source pages retained originals in strictly increasing ASCII ID order.
