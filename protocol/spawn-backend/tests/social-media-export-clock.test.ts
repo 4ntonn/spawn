@@ -111,4 +111,24 @@ describe("ImmutableMediaExporter clock", () => {
     expect(await serve(EXPIRES_AT_MS - 1)).toEqual({ calls: ["head", "get"], status: 200 });
     expect(await serve(EXPIRES_AT_MS)).toEqual({ calls: ["head"], status: 404 });
   });
+
+  it("fails closed on throwing or non-callable clocks in prepare() and serve()", async () => {
+    for (const badClock of [
+      () => {
+        throw new Error("clock offline");
+      },
+      "not-a-function" as unknown as () => number,
+    ]) {
+      const { calls: prepCalls, exporter: prepMedia } = exporter(badClock);
+      await expect(
+        prepMedia.prepare(SCOPE, REF as never, RETAIN_UNTIL_MS),
+      ).rejects.toMatchObject({ code: "SOCIAL_CLOCK_INVALID", status: 500 });
+      expect(prepCalls).toEqual([]);
+
+      const { calls: serveCalls, exporter: serveMedia } = exporter(badClock);
+      const response = await serveMedia.serve(new Request(`${ORIGIN}/_social/media/${TOKEN}`));
+      expect(response.status).toBe(503);
+      expect(serveCalls).toEqual([]);
+    }
+  });
 });
