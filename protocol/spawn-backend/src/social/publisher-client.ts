@@ -218,9 +218,7 @@ export class PublisherClient {
     }
     if (bytes.length < 32 || !this.config.issuer || !this.config.audience)
       throw new PublisherFailure("SOCIAL_SIGNING_KEY_UNCONFIGURED", 503);
-    const now = this.now();
-    if (!Number.isSafeInteger(now) || now <= 0 || now > 8.64e15)
-      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    const now = this.nowMs();
     const issued = Math.floor(now / 1000);
     // Tenant = verified project, subject = verified SPAWN owner. Browser never sets either.
     const value =
@@ -251,6 +249,25 @@ export class PublisherClient {
       token: value + "." + base64url(new Uint8Array(signature)),
       expiresAtSeconds: issued + TOKEN_LIFETIME_SECONDS,
     };
+  }
+  private nowMs(): number {
+    let now: unknown;
+    try {
+      if (typeof this.now !== "function")
+        throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+      now = this.now();
+    } catch (error) {
+      if (error instanceof PublisherFailure) throw error;
+      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    }
+    if (
+      typeof now !== "number" ||
+      !Number.isSafeInteger(now) ||
+      now <= 0 ||
+      now > 8.64e15
+    )
+      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    return now;
   }
   async request<T>(
     scope: SocialScope,
@@ -311,7 +328,7 @@ export class PublisherClient {
         const minted = await this.mintToken(scope);
         await input.guard();
         const remainingSeconds =
-          minted.expiresAtSeconds - Math.floor(this.now() / 1000);
+          minted.expiresAtSeconds - Math.floor(this.nowMs() / 1000);
         if (remainingSeconds > TOKEN_FRESHNESS_MARGIN_SECONDS) {
           freshToken = minted.token;
           break;
