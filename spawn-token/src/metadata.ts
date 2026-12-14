@@ -50,7 +50,7 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
     ));
   const lineSeparatorOk = typeof value === 'string' && (
     zeroWidth !== 'refuse' || !/[\u2028\u2029]/u.test(value));
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && formatOk && lineSeparatorOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && formatOk && lineSeparatorOk && (zeroWidth === 'stored' || !/\p{Noncharacter_Code_Point}/u.test(value)) && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 // U+200C/U+200D and the other default-ignorable format characters render as
 // nothing on their own, as do the blank fillers outside that property
@@ -174,7 +174,7 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
   requireVisibleText(name,'INVALID_NAME'); requireVisibleText(symbol,'INVALID_SYMBOL');
   // Descriptions may contain tabs and newlines for ordinary multiline prose.
   requireCondition(typeof description === 'string' && !LONE_SURROGATE.test(description) && new TextEncoder().encode(description).length <= 2048
-    && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(description), 'INVALID_DESCRIPTION');
+    && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(description) && !/\p{Noncharacter_Code_Point}/u.test(description), 'INVALID_DESCRIPTION');
   requireVisibleText(description,'INVALID_DESCRIPTION');
   validatePublicHttps(image); validatePublicHttps(createdOn);
   if (website !== undefined) validatePublicHttps(website);
