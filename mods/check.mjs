@@ -196,8 +196,10 @@ const pngCrc32Final = (state) => (state ^ 0xffffffff) >>> 0;
 
 // The chunk type alone is not image data: a VP8L chunk must start with
 // the 0x2f lossless signature byte, and a VP8 chunk must start with a
-// keyframe header (frame-type bit clear, the 9d 01 2a start code, and
-// non-zero 14-bit width/height). Anything else is a payload no WebP
+// keyframe header (frame-type bit clear, show_frame set, a defined
+// version, a first-partition size inside the chunk, the 9d 01 2a start
+// code, and non-zero 14-bit width/height -- the frame-tag fields the
+// social media validator already requires). Anything else is a payload no WebP
 // decoder can render, however well-formed the RIFF framing around it is.
 function webpImageChunkOk(type, data, length) {
   // The VP8L header is 5 bytes: the 0x2f signature, 14-bit width-1 and
@@ -208,7 +210,15 @@ function webpImageChunkOk(type, data, length) {
   if (type === "VP8L")
     return length >= 5 && data.length >= 5 && data[0] === 0x2f && (data[4] & 0xe0) === 0;
   if (type !== "VP8 " || length < 10 || data.length < 10) return false;
-  return (data[0] & 1) === 0 &&
+  // Frame tag (RFC 6386 section 9.1): 1 bit frame type, 3 bits
+  // version (0-3 defined), 1 bit show_frame, 19 bits first-partition
+  // size. A hidden frame, a reserved version or a partition running
+  // past the chunk is a bitstream libwebp refuses to decode.
+  const tag = data[0] | (data[1] << 8) | (data[2] << 16);
+  return (tag & 1) === 0 &&
+    (tag & 0x10) !== 0 &&
+    ((tag >>> 1) & 7) <= 3 &&
+    tag >>> 5 <= length - 10 &&
     data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
     (data.readUInt16LE(6) & 0x3fff) > 0 &&
     (data.readUInt16LE(8) & 0x3fff) > 0;
@@ -324,6 +334,7 @@ async function main() {
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
+      let hasBadWebpFrame = false;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -552,31 +563,40 @@ async function main() {
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
-                if (webpImageChunkOk(chunkType, head, chunkLength)) {
+                if (webpImageChunkOk(chunkType, head, chunkLength))
                   hasWebpImageChunk = true;
-                  break;
-                }
               }
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
-              if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
-                const frameEnd = offset + 8 + chunkLength;
-                let subOffset = offset + 8 + 16;
-                while (subOffset + 8 <= frameEnd) {
-                  const subChunk = await readAt(subOffset, 8);
-                  if (subChunk.length < 8) break;
-                  const subLength = subChunk.readUInt32LE(4);
-                  if (subOffset + 8 + subLength > frameEnd) break;
-                  const subType = subChunk.toString("ascii", 0, 4);
-                  if (["VP8 ", "VP8L"].includes(subType)) {
-                    const head = await readAt(subOffset + 8, Math.min(10, subLength));
-                    if (webpImageChunkOk(subType, head, subLength)) {
-                      hasWebpImageChunk = true;
-                      break;
+              // Finish the frame walk: every ANMF frame in an animation
+              // must carry a valid image subchunk, so a lossy frame
+              // after an accepted VP8L/VP8 frame still gets its VP8
+              // frame-tag check. Per-frame validity stays separate
+              // from the file-wide image flag -- one good frame does
+              // not excuse a later frame no decoder can render.
+              if (chunkType === "ANMF" && animationFlag && sawAnim) {
+                let frameOk = false;
+                if (chunkLength >= 16) {
+                  const frameEnd = offset + 8 + chunkLength;
+                  let subOffset = offset + 8 + 16;
+                  while (subOffset + 8 <= frameEnd) {
+                    const subChunk = await readAt(subOffset, 8);
+                    if (subChunk.length < 8) break;
+                    const subLength = subChunk.readUInt32LE(4);
+                    if (subOffset + 8 + subLength > frameEnd) break;
+                    const subType = subChunk.toString("ascii", 0, 4);
+                    if (["VP8 ", "VP8L"].includes(subType)) {
+                      const head = await readAt(subOffset + 8, Math.min(10, subLength));
+                      if (webpImageChunkOk(subType, head, subLength)) frameOk = true;
+                      else {
+                        frameOk = false;
+                        hasBadWebpFrame = true;
+                      }
                     }
+                    subOffset += 8 + subLength + (subLength % 2);
                   }
-                  subOffset += 8 + subLength + (subLength % 2);
                 }
-                if (hasWebpImageChunk) break;
+                if (frameOk) hasWebpImageChunk = true;
+                else hasBadWebpFrame = true;
               }
               offset += 8 + chunkLength + (chunkLength % 2);
             }
@@ -651,7 +671,7 @@ async function main() {
           // (flags, reserved, canvas width-1 and height-1): a shorter chunk
           // carries no canvas size and a longer one is not a VP8X header a
           // decoder accepts, however valid the image chunk after it is.
-          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk && !hasBadWebpFrame));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }
