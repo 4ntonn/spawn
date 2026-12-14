@@ -554,12 +554,14 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         return
     capture = cv2.VideoCapture(str(source))
     try:
-        fps = capture.get(cv2.CAP_PROP_FPS) or 30
         width = frame["width"]
         height = frame["height"]
         for clip in clips:
-            midpoint = (clip["in_ms"] + clip["out_ms"]) / 2000
-            capture.set(cv2.CAP_PROP_POS_FRAMES, int(midpoint * fps))
+            # Seek by time, not frame index: a variable-frame-rate source has
+            # no single fps mapping time to a frame number, so midpoint*fps
+            # can land outside the clip (or past EOF) while the track below
+            # is still stamped with the clip midpoint.
+            capture.set(cv2.CAP_PROP_POS_MSEC, (clip["in_ms"] + clip["out_ms"]) / 2)
             ok, image = capture.read()
             if not ok:
                 continue
