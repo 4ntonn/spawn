@@ -73,7 +73,7 @@ function text(x, max) { check(typeof x === 'string' && x.isWellFormed() && x.len
 // Prose permits U+200B word breaks; labels stay single-line. Script-shaping
 // joiners are allowed in either, provided visible text remains.
 const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
-const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f]/u;
+const FORBIDDEN_LABEL_CHARS = /(?![\u200C\u200D])[\p{Cf}\x00-\x1f\x7f-\x9f\u2028\u2029]/u;
 function visibleText(x, singleLine = false) {
   // The blank fillers outside Cf (U+2800 Braille blank, U+115F/U+1160/
   // U+3164/U+FFA0 Hangul fillers) survive trim() and render as nothing,
