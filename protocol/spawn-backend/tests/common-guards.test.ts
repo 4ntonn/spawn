@@ -236,4 +236,15 @@ describe("common.ts guards", () => {
     expect(noSecrets("passwd: short")).toBe(true);
     expect(noSecrets("passwd is required in the config")).toBe(true);
   });
+
+  it("noSecrets refuses an unlabeled Slack token, which has no secret label", () => {
+    expect(noSecrets(`use xoxb-${"1".repeat(12)}-${"a1".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use xoxp-${"2".repeat(12)}-${"b2".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use xapp-1-${"A1".repeat(6)}-${"3".repeat(12)}-${"c3".repeat(16)} here`)).toBe(false);
+    expect(noSecrets(`use xoxe.xoxb-1-${"d4".repeat(16)} here`)).toBe(false);
+    expect(noSecrets(`use xoxe-1-${"e5".repeat(16)} here`)).toBe(false);
+    // Short suffixes and prose mentioning a prefix are not a credential shape.
+    expect(noSecrets("xoxb-short and xapp-1 ids")).toBe(true);
+    expect(noSecrets("ordinary text about Slack bot tokens")).toBe(true);
+  });
 });

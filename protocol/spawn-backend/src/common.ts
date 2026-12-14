@@ -292,7 +292,13 @@ export function noSecrets(s: string): boolean {
     // secret label or token shape for the clauses above to catch; refuse a
     // password of 8+ chars there too, while exact placeholders, passwordless
     // userinfo and host:port still pass. URL parsers treat the last @ as the userinfo delimiter, so allow @ inside the password (and protocol-relative //user:pass@host), still excluding / and ? so query shapes like ?next=/a:b@c pass.
-    !/(?:\b[a-z][a-z0-9+.-]*:)?\/\/[^\s\/:?]*:(?!(?:redacted|placeholder|changeme|example)@)[^\s\/?]{8,}@/i.test(s)
+    !/(?:\b[a-z][a-z0-9+.-]*:)?\/\/[^\s\/:?]*:(?!(?:redacted|placeholder|changeme|example)@)[^\s\/?]{8,}@/i.test(s) &&
+    // A Slack token pasted on its own has no secret label either: its
+    // documented prefixes (xoxb/xoxp/xoxa/xoxr/xoxs/xoxc, xapp app-level,
+    // xwfp workflow, and the xoxe/xoxe.xoxb rotating forms) name the
+    // credential class, so a long hyphenated value under one is refused
+    // like the shapes above; short suffixes and prose still pass.
+    !/\b(?:xox[baprcs]|xapp|xwfp|xoxe(?:\.xox[bap])?)-[A-Za-z0-9](?:[A-Za-z0-9-]{8,}[A-Za-z0-9])/.test(s)
   );
 }
 
