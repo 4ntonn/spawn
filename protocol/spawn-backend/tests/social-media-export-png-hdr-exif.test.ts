@@ -90,6 +90,23 @@ describe("PNG HDR and EXIF ancillary chunks", () => {
       );
   });
 
+  it("rejects legacy colour chunks beside cICP in either order", () => {
+    const legacy = [
+      chunk("gAMA", [0, 0, 0xb1, 0x8f]),
+      chunk("cHRM", Array(32).fill(0)),
+      chunk("sRGB", [0]),
+      chunk("iCCP", [0x69, 0, 0, 0x78]),
+    ];
+    for (const colour of legacy)
+      for (const bytes of [png([cicp(), colour]), png([colour, cicp()])])
+        expect(() => inspectGeneratedMediaBytes(bytes)).toThrow(
+          SocialMediaError,
+        );
+    expect(
+      inspectGeneratedMediaBytes(png([cicp(), chunk("sBIT", [8, 8, 8])])),
+    ).toMatchObject({ mime_type: "image/png", width: 1, height: 1 });
+  });
+
   it("rejects truncated or oversized HDR chunks", () => {
     for (const bytes of [
       png([cicp([9, 16, 0])]),
