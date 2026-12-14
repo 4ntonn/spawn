@@ -328,6 +328,11 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  // Only the earlier-semantic-donor arm selects a donor; every
+  // other arm records donor_at_ms null.
+  if (cell.arm !== "earlier-semantic-donor" &&
+    cell.attempts.some(attempt => attempt.donor_at_ms !== null))
+    return false;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
       cell.partition_input_hash === null && cell.initial_equity === null;
