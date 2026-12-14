@@ -47,7 +47,7 @@ export const discoveryWorkspace = z
     definitionVersion: z.literal(1),
     definitionHash: digest,
     method: identity,
-    requestedCapabilities: z.array(identity),
+    requestedCapabilities: z.array(identity).refine((caps) => new Set(caps).size === caps.length),
     capability: identity,
     requiredTools: z.string(),
     output: identity,
