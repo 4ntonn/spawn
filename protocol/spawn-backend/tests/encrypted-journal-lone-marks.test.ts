@@ -100,31 +100,86 @@ describe("EncryptedRoomMemory lone combining mark guards", () => {
     }
   });
 
-  it("refuses a read whose retained key_ref or object locator is only lone combining marks", async () => {
+  it("still reads a retained v1 record whose locators are only lone combining marks", async () => {
+    // Records written before the fresh-write rule could carry a lone-mark
+    // key_ref (bound into the AES-GCM AAD) or object version/etag; the
+    // exact spelling must stay readable, separately for each locator.
     const aesKey = await makeKey();
+    for (const field of ["key_ref", "version", "etag"] as const) {
+      const blank = "\u0301";
+      const keyRef = field === "key_ref" ? blank : "key-v1";
+      const version = field === "version" ? blank : "v1";
+      const etag = field === "etag" ? blank : "e1";
+      const iv = new Uint8Array(12).fill(7);
+      const aad = new TextEncoder().encode(
+        canonical({
+          version: "spawn.encrypted-backroom-memory.v1",
+          scope: SCOPE,
+          key_ref: keyRef,
+        }),
+      );
+      const ciphertext = new Uint8Array(
+        await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv, additionalData: aad },
+          aesKey,
+          new TextEncoder().encode("hello"),
+        ),
+      );
+      const digest = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", ciphertext)),
+        (byte) => byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const record: EncryptedMemoryRecord = {
+        version: "spawn.encrypted-backroom-memory.v1",
+        scope: SCOPE,
+        key_ref: keyRef,
+        algorithm: "AES-GCM-256",
+        iv_base64: btoa(String.fromCharCode(...iv)),
+        ciphertext_sha256: digest,
+        ciphertext_bytes: ciphertext.byteLength,
+        object: { key: `private-backrooms/${digest}`, version, etag },
+      };
+      const memory = new EncryptedRoomMemory<string>(
+        {
+          async put() {
+            throw new Error("NOT_USED");
+          },
+          async get(object) {
+            expect(object).toEqual(record.object);
+            return { bytes: new Uint8Array(ciphertext), version, etag };
+          },
+        },
+        {
+          async resolve(_scope, _actorId, _action, retainedKeyRef) {
+            expect(retainedKeyRef).toBe(keyRef);
+            return { key_ref: keyRef, key: aesKey };
+          },
+        },
+        {
+          async decodeAndVerify(bytes: Uint8Array) {
+            return new TextDecoder().decode(bytes);
+          },
+        },
+        canonical,
+      );
+      await expect(memory.read("actor-1", SCOPE, record)).resolves.toBe("hello");
+    }
+    // A retained locator that was blank under the legacy rule stays refused.
     const memory = makeMemory(async () => ({ key_ref: "key-v1", key: aesKey }));
     const record = await memory.write(
       "actor-1",
       SCOPE,
       new TextEncoder().encode("hello"),
     );
-    for (const blank of LONE_MARKS) {
-      await expect(
-        memory.read("actor-1", SCOPE, { ...record, key_ref: blank }),
-      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_KEY_INVALID");
-      await expect(
-        memory.read("actor-1", SCOPE, {
-          ...record,
-          object: { ...record.object, version: blank },
-        }),
-      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
-      await expect(
-        memory.read("actor-1", SCOPE, {
-          ...record,
-          object: { ...record.object, etag: blank },
-        }),
-      ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
-    }
+    await expect(
+      memory.read("actor-1", SCOPE, { ...record, key_ref: " " }),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_KEY_INVALID");
+    await expect(
+      memory.read("actor-1", SCOPE, {
+        ...record,
+        object: { ...record.object, etag: " " },
+      }),
+    ).rejects.toThrow("PRIVATE_ROOM_MEMORY_OBJECT_CHANGED");
   });
 
   it("keeps a combining mark on a visible base, stored unchanged", async () => {
