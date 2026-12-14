@@ -324,6 +324,17 @@ export const historicalCellSchema = z.object({
   // null when that valuation was unavailable), and assertCell checks
   // the equality: a cell whose initial equity disagrees with its
   // first day opening prices its first return off a different base.
+  // The day opening is read from the first attempt of a risk day and
+  // reused all day: attempts sharing a risk_day share its equity and
+  // input hash, or the daily-risk checks price off two bases.
+  for (const attempt of cell.attempts) {
+    const first = cell.attempts.find(value =>
+      value.risk_day === attempt.risk_day)!;
+    if (JSON.stringify(attempt.day_opening_equity) !==
+        JSON.stringify(first.day_opening_equity) ||
+      attempt.day_opening_input_hash !== first.day_opening_input_hash)
+      return false;
+  }
   if (cell.attempts.length &&
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
