@@ -263,6 +263,56 @@ describe("readBullCapabilities cache isolation and duplicate registry guards", (
     expect(result.planned_chains).toEqual(["Ethereum", "Base"]);
   });
 
+  it("rejects duplicate or non-positive supported chain ids", async () => {
+    const withBase = (id: number) => {
+      const registry = makeTwoChainRegistry([]);
+      registry.supportedChains.push({
+        key: "base",
+        name: "Base",
+        id,
+        status: "live",
+        stable: "USDC",
+        gas: "ETH",
+        deals: false,
+        unsupportedTemplates: [],
+        contracts: {},
+      });
+      registry.connectivity.chains.push({
+        key: "base",
+        agreements: false,
+        rfqMarket: false,
+        bridge: true,
+        agentIdentity: false,
+      });
+      return registry;
+    };
+    // Ethereum already carries id 1 in the two-chain registry: a second
+    // live entry under another key naming the same chain id is a
+    // conflicting registry, not a second chain.
+    await expect(
+      readBullCapabilities(makeFixture({ "/api/v1": withBase(1) }).read),
+    ).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+    for (const id of [0, -1]) {
+      await expect(
+        readBullCapabilities(makeFixture({ "/api/v1": withBase(id) }).read),
+      ).rejects.toMatchObject({
+        code: "BULL_CAPABILITIES_UNAVAILABLE",
+        status: 502,
+      });
+    }
+    const result = await readBullCapabilities(
+      makeFixture({ "/api/v1": withBase(8453) }).read,
+    );
+    expect(result.chains.map((chain) => chain.chain_id)).toEqual([
+      null,
+      1,
+      8453,
+    ]);
+  });
+
   it("rejects a self-pair in cross-chain bridge pairs", async () => {
     const registry = makeTwoChainRegistry([
       { a: "solana", b: "solana", status: "live", assets: "USDC only" },
