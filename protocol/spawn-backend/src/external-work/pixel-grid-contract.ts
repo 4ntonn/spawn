@@ -59,10 +59,12 @@ export function parsePixelGridResult(source: string, maximumSerializedBytes = 65
   };
 }
 
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+
 /** Prompt text is part of a newly pinned service contract; never appended to an
  * already accepted quote. The existing OpenRouter funding boundary executes it. */
 export function pixelGridProductionBrief(brief: string, maximumSerializedBytes: number) {
-  assert(typeof brief === "string" && brief.trim().length > 0 && bytes(brief) <= 16384,
+  assert(typeof brief === "string" && brief.replace(BLANK_RENDERING, "").trim().length > 0 && bytes(brief) <= 16384,
     "PIXEL_GRID_BRIEF_INVALID",422);
   assert(Number.isSafeInteger(maximumSerializedBytes) && maximumSerializedBytes >= 2 && maximumSerializedBytes <= 65536,
     "PIXEL_GRID_BOUND_INVALID",422);
