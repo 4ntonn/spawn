@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleLabel } from "../../api/visibleText";
 import type { ModelRoute } from "../../api/types";
 import { hasVisibleContent, providerDisplaySchema } from "./providerDisplaySchema";
 
@@ -8,13 +9,11 @@ import { hasVisibleContent, providerDisplaySchema } from "./providerDisplaySchem
 // and distinct blank values are indistinguishable in the snapshot.
 // (Output modalities stay plain: retained snapshots may carry empty
 // entries that the price summary already drops.)
-const CATALOGUE_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleCatalogueString = z
   .string()
   .refine(
     (value) =>
-      value.replace(CATALOGUE_BLANK_RENDERING, "").trim().length > 0,
+      hasVisibleLabel(value),
     "Must contain visible text",
   );
 const modelSchema = z
@@ -77,14 +76,14 @@ const BLANK_RENDERING =
 const nonBlankVisible = z
   .string()
   .trim()
-  .refine((value) => value.replace(BLANK_RENDERING, "").trim().length > 0, {
+  .refine((value) => hasVisibleLabel(value), {
     message: "Must not be empty or whitespace-only",
   });
 // Record keys are validated without transforming them: trimming a key
 // would silently collapse two distinct keys (e.g. "default" and
 // " default ") into one entry, dropping a recommendation.
 const nonBlankVisibleKey = z.string().refine(
-  (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+  (value) => hasVisibleLabel(value),
   { message: "Must not be empty or whitespace-only" },
 );
 // Retained reasons keep the reader's previous shape; blank-rendering text
@@ -94,7 +93,7 @@ const nonBlankReason = z
   .refine((value) => value.trim().length > 0, {
     message: "Must not be empty or whitespace-only",
   })
-  .transform(value => value.replace(BLANK_RENDERING, "").trim().length > 0
+  .transform(value => hasVisibleLabel(value)
     ? value
     : "Reason unavailable");
 export const modelRecommendationSchema = z
@@ -401,7 +400,7 @@ function projectedOfficialName(raw: string): string {
 /** Media output units must never be inferred from a zero token base rate. */
 export function outputPriceSummary(model: CatalogueModel) {
   const normalized = model.architecture.output_modalities
-    .map((value) => value.trim().toLowerCase())
+    .map((value) => value.replace(BLANK_RENDERING, "").trim().toLowerCase())
     // A modality of only zero-width/blank-rendering characters survives the
     // length filter and would be labelled " output"; it names no media
     // output, so drop it like the empty entries.

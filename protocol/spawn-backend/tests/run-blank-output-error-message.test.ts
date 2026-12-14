@@ -18,16 +18,22 @@ describe("run output and error message visible-text guards", () => {
     ).toBe(true);
   });
 
-  it("rejects blank-rendering output at its own path", () => {
-    for (const bad of blank) {
+  it("rejects empty or whitespace-only output at its own path", () => {
+    for (const bad of ["", "   "]) {
       const parsed = run.safeParse({ ...baseRun, output: bad });
       expect(parsed.success).toBe(false);
       if (!parsed.success) {
         expect(parsed.error.issues[0]?.path).toEqual(["output"]);
         expect(parsed.error.issues[0]?.message).toBe(
-          "run.output must contain visible text when present",
+          "run.output must contain nonblank text when present",
         );
       }
+    }
+  });
+
+  it("preserves native trim-only output bytes", () => {
+    for (const output of ["\u200b", "\u2800", "\u0007", "\uFFF9", "\u{13430}", "Cafe\u0301"]) {
+      expect(run.parse({ ...baseRun, output }).output).toBe(output);
     }
   });
 

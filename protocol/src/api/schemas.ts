@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleText } from "./visibleText";
 const str = z.string(),
   id = str.min(1),
   visibility = z.enum(["private", "public"]),
@@ -8,6 +9,15 @@ const str = z.string(),
   // cannot carry a fraction (or a non-canonical leading zero), unlike the
   // micro-USD decimals above. Same integer-string form runDiagnostics uses.
   lamports = str.regex(/^(0|[1-9][0-9]*)$/);
+// Stable generated identifiers/timestamps use visibility validation. Retained
+// prose stays under its original string grammar: native writers admit empty
+// backstories and trim-only text, and unsuccessful route configuration keeps
+// incomplete price metadata so the UI can explain why it is unavailable.
+// Optionality belongs to the field; present text uses one validation rule.
+const visibleText = (field: string, whenPresent = false) =>
+  str.refine(hasVisibleText, {
+    message: `${field} must contain visible text${whenPresent ? " when present" : ""}`,
+  });
 // Decimal strings name the same amount when their normalized spellings
 // match ("100" and "100.0"); compare textually so long amounts keep
 // full precision.
@@ -18,10 +28,8 @@ const sameDecimal = (a: string, b: string) => {
   };
   return normalize(a) === normalize(b);
 };
-const BLANK_RENDERING_MODEL_REASON =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 export const model = z.object({
-  route_id: id,
+  route_id: visibleText("model.route_id"),
   provider: str,
   model: str,
   purpose: z.enum(["generation", "decision"]),
@@ -35,7 +43,7 @@ export const model = z.object({
   unavailable_reason: str.nullable().optional(),
   input_micro_usd_per_token: decimal.nullable(),
   output_micro_usd_per_token: decimal.nullable(),
-  supported_output_schema: str.optional(),
+  supported_output_schema: visibleText("model.supported_output_schema").optional(),
 }).refine(
   (value) =>
     value.available !== true ||
@@ -57,24 +65,36 @@ export const model = z.object({
 ).refine(
   (value) =>
     value.available !== false ||
-    !!value.unavailable_reason?.replace(BLANK_RENDERING_MODEL_REASON, "").trim(),
+    hasVisibleText(value.unavailable_reason ?? ""),
   {
     path: ["unavailable_reason"],
     message: "Unavailable model must include an unavailable_reason",
   },
-);
+).refine(
+  (value) => value.available !== true || (value.input_micro_usd_per_token === null) ===
+    (value.output_micro_usd_per_token === null),
+  { path: ["output_micro_usd_per_token"],
+    message: "Available model input and output token prices must be present together" },
+).superRefine((value, ctx) => {
+  if (value.available !== true) return;
+  for (const field of ["provider", "model", "pricing_version"] as const) {
+    const text = value[field];
+    if (text !== null && !hasVisibleText(text)) ctx.addIssue({ code: "custom", path: [field],
+      message: `model.${field} must contain visible text` });
+  }
+});
 export const agent = z.object({
-  agent_id: id,
-  project_id: id,
-  owner_id: str.optional(),
+  agent_id: visibleText("agent.agent_id"),
+  project_id: visibleText("agent.project_id"),
+  owner_id: visibleText("agent.owner_id", true).optional(),
   version: z.number().int().positive(),
   status: z.enum(["active", "disabled"]),
   name: id,
-  model_route_id: id,
+  model_route_id: visibleText("agent.model_route_id"),
   system_instructions: str,
   backstory: str,
   visibility,
-  verified_mint_address: str.nullable().optional(),
+  verified_mint_address: visibleText("agent.verified_mint_address", true).nullable().optional(),
 });
 // A run identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: agent_id / model_route_id / attempt_id
@@ -83,14 +103,12 @@ export const agent = z.object({
 // when it is omitted) must carry visible text too. A blank
 // attempt_id otherwise survives the transform below when no complete attempt
 // history is present to contradict it.
-const BLANK_RENDERING_RUN_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const requiredRunIdentifier = (
   field: string,
   message = `run.${field} must contain visible text`,
 ) =>
   str.refine(
-    (value) => value.replace(BLANK_RENDERING_RUN_ID, "").trim().length > 0,
+    (value) => hasVisibleText(value),
     { message },
   );
 // Separate helpers keep the required fields typed as string, not
@@ -122,7 +140,7 @@ export const run = z
         z.object({
           attempt_id: requiredRunIdentifier("attempt_id"),
           number: nonneg,
-          state: str,
+          state: visibleText("run.attempts state"),
           // A non-null error_code names the failure; a blank-rendering
           // one would be derived into a blank top-level error below.
           error_code: requiredRunIdentifier(
@@ -158,12 +176,11 @@ export const run = z
     helpers_used: nonneg.optional(),
     spent_micro_usd: decimal.optional(),
     held_micro_usd: decimal.optional(),
-    // Null/absent output means no result yet; a present output that
-    // renders as nothing is not a result (same rule task.output follows).
-    output: requiredRunIdentifier(
-      "output",
-      "run.output must contain visible text when present",
-    )
+    // Native completion enforces trim-only nonblank text. Read the exact
+    // stored result, including accepted zero-width/script-shaping content.
+    output: str.refine((value) => value.trim().length > 0, {
+      message: "run.output must contain nonblank text when present",
+    })
       .nullable()
       .optional(),
     error: z
@@ -183,7 +200,10 @@ export const run = z
       .nullable()
       .optional(),
     clarification: z
-      .object({ clarification_id: id, question: str })
+      .object({
+        clarification_id: visibleText("run.clarification.clarification_id"),
+        question: str,
+      })
       .nullable()
       .optional(),
     usage: z
@@ -297,7 +317,7 @@ export const runDiagnostics = z.object({
   calls: z
     .array(
       z.object({
-        call_id: id.max(160),
+        call_id: visibleText("runDiagnostics call_id").max(160),
         state: z.enum([
           "reserved",
           "dispatched",
@@ -438,16 +458,15 @@ export type RunDiagnostics = z.infer<typeof runDiagnostics>;
 // A run identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: message.run_id / chat.active_run_id
 // must be absent, null, or carry visible text, like every other id here.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankRunId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
-  value.replace(BLANK_RENDERING, "").trim().length === 0;
+  !hasVisibleText(value);
 export const message = z.object({
-  message_id: id,
+  message_id: visibleText("message.message_id"),
   role: z.enum(["user", "assistant"]),
   text: str,
-  created_at: str.optional(),
+  created_at: visibleText("message.created_at", true).optional(),
   run_id: str.nullable().optional(),
   agent_version: nonneg.optional(),
 }).refine((value) => !blankRunId(value.run_id), {
@@ -456,12 +475,12 @@ export const message = z.object({
 });
 export const chat = z
   .object({
-    chat_id: id,
-    agent_id: id,
+    chat_id: visibleText("chat.chat_id"),
+    agent_id: visibleText("chat.agent_id"),
     messages: z.array(message),
     active_run: run.nullable().optional(),
     active_run_id: str.nullable().optional(),
-    created_at: str.optional(),
+    created_at: visibleText("chat.created_at", true).optional(),
   })
   .refine(
     (value) =>
@@ -498,8 +517,8 @@ export const chat = z
     message: "chat.active_run_id must contain visible text when present",
   });
 export const task = z.object({
-  task_id: id,
-  agent_id: id,
+  task_id: visibleText("task.task_id"),
+  agent_id: visibleText("task.agent_id"),
   brief: str,
   visibility,
   run,
@@ -531,20 +550,18 @@ export const task = z.object({
 // An event identifier that renders as nothing (empty, whitespace, zero-width,
 // braille blank) is not an identifier: actor_agent_id / run_id / attempt_id
 // must be absent, null (actor only), or carry visible text, like event_id.
-const BLANK_RENDERING_EVENT_ID =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const blankEventId = (value: string | null | undefined) =>
   value !== undefined &&
   value !== null &&
-  value.replace(BLANK_RENDERING_EVENT_ID, "").trim().length === 0;
+  !hasVisibleText(value);
 export const event = z
   .object({
-    event_id: id,
+    event_id: visibleText("event.event_id"),
     sequence: nonneg,
-    type: str,
+    type: visibleText("event.type"),
     actor_agent_id: str.nullable().optional(),
     data: z.record(str, z.unknown()),
-    created_at: str.optional(),
+    created_at: visibleText("event.created_at", true).optional(),
     run_id: str.optional(),
     attempt_id: str.optional(),
   })
@@ -565,9 +582,9 @@ export const event = z
     message: typeof v.data.message === "string" ? v.data.message : v.type,
   }));
 export const memory = z.object({
-  memory_id: id,
-  agent_id: id,
-  scope: str,
+  memory_id: visibleText("memory.memory_id"),
+  agent_id: visibleText("memory.agent_id"),
+  scope: visibleText("memory.scope"),
   visibility,
   text: str,
   trust: z.enum([
@@ -579,7 +596,7 @@ export const memory = z.object({
   provenance: z.array(
     z
       .object({
-        kind: str,
+        kind: visibleText("memory.provenance.kind"),
         id: str,
         run_id: str.optional(),
         attempt_id: str.optional(),
@@ -625,26 +642,24 @@ export const memory = z.object({
 // All public objects are deliberately allowlisted; unknown/private fields are stripped.
 // A published agent whose id or name renders as nothing (empty, whitespace,
 // zero-width, braille blank, control-only) identifies and names no one.
-const BLANK_RENDERING_PUBLIC_AGENT =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visiblePublicAgentName = str.refine(
   (value) =>
-    value.replace(BLANK_RENDERING_PUBLIC_AGENT, "").trim().length > 0,
+    hasVisibleText(value),
   { message: "publicAgent.name must contain visible text" },
 );
 export const publicTask = z.object({
-  task_id: id,
+  task_id: visibleText("publicTask.task_id"),
   title: str,
   output: str,
-  agent_id: id,
+  agent_id: visibleText("publicTask.agent_id"),
 });
 const publicAgentBase = z.object({
   agent_id: id,
   name: visiblePublicAgentName,
   backstory: str,
   version: nonneg.optional(),
-  verified_mint_address: str.nullable().optional(),
-  published_at: str.optional(),
+  verified_mint_address: visibleText("publicAgent.verified_mint_address", true).nullable().optional(),
+  published_at: visibleText("publicAgent.published_at", true).optional(),
   public_tasks: z.array(publicTask).optional(),
 });
 export const publicAgent = publicAgentBase.superRefine((value, ctx) => {
@@ -672,7 +687,7 @@ export const publicAgent = publicAgentBase.superRefine((value, ctx) => {
 });
 export const publicRoom = z
   .object({
-    room_id: id,
+    room_id: visibleText("publicRoom.room_id"),
     name: str,
     // A published room whose description renders as nothing describes
     // the room with nothing (same rule public output/backstory follow).
@@ -772,13 +787,16 @@ export const publicRoom = z
       }
     }
   });
+// Response projection of retained launch metadata. Fresh token writes have
+// their own metadata validator; old prepared launches must remain readable
+// under the writer's original text/URL rules (including zero-width names).
 export const launchParameters = z.object({
   name: str,
   symbol: str,
   description: str,
   metadata_uri: str,
   mode: z.literal("creation_only"),
-  mint_public_key: str.optional(),
+  mint_public_key: visibleText("launch.parameters.mint_public_key", true).optional(),
 });
 export const launch = z.object({
   // A malformed quote-aware response must never fall back to the legacy DTO.
@@ -800,11 +818,11 @@ export const launch = z.object({
     "unknown",
   ]),
   expected_wallet_public_key: id,
-  network: id,
+  network: visibleText("launch.verified_receipt.network"),
   parameters_hash: id,
   prepared_launch: z.unknown().optional(),
   parameters: launchParameters.optional(),
-  mint_public_key: str.optional(),
+  mint_public_key: visibleText("launch.mint_public_key", true).optional(),
   signing: z
     .object({
       unsigned_message_base64: id,
@@ -814,7 +832,7 @@ export const launch = z.object({
         .refine((keys) => new Set(keys).size === keys.length, {
           message: "Duplicate required_signer_public_keys in launch signing",
         }),
-      expires_at: str,
+      expires_at: visibleText("launch.signing.expires_at"),
     })
     .nullable()
     .optional(),
@@ -835,16 +853,16 @@ export const launch = z.object({
     })
     .nullable()
     .optional(),
-  transaction_signature: str.nullable(),
-  verified_mint_address: str.nullable(),
+  transaction_signature: visibleText("launch.transaction_signature", true).nullable(),
+  verified_mint_address: visibleText("launch.verified_mint_address", true).nullable(),
   unavailable_reason: str.nullable().optional(),
   verified_receipt: z
     .object({
       slot: nonneg,
-      network: str,
-      creator_public_key: str,
-      mint_address: str,
-      wallet_public_key: str,
+      network: visibleText("launch.verified_receipt.network"),
+      creator_public_key: visibleText("launch.verified_receipt.creator_public_key"),
+      mint_address: visibleText("launch.verified_receipt.mint_address"),
+      wallet_public_key: visibleText("launch.verified_receipt.wallet_public_key"),
       status: z.literal("finalized"),
     })
     .nullable()
@@ -852,13 +870,20 @@ export const launch = z.object({
   history: z
     .array(
       z.object({
-        state: str,
+        state: visibleText("launch.history.state"),
         message: str.optional(),
-        created_at: str.optional(),
+        created_at: visibleText("launch.history.created_at", true).optional(),
       }),
     )
     .optional(),
 }).superRefine((value, ctx) => {
+  if (value.quote?.estimated_total_lamports !== undefined &&
+    /^(0|[1-9][0-9]*)$/.test(value.quote.estimated_total_lamports) &&
+    /^(0|[1-9][0-9]*)$/.test(value.quote.max_user_spend_lamports) &&
+    BigInt(value.quote.estimated_total_lamports) > BigInt(value.quote.max_user_spend_lamports)) {
+    ctx.addIssue({ code: "custom", path: ["quote", "estimated_total_lamports"],
+      message: "launch.quote.estimated_total_lamports must not exceed max_user_spend_lamports" });
+  }
   if (
     value.verified_receipt &&
     value.verified_mint_address !== null &&
@@ -1016,9 +1041,7 @@ export const launch = z.object({
       value.state === "finalized" ||
       value.state === "linked") &&
     (value.transaction_signature === null ||
-      value.transaction_signature
-        .replace(BLANK_RENDERING_RUN_ID, "")
-        .trim().length === 0)
+      !hasVisibleText(value.transaction_signature))
   ) {
     ctx.addIssue({
       code: "custom",
@@ -1030,9 +1053,9 @@ export const launch = z.object({
 });
 export const session = z.object({
   authenticated: z.boolean(),
-  project_id: str.nullable(),
-  owner_id: str.optional(),
-  wallet_public_key: str.nullable().optional(),
+  project_id: visibleText("session.project_id", true).nullable(),
+  owner_id: visibleText("session.owner_id", true).optional(),
+  wallet_public_key: visibleText("session.wallet_public_key", true).nullable().optional(),
   capabilities: z
     .object({
       external_connections: z.boolean().optional(),
