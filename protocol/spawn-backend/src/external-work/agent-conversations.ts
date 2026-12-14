@@ -308,6 +308,23 @@ export class AgentConversationStore {
     );
   }
 
+  private nowMs(): number {
+    let now: unknown;
+    try {
+      assert(typeof this.now === "function", "CONVERSATION_CORRUPT", 500);
+      now = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("CONVERSATION_CORRUPT", 500);
+    }
+    assert(
+      typeof now === "number" && Number.isSafeInteger(now) && now > 0,
+      "CONVERSATION_CORRUPT",
+      500,
+    );
+    return now;
+  }
+
   open(
     actor: ConversationActor,
     raw: unknown,
@@ -553,6 +570,7 @@ export class AgentConversationStore {
         existing[0]!.transcript_hash === input.transcript_hash
       )
         return view(conversation);
+      const now = this.nowMs();
       conversation.agreements = [
         ...conversation.agreements.filter(
           (item) => item.installation_id !== actor.installation_id,
@@ -560,10 +578,10 @@ export class AgentConversationStore {
         {
           installation_id: actor.installation_id,
           transcript_hash: input.transcript_hash,
-          at_ms: this.now(),
+          at_ms: now,
         },
       ];
-      conversation.updated_at_ms = this.now();
+      conversation.updated_at_ms = now;
       this.save(conversation);
       return view(conversation);
     });
@@ -660,6 +678,7 @@ export class AgentConversationStore {
           "CONVERSATION_COUNTERPARTY_UNCONFIRMED",
           409,
         );
+      const now = this.nowMs();
       conversation.draft = {
         schema_version: "spawn.conversation-proposal-draft.v1",
         draft_id: id("conversation_draft"),
@@ -674,9 +693,9 @@ export class AgentConversationStore {
         publishes: false,
         job_id: null,
         created_by_installation_id: actor.installation_id,
-        created_at_ms: this.now(),
+        created_at_ms: now,
       };
-      conversation.updated_at_ms = this.now();
+      conversation.updated_at_ms = now;
       this.save(conversation);
       this.bind(
         actor.installation_id,
@@ -783,7 +802,7 @@ export class AgentConversationStore {
       "CONVERSATION_CAPACITY",
       429,
     );
-    const now = this.now();
+    const now = this.nowMs();
     const conversation: Stored = {
       schema_version: "spawn.agent-conversation.v1",
       conversation_id: id("agent_conversation"),
@@ -837,6 +856,7 @@ export class AgentConversationStore {
       "CONVERSATION_MESSAGE_LIMIT",
       429,
     );
+    const now = this.nowMs();
     conversation.messages.push({
       message_id: id("conversation_message"),
       seq: conversation.messages.length + 1,
@@ -844,9 +864,9 @@ export class AgentConversationStore {
       sender_bot_name: actor.bot_name,
       body,
       idempotency_key: key,
-      created_at_ms: this.now(),
+      created_at_ms: now,
     });
-    conversation.updated_at_ms = this.now();
+    conversation.updated_at_ms = now;
     this.save(conversation);
     this.member(actor.installation_id, conversation.conversation_id);
     return conversation;
@@ -884,7 +904,7 @@ export class AgentConversationStore {
   }
 
   private hit(installation: string, kind: string, limit: number) {
-    const now = this.now();
+    const now = this.nowMs();
     this.sql.exec(
       "DELETE FROM agent_conversation_events WHERE at<=?",
       now - CONVERSATION_LIMITS.window_ms,
