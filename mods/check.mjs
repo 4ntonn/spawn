@@ -333,6 +333,10 @@ async function main() {
       let pngPhysOk = true;
       let pngTimeCount = 0;
       let pngTimeOk = true;
+      let pngOffsCount = 0;
+      let pngOffsOk = true;
+      let pngSterCount = 0;
+      let pngSterOk = true;
       let hasPngBadProfileChunk = false;
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
@@ -494,7 +498,23 @@ async function main() {
                     pngTimeOk = false;
                 }
               }
-              if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
+              if (chunkType === "oFFs") {
+            pngOffsCount += 1;
+            if (hasPngIdat || sawPngIdat || chunkLength !== 9) pngOffsOk = false;
+            else {
+              const data = await readAt(offset + 8, 9);
+              if (data.length < 9 || data[8] > 1) pngOffsOk = false;
+            }
+          }
+          if (chunkType === "sTER") {
+            pngSterCount += 1;
+            if (hasPngIdat || sawPngIdat || chunkLength !== 1) pngSterOk = false;
+            else {
+              const data = await readAt(offset + 8, 1);
+              if (data.length < 1 || data[0] > 1) pngSterOk = false;
+            }
+          }
+          if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
                 pngProfileChunkCounts[chunkType] += 1;
                 const data = await readAt(offset + 8, Math.min(chunkLength, 82));
                 const sbitLength = { 0: 1, 2: 3, 3: 3, 4: 2, 6: 4 }[header[25]];
@@ -632,6 +652,10 @@ async function main() {
         pngPhysOk &&
         pngTimeCount <= 1 &&
         pngTimeOk &&
+        pngOffsCount <= 1 &&
+        pngOffsOk &&
+        pngSterCount <= 1 &&
+        pngSterOk &&
         (header[25] !== 3 || hasPngPlte) &&
         !pngPlteMisplaced &&
           !pngBkgdMisplaced &&
