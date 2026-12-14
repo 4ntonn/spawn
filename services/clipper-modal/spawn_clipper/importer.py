@@ -401,7 +401,10 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
     return files[0]
 
 
-def _probe(path: Path) -> dict:
+def _probe(
+    path: Path,
+    entries: str = "format=duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+) -> dict:
     try:
         # Ask only for the fields _duration_ms/_streams/_fit read. The full
         # -show_format/-show_streams dump carries every metadata tag -- a
@@ -412,7 +415,7 @@ def _probe(path: Path) -> dict:
         # whole probe must not buffer them in the worker.
         completed = subprocess.run(
             ["ffprobe", "-v", "error", "-print_format", "json",
-             "-show_entries", "format=duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+             "-show_entries", entries,
              "-protocol_whitelist", "file,pipe", str(path)],
             check=True,
             stdout=subprocess.PIPE,
@@ -510,6 +513,49 @@ def _ffmpeg(args: list[str]) -> None:
         raise PolicyError("IMPORT_FORMAT_UNSUPPORTED") from error
 
 
+def _assert_decoded_audio_within_cap(source: Path, root: Path, audio_map: str, limit: str, max_duration_ms: int) -> None:
+    """Refuse when the decoded audio itself runs past the cap.
+
+    The re-encode below trims the audio to the cap to absorb AAC
+    final-frame padding, but the container headers ffprobe reported may
+    lie: a short video with audio samples far past the cap would be
+    silently shortened and accepted instead of refused. Decode the audio
+    on its own first, bounded by the same limit as every other pass, and
+    probe what ffmpeg actually processed. ``aresample=async=1:first_pts=0``
+    pads a leading offset or gap with silence, so the probed duration is
+    the audio's end time, not just its sample span. Allow one 1024-sample
+    AAC frame at the encoded sample rate past the cap: that is the
+    final-frame padding the trim exists to absorb, not real audio.
+    """
+    checked = root / "audio-check.mp4"
+    _ffmpeg(
+        [
+            "-i", str(source), "-t", limit, "-map", audio_map,
+            "-af", "aresample=async=1:first_pts=0",
+            "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2",
+            "-map_metadata", "-1", "-movflags", "+faststart", "-f", "mp4", str(checked),
+        ]
+    )
+    probe = _probe(checked, "format=duration:stream=sample_rate")
+    fmt = probe.get("format") if isinstance(probe, dict) else None
+    if not isinstance(fmt, dict) or fmt.get("duration") is None:
+        # No decoded samples at all, so the trim discards nothing. Any
+        # samples past the limit would have produced a capped duration
+        # above, because the async resample pads up to them.
+        return
+    streams = probe.get("streams") if isinstance(probe, dict) else None
+    raw_rate = streams[0].get("sample_rate") if isinstance(streams, list) and streams and isinstance(streams[0], dict) else None
+    try:
+        sample_rate = int(raw_rate) if not isinstance(raw_rate, bool) else 0
+    except (TypeError, ValueError):
+        sample_rate = 0
+    if sample_rate <= 0:
+        sample_rate = 44_100
+    padding_ms = -(-1024 * 1000 // sample_rate)
+    if _duration_ms(probe) > max_duration_ms + padding_ms:
+        raise PolicyError("IMPORT_TOO_LONG")
+
+
 def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path:
     """Remux when the streams already fit; otherwise re-encode to a bitrate that fits the cap."""
     # ffprobe reports the container headers' duration, but ffmpeg copies
@@ -558,6 +604,8 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
             raise PolicyError("IMPORT_TOO_LONG")
         if copied.stat().st_size <= max_bytes:
             return copied
+    if audio:
+        _assert_decoded_audio_within_cap(source, root, audio_map, limit, max_duration_ms)
     rate = video_bitrate_kbps(max_bytes, duration_ms, bool(audio))
     height = 720 if rate >= 1500 else 480 if rate >= 450 else 360
     encoded = root / "encoded.mp4"
@@ -580,7 +628,9 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",
                 # The AAC encoder pads its final frame, so a source exactly
                 # at the cap re-encodes a few ms over it; trim the audio to
-                # the cap rather than refusing an in-limit import.
+                # the cap rather than refusing an in-limit import. The
+                # decoded-audio check above has already established that
+                # nothing past the cap but that padding is discarded.
                 *(["-af", f"atrim=end={max_duration_ms / 1000:.3f}",
                     "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2"] if audio else []),
                 *common, str(encoded),
