@@ -40,7 +40,7 @@ const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 // owner, and a spoofed room id makes two set entries render as one. The
 // purely invisible format characters (U+00AD, U+034F, U+180E), invisible
 // mathematical operators (U+2061-U+2064), zero-width format characters
-// (U+200B, U+200D, U+FEFF), bidi embedding/override/isolate controls and
+// (U+200B, U+FEFF), bidi embedding/override/isolate controls and
 // C0/C1 controls are the set backrooms/check.mjs, mods/check.mjs and
 // check-connector.mjs refuse in catalogue names and identifiers; a lone
 // surrogate is not a Unicode scalar value either (UTF-8 writes it as
