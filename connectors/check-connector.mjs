@@ -84,6 +84,7 @@ function hasControlChars(s) {
     if (
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
       (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
+      code === 0x2028 || code === 0x2029 ||
       (code >= 0x2061 && code <= 0x2064) ||
       (code >= 0x206a && code <= 0x206f) ||
       (code >= 0xfff9 && code <= 0xfffb) ||
