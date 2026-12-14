@@ -65,7 +65,9 @@ def run_import(job: dict) -> dict:
         probe = _probe(output)
         duration_ms = _duration_ms(probe)
         size = output.stat().st_size
-        if not 1 <= duration_ms <= int(job["max_duration_ms"]):
+        if duration_ms < 1000:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if duration_ms > int(job["max_duration_ms"]):
             raise PolicyError("IMPORT_TOO_LONG")
         if not 1 <= size <= int(job["max_bytes"]):
             raise PolicyError("IMPORT_TOO_LARGE")
