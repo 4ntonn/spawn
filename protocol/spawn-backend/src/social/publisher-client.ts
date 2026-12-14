@@ -99,6 +99,14 @@ function uncertainRequest() {
   );
 }
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const TOKEN_LIFETIME_SECONDS = 120;
+// A guarded dispatch must still hold this much token lifetime when it is
+// sent, so the token cannot expire in flight between the final guard and
+// the publisher's own expiry check.
+const TOKEN_FRESHNESS_MARGIN_SECONDS = 10;
+// Bounds the mint/guard retries below: a guard that keeps outlasting the
+// token fails the request closed instead of looping without bound.
+const MAX_GUARDED_TOKEN_ATTEMPTS = 3;
 export async function boundedJSON(
   response: Response,
   signal?: AbortSignal,
@@ -185,6 +193,11 @@ export class PublisherClient {
     this.now = config.now ?? Date.now;
   }
   async token(scope: SocialScope): Promise<string> {
+    return (await this.mintToken(scope)).token;
+  }
+  private async mintToken(
+    scope: SocialScope,
+  ): Promise<{ token: string; expiresAtSeconds: number }> {
     if (scope === null || typeof scope !== "object" || Array.isArray(scope))
       throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
     const { owner_id, project_id } = scope;
@@ -220,7 +233,7 @@ export class PublisherClient {
         sub: owner_id,
         iat: issued,
         nbf: issued,
-        exp: issued + 120,
+        exp: issued + TOKEN_LIFETIME_SECONDS,
       });
     const key = await crypto.subtle.importKey(
       "raw",
@@ -234,7 +247,40 @@ export class PublisherClient {
       key,
       new TextEncoder().encode(value),
     );
-    return value + "." + base64url(new Uint8Array(signature));
+    return {
+      token: value + "." + base64url(new Uint8Array(signature)),
+      expiresAtSeconds: issued + TOKEN_LIFETIME_SECONDS,
+    };
+  }
+  // Minting is asynchronous (key import and signing), and the guard is an
+  // unbounded authority recheck, so neither fixed ordering is safe alone:
+  // mint-then-guard can dispatch a token the slow guard outlasted, and
+  // guard-then-mint lets authority change during signing with no recheck.
+  // Mint first, run the guard as the last await before dispatch, then
+  // check token freshness synchronously; a token the guard outlasted is
+  // discarded and the mint/guard pair repeats, so dispatch only ever
+  // carries a token that was fresh after the final guard passed.
+  private async guardedToken(
+    scope: SocialScope,
+    guard: () => Promise<void>,
+  ): Promise<string> {
+    for (
+      let attempt = 0;
+      attempt < MAX_GUARDED_TOKEN_ATTEMPTS;
+      attempt += 1
+    ) {
+      const minted = await this.mintToken(scope);
+      await guard();
+      const remainingSeconds =
+        minted.expiresAtSeconds - Math.floor(this.now() / 1000);
+      if (remainingSeconds > TOKEN_FRESHNESS_MARGIN_SECONDS)
+        return minted.token;
+    }
+    throw new PublisherFailure(
+      "SOCIAL_TOKEN_STALE",
+      503,
+      "The dispatch guard outlasted the publisher token's lifetime. Retry the request.",
+    );
   }
   async request<T>(
     scope: SocialScope,
@@ -284,16 +330,19 @@ export class PublisherClient {
     }
     if (target.pathname !== path.split("?", 1)[0])
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
-    // The guard is the authority recheck that runs immediately before
-    // dispatch and nothing here time-bounds it, so it runs before the
-    // 120-second token is minted: minting first would dispatch an
-    // already-expired token whenever a slow guard outlasts the token's
-    // lifetime, and the publisher would reject a request the guard just
-    // allowed. Route validation above still runs first, and a refusing
-    // guard still prevents dispatch.
-    if (input.guard) await input.guard();
+    // Route validation above runs first. With a guard, the token comes
+    // from guardedToken: the guard stays the final authority check after
+    // asynchronous token preparation, and a token it outlasted is
+    // re-minted and re-guarded instead of dispatched expired. Everything
+    // between that check and the fetch below is synchronous, so no
+    // revocation window reopens. A refusing guard still prevents
+    // dispatch.
     const headers = new Headers({
-      Authorization: "Bearer " + (await this.token(scope)),
+      Authorization:
+        "Bearer " +
+        (input.guard
+          ? await this.guardedToken(scope, input.guard)
+          : await this.token(scope)),
     });
     if (input.body !== undefined)
       headers.set("Content-Type", "application/json");
