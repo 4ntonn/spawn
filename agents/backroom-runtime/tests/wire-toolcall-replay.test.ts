@@ -204,3 +204,45 @@ test('prepareModelRequest rejects a toolResult whose toolName differs from the d
     const orphanReq = await prepareModelRequest(binding, hash, 'root', model, orphanCtx);
     assert.ok(!orphanReq.wire_text.includes('"orphan"'));
 });
+
+test('prepareModelRequest refuses a later turn while a declared tool call is unanswered', async () => {
+  const { binding, hash } = await makeBinding();
+  const call = (id: string) => ({
+    role: 'assistant',
+    content: [{ type: 'toolCall', id, name: 'native_read_v1', arguments: {} }],
+    timestamp: 0,
+  });
+  const result = (id: string) => ({
+    role: 'toolResult', toolCallId: id, toolName: 'native_read_v1',
+    content: 'done', isError: false, timestamp: 0,
+  });
+  const user = { role: 'user', content: 'Next', timestamp: 0 };
+  // The chat-completions wire requires tool messages immediately after the
+  // assistant tool_calls turn; a user or assistant turn in between (or a
+  // result arriving only after one) is a request the gateway rejects, so it
+  // must be refused locally instead of dispatched as a funded call.
+  for (const messages of [
+    [user, call('call_1'), user],
+    [user, call('call_1'), call('call_2')],
+    [user, call('call_1'), user, result('call_1')],
+    [user, { role: 'assistant', content: [
+      { type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: {} },
+      { type: 'toolCall', id: 'call_2', name: 'native_read_v1', arguments: {} },
+    ], timestamp: 0 }, result('call_1'), user],
+  ]) {
+    await assert.rejects(
+      prepareModelRequest(binding, hash, 'root', model,
+        { messages } as unknown as TranscriptContext),
+      /NATIVE_TOOL_CALL_ID_INVALID/,
+    );
+  }
+  // Parallel calls answered by consecutive results, then a user turn, replay.
+  const okCtx = {
+    messages: [user, { role: 'assistant', content: [
+      { type: 'toolCall', id: 'call_1', name: 'native_read_v1', arguments: {} },
+      { type: 'toolCall', id: 'call_2', name: 'native_read_v1', arguments: {} },
+    ], timestamp: 0 }, result('call_1'), result('call_2'), user],
+  } as unknown as TranscriptContext;
+  const req = await prepareModelRequest(binding, hash, 'root', model, okCtx);
+  assert.ok(req.wire_text.includes('"call_2"'));
+});
