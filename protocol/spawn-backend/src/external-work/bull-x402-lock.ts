@@ -82,6 +82,25 @@ function readJournal(journal: BullX402NonceJournal, nonce: string, authority: Au
     check(false);
   }
 }
+async function retainJournalDisposition(
+  journal: BullX402NonceJournal,
+  ...args: Parameters<BullX402NonceJournal["retainDisposition"]>
+) {
+  check(journal !== null && typeof journal === "object");
+  let retainFn: unknown;
+  try {
+    retainFn = (journal as unknown as Record<string, unknown>).retainDisposition;
+  } catch {
+    check(false);
+  }
+  check(typeof retainFn === "function");
+  try {
+    return await (retainFn as BullX402NonceJournal["retainDisposition"]).apply(journal, args);
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false);
+  }
+}
 function pin(read: PinReader, offer: string, reservation: string) {
   check(typeof read === "function");
   let raw: unknown;
@@ -436,7 +455,7 @@ export async function reconcileBullX402Disposition(
     return {stable:{offer_digest:observed.offer_digest,reservation_id:observed.reservation_id,plan_digest:observed.plan_digest,
       lock:observed.lock,terminal:observed.terminal,claim:null},evidence_digest:observed.evidence_digest};
   };
-  return journal.retainDisposition(nonce,{
+  return retainJournalDisposition(journal,nonce,{
     allows:(offer,candidate)=>authority.allows(offer,candidate),
     qualifyDisposition:(original,proof)=>{
       check(hash(pin(readApprovedPin,original.offer_digest,original.reservation_id))===proof.plan_digest);

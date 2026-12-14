@@ -2,7 +2,7 @@ import { describe,expect,it } from "vitest";
 import { Interface } from "ethers/abi";
 import { hash } from "../src/common";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
-import { observeBullX402Lock,discoverBullX402Terminal,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
+import { observeBullX402Lock,discoverBullX402Terminal,reconcileBullX402Disposition,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
 import { bullHireChains } from "../src/external-work/bull-hire";
 import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 import { TestSql } from "./sql";
@@ -387,6 +387,15 @@ describe("Bull x402 original direct terminal discovery (synthetic RPC)",()=>{
 
       await expect(
         x.discover(x.rpc,auth,()=>x.pin,null as unknown as BullX402NonceJournal),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      const dispAuth={allows:()=>true,qualifyDisposition:()=>null};
+      const secondaryRpc:BullBaseRpc=(m,p)=>x.rpc(m,p);
+      await expect(
+        reconcileBullX402Disposition(revokedJournal.proxy,n,dispAuth,()=>x.pin,x.rpc,secondaryRpc),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+      await expect(
+        reconcileBullX402Disposition({} as unknown as BullX402NonceJournal,n,dispAuth,()=>x.pin,x.rpc,secondaryRpc),
       ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
     }finally{x.sql.db.close();}
   });
