@@ -198,6 +198,26 @@ test("rejects invisible format characters embedded in the name", () => {
   assert.deepEqual(checkManifest(m), []);
 });
 
+test("rejects invisible format characters embedded in the description", () => {
+  // Same characters as the name test above: in prose they have no shaping
+  // or bidi role either, so an embedded one would display as a different
+  // description than the one validated. Mathematical operators stay
+  // allowed in prose, as the earlier test covers.
+  for (const invisible of ["\u00ad", "\u034f", "\u180e", "\u206a", "\u206f", "\ufff9", "\ufffb", "\u{e0001}", "\u{e0061}", "\u{13430}"]) {
+    const m = structuredClone(validStyle);
+    m.description = `Lyrics${invisible}first`;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(".description:") && e.includes("no invisible format characters")),
+      `expected an invisible-format error for ${JSON.stringify(invisible)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const m = structuredClone(validStyle);
+  m.description = "Family \u{1F468}\u200d\u{1F469} karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects Egyptian hieroglyph format controls embedded in the name", () => {
     // U+13430-U+1343F render as nothing inside visible text, so
     // "Neon\u{13430}Karaoke" displays as a different catalogue name than the
