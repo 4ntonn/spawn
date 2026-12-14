@@ -53,9 +53,15 @@ const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 // that displays the same. Refuse those outright and strip them from the
 // visible-text copy, as backrooms/check.mjs and mods/check.mjs do for
 // catalogue names. U+200C/U+200D joiners stay allowed (see blank test).
+// Mn/Me combining marks strip from the visible-text copy too: a lone mark
+// has no base character to render on, so an owner_id of only combining
+// marks binds a capture whose authority was never identified, even though
+// the marks are not Default_Ignorable — the same lone-mark rule
+// backrooms/check.mjs and mods/check.mjs apply to catalogue names. Marks
+// on a visible base keep working, since the base remains in the copy.
 const visibleString = v => string(v) && v.isWellFormed() &&
-  !/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u180e\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb\u{13430}-\u{1343f}]/u.test(v) &&
-  v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0;
+  !/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u180e\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb\u{13430}-\u{1343f}\p{Mn}\p{Me}]/u.test(v) &&
+  v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}\p{Mn}\p{Me}]/gu, '').trim().length > 0;
 const uint = v => Number.isSafeInteger(v) && v >= 0;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function requireCondition(ok, reason) { if (!ok) throw new Error(reason); }
