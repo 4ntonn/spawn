@@ -330,6 +330,21 @@ function parseMaxAge(cacheControl) {
   return maxAge === null ? null : maxAge * 1000;
 }
 
+// The Age header (RFC 9111 §5.1) is how long an intermediary cache has
+// already held the response, and the corrected age (§5.3) counts against
+// the freshness lifetime: a document that arrives with Age at or past its
+// max-age is already stale, so caching it for another full max-age trusts
+// a rotated redirect_uris list past the lifetime the origin granted — the
+// same staleness the no-cache handling above refuses. Age is
+// delta-seconds, bare digits like max-age; a malformed value leaves the
+// age unknown, so nothing is cached rather than assuming zero.
+function parseAgeMs(age) {
+  if (age === null) return 0;
+  const value = age.trim();
+  if (!/^\d+$/.test(value)) return Infinity;
+  return Number(value) * 1000;
+}
+
 /**
  * @param {object} [config]
  * @param {string} [config.issuer]
@@ -489,7 +504,24 @@ export function createClaudeOAuth(config = {}) {
 
   /** True when client_id is a URL to resolve as a CIMD, not a registered ID like `claude`. */
   function isMetadataClientId(clientId) {
-    return typeof clientId === "string" && clientId.startsWith("https://");
+    if (typeof clientId !== "string") return false;
+    // Gate on the parsed URL, not a literal "https://" prefix: spellings
+    // the URL parser normalizes onto a CIMD URL (uppercase scheme,
+    // surrounding whitespace, backslashes, http) are URL variants the
+    // README refuses before any fetch, not the pre-registered `claude`
+    // client. Routing them into checkClientIdUrl raises the
+    // non-redirectable invalid_client there instead of returning null
+    // and handing a CIMD-shaped ID to the host path unchecked.
+    try {
+      const { protocol } = new URL(clientId);
+      return protocol === "https:" || protocol === "http:";
+    } catch {
+      // An unparseable http:/https:-shaped ID (broken port or host) is
+      // still a URL attempt, not the pre-registered client: route it
+      // into checkClientIdUrl, which refuses it as invalid_client,
+      // instead of returning null to the host path.
+      return /^https?:/i.test(clientId.trim());
+    }
   }
 
   function checkClientIdUrl(clientId) {
@@ -655,8 +687,15 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Client metadata is not valid JSON");
     }
     const maxAge = parseMaxAge(response.headers.get("cache-control"));
-    const ttl =
-      maxAge == null ? CIMD_TTL_DEFAULT_MS : maxAge === 0 ? 0 : Math.min(Math.max(maxAge, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    // Only the freshness the intermediary has not already spent remains,
+    // whether the lifetime came from max-age or the local default; a
+    // remainder of zero (already stale, or max-age=0/no-store/no-cache
+    // above) caches nothing. When Age was counted, the remainder is the
+    // exact freshness left, so the minimum TTL must not floor it back up
+    // past that lifetime; the bounds still apply when no Age was sent.
+    const ageHeader = response.headers.get("age");
+    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
+    const ttl = remaining <= 0 ? 0 : ageHeader === null ? Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS) : Math.min(remaining, CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 

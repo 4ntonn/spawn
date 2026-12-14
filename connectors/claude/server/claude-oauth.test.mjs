@@ -211,6 +211,35 @@ test("the pre-registered claude client is left to the host", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("non-normalized spellings of the CIMD client_id are refused, not left to the host", async () => {
+  // Only the exact published URLs are allowed and URL variants are refused
+  // before any fetch (README). A spelling new URL() normalizes onto the
+  // hosted ID is not the pre-registered `claude` client, so returning null
+  // would hand a CIMD-shaped ID to the host path unchecked instead of the
+  // non-redirectable invalid_client checkClientIdUrl already raises.
+  const calls = [];
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({}, calls) });
+  for (const id of [
+    "HTTPS://claude.ai/oauth/mcp-oauth-client-metadata",
+    " https://claude.ai/oauth/mcp-oauth-client-metadata",
+    "https:\\\\claude.ai/oauth/mcp-oauth-client-metadata",
+    "http://claude.ai/oauth/mcp-oauth-client-metadata",
+    // Unparseable https:-shaped spellings are URL attempts, not the
+    // pre-registered client: the old literal gate routed them into the
+    // refusal path, so the parsed gate must too.
+    "https://claude.ai:99999/oauth/mcp-oauth-client-metadata",
+    "https://claude.ai:badport/oauth/mcp-oauth-client-metadata",
+  ]) {
+    const err = await oauth.validateAuthorizeRequest(authorizeParams({ client_id: id })).catch((e) => e);
+    assert.equal(err.code, "invalid_client", id);
+    assert.equal(err.redirectable, false, id);
+    await rejects(oauth.validateTokenClient({ client_id: id, grant_type: "authorization_code" }), "invalid_client");
+  }
+  assert.equal(calls.length, 0);
+  // The pre-registered client still goes to the host untouched.
+  assert.equal(await oauth.validateAuthorizeRequest(authorizeParams({ client_id: "claude" })), null);
+});
+
 test("missing scope defaults to the 15; markets, Bull and commission scopes are refused", async () => {
   const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
   const params = authorizeParams();
@@ -632,6 +661,49 @@ test("the cache ignores s-maxage and honours the max-age directive", async () =>
     await oauth.resolveMetadataClient(HOSTED_ID);
     assert.equal(calls.length, 2, cacheControl);
   }
+});
+
+test("the cache counts the Age header against the freshness lifetime", async () => {
+  // RFC 9111 §5.1/§5.3: Age is how long an intermediary already held the
+  // response, so only the unspent remainder of max-age (or of the local
+  // default) may be cached here. A document arriving at or past its
+  // lifetime is already stale and must be refetched, not trusted for
+  // another full max-age; a malformed Age leaves the age unknown.
+  const resolveTwice = async (headers, secondAt) => {
+    let clock = 0;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  // Already stale on arrival, and stale against the one-hour default.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "600" }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "86400" }, 0), 2);
+  assert.equal(await resolveTwice({ age: "3600" }, 0), 2);
+  // Half the lifetime spent in an intermediary: only 300s remain here.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "300" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "300" }, 301_000), 2);
+  // A fresh document (no Age, or Age 0) still caches for its max-age.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "0" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "0" }, 601_000), 2);
+  // Malformed Age is not a zero age: Age is delta-seconds (1*DIGIT), so a
+  // sign, a fraction, or internal whitespace is not a usable age either.
+  for (const age of ["600junk", "600.5", "-1", "", "+0", "0.5", "6 0", "+86400", "86400.5"]) {
+    assert.equal(await resolveTwice({ "cache-control": "max-age=600", age }, 0), 2, age);
+  }
+  // A remaining lifetime below the minimum TTL is not floored up to it:
+  // 30s of freshness left means the entry expires after 30s, not 60s.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "570" }, 29_000), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "570" }, 31_000), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "599" }, 2_000), 2);
 });
 
 test("the cache never outlives the shortest or a malformed max-age", async () => {

@@ -79,6 +79,27 @@ test('projection text rejects lone surrogates and control characters', () => {
   rejects(bidi, /control characters/);
 });
 
+test('blank-rendering-only text cannot stand in for an owner, decision or evidence reference', () => {
+  // U+200B/U+2060/U+FEFF and the Hangul/Braille blank fillers survive
+  // trim(), so these passed minLength and the trim-based semantic checks
+  // while displaying as nothing.
+  for (const blank of ['\u200b', '\u2060\ufeff', '\u2800', '\u3164', ' \u200d ']) {
+    const owner = copy();
+    owner.units[0].accountable_owner = { state: 'assigned', identity: blank };
+    rejects(owner, /blank-rendering-only value/);
+    const decision = copy();
+    decision.historical_records[0].current_requirement = { state: 'accepted', decision_ref: blank };
+    rejects(decision, /blank-rendering-only value/);
+  }
+  const evidence = copy();
+  evidence.historical_records[0].residual_acceptance.evidence_refs = ['\u200b'];
+  rejects(evidence, /blank-rendering-only value/);
+  // A joiner inside visible text is legitimate shaping, not blankness.
+  const joined = copy();
+  joined.units[0].accountable_owner = { state: 'assigned', identity: 'owner\u200dteam' };
+  assert.deepEqual(validateProjection(joined).errors, []);
+});
+
 test('a declared owner must identify the actual accountable party', () => {
   const data = copy(); data.units[0].accountable_owner.state = 'assigned';
   rejects(data, /owner state and identity disagree/);
@@ -226,6 +247,34 @@ test('the CLI still validates when it is reached through a symlinked directory',
   assert.match(usage.stderr, /Usage: node validate\.mjs/);
 });
 
+test('the CLI does not run when imported by an inline caller', () => {
+  const entry = join(directory, 'validate.mjs');
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]).href);",
+      entry,
+    ],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('the CLI still validates when preloaded with --import', () => {
+  const entry = join(directory, 'validate.mjs');
+  const result = spawnSync(
+    process.execPath,
+    ['--import', entry, entry, '--require-reconciled'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(result.status, 1, result.stdout);
+  assert.equal(JSON.parse(result.stdout).valid, false);
+});
+
 test('prototype property names cannot bypass additionalProperties: false', () => {
   const data = copy();
   data.constructor = { injected: true };
@@ -316,4 +365,24 @@ test('the CLI rejects a projection file that is not valid UTF-8', (t) => {
   const accented = run('accented.json', Buffer.concat([bytes.subarray(0, at + title.length), Buffer.from('caf\u00e9 '), bytes.subarray(at + title.length)]));
   assert.equal(accented.status, 0, accented.stderr);
   assert.equal(JSON.parse(accented.stdout).valid, true);
+});
+
+test('projection references reject annotation-only content', () => {
+  for (const blank of ['\uFFF9', '\u{13430}']) {
+    const data = copy();
+    data.units[0].accountable_owner = {state:'assigned',identity:blank};
+    assert.equal(validateProjection(data).valid, false);
+  }
+});
+
+
+test('projection decision references require content beyond isolated combining marks', () => {
+  for (const decision_ref of ['\u0301', '\u0301\u20dd']) {
+    const data = copy();
+    data.historical_records[0].current_requirement = {state:'accepted',decision_ref};
+    rejects(data, /blank-rendering-only/);
+  }
+  const data = copy();
+  data.historical_records[0].current_requirement = {state:'accepted',decision_ref:'Cafe\u0301 acceptance receipt'};
+  assert.equal(validateProjection(data).valid, true);
 });

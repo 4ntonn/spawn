@@ -88,6 +88,7 @@ function hasControlChars(s) {
       (code >= 0x206a && code <= 0x206f) ||
       (code >= 0xfff9 && code <= 0xfffb) ||
       code === 0xe0001 || (code >= 0xe0020 && code <= 0xe007f) ||
+      (code >= 0x13430 && code <= 0x1343f) ||
       code === 0x200b || code === 0x2060 || code === 0xfeff ||
       code === 0x00ad || code === 0x034f || code === 0x180e
     ) return true;
@@ -109,13 +110,29 @@ function assertVisibleString(value, minLen, maxLen, reason) {
   const text = assertBoundedString(value, minLen, maxLen, reason);
   // Ignore invisible characters only for this check. Joiners in visible
   // text must remain intact for emoji sequences and shaped scripts.
-  if (!text.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
+  if (!text.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
     throw new Error(reason);
   }
   return text;
 }
 
 function assertNoSecrets(value, reason) {
+  // The final @ separates userinfo from the host; an earlier @ is part
+  // of the password. Only a complete placeholder exempts a credential.
+  for (const match of value.matchAll(/(?:\b[a-z][a-z0-9+.-]*:)?\/\/([^\s/?#]+)/gi)) {
+    const authority = match[1];
+    const at = authority.lastIndexOf('@');
+    if (at < 0) continue;
+    const userinfo = authority.slice(0, at);
+    const colon = userinfo.indexOf(':');
+    if (colon < 0) continue;
+    const rawPassword = userinfo.slice(colon + 1);
+    let password = rawPassword;
+    try { password = decodeURIComponent(password); } catch { /* Keep malformed escapes literal. */ }
+    if (rawPassword.length >= 8 && !/^(?:redacted|placeholder|changeme|example)$/i.test(password)) {
+      throw new Error(reason);
+    }
+  }
   for (const pattern of FORBIDDEN_SECRET_PATTERNS) {
     if (pattern.test(value)) throw new Error(reason);
   }
@@ -987,14 +1004,20 @@ async function main() {
 }
 
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url);
-  const entry = resolve(entryArg);
-  try {
-    return realpathSync(self) === realpathSync(entry);
-  } catch {
-    return self === entry;
+  if (import.meta.main === true) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 
 if (isCliEntry(process.argv[1])) {

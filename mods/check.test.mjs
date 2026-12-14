@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { deflateSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -37,7 +38,7 @@ const validStyle = {
   },
 };
 
-test("accepts valid color strings in all three fields", () => {
+test("rejects private-use characters in name", () => { for (const ch of ["\ue000", "\uf8ff", "\u{f0000}", "\u{100000}"]) { const m = structuredClone(validStyle); m.name = `Caption${ch}Fixture`; assert.ok(checkManifest(m).some((e) => e.includes("no private-use")), `expected private-use error for U+${ch.codePointAt(0).toString(16)}`); } }); test("accepts valid color strings in all three fields", () => {
   assert.deepEqual(checkManifest(structuredClone(validStyle)), []);
 });
 
@@ -195,6 +196,26 @@ test("rejects invisible format characters embedded in the name", () => {
   // Joiners inside visible text stay allowed: emoji sequences need U+200D.
   const m = structuredClone(validStyle);
   m.name = "Family \u{1F468}\u200d\u{1F469} Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
+test("rejects invisible format characters embedded in the description", () => {
+  // Same characters as the name test above: in prose they have no shaping
+  // or bidi role either, so an embedded one would display as a different
+  // description than the one validated. Mathematical operators stay
+  // allowed in prose, as the earlier test covers.
+  for (const invisible of ["\u180e", "\u206a", "\u206f", "\ufff9", "\ufffb", "\u{e0001}", "\u{e0061}", "\u{13430}"]) {
+    const m = structuredClone(validStyle);
+    m.description = `Lyrics${invisible}first`;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(".description:") && e.includes("no invisible format characters")),
+      `expected an invisible-format error for ${JSON.stringify(invisible)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  // Joiners inside visible text stay allowed: emoji sequences need U+200D.
+  const m = structuredClone(validStyle);
+  m.description = "Family \u{1F468}\u200d\u{1F469} karaoke";
   assert.deepEqual(checkManifest(m), []);
 });
 
@@ -590,6 +611,28 @@ test("rejects Stripe-style and AWS access keys like backrooms/check.mjs", () => 
     assert.ok(checkManifest(manifest).includes("mod.json.description: looks like it contains a secret"), secret);
   }
   for (const prose of ["Desk_live captions for AKIAN tours", "sk_test of patience"]) {
+    const manifest = structuredClone(validStyle);
+    manifest.description = prose;
+    assert.deepEqual(checkManifest(manifest), [], prose);
+  }
+});
+
+test("rejects a bare JWT, the same credential it rejects after Bearer", () => {
+  const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+  for (const description of [`Use ${jwt}`, `"${jwt}"`, `${jwt}.`]) {
+    const manifest = structuredClone(validStyle);
+    manifest.description = description;
+    assert.ok(
+      checkManifest(manifest).includes("mod.json.description: looks like it contains a secret"),
+      description,
+    );
+  }
+  // Short or two-segment dotted strings are not a credential shape.
+  for (const prose of [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0 captions",
+    "eyJshort.short.short captions",
+    "Ordinary dotted.text.here and eyJ alone",
+  ]) {
     const manifest = structuredClone(validStyle);
     manifest.description = prose;
     assert.deepEqual(checkManifest(manifest), [], prose);
@@ -1077,7 +1120,8 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       Buffer.concat([
         palettePng.subarray(0, 33),
         Buffer.from([0, 0, 0, 3, 0x50, 0x4c, 0x54, 0x45, 0, 0, 0, 0xa7, 0x7a, 0x3d, 0xda]),
-        palettePng.subarray(33),
+        encodedPngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+        validPng.subarray(validPng.length - 12),
       ]),
     );
     const paletteResult = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
@@ -1109,7 +1153,8 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       const png = Buffer.concat([
         validPng.subarray(0, 33),
         ...chunks,
-        validPng.subarray(33),
+        encodedPngChunk("IDAT", deflateSync(Buffer.alloc(1 + Math.ceil(bitDepth * ({ 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType]) / 8)))),
+        validPng.subarray(validPng.length - 12),
       ]);
       png[24] = bitDepth;
       png[25] = colorType;
@@ -1434,6 +1479,85 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(result.status, 0, name + ": " + result.stderr);
   }
   rmSync(join(modDir, "preview.png"));
+  // APNG: one acTL before IDAT declares the frame count; every frame
+    // needs an fcTL and data (IDAT for a first frame declared before
+    // IDAT, fdAT afterwards), and fcTL/fdAT sequence numbers run
+    // 0, 1, 2, ... with no gaps or repeats.
+    const actlChunk = (frames = 1) => {
+      const data = Buffer.alloc(8);
+      data.writeUInt32BE(frames, 0);
+      return pngChunk("acTL", data);
+    };
+    const fctlChunk = (sequence = 0, width = 1) => {
+      const data = Buffer.alloc(26);
+      data.writeUInt32BE(sequence, 0);
+      data.writeUInt32BE(width, 4);
+      data.writeUInt32BE(1, 8);
+      data.writeUInt16BE(1, 20);
+      data.writeUInt16BE(30, 22);
+      return pngChunk("fcTL", data);
+    };
+    const fdatChunk = (sequence = 1) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32BE(sequence, 0);
+      return pngChunk(
+        "fdAT",
+        Buffer.concat([
+          data,
+          validPng.subarray(41, 41 + validPng.readUInt32BE(33)),
+        ]),
+      );
+    };
+    const apngWithSecondFrame = (fdatSequence = 2) =>
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        actlChunk(2),
+        fctlChunk(0),
+        validPng.subarray(33, validPng.length - 12),
+        fctlChunk(1),
+        fdatChunk(fdatSequence),
+        validPng.subarray(validPng.length - 12),
+      ]);
+    for (const [name, png] of [
+      ["two acTL chunks", pngWithChunks(actlChunk(), actlChunk(), fctlChunk())],
+      ["acTL after IDAT", pngWithLateChunks(actlChunk())],
+      ["acTL with no frames", pngWithChunks(actlChunk(0))],
+      ["missing second fcTL", pngWithChunks(actlChunk(2), fctlChunk())],
+      ["fcTL without acTL", pngWithChunks(fctlChunk())],
+      ["fcTL sequence starts at 1", pngWithChunks(actlChunk(), fctlChunk(1))],
+      ["fcTL wider than image", pngWithChunks(actlChunk(), fctlChunk(0, 2))],
+      ["fdAT without fcTL", pngWithLateChunks(fdatChunk(0))],
+      ["fdAT sequence gap", apngWithSecondFrame(3)],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["one-frame APNG", pngWithChunks(actlChunk(), fctlChunk())],
+      ["two-frame APNG", apngWithSecondFrame()],
+      [
+        "APNG after a still default image",
+        Buffer.concat([
+          validPng.subarray(0, 33),
+          actlChunk(),
+          validPng.subarray(33, validPng.length - 12),
+          fctlChunk(0),
+          fdatChunk(1),
+          validPng.subarray(validPng.length - 12),
+        ]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+    }
+    rmSync(join(modDir, "preview.png"));
   // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
@@ -1588,8 +1712,8 @@ test("CLI rejects a preview PNG whose chunks do not end at the closing IEND", ()
     );
     const beforeIend = validPng.subarray(0, validPng.length - 12);
     const iend = validPng.subarray(validPng.length - 12);
-    // Zero-length tEXt chunk (length, type, CRC).
-    const textChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Well-formed tEXt chunk ("a\0b"; ancillary CRC unverified).
+    const textChunk = Buffer.from([0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x61, 0, 0x62, 0, 0, 0, 0]);
     // Each file keeps a real IDAT and a closing IEND, so only the bytes
     // the chunk walk cannot account for before that IEND can refuse it.
     for (const [name, png] of [
@@ -1648,9 +1772,9 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
-    // Zero-length tEXt chunk (length, type, CRC); the walk does not verify
-    // ancillary CRCs, it only steps over chunk headers to find the IDAT.
-    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Well-formed tiny tEXt chunk ("a\0"; ancillary CRC unverified); the
+    // walk steps over chunk headers to find the IDAT.
+    const tinyPngChunk = Buffer.from([0, 0, 0, 2, 0x74, 0x45, 0x58, 0x74, 0x61, 0, 0, 0, 0, 0]);
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([
@@ -1812,4 +1936,367 @@ test("CLI default scan rejects stray root files instead of skipping them", () =>
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("rejects Unicode noncharacters in name and description", () => {
+  for (const [field, value] of [["name", "Neon\uFDD0Karaoke"], ["name", "Neon\uFFFEKaraoke"], ["description", "Lyrics \u{1FFFF} first"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(errors.some((e) => e.includes(`.${field}:`) && e.includes("no Unicode noncharacters")), `expected a noncharacter error for ${field}, got: ${JSON.stringify(errors)}`);
+  }
+});
+
+test("CLI rejects a preview PNG with malformed text or suggested-palette chunks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-text-chunks-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    // Ancillary CRCs stay unverified, so a zero CRC is fine here; only the
+    // chunk bodies below decide. Text chunks and sPLT open with a 1-79 byte
+    // printable Latin-1 keyword (no leading, trailing or consecutive
+    // spaces) and a null separator, as the social media validator already
+    // requires; the mods walk used to step over them unchecked, so a
+    // keyword with no separator or a body no decoder can read published.
+    const chunk = (type, data) => {
+      const header = Buffer.alloc(8);
+      header.writeUInt32BE(data.length, 0);
+      header.write(type, 4, "ascii");
+      return Buffer.concat([header, data, Buffer.alloc(4)]);
+    };
+    const withChunk = (type, data) =>
+      Buffer.concat([validPng.subarray(0, 33), chunk(type, data), validPng.subarray(33)]);
+    for (const [label, png] of [
+      ["empty tEXt", withChunk("tEXt", Buffer.alloc(0))],
+      ["tEXt keyword without separator", withChunk("tEXt", Buffer.from("keywordonly"))],
+      ["tEXt keyword with consecutive spaces", withChunk("tEXt", Buffer.from("a  b\0x"))],
+      ["tEXt keyword over 79 bytes", withChunk("tEXt", Buffer.from(`${"k".repeat(80)}\0x`))],
+      ["zTXt with a nonzero compression method", withChunk("zTXt", Buffer.from("k\0\x01abc"))],
+      ["zTXt without compressed text", withChunk("zTXt", Buffer.from("k\0\x00"))],
+      ["iTXt with compression flag 2", withChunk("iTXt", Buffer.from("k\0\x02\x00en\0kw\0text"))],
+      ["iTXt with invalid UTF-8 text", withChunk("iTXt", Buffer.concat([Buffer.from("k\0\x00\x00en\0kw\0"), Buffer.from([0xff])]))],
+      ["sPLT with sample depth 7", withChunk("sPLT", Buffer.from("name\0\x07" + "123456"))],
+      ["sPLT with a partial entry", withChunk("sPLT", Buffer.from("name\0\x08" + "12345"))],
+      [
+        "duplicate sPLT palette name",
+        Buffer.concat([
+          validPng.subarray(0, 33),
+          chunk("sPLT", Buffer.from("name\0\x08" + "123456")),
+          chunk("sPLT", Buffer.from("name\0\x08" + "123456")),
+          validPng.subarray(33),
+        ]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, `${label}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/, label);
+    }
+    for (const [label, png] of [
+      ["well-formed tEXt", withChunk("tEXt", Buffer.from("Title\0Hello"))],
+      ["well-formed zTXt", withChunk("zTXt", Buffer.concat([Buffer.from("k\0\x00"), deflateSync(Buffer.from("text"))]))],
+      ["well-formed iTXt", withChunk("iTXt", Buffer.from("k\0\x00\x00en\0kw\0text"))],
+      ["well-formed sPLT", withChunk("sPLT", Buffer.from("name\0\x08" + "123456"))],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Unicode repairs retain meaningful emoji and shaped prose without coercing malformed names", () => {
+  for (const name of ["Neon 👍🏾 Karaoke", "Neon 👍🏿 Karaoke", "Heart ❤️ Karaoke", "漢\u{e0100} Karaoke"]) {
+    assert.deepEqual(checkManifest({ ...validStyle, name }), [], name);
+  }
+  for (const suffix of ["gbeng", "gbsct", "gbwls"]) {
+    const flag = "\u{1f3f4}" + [...suffix].map((c) => String.fromCodePoint(0xe0000 + c.codePointAt(0))).join("") + "\u{e007f}";
+    assert.deepEqual(checkManifest({ ...validStyle, description: `Flag ${flag} captions` }), []);
+  }
+  for (const description of ["co\u00adoperate", "a\u0315\u034f\u0300 captions", "ᠠ\u180eᠠ captions", "\u{13000}\u{13430}\u{13001} captions"]) {
+    assert.deepEqual(checkManifest({ ...validStyle, description }), [], description);
+  }
+  for (const name of [null, 0, [], {}, { toString: 1 }, { valueOf: 1 }]) {
+    let errors;
+    assert.doesNotThrow(() => { errors = checkManifest({ ...validStyle, name }); });
+    assert.ok(errors.some((e) => e.includes(".name: must be non-empty text")));
+  }
+  for (const cp of [0xfdd0, 0xfdef, 0xfffe, 0xffff, 0x1fffe, 0x1ffff, 0x10fffe, 0x10ffff]) {
+    const description = `Caption ${String.fromCodePoint(cp)} style`;
+    assert.ok(checkManifest({ ...validStyle, description }).some((e) => e.includes("no Unicode noncharacters")));
+  }
+  for (const filler of ["\u115f", "\u1160", "\u2800", "\u3164", "\uffa0"]) {
+    assert.ok(checkManifest({ ...validStyle, name: `Neon${filler}Karaoke` }).some((e) => e.includes("no blank fillers")));
+  }
+});
+
+test("catalogue text retains meaningful international spacing, shaping and notation", () => {
+  for (const name of ["Cœur\u00a0Karaoké", "日本語\u3000字幕", "❤\ufe0f Captions", "禰\u{e0100} 字幕",
+    "\u061cمرحبا 2026", "עברית\u200f (HD)", "English\u200e العربية",
+    "\u{1d11e}\u{1d173}\u{1d15e}\u{1d174} Score", "\u{1bc00}\u{1bca0}\u{1bc01} Notes",
+    "\u115f\u1161 Korean", "\u1100\u1160 Korean", "\u1780\u17b4 Khmer", "\u1820\u180e\u1820 Mongolian"])
+    assert.deepEqual(checkManifest({...validStyle,name}),[],name);
+  for (const field of ["name","description"])
+    for (const ch of ["\u17b4","\u17b5","\u180b","\u180c","\u180d","\u180e","\u180f"])
+      assert.ok(checkManifest({...validStyle,[field]:`Neon${ch}Karaoke`}).some((e) => e.includes("outside their script")),field+ch);
+});
+
+function encodedPngChunk(type, data) {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(data.length);
+  header.write(type, 4, "latin1");
+  let crc = 0xffffffff;
+  for (const byte of Buffer.concat([header.subarray(4), data])) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  const tail = Buffer.alloc(4);
+  tail.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return Buffer.concat([header, data, tail]);
+}
+function encodedPngParts({ width = 1, height = 1, depth = 8, type = 6, interlace = 0, raw } = {}) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = depth; ihdr[9] = type; ihdr[12] = interlace;
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[type];
+  const passes = interlace ? [[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]] : [[0,0,1,1]];
+  raw ??= Buffer.concat(passes.map(([x,y,dx,dy]) => {
+    const w = Math.max(0, Math.ceil((width-x)/dx)), h = Math.max(0, Math.ceil((height-y)/dy));
+    return Buffer.alloc(w ? h * (1 + Math.ceil(w * depth * channels / 8)) : 0);
+  }));
+  return {
+    start: Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), encodedPngChunk("IHDR", ihdr)]),
+    data: encodedPngChunk("IDAT", deflateSync(raw)),
+    end: encodedPngChunk("IEND", Buffer.alloc(0)),
+  };
+}
+function checkEncodedPreviews(cases, suffix = "png") {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-repaired-preview-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    for (const [label, bytes, expected] of cases) {
+      writeFileSync(join(modDir, `preview.${suffix}`), bytes);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, expected, `${label}: ${result.stdout}${result.stderr}`);
+      if (expected) assert.match(result.stderr, /preview[.](png|webp): preview image must be a (PNG|WebP) file/, label);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("PNG calendar and color metadata repairs use valid pixel and CRC controls", () => {
+  const { start, data, end } = encodedPngParts();
+  const png = (...chunks) => Buffer.concat([start, ...chunks, data, end]);
+  const time = (year, month, day, hour = 23, minute = 59, second = 60) => {
+    const bytes = Buffer.from([0, 0, month, day, hour, minute, second]); bytes.writeUInt16BE(year);
+    return encodedPngChunk("tIME", bytes);
+  };
+  const gamma = encodedPngChunk("gAMA", Buffer.from([0,0,177,143]));
+  const chrm = Buffer.alloc(32);
+  [31270,32900,64000,33000,30000,60000,15000,6000].forEach((n,i) => chrm.writeUInt32BE(n,i*4));
+  const chromaticity = encodedPngChunk("cHRM", chrm), srgb = encodedPngChunk("sRGB", Buffer.from([0]));
+  checkEncodedPreviews([
+    ["leap year divisible by 400", png(time(2000,2,29)), 0],
+    ["ordinary leap year", png(time(2024,2,29)), 0],
+    ["leap second after IDAT", Buffer.concat([start,data,time(2026,12,31),end]), 0],
+    ["century is not a leap year", png(time(1900,2,29)), 1],
+    ["common year February", png(time(2025,2,29)), 1],
+    ["April has 30 days", png(time(2026,4,31)), 1],
+    ["valid color metadata", png(gamma,chromaticity,srgb), 0],
+    ["duplicate gamma", png(gamma,gamma), 1],
+    ["duplicate chromaticity", png(chromaticity,chromaticity), 1],
+    ["duplicate sRGB", png(srgb,srgb), 1],
+    ["invalid intent", png(encodedPngChunk("sRGB",Buffer.from([4]))), 1],
+    ["invalid gamma length", png(encodedPngChunk("gAMA",Buffer.alloc(3))), 1],
+    ["zero gamma", png(encodedPngChunk("gAMA",Buffer.alloc(4))), 1],
+    ["color after IDAT", Buffer.concat([start,data,gamma,end]), 1],
+    ["color after suggested palette", png(encodedPngChunk("PLTE",Buffer.from([0,0,0])),gamma), 1],
+  ]);
+});
+
+test("PNG calibration metadata preserves arbitrary precision and validates keywords", () => {
+  const { start, data, end } = encodedPngParts();
+  const png = (...chunks) => Buffer.concat([start,...chunks,data,end]);
+  const scal = (width = "1.5", height = "2", unit = 1) => encodedPngChunk("sCAL",Buffer.concat([Buffer.from([unit]),Buffer.from(width,"latin1"),Buffer.from([0]),Buffer.from(height,"latin1")]));
+  const pcal = (name = "cal", params = ["0","1"], equation = 0, x1 = 255) => {
+    const header = Buffer.alloc(10); header.writeInt32BE(x1,4); header[8] = equation; header[9] = params.length;
+    return encodedPngChunk("pCAL",Buffer.concat([Buffer.from(name,"latin1"),Buffer.from([0]),header,Buffer.from("m\0"),Buffer.from(params.join("\0"),"latin1")]));
+  };
+  checkEncodedPreviews([
+    ["positive physical scale", png(scal()), 0],
+    ["radian physical scale", png(scal("+.5","1.e2",2)), 0],
+    ["positive underflow", png(scal("1e-999","1e999")), 0],
+    ["long precision", png(scal("0."+"0".repeat(70000)+"1","2")), 0],
+    ["linear calibration", png(pcal()), 0],
+    ["large calibration parameter", png(pcal("Temperature",["1e999","-2e-999"])), 0],
+    ["four parameters", png(pcal("cal",["0","1","2","3"],3)), 0],
+    ["scale zero", png(scal("0")), 1],
+    ["scale negative", png(scal("-1")), 1],
+    ["scale bad unit", png(scal("1","2",0)), 1],
+    ["scale missing exponent digits", png(scal("1e+")), 1],
+    ["non-ASCII digits", png(scal("\xb1")), 1],
+    ["consecutive calibration spaces", png(pcal("bad  name")), 1],
+    ["non-number parameter", png(pcal("cal",["nan","1"])), 1],
+    ["wrong parameter count", png(pcal("cal",["0","1","2"])), 1],
+    ["identical calibration limits", png(pcal("cal",["0","1"],0,0)), 1],
+    ["duplicate scale", png(scal(),scal()), 1],
+    ["late calibration", Buffer.concat([start,data,pcal(),end]), 1],
+  ]);
+});
+
+test("PNG IDAT repair checks decoded rows and permits unused compressed tail bytes", () => {
+  const { start, end } = encodedPngParts();
+  const raw = Buffer.from([0,255,0,0,255]), compressed = deflateSync(raw);
+  const png = (...payloads) => Buffer.concat([start,...payloads.map((p) => encodedPngChunk("IDAT",p)),end]);
+  const interlaced = encodedPngParts({width:9,height:11,interlace:1});
+  const rows = encodedPngParts({width:20000,height:3});
+  checkEncodedPreviews([
+    ["complete zlib stream", png(compressed), 0],
+    ["split compressed stream", png(compressed.subarray(0,4),compressed.subarray(4)), 0],
+    ["unused bytes in last IDAT", png(Buffer.concat([compressed,Buffer.from("tail")])), 0],
+    ["unused bytes in separate final IDAT", png(compressed,Buffer.from("tail")), 0],
+    ["empty IDAT after stream", png(compressed,Buffer.alloc(0)), 0],
+    ["all Adam7 passes", Buffer.concat(Object.values(interlaced)), 0],
+    ["row and stream windows differ", Buffer.concat(Object.values(rows)), 0],
+    ["not zlib", png(Buffer.from("not compressed")), 1],
+    ["short pixels", png(deflateSync(raw.subarray(0,4))), 1],
+    ["extra pixels", png(deflateSync(Buffer.concat([raw,Buffer.from([0])]))), 1],
+    ["invalid filter", png(deflateSync(Buffer.from([5,255,0,0,255]))), 1],
+    ["truncated zlib checksum", png(compressed.subarray(0,-1)), 1],
+    ["bounded inflate refuses excessive decoded output", png(deflateSync(Buffer.alloc(1000000))), 1],
+  ]);
+});
+
+test("PNG valid controls retain zero density, masked sample bits and future ancillary chunk names", () => {
+  const rgba = encodedPngParts(), gray = encodedPngParts({type:0,depth:4}), rgb = encodedPngParts({type:2});
+  const cases = [];
+  for (const [x,y] of [[0,0],[0,1],[1,0]]) {
+    const density = Buffer.alloc(9); density.writeUInt32BE(x,0); density.writeUInt32BE(y,4); density[8] = 1;
+    cases.push([`density ${x},${y}`,Buffer.concat([rgba.start,encodedPngChunk("pHYs",density),rgba.data,rgba.end]),0]);
+  }
+  for (const [name,p,values] of [["gray",gray,[255,240]],["RGB",rgb,[255,0,255,0,255,0]]])
+    cases.push([`${name} unused high sample bits`,Buffer.concat([p.start,encodedPngChunk("bKGD",Buffer.from(values)),encodedPngChunk("tRNS",Buffer.from(values)),p.data,p.end]),0]);
+  cases.push(["reserved lowercase chunk letter",Buffer.concat([rgba.start,encodedPngChunk("vpag",Buffer.alloc(0)),rgba.data,rgba.end]),0]);
+  checkEncodedPreviews(cases);
+});
+
+test("PNG text repair accepts empty sPLT palettes and checks iTXt language bytes", () => {
+  const { start, data, end } = encodedPngParts();
+  const png = (type, payload) => Buffer.concat([start, encodedPngChunk(type, payload), data, end]);
+  checkEncodedPreviews([
+    ["empty 8-bit palette", png("sPLT", Buffer.from("empty\0\x08")), 0],
+    ["empty 16-bit palette", png("sPLT", Buffer.from("empty\0\x10")), 0],
+    ["partial palette entry", png("sPLT", Buffer.from("empty\0\x08x")), 1],
+    ["ASCII iTXt language", png("iTXt", Buffer.from("title\0\0\0en-US\0Title\0Text")), 0],
+    ["empty iTXt language", png("iTXt", Buffer.from("title\0\0\0\0Title\0Text")), 0],
+    ["BCP47 numeric region", png("iTXt", Buffer.from("title\0\0\0es-419\0Title\0Text")), 0],
+    ["ignored uncompressed method", png("iTXt", Buffer.from("title\0\0\x7f\0Title\0Text")), 0],
+    ["unsupported compressed method", png("iTXt", Buffer.from("title\0\x01\x7f\0Title\0Text")), 1],
+    ["NUL in iTXt text", png("iTXt", Buffer.from("title\0\0\0\0Title\0Text\0")), 1],
+    ["non-ASCII iTXt language", png("iTXt", Buffer.from("title\0\0\0français\0Title\0Text")), 1],
+    ["real compressed zTXt", png("zTXt", Buffer.concat([Buffer.from("title\0\0"), deflateSync(Buffer.from("Text"))])), 0],
+  ]);
+});
+
+test("APNG repair accepts empty fdAT chunks but still requires frame data", () => {
+  const { start, data, end } = encodedPngParts();
+  const actl = Buffer.alloc(8); actl.writeUInt32BE(2);
+  const fc = (sequence) => {
+    const body = Buffer.alloc(26); body.writeUInt32BE(sequence); body.writeUInt32BE(1, 4); body.writeUInt32BE(1, 8); body.writeUInt16BE(1, 20); body.writeUInt16BE(10, 22);
+    return encodedPngChunk("fcTL", body);
+  };
+  const fd = (sequence, body = Buffer.alloc(0)) => {
+    const seq = Buffer.alloc(4); seq.writeUInt32BE(sequence);
+    return encodedPngChunk("fdAT", Buffer.concat([seq, body]));
+  };
+  const frameData = deflateSync(Buffer.from([0, 0, 0, 255, 255]));
+  const png = (...frames) => Buffer.concat([start, encodedPngChunk("acTL", actl), fc(0), data, fc(1), ...frames, end]);
+  checkEncodedPreviews([
+    ["empty fdAT before data", png(fd(2), fd(3, frameData)), 0],
+    ["empty fdAT after data", png(fd(2, frameData), fd(3)), 0],
+    ["only empty fdAT", png(fd(2)), 1],
+    ["empty fdAT sequence gap", png(fd(3), fd(4, frameData)), 1],
+  ]);
+});
+
+// Real 6x4 WebP images encoded by Pillow/libwebp; no external fixtures.
+const realWebp = {
+  "lossless": "UklGRh4AAABXRUJQVlA4TBEAAAAvBcAAAAdQjyKXov+BiOh/AAA=",
+  "lossy": "UklGRjoAAABXRUJQVlA4IC4AAADQAQCdASoGAAQAAUAmJaACdLoB+AADsAD+8iJf/ILSuW8Af/vYL7sF92C/1sAA",
+  "alpha": "UklGRl4AAABXRUJQVlA4WAoAAAAQAAAABQAAAwAAQUxQSAoAAAABB1CyiAhERP8DVlA4IC4AAADQAQCdASoGAAQAAUAmJaACdLoB+AADsAD+8iJf/FnIxHZ5v/vYL7sF92C/1sAA",
+  "alpha_lossless": "UklGRh4AAABXRUJQVlA4TBEAAAAvBcAAEAdQjyKXomSBiOh/AAA=",
+  "animated": "UklGRrQAAABXRUJQVlA4WAoAAAACAAAABQAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAAAUAAAMAAGQAAAJWUDhMDwAAAC8FwAAABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAAAUAAAMAAGQAAABWUDhMDwAAAC8FwAAAB1DAiP4HIqL/AQBBTk1GKAAAAAAAAAAAAAUAAAMAAGQAAABWUDhMDwAAAC8FwAAABxDR//4HIqL/AQA="
+};
+
+function encodedWebpChunk(type, data) {
+  const head = Buffer.alloc(8); head.write(type,0,"latin1"); head.writeUInt32LE(data.length,4);
+  return Buffer.concat([head,data,Buffer.alloc(data.length & 1)]);
+}
+function encodedWebpFile(chunks) {
+  const bytes = Buffer.concat([Buffer.from("RIFF\0\0\0\0WEBP","latin1"),...chunks]);
+  bytes.writeUInt32LE(bytes.length-8,4); return bytes;
+}
+function webpChunks(file) {
+  const out = [];
+  for (let at = 12; at < file.length;) {
+    const length = file.readUInt32LE(at+4);
+    out.push(file.subarray(at,at+8+length+(length&1))); at += 8+length+(length&1);
+  }
+  return out;
+}
+test("WebP repair validates every frame, canvas and metadata while retaining legal extensions", () => {
+  const decoded = Object.fromEntries(Object.entries(realWebp).map(([k,v]) => [k,Buffer.from(v,"base64")]));
+  const frames = webpChunks(decoded.animated);
+  const replace = (index, chunk) => encodedWebpFile(frames.map((c,i) => i===index ? chunk : c));
+  const last = Buffer.from(frames.at(-1)); last.writeUIntLE(1,8,3); // x=2, width=6 exceeds 6-pixel canvas
+  const badSize = Buffer.from(frames.at(-1)); badSize.writeUIntLE(3,14,3); // width=4 disagrees with bitstream width=6
+  const reserved = Buffer.from(decoded.animated); reserved[20] |= 0xc1; reserved[21] = 0xff; reserved[frames[0].length+frames[1].length+12+23] |= 0xfc;
+  const extendedFrame = encodedWebpChunk("ANMF",Buffer.concat([frames.at(-1).subarray(8),encodedWebpChunk("JUNK",Buffer.from([1,2,3]))]));
+  const extraImageFrame = encodedWebpChunk("ANMF",Buffer.concat([frames.at(-1).subarray(8),frames.at(-1).subarray(24)]));
+  const stillHeader = Buffer.alloc(10); stillHeader.writeUIntLE(5,4,3); stillHeader.writeUIntLE(3,7,3);
+  const image = webpChunks(decoded.lossless)[0];
+  const extended = (flags,...chunks) => { const h=Buffer.from(stillHeader);h[0]=flags;return encodedWebpFile([encodedWebpChunk("VP8X",h),...chunks]); };
+  const exif = encodedWebpChunk("EXIF",Buffer.from("Exif\0\0","latin1"));
+  const xmp = encodedWebpChunk("XMP ",Buffer.from("<x:xmpmeta/>"));
+  const profile = encodedWebpChunk("ICCP",Buffer.from("AAACTGxjbXMEQAAAbW50clJHQiBYWVogB+oADAAOAAgAAwA2YWNzcEFQUEwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPbWAAEAAAAA0y1sY21zAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALZGVzYwAAAQgAAAA2Y3BydAAAAUAAAABMd3RwdAAAAYwAAAAUY2hhZAAAAaAAAAAsclhZWgAAAcwAAAAUYlhZWgAAAeAAAAAUZ1hZWgAAAfQAAAAUclRSQwAAAggAAAAgZ1RSQwAAAggAAAAgYlRSQwAAAggAAAAgY2hybQAAAigAAAAkbWx1YwAAAAAAAAABAAAADGVuVVMAAAAaAAAAHABzAFIARwBCACAAYgB1AGkAbAB0AC0AaQBuAABtbHVjAAAAAAAAAAEAAAAMZW5VUwAAADAAAAAcAE4AbwAgAGMAbwBwAHkAcgBpAGcAaAB0ACwAIAB1AHMAZQAgAGYAcgBlAGUAbAB5WFlaIAAAAAAAAPbWAAEAAAAA0y1zZjMyAAAAAAABDEIAAAXe///zJQAAB5MAAP2Q///7of///aIAAAPcAADAblhZWiAAAAAAAABvoAAAOPUAAAOQWFlaIAAAAAAAACSfAAAPhAAAtsNYWVogAAAAAAAAYpcAALeHAAAY2XBhcmEAAAAAAAMAAAACZmYAAPKnAAANWQAAE9AAAApbY2hybQAAAAAAAwAAAACj1wAAVHsAAEzNAACZmgAAJmYAAA9c","base64"));
+  const alpha = webpChunks(decoded.alpha);
+  const badAlpha = Buffer.from(alpha[1]); badAlpha[8] = (badAlpha[8]&~3)|2;
+  const reservedAlpha = Buffer.from(alpha[1]); reservedAlpha[8] |= 0xc0;
+  const cases = Object.entries(decoded).map(([name,bytes]) => [name,bytes,0]);
+  cases.push(
+    ["last frame exceeds canvas", replace(frames.length-1,last),1],
+    ["last frame bitstream dimensions disagree", replace(frames.length-1,badSize),1],
+    ["unknown chunk inside last frame", replace(frames.length-1,extendedFrame),0],
+    ["two images in last frame", replace(frames.length-1,extraImageFrame),1],
+    ["reader ignores reserved flags", reserved,0],
+    ["trailing partial chunk", encodedWebpFile([...frames,Buffer.from([1,2,3])]),1],
+    ["simple image unknown extension", encodedWebpFile([image,encodedWebpChunk("JUNK",Buffer.from([1]))]),0],
+    ["simple image partial extension", encodedWebpFile([image,Buffer.from([1,2,3])]),1],
+    ["metadata after image", extended(12,image,exif,xmp),0],
+    ["unflagged metadata after image", extended(0,image,exif),1],
+    ["flag with missing metadata", extended(8,image),1],
+    ["duplicate EXIF uses first metadata", extended(8,image,exif,exif),0],
+    ["duplicate XMP uses first metadata", extended(4,image,xmp,xmp),0],
+    ["ICC profile before image", extended(32,profile,image),0],
+    ["duplicate ICC uses first profile", extended(32,profile,profile,image),0],
+    ["duplicate ICC after image is ignored", extended(32,profile,image,profile),0],
+    ["first ICC after image is misplaced", extended(32,image,profile),1],
+    ["still image ignores trailing ANIM", extended(0,image,encodedWebpChunk("ANIM",Buffer.alloc(6))),0],
+    ["unsupported alpha compression", encodedWebpFile([alpha[0],badAlpha,alpha[2]]),1],
+    ["reserved alpha bits ignored", encodedWebpFile([alpha[0],reservedAlpha,alpha[2]]),0],
+    ["duplicate alpha", encodedWebpFile([alpha[0],alpha[1],alpha[1],alpha[2]]),1],
+    ["alpha after image", encodedWebpFile([alpha[0],alpha[2],alpha[1]]),1],
+  );
+  checkEncodedPreviews(cases,"webp");
 });

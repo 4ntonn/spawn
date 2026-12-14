@@ -912,6 +912,46 @@ test('rejects AWS access key IDs and api-key assignments like the sibling checke
   );
 });
 
+test('rejects a connection-string password in manifest text, like noSecrets', () => {
+  // protocol common.ts noSecrets() refuses a password carried as URL
+  // userinfo (#2155): it has no secret label or token shape, so the
+  // Bearer/api-key patterns above never see it. The connector manifest is
+  // a public committed file, so its secret scan must not be the one gap.
+  for (const setup_command of [
+    'example-agent mcp add spawn --db postgres://app:s3cret-pass@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:p@ssw0rd-long@db.example.com/app',
+    'example-agent mcp add spawn --db //app:s3cret-pass@db.example.com/app',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+      setup_command,
+    );
+  }
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'postgres://app:s3cret-pass@db.example.com' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  // Controls: exact placeholders, a short password, passwordless userinfo,
+  // a host:port authority and a query shape still pass.
+  for (const setup_command of [
+    'example-agent mcp add spawn --db postgres://app:redacted@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:placeholder@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:short@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app@db.example.com:5432/app',
+    'example-agent mcp add spawn --next https://spawnbackrooms.com/api/v1/external-work/mcp',
+  ]) {
+    assert.doesNotThrow(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      setup_command,
+    );
+  }
+});
+
 test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
   // A display name is rendered in the connector listing, so the same
   // spoof backrooms/check.mjs rejects in template text applies here:
@@ -969,6 +1009,8 @@ test('rejects a display_name that renders blank but keeps joiners inside visible
     '\u2800',
     '\u3164',
     '\u115f\uffa0',
+    '\u0301',
+    '\u0301\u20dd',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
@@ -976,7 +1018,7 @@ test('rejects a display_name that renders blank but keeps joiners inside visible
       JSON.stringify(display_name),
     );
   }
-  for (const display_name of ['Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent', 'می\u200cخواهم']) {
+  for (const display_name of ['Family \u{1F468}\u200d\u{1F469}\u200d\u{1F467} Agent', 'می\u200cخواهم', 'Cafe\u0301 Agent']) {
     assert.doesNotThrow(() =>
       validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
     );
@@ -1417,5 +1459,54 @@ test('rejects https hosts whose final label cannot be a delegated TLD', () => {
       1,
       uri,
     );
+  }
+});
+
+test('importing check-connector.mjs from an inline caller does not run the validator', () => {
+  const result = spawnSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.validateConnectorManifest);",
+    CLI_PATH,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'function\n');
+});
+
+test('the connector validator still runs behind --import', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-connector-import-'));
+  try {
+    writeFileSync(join(dir, 'preload.mjs'), 'export {};\n');
+    const result = spawnSync(process.execPath, ['--import', './preload.mjs', CLI_PATH, '--all'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /"status": "ok"/);
+    const selfPreloaded = spawnSync(process.execPath, ['--import', CLI_PATH, CLI_PATH, '--all'], { encoding: 'utf8' });
+    assert.equal(selfPreloaded.status, 0, selfPreloaded.stderr);
+    assert.equal(selfPreloaded.stdout, result.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('connection-string placeholders exempt only the complete password', () => {
+  for (const password of ['example@actual-password', 'redacted@actual-password', 'placeholder@actual-password', 'changeme@actual-password', 'example%40actual-password']) {
+    const setup_command = `example-agent mcp add spawn --db postgres://app:${password}@db.example.com/app`;
+    assert.throws(() => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES), /setup_command_contains_secret/);
+  }
+  for (const password of ['redacted', 'placeholder', 'changeme', 'example']) {
+    const setup_command = `example-agent mcp add spawn --db postgres://app:${password}@db.example.com/app`;
+    assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES));
+  }
+});
+
+test('connector names reject annotation-only content while preserving meaningful marks', () => {
+  for (const display_name of ['A\u{13430}gent', 'A\u{1343f}gent', '\u{13430}']) {
+    assert.throws(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES), /display_name_invalid/);
+  }
+  for (const display_name of ['Cafe\u0301 Agent', 'Weather \u2600\ufe0f Agent', 'می\u200cخواهم']) {
+    assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES));
   }
 });
