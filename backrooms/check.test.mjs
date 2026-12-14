@@ -430,6 +430,32 @@ test("template text of only lone combining marks has no visible text", () => {
   template.input_brief = "Ask [cafe\u0301].";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
+test("template prose of only annotation anchors or hieroglyph format controls has no visible text", () => {
+  // U+FFF9-U+FFFB (interlinear annotation anchors) and U+13430-U+1343F
+  // (Egyptian hieroglyph format controls) render as nothing and sit outside
+  // Default_Ignorable_Code_Point. Identifier fields already refuse them via
+  // checkInvisibleFormatCharacters and the placeholder check strips them,
+  // but prose fields (description, purpose, briefs) only go through
+  // hasVisibleText, so a description of only anchors displayed blank.
+  for (const value of ["\uFFF9", "\uFFFA", "\uFFFB", "\u{13430}", "\u{1343F}", " \uFFF9\u{13430} ", "\uFFF9\u2800"]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.description = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".description:") && error.includes("visible text")),
+      `expected a visible-text error for description ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const purpose = researchTemplate(["Only one question?"]);
+  purpose.purpose = "\uFFF9";
+  assert.ok(checkTemplate(purpose, "test", "proposed").some((error) => error.includes(".purpose:") && error.includes("visible text")));
+  // Anchors around visible annotation text stay allowed in prose: the
+  // visible text remains in the validation copy and stored text is unchanged.
+  const template = researchTemplate(["Only one question?"]);
+  template.description = "\uFFF9note\uFFFAannotation\uFFFB room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("template text rejects bidi embedding, override and isolate controls", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\u202ERoom";
