@@ -138,7 +138,6 @@ describe("stock visible text contract", () => {
     }
     expect(stockCandidateSchema.safeParse(candidate()).success).toBe(true);
   });
-
   it("rejects embedded bidi, control and lone-surrogate characters", () => {
     // The blank-rendering strip only proves some visible text remains, so
     // spoofing characters inside visible text used to pass: a bidi

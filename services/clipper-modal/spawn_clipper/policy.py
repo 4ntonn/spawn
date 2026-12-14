@@ -21,7 +21,9 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote_from_bytes, unquote_to_bytes, urlparse
+
+import httpx
 
 PIN_PATH = Path(__file__).resolve().parents[1] / "OPENSHORTS_PIN"
 OPENSHORTS_COMMIT = PIN_PATH.read_text(encoding="utf-8").strip()
@@ -361,12 +363,6 @@ def classify_import_url(url: str) -> tuple[str, str, tuple[str, ...]]:
     return "direct", "direct", ()
 
 
-_UNRESERVED = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-)
-_PERCENT_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
-
-
 def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     """The object a signed URL names, ignoring how it was signed.
 
@@ -375,10 +371,15 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     when both name the same object. Whole-URL comparison therefore let a
     PUT land on the source object (or on another clip) whenever it was
     signed separately, which is how signed URLs always arrive. Host case,
-    a trailing root dot, the default port, percent-encoded unreserved
-    characters and dot segments are likewise spellings of one object, so
-    the key folds them; the query and fragment, which carry the
-    authorization rather than the object identity, are dropped.
+    a trailing root dot and the default port are folded; authorization
+    query parameters and fragments do not affect object identity.
+
+    Normalize the request path exactly as the pinned HTTPX transport
+    does, then decode the storage key once. Thus "a%2Fb" and "a/b"
+    identify the same flat key, while "%252F" retains a literal "%2F".
+    Do not normalize dot segments after decoding: HTTPX preserves an
+    encoded "." or ".." in its request target, and S3 permits these as
+    object-name data. Semicolons are also part of the complete path.
     """
     parsed = _parse_url(url, "REQUEST_INVALID")
     host = (parsed.hostname or "").lower().removesuffix(".")
@@ -389,24 +390,11 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     if port == 443:
         port = None
 
-    def unescape(match: re.Match) -> str:
-        char = chr(int(match.group(1), 16))
-        return char if char in _UNRESERVED else "%" + match.group(1).upper()
-
-    segments: list[str] = []
-    for segment in _PERCENT_ESCAPE.sub(unescape, parsed.path or "/").split("/"):
-        if segment == ".":
-            continue
-        if segment == "..":
-            if segments:
-                segments.pop()
-            continue
-        segments.append(segment)
-    path = "/".join(segments)
-    if parsed.path.endswith(("/.", "/..")) and not path.endswith("/"):
-        path += "/"
-    if not path.startswith("/"):
-        path = "/" + path
+    try:
+        wire_path = httpx.URL(url).raw_path.split(b"?", 1)[0]
+    except httpx.InvalidURL as error:
+        raise PolicyError("REQUEST_INVALID") from error
+    path = quote_from_bytes(unquote_to_bytes(wire_path), safe="/")
     return (parsed.scheme.lower(), host, port, path)
 
 
