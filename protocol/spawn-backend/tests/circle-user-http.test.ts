@@ -71,7 +71,7 @@ describe("circleUserJson path validation", () => {
       "text/html",
       "text/plain; charset=utf-8",
       "application/json; charset=iso-8859-1",
-      "application/json;; charset=utf-8",
+      "application/json;; charset=iso-8859-1",
       "application/json; charset=utf-8; charset=utf-8",
     ]) {
       await expect(
@@ -81,6 +81,10 @@ describe("circleUserJson path validation", () => {
     for (const contentType of [
       "application/json",
       "application/json; charset=utf-8",
+      // Empty parameter positions are valid (RFC 9110 section 5.6.6:
+      // parameters = *( OWS ";" OWS [ parameter ] )).
+      "application/json;; charset=utf-8",
+      "application/json; charset=utf-8;",
       'Application/JSON; Charset="UTF-8"',
     ]) {
       await expect(
