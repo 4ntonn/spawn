@@ -644,6 +644,13 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      // Aggregate charges sum attempt charges: native/venue only
+      // from fills, failed-attempt only from no_fill/refused.
+      summary.aggregate_charges.every(charge =>
+        ((charge.kind !== "native" && charge.kind !== "venue") ||
+          summary.filled > 0) &&
+        (charge.kind !== "failed_attempt" ||
+          summary.no_fills + summary.refused > 0)) &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
