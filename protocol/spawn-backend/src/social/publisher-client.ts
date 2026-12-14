@@ -71,6 +71,11 @@ const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
+// The URL parser strips tab/CR/LF anywhere in the URL and replaces a lone
+// surrogate with U+FFFD, so either one in a route (including its query)
+// would silently dispatch a different request than the caller named.
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 export interface PublisherClientOptions {
   binding: {
     fetch(request: Request): Promise<Response>;
@@ -267,6 +272,9 @@ export class PublisherClient {
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000)
       throw new PublisherFailure("SOCIAL_TIMEOUT_INVALID", 500);
     if (
+      typeof path !== "string" ||
+      /[\t\r\n]/.test(path) ||
+      LONE_SURROGATE.test(path) ||
       !path.startsWith("/v1/") ||
       path.includes("#") ||
       path.includes("\\") ||
