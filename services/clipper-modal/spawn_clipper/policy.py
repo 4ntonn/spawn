@@ -676,7 +676,7 @@ def _is_local_host(host: str) -> bool:
         mapped = getattr(address, "ipv4_mapped", None)
         if mapped is not None:
             address = mapped
-        return address.is_loopback or address.is_unspecified
+        return address.is_loopback or address.is_unspecified or (address.version == 4 and address.packed[0] == 0)
     parts = host.split(".")
     if len(parts) > 4:
         return False
@@ -697,7 +697,7 @@ def _is_local_host(host: str) -> bool:
     if values[-1] >= 256 ** (5 - len(values)):
         return False
     first_octet = values[0] if len(values) > 1 else values[0] >> 24
-    return first_octet == 127 or all(value == 0 for value in values)
+    return first_octet in (0, 127)
 
 
 def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:

@@ -156,6 +156,10 @@ class PolicyTest(unittest.TestCase):
             "http://0177.0.0.1:11434/v1",
             "http://[::ffff:127.0.0.1]:8000/v1",
             "http://0.0.0.0:8000/v1",
+            "http://0.0.0.1:11434/v1",
+            "http://0.1:11434/v1",
+            "http://1:11434/v1",
+            "http://[::ffff:0.0.0.1]:8000/v1",
             "http://[::]:8000/v1",
         ):
             self.assertEqual(
