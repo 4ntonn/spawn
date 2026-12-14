@@ -227,8 +227,10 @@ export const historicalAttemptSchema = z.object({
     : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
   if (attempt.net_equity !== null &&
     BigInt(attempt.net_equity.numerator) <= 0n) return false;
+  // score_at_ms is the decision plus the registration label
+  // horizon, which every registration sets to at least 2000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
-    attempt.decision_at_ms < attempt.score_at_ms &&
+    attempt.score_at_ms >= attempt.decision_at_ms + 2000 &&
     (attempt.donor_at_ms === null ||
       attempt.donor_at_ms < attempt.decision_at_ms) &&
     (attempt.fill_at_ms === null ||
