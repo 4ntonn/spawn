@@ -48,4 +48,6 @@ for(const badDt of [-0.1,Number.NaN,Number.POSITIVE_INFINITY,Number.NEGATIVE_INF
 }
 assert.equal(active(-0.5),false,'negative timestamps normalize modulo 4 instead of keeping spikes permanently raised');
 assert.equal(active(Number.NaN),false,'non-finite timestamps are rejected cleanly');
+assert.throws(()=>step(step(start(),'wait',Number.MAX_VALUE),'wait',Number.MAX_VALUE),RangeError,'a clock that overflows to Infinity is refused instead of disabling the spikes');
+assert.throws(()=>step({...start(),room:1,x:7,y:2,time:Number.MAX_VALUE,moveAt:0},'right',Number.MAX_VALUE),RangeError,'moving onto spikes at an overflowing clock is refused, not survived');
 console.log(JSON.stringify({status:'pass',checks:['wall collision','movement cadence','unavoidable spikes','death/retry','locked exit','two-axis block puzzle','key collection','key persists after plate release','complete retry reset','complete walking route','action and clock bounds'],optimal_replay_seconds:Number(s.time.toFixed(3)),notice:'Deterministic elapsed-time replay, not a rendered browser playthrough or first-time-player duration.'}));
