@@ -1510,3 +1510,15 @@ test('connector names reject annotation-only content while preserving meaningful
     assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES));
   }
 });
+
+test('rejects bare JWT and Slack tokens in manifest text', () => {
+  const slackToken = 'xox' + 'b-123456789012-1234567890123-AbCdEfGhIjKlMnOpQrStUv';
+  for (const setup_command of [
+    'example-agent mcp add spawn --token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3AAAAA',
+    `example-agent mcp add spawn --token ${slackToken}`,
+  ]) {
+    assert.throws(() => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES), /setup_command_contains_secret/, setup_command);
+  }
+  assert.throws(() => validateConnectorManifest(makeManifest({ display_name: `Example ${slackToken}` }), ALLOWED_SCOPES), /display_name_contains_secret/);
+  assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ setup_command: 'example-agent mcp add spawn --channel xoxb-general' }), ALLOWED_SCOPES));
+});
