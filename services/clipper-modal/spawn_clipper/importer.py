@@ -393,10 +393,20 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
 
 def _probe(path: Path) -> dict:
     try:
+        # Ask only for the fields _duration_ms/_streams/_fit read. The full
+        # -show_format/-show_streams dump carries every metadata tag -- a
+        # comment tag can approach the 1 GiB download cap -- and every
+        # stream field, all buffered by the capture and duplicated by
+        # json.loads. Discard stderr like the ffmpeg encodes do: it is
+        # never read, so a source that makes ffprobe emit errors for the
+        # whole probe must not buffer them in the worker.
         completed = subprocess.run(
-            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-protocol_whitelist", "file,pipe", str(path)],
+            ["ffprobe", "-v", "error", "-print_format", "json",
+             "-show_entries", "format=duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+             "-protocol_whitelist", "file,pipe", str(path)],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             timeout=120,
         )
         return json.loads(completed.stdout.decode("utf-8"))
