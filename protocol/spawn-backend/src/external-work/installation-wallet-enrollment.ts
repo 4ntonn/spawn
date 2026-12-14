@@ -34,11 +34,28 @@ const validIntent = (id: unknown): id is string => typeof id === "string" && /^[
 function validateNetwork(network: AgentWalletNetwork) {
   check(network === "eip155:8453" || network === "eip155:84532", "WALLET_NETWORK_UNSUPPORTED");
 }
-function normalizeWallet(wallet: Wallet): Wallet {
-  check(wallet && validId(wallet.setId) && validId(wallet.walletId), "WALLET_INVALID_INVENTORY");
-  check(typeof wallet.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(wallet.address) && !/^0x0{40}$/.test(wallet.address), "WALLET_INVALID_ADDRESS");
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function ownData(obj: unknown, key: string, code: string): unknown {
+  check(isRecord(obj), code);
+  let desc: PropertyDescriptor | undefined;
   try {
-    return { setId: wallet.setId, walletId: wallet.walletId, address: getAddress(wallet.address).toLowerCase() };
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    throw Error(code);
+  }
+  check(desc !== undefined && desc.enumerable === true && "value" in desc, code);
+  return desc.value;
+}
+function normalizeWallet(wallet: unknown): Wallet {
+  const setId = ownData(wallet, "setId", "WALLET_INVALID_INVENTORY");
+  const walletId = ownData(wallet, "walletId", "WALLET_INVALID_INVENTORY");
+  check(validId(setId) && validId(walletId), "WALLET_INVALID_INVENTORY");
+  const address = ownData(wallet, "address", "WALLET_INVALID_ADDRESS");
+  check(typeof address === "string" && /^0x[0-9a-fA-F]{40}$/.test(address) && !/^0x0{40}$/.test(address), "WALLET_INVALID_ADDRESS");
+  try {
+    return { setId, walletId, address: getAddress(address).toLowerCase() };
   } catch {
     throw Error("WALLET_INVALID_ADDRESS");
   }
@@ -148,7 +165,7 @@ export class InstallationWalletEnrollments<Subject, Proof> {
       check(row.mode === "circle-attach" && (row.state === "reserved" || row.state === "bound") && challenge?.nonce === challengeId,
         "WALLET_ATTACH_CHALLENGE_DENIED");
       if (row.state === "bound") check(challenge.controlRef, "WALLET_ATTACH_OBSERVATION_REQUIRED");
-      else check(challenge.expires > this.now(), "WALLET_ATTACH_CHALLENGE_EXPIRED");
+      else check(challenge.expires > this.nowMs(), "WALLET_ATTACH_CHALLENGE_EXPIRED");
       return { row, challenge };
     };
     const first = this.store.atomic(read);
@@ -166,10 +183,22 @@ export class InstallationWalletEnrollments<Subject, Proof> {
       return bound;
     });
   }
+  private nowMs(): number {
+    let now: unknown;
+    try {
+      now = this.now();
+    } catch {
+      throw Error("WALLET_CLOCK_INVALID");
+    }
+    check(typeof now === "number" && Number.isSafeInteger(now) && now > 0 && now + 300_000 <= 8.64e15,
+      "WALLET_CLOCK_INVALID");
+    return now;
+  }
   private ensureAttachChallenge(intentId: string) {
     let challenge = this.attachChallenge(intentId);
-    if (!challenge || challenge.expires <= this.now()) {
-      challenge = { nonce: crypto.randomUUID(), expires: this.now() + 300_000, controlRef: null };
+    const now = this.nowMs();
+    if (!challenge || challenge.expires <= now) {
+      challenge = { nonce: crypto.randomUUID(), expires: now + 300_000, controlRef: null };
       this.store.sql.exec(`INSERT INTO agent_wallet_attach_controls_v1(intentId,nonce,expires) VALUES(?,?,?)
         ON CONFLICT(intentId) DO UPDATE SET nonce=excluded.nonce,expires=excluded.expires,controlRef=NULL`,
         intentId, challenge.nonce, challenge.expires);
@@ -196,10 +225,20 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     const originalCreate = row.mode === "create" ? row.intentId : uncertain?.intentId ?? null;
     if (uncertain) check(uncertain.ownerId === row.ownerId && uncertain.accountRef === row.accountRef,
       "WALLET_ORIGINAL_ASSIGNMENT_REQUIRED");
-    const verified = this.authority.verify(Object.freeze({ ...row }), proof, originalCreate);
-    check(verified && typeof verified.proofRef === "string" && /^sha256:[0-9a-f]{64}$/.test(verified.proofRef), "WALLET_CONTROL_REQUIRED");
-    if (originalCreate) check(verified.createIntentId === originalCreate, "WALLET_ORIGINAL_CREATE_REQUIRED");
-    const proofRef = controlRef ? hash({ providerRef: verified.proofRef, controlRef }) : verified.proofRef;
+    let verified: Evidence | null;
+    try {
+      const verifyFn = isRecord(this.authority) ? this.authority.verify : undefined;
+      check(typeof verifyFn === "function", "WALLET_CONTROL_REQUIRED");
+      verified = verifyFn.call(this.authority, Object.freeze({ ...row }), proof, originalCreate);
+    } catch {
+      throw Error("WALLET_CONTROL_REQUIRED");
+    }
+    const rawProofRef = ownData(verified, "proofRef", "WALLET_CONTROL_REQUIRED");
+    check(typeof rawProofRef === "string" && /^sha256:[0-9a-f]{64}$/.test(rawProofRef), "WALLET_CONTROL_REQUIRED");
+    if (originalCreate) {
+      check(ownData(verified, "createIntentId", "WALLET_ORIGINAL_CREATE_REQUIRED") === originalCreate, "WALLET_ORIGINAL_CREATE_REQUIRED");
+    }
+    const proofRef = controlRef ? hash({ providerRef: rawProofRef, controlRef }) : rawProofRef;
     const wallet = normalizeWallet(verified);
     if (isAttach || row.state === "bound") check(sameWallet(row, wallet), "WALLET_ORIGINAL_CHANGED");
     if (row.state === "bound") return row;
@@ -262,12 +301,24 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     check(row, "WALLET_ACCESS_DENIED");
     return row;
   }
-  private resolve(subject: Subject, action: Action, id: string, network: AgentWalletNetwork) {
+  private resolve(subject: Subject, action: Action, id: string, network: AgentWalletNetwork): Installation {
     validateNetwork(network);
-    const scope = this.authority.resolve(subject, action, id, network);
-    check(scope && validId(id) && scope.installationId === id && validId(scope.ownerId) &&
-      validId(scope.hostId) && validId(scope.accountRef) && Number.isSafeInteger(scope.epoch) && scope.epoch >= 0, "WALLET_ACCESS_DENIED");
-    return scope;
+    let scope: Installation | null;
+    try {
+      const resolveFn = isRecord(this.authority) ? this.authority.resolve : undefined;
+      check(typeof resolveFn === "function", "WALLET_ACCESS_DENIED");
+      scope = resolveFn.call(this.authority, subject, action, id, network);
+    } catch {
+      throw Error("WALLET_ACCESS_DENIED");
+    }
+    const installationId = ownData(scope, "installationId", "WALLET_ACCESS_DENIED");
+    const ownerId = ownData(scope, "ownerId", "WALLET_ACCESS_DENIED");
+    const hostId = ownData(scope, "hostId", "WALLET_ACCESS_DENIED");
+    const accountRef = ownData(scope, "accountRef", "WALLET_ACCESS_DENIED");
+    const epoch = ownData(scope, "epoch", "WALLET_ACCESS_DENIED");
+    check(validId(id) && installationId === id && validId(ownerId) &&
+      validId(hostId) && validId(accountRef) && typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0, "WALLET_ACCESS_DENIED");
+    return { ownerId, installationId: id, hostId, epoch, accountRef };
   }
   private authorized(subject: Subject, intentId: string, action: Action) {
     const row = this.row(intentId);

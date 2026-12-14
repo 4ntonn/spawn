@@ -81,4 +81,47 @@ describe("content workflow tag uniqueness", () => {
       ).success,
     ).toBe(false);
   });
+  it("accepts tags that are different quantities", () => {
+    // NFKC alone expands the mixed number 1\u00BD to 11\u20442 and
+    // folds x\u00B2 and x\u2082 both to x2, refusing distinct tags
+    // as duplicates; a standalone fraction still folds to 1/2.
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["1\u00BD hours", "11/2 hours", "x\u00B2", "x\u2082", "A\u1d40A", "ATA", "e\u02e3", "ex"]),
+      ).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["1/2", "\u00BD"]))
+        .success,
+    ).toBe(false);
+    // A circled or keycap whole digit is still a mixed number: it
+    // matches the plain spelling and stays distinct from 11/2.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+      expect(
+        contentWorkflowSaveCommand.safeParse(
+          makeSave([`${whole}\u00BD hours`, "1\u00BD hours"]),
+        ).success,
+      ).toBe(false);
+      expect(
+        contentWorkflowSaveCommand.safeParse(
+          makeSave([`${whole}\u00BD hours`, "11/2 hours"]),
+        ).success,
+      ).toBe(true);
+    }
+    // Circled zero U+24EA is outside circled 1-20: ①⓪½ is 10½.
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["\u2460\u24ea\u00BD hours", "10\u00BD hours"]),
+      ).success,
+    ).toBe(false);
+    expect(
+      contentWorkflowSaveCommand.safeParse(
+        makeSave(["\u2460\u24ea\u00BD hours", "101/2 hours"]),
+      ).success,
+    ).toBe(true);
+    expect(
+      contentWorkflowSaveCommand.safeParse(makeSave(["1\u22152", "1/2"]))
+        .success,
+    ).toBe(false);
+  });
 });

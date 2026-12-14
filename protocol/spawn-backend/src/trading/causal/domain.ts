@@ -16,12 +16,13 @@ export const LIMITS = {
 } as const;
 const time = z.number().int().nonnegative().max(8e15);
 // Identifiers and evidence text must contain visible characters: a value
-// of only blank rendering (zero-width, Braille blank, NEL, control or
-// format controls) passes min(1) while naming no chain, mint, record or
-// claim, and distinct blank values render as the same empty label.
+// of only blank rendering (zero-width, Braille blank, NEL, control, format
+// controls or lone combining marks) passes min(1) while naming no chain,
+// mint, record or claim, and distinct blank values render as the same
+// empty label.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+export const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 const id = z
   .string()
@@ -156,7 +157,47 @@ export const datasetSchema = z
     const tapeKeys = new Set(
       d.execution_tape.map((v) => `${v.decision_at_ms}:${v.available_at_ms}`),
     );
+    // validate() also walks every lineage chain: one root per lineage,
+    // no fork (a parent has one child), the parent present with the
+    // same kind/lineage/scope, available strictly before the child and
+    // not after its event, no cycle, at most LIMITS.lineage long. A
+    // serialized dataset must not parse into a chain validate() refuses.
+    const byId = new Map(d.records.map((v) => [v.id, v]));
+    const roots = new Set<string>();
+    const parents = new Set<string>();
+    const lineageConsistent = d.records.every((v) => {
+      if (!v.parent) {
+        if (roots.has(v.lineage)) return false;
+        roots.add(v.lineage);
+      } else {
+        if (parents.has(v.parent)) return false;
+        parents.add(v.parent);
+      }
+      const seen = new Set<string>();
+      let cur: Record | undefined = v;
+      while (cur) {
+        if (seen.has(cur.id)) return false;
+        seen.add(cur.id);
+        if (seen.size > LIMITS.lineage) return false;
+        const p: Record | undefined = cur.parent
+          ? byId.get(cur.parent)
+          : undefined;
+        if (cur.parent && !p) return false;
+        if (
+          p &&
+          (p.kind !== cur.kind ||
+            p.lineage !== cur.lineage ||
+            p.available_at_ms >= cur.available_at_ms ||
+            p.event_at_ms > cur.event_at_ms ||
+            JSON.stringify(scope(p)) !== JSON.stringify(scope(cur)))
+        )
+          return false;
+        cur = p;
+      }
+      return true;
+    });
     return (
+      lineageConsistent &&
       pinned[0] !== pinned[1] &&
       recordIds.size === d.records.length &&
       d.records.every(

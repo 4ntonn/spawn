@@ -9,6 +9,63 @@ const usage = 'node verify-knowledge-release.mjs --rings <trusted-built-backroom
 // Accommodates a fully JSON-escaped 65,536-byte Rings manifest and its signatures.
 const maxJsonBytes = 512 * 1024;
 
+// JSON.parse alone discards duplicate members (last value wins), so a receipt
+// or policy could carry two values for one field and only the last would be
+// verified. Refuse duplicate object keys at any depth before parsing.
+function parseJson(text) {
+  let i = 0;
+  const skipWs = () => { while (i < text.length && ' \t\n\r'.includes(text[i])) i++; };
+  const readString = () => {
+    const start = i;
+    i++;
+    while (i < text.length) {
+      if (text[i] === '\\') i += 2;
+      else if (text[i] === '"') { i++; return JSON.parse(text.slice(start, i)); }
+      else i++;
+    }
+    throw Error('unterminated_string');
+  };
+  const readValue = () => {
+    skipWs();
+    if (text[i] === '{') {
+      i++;
+      const keys = new Set();
+      skipWs();
+      if (text[i] === '}') { i++; return; }
+      for (;;) {
+        skipWs();
+        const key = readString();
+        if (keys.has(key)) throw Error('duplicate_key');
+        keys.add(key);
+        skipWs();
+        if (text[i] !== ':') throw Error('expected_colon');
+        i++;
+        readValue();
+        skipWs();
+        if (text[i] === ',') { i++; continue; }
+        if (text[i] === '}') { i++; return; }
+        throw Error('expected_comma_or_brace');
+      }
+    }
+    if (text[i] === '[') {
+      i++;
+      skipWs();
+      if (text[i] === ']') { i++; return; }
+      for (;;) {
+        readValue();
+        skipWs();
+        if (text[i] === ',') { i++; continue; }
+        if (text[i] === ']') { i++; return; }
+        throw Error('expected_comma_or_bracket');
+      }
+    }
+    if (text[i] === '"') { readString(); return; }
+    while (i < text.length && !',}] \t\n\r'.includes(text[i])) i++;
+  };
+  readValue();
+  return JSON.parse(text);
+}
+
 async function readJson(path) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
@@ -21,7 +78,7 @@ async function readJson(path) {
       length += bytesRead;
     }
     if (length > maxJsonBytes) throw Error('input_too_large');
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
+    return parseJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)));
   } finally {
     await file.close();
   }

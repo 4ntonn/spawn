@@ -9,7 +9,7 @@ function hostWithChunks(chunks: Uint8Array[], counter: { reads: number }) {
         status: 200,
         redirected: false,
         url: "",
-        headers: new Headers(),
+        headers: new Headers({ "content-type": "application/json" }),
         body: {
           getReader() {
             return {

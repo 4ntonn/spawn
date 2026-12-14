@@ -6,7 +6,7 @@ import { identifier } from "../compute-credit-contracts";
 import {
   acceptanceSchema,
   artifactManifestBaseSchema,
-  quoteSchema,
+  quoteBaseSchema,
   retainedServiceCardSchema,
   retainedTermsSchema,
   reviewSchema,
@@ -187,7 +187,7 @@ export function validateCommissionQuote(
 ): CommissionQuote {
   assertValidTime(now);
   const checkedTerms = parse(retainedTermsSchema, terms);
-  const quote = parse(quoteSchema, value);
+  const quote = parse(quoteBaseSchema, value);
   assert(
     quote.order_id === checkedTerms.order_id &&
       quote.terms_hash === hash(checkedTerms),
@@ -223,7 +223,7 @@ export function commissionOperationDigest(
   return hash({
     schema_version: "commission_acceptance.v1",
     terms: parse(retainedTermsSchema, terms),
-    quote: parse(quoteSchema, quote),
+    quote: parse(quoteBaseSchema, quote),
   });
 }
 

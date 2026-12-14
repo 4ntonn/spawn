@@ -66,8 +66,51 @@ function matchCreation(input:string, value:bigint, terms:BaseBullFundingTerms,
     until===BigInt(end) && value===quote[0] && quote[1]>=blockTime &&
     /^0x[0-9a-fA-F]{130}$/.test(quote[2]));
 }
+function readJournal(journal: BullX402NonceJournal, nonce: string, authority: Authority) {
+  check(journal !== null && typeof journal === "object");
+  let readFn: unknown;
+  try {
+    readFn = (journal as unknown as Record<string, unknown>).read;
+  } catch {
+    check(false);
+  }
+  check(typeof readFn === "function");
+  try {
+    return (readFn as BullX402NonceJournal["read"]).call(journal, nonce, authority);
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false);
+  }
+}
+async function retainJournalDisposition(
+  journal: BullX402NonceJournal,
+  ...args: Parameters<BullX402NonceJournal["retainDisposition"]>
+) {
+  check(journal !== null && typeof journal === "object");
+  let retainFn: unknown;
+  try {
+    retainFn = (journal as unknown as Record<string, unknown>).retainDisposition;
+  } catch {
+    check(false);
+  }
+  check(typeof retainFn === "function");
+  try {
+    return await (retainFn as BullX402NonceJournal["retainDisposition"]).apply(journal, args);
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false);
+  }
+}
 function pin(read: PinReader, offer: string, reservation: string) {
-  const p = pinSchema.safeParse(read(offer,reservation));
+  check(typeof read === "function");
+  let raw: unknown;
+  try {
+    raw = read(offer, reservation);
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false);
+  }
+  const p = pinSchema.safeParse(raw);
   check(p.success && p.data.offer_digest===offer && p.data.reservation_id===reservation);
   return p.data;
 }
@@ -109,7 +152,7 @@ async function readBullX402Lock(
   journal: BullX402NonceJournal, nonce: string, authority: Authority,
   readApprovedPin: PinReader, executionRpc: BullBaseRpc,
 ) {
-  const original=journal.read(nonce,authority);
+  const original=readJournal(journal,nonce,authority);
   check(original?.candidate && original.reservation_id);
   const expected=pin(readApprovedPin,original.offer_digest,original.reservation_id);
   const {offer,candidate}=original;
@@ -197,7 +240,7 @@ function recheckRetainedLock(
   readApprovedPin:PinReader, offerDigest:string, reservationId:string,
   candidateDigest:string, planDigest:string,
 ) {
-  const again=journal.read(nonce,authority);
+  const again=readJournal(journal,nonce,authority);
   check(again?.candidate && again.offer_digest===offerDigest &&
     again.reservation_id===reservationId && hash(again.candidate)===candidateDigest);
   check(hash(pin(readApprovedPin,offerDigest,reservationId))===planDigest);
@@ -336,7 +379,7 @@ export async function verifyBullX402CreditClaim(
   };
   const original = await discoverBullX402Terminal(journal,nonce,authority,readApprovedPin,rpc);
   if (!original || !original.deferred_credit_observed) return null;
-  const retained = journal.read(nonce,authority);
+  const retained = readJournal(journal,nonce,authority);
   check(retained?.candidate && retained.offer_digest === original.offer_digest &&
     retained.reservation_id === original.reservation_id);
   const candidateDigest = hash(retained.candidate);
@@ -412,7 +455,7 @@ export async function reconcileBullX402Disposition(
     return {stable:{offer_digest:observed.offer_digest,reservation_id:observed.reservation_id,plan_digest:observed.plan_digest,
       lock:observed.lock,terminal:observed.terminal,claim:null},evidence_digest:observed.evidence_digest};
   };
-  return journal.retainDisposition(nonce,{
+  return retainJournalDisposition(journal,nonce,{
     allows:(offer,candidate)=>authority.allows(offer,candidate),
     qualifyDisposition:(original,proof)=>{
       check(hash(pin(readApprovedPin,original.offer_digest,original.reservation_id))===proof.plan_digest);

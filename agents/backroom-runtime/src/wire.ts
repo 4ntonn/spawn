@@ -295,6 +295,11 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
     const message = snapshotMessages[i];
     if (role === 'system') continue;
     if (role === 'user') {
+      // Tool messages must immediately follow the assistant tool_calls turn
+      // on the chat-completions wire; a user turn while a declared call is
+      // still unanswered (interrupted tool, compaction cut) would dispatch
+      // a request the gateway rejects, so refuse it locally.
+      requireCondition(declaredCalls.size === 0, 'NATIVE_TOOL_CALL_ID_INVALID');
       let userText: string;
       try {
         const rawContent = readOwnData(message, 'content', 'NATIVE_TEXT_CONTENT_REQUIRED');
@@ -393,6 +398,9 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       // The chat-completions wire refuses an assistant message that has neither
       // content nor tool calls, so a turn with nothing to replay is left out.
       if (!text && !calls.length) continue;
+      // Same wire rule as the user branch: no assistant turn may intervene
+      // between a declared tool call and its result.
+      requireCondition(declaredCalls.size === 0, 'NATIVE_TOOL_CALL_ID_INVALID');
       budget.charge(32);
       for (const call of calls) declaredCalls.set(call.id, call.function.name);
       messages.push({ role: 'assistant', content: text || null,

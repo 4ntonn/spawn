@@ -477,3 +477,19 @@ test('effect class lists are sets: duplicate entries are refused', () => {
   assert.deepEqual(parseQualifiedRoute(route({ effectClasses: [...all] })).effectClasses, [...all]);
   assert.deepEqual(parseRoomCapabilityProfile(profile({ allowedEffects: [...all] })).allowedEffects, [...all]);
 });
+
+test('a tool result artifact hash and its provenance come together', () => {
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8'));
+  const result = fixtures.valid.result;
+  assert.equal(parseToolResult(result).reviewDecision, 'accepted');
+  const { artifactHash: _hash, artifactProvenance: _provenance, ...withoutArtifact } = result;
+  assert.equal(parseToolResult(withoutArtifact).reviewDecision, 'accepted');
+  assert.throws(
+    () => parseToolResult({ ...withoutArtifact, artifactHash: result.artifactHash }),
+    /INVALID_MONID_RESULT_ARTIFACT/,
+  );
+  assert.throws(
+    () => parseToolResult({ ...withoutArtifact, artifactProvenance: result.artifactProvenance }),
+    /INVALID_MONID_RESULT_ARTIFACT/,
+  );
+});

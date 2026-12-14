@@ -47,7 +47,9 @@ const retainedPath = v => {
 };
 const path = v => {
   retainedPath(v);
-  check(!/["<>|?*]/.test(v) && v.split("/").every(s =>
+  // ext4/NTFS cap one component at 255 bytes; a total under 512 can still
+  // carry a component no receiving filesystem can materialize.
+  check(!/["<>|?*]/.test(v) && v.split("/").every(s => utf8Length(s) <= 255 &&
     !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split(".")[0])));
 };
 // Fresh admission is portable: case-colliding spellings are one file on

@@ -2,7 +2,7 @@ import { describe,expect,it } from "vitest";
 import { Interface } from "ethers/abi";
 import { hash } from "../src/common";
 import { BullX402NonceJournal,type BullX402Offer } from "../src/external-work/bull-x402-nonce";
-import { observeBullX402Lock,discoverBullX402Terminal,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
+import { observeBullX402Lock,discoverBullX402Terminal,reconcileBullX402Disposition,type BullX402ApprovedLockPin } from "../src/external-work/bull-x402-lock";
 import { bullHireChains } from "../src/external-work/bull-hire";
 import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 import { TestSql } from "./sql";
@@ -367,6 +367,36 @@ describe("Bull x402 original direct terminal discovery (synthetic RPC)",()=>{
       await expect(x.discover(async(m,p)=>{if(m==="eth_getLogs")changed=true;return x.rpc(m,p);},auth,
         ()=>changed?{...x.pin,minimum_remaining_window_seconds:3499}:x.pin)).rejects.toThrow();
       expect(x.journal.read(n,auth)?.candidate?.funding_transaction_hash).toBe(funding);
+    }finally{x.sql.db.close();}
+  });
+  it("fails closed with typed DomainError on throwing/non-function pin readers and malformed/revoked journals",async()=>{
+    const x=terminalFixture();try{
+      await expect(
+        x.discover(x.rpc,auth,()=>{throw new Error("pin store offline");}),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      await expect(
+        x.discover(x.rpc,auth,null as unknown as ()=>typeof x.pin),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      const revokedJournal=Proxy.revocable(x.journal,{});
+      revokedJournal.revoke();
+      await expect(
+        x.discover(x.rpc,auth,()=>x.pin,revokedJournal.proxy),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      await expect(
+        x.discover(x.rpc,auth,()=>x.pin,null as unknown as BullX402NonceJournal),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+
+      const dispAuth={allows:()=>true,qualifyDisposition:()=>null};
+      const secondaryRpc:BullBaseRpc=(m,p)=>x.rpc(m,p);
+      await expect(
+        reconcileBullX402Disposition(revokedJournal.proxy,n,dispAuth,()=>x.pin,x.rpc,secondaryRpc),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
+      await expect(
+        reconcileBullX402Disposition({} as unknown as BullX402NonceJournal,n,dispAuth,()=>x.pin,x.rpc,secondaryRpc),
+      ).rejects.toMatchObject({code:"BULL_X402_LOCK_EVIDENCE_MISMATCH",status:409});
     }finally{x.sql.db.close();}
   });
 });

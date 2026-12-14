@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workflowTagKey } from "./contentWorkflowSchemas";
 
 export const RESEARCH_EXPERIMENT_LIMITS = {
   recordBytes: 1_048_576,
@@ -678,6 +679,10 @@ const analysis = z.object({
   }
 });
 
+// Limitations are display text, so two spellings that render as one
+// entry are one entry — the shared workflowTagKey fold from
+// contentWorkflowSchemas, single-sourced so the two limitation
+// rules cannot drift apart.
 export const researchExperimentRecord = z.object({
   schema_version: z.literal("spawn.research-experiment.v1"),
   preregistration: researchPreregistration,
@@ -700,9 +705,12 @@ export const researchExperimentRecord = z.object({
     .array(text)
     .min(1)
     .max(64)
-    .refine((items) => new Set(items).size === items.length, {
-      message: "Duplicate limitation entry in researchExperimentRecord",
-    }),
+    .refine(
+      (items) => new Set(items.map(workflowTagKey)).size === items.length,
+      {
+        message: "Duplicate limitation entry in researchExperimentRecord",
+      },
+    ),
 })
   .strict()
   .superRefine((value, ctx) => {

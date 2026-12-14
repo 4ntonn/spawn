@@ -473,4 +473,60 @@ describe("Circle original buyer challenge provenance", () => {
       expect.objectContaining({ code: "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED", status: 409 }),
     );
   });
+
+  it("fails closed with DomainError when authority.resolve, revoked authority Proxy, or clock throws or returns invalid values", () => {
+    prepare();
+    const authErr = expect.objectContaining({
+      code: "BULL_CIRCLE_CHALLENGE_AUTHORITY_REQUIRED",
+      status: 409,
+    });
+    const clockErr = expect.objectContaining({
+      code: "BULL_CIRCLE_CHALLENGE_CLOCK_INVALID",
+      status: 500,
+    });
+
+    const throwingAuthJournal = new CircleBuyerChallengeJournal(
+      sql,
+      cb => sql.transaction(cb),
+      buyer,
+      {
+        resolve: () => {
+          throw new Error("authority store offline");
+        },
+      },
+      () => now,
+    );
+    expect(() => throwingAuthJournal.reserve(subject, id, "approve")).toThrow(authErr);
+
+    const revoked = Proxy.revocable({ resolve: () => scope }, {});
+    revoked.revoke();
+    const revokedAuthJournal = new CircleBuyerChallengeJournal(
+      sql,
+      cb => sql.transaction(cb),
+      buyer,
+      revoked.proxy,
+      () => now,
+    );
+    expect(() => revokedAuthJournal.reserve(subject, id, "approve")).toThrow(authErr);
+
+    const nanClockJournal = new CircleBuyerChallengeJournal(
+      sql,
+      cb => sql.transaction(cb),
+      buyer,
+      { resolve: () => scope },
+      () => Number.NaN,
+    );
+    expect(() => nanClockJournal.reserve(subject, id, "approve")).toThrow(clockErr);
+
+    const throwingClockJournal = new CircleBuyerChallengeJournal(
+      sql,
+      cb => sql.transaction(cb),
+      buyer,
+      { resolve: () => scope },
+      () => {
+        throw new Error("clock unavailable");
+      },
+    );
+    expect(() => throwingClockJournal.reserve(subject, id, "approve")).toThrow(clockErr);
+  });
 });
