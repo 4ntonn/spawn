@@ -107,6 +107,12 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
       let mint_signer:ClientMintSigner;
       try {
         mint_signer=await resolveMintSigner.call(options,structuredClone(launch));
+        // A resolved signer for the wrong key (or without partialSign) is
+        // refused by the wallet bridge before its fence, signing nothing,
+        // so it is the same pre-signing infrastructure failure as a
+        // resolution that throws: check the shape here, inside the
+        // release-on-throw block, instead of spending the intent on it.
+        requireCondition(isRecord(mint_signer) && mint_signer.public_key===launch.mint_address && typeof mint_signer.partialSign==='function','CLIENT_MINT_SIGNER_MISMATCH');
       } catch (error) {
         // Signer resolution is infrastructure before any signing: a
         // transient failure (for example the ephemeral signer store being
