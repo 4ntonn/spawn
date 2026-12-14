@@ -908,9 +908,14 @@ test('embedded invisible or control characters do not bind an identity', () => {
   // and connectors/check-connector.mjs already refuse this set in
   // catalogue names and identifiers. A lone surrogate is likewise not a
   // Unicode scalar value: UTF-8 encoding writes it as U+FFFD, so the
-  // identity compared is not the identity a reader sees.
+  // identity compared is not the identity a reader sees. The blank-only
+  // test above strips Braille blank, Hangul fillers and the default-
+  // ignorable Khmer/Mongolian/variation selectors from its visible-text
+  // copy, so embedded in visible text they spoof the same way:
+  // "fixture\u2800owner" renders with an empty gap yet binds as a
+  // distinct owner, and "fixture\ufe0fowner" displays as "fixtureowner".
   const { contract, capture } = fixture();
-  for (const spoof of ['\u00ad', '\u034f', '\u180e', '\u2061', '\u2064', '\u200b', '\u2060', '\ufeff', '\u202e', '\u2066', '\u0007', '\u0085', '\ud800']) {
+  for (const spoof of ['\u00ad', '\u034f', '\u180e', '\u2061', '\u2064', '\u200b', '\u2060', '\ufeff', '\u202e', '\u2066', '\u0007', '\u0085', '\ud800', '\u2800', '\u115f', '\u1160', '\u3164', '\uffa0', '\u17b4', '\u17b5', '\u180b', '\u180f', '\ufe0f', '\u{e0100}']) {
     const owner = structuredClone(capture);
     owner.before.owner_id = `fixture${spoof}owner`;
     owner.after = structuredClone(owner.before);
