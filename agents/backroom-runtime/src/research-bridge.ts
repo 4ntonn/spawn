@@ -1,3 +1,4 @@
+import { existingAdmission, type NativeAdmissionRecovery } from './admission-recovery.ts';
 import * as v from 'valibot';
 import type { NativeResearchAuthority, NativeResearchSelector } from './native-research-contract.ts';
 import type { RuntimeConversation } from './bridge.ts';
@@ -17,7 +18,8 @@ function hasMethods(value: unknown, methods: readonly string[]): boolean {
 export class NativeResearchBridge {
   private native: NativeResearchAuthority;
   private conversation: (id: string) => RuntimeConversation;
-  constructor(native: NativeResearchAuthority, conversation: (id: string) => RuntimeConversation) {
+  private readonly recoverAdmission?: NativeAdmissionRecovery;
+  constructor(native: NativeResearchAuthority, conversation: (id: string) => RuntimeConversation, recoverAdmission?: NativeAdmissionRecovery) {
     requireCondition(
       hasMethods(native, ['resolve', 'prepare', 'admitted', 'admission', 'stop']),
       'NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE',
@@ -25,6 +27,7 @@ export class NativeResearchBridge {
     requireCondition(typeof conversation === 'function', 'NATIVE_RESEARCH_CONVERSATION_UNAVAILABLE');
     this.native = native;
     this.conversation = conversation;
+    this.recoverAdmission = recoverAdmission;
   }
   private openConversation(id: string): RuntimeConversation {
     let conv: RuntimeConversation;
@@ -58,8 +61,21 @@ export class NativeResearchBridge {
     const intent = { selector: { ...binding.selector }, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
+    const recoverExpired = async () => {
+      const recorded = await existingAdmission(() => this.native.admission({ ...binding.selector }),
+        'NATIVE_RESEARCH_ADMISSION_NOT_RECORDED');
+      if (recorded) return recorded;
+      const recovered = await this.recoverAdmission?.({ binding_ref: intent.binding_ref, binding_hash: intent.binding_hash,
+        conversation_id: intent.conversation_id, delivery_key: intent.delivery_key });
+      requireCondition(recovered, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
+      const receipt = v.parse(researchAdmissionSchema, recovered);
+      await this.native.admitted(structuredClone(intent), structuredClone(receipt));
+      return receipt;
+    };
+    if (Date.now() >= binding.deadline_ms) return recoverExpired();
     const conversation = this.openConversation(binding.conversation_id);
     await this.native.prepare(structuredClone(intent));
+    if (Date.now() >= binding.deadline_ms) return recoverExpired();
     const receipt = v.parse(researchAdmissionSchema, await conversation.dispatch({
       message: binding.message, initialData: { binding_ref: binding.binding_ref,
         binding_hash: binding.binding_hash, system_instructions: binding.system_instructions },

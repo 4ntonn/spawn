@@ -89,3 +89,29 @@ test('pinned transcript reads require the original admission and live authorizat
   const { bridge, binding } = await fixture();
   await assert.rejects(bridge.read(binding.binding_ref, receipt.submissionId), /NATIVE_PREFERENCE_AUTHORITY_REQUIRED/);
 });
+
+test('expired preference recovery retains authorization on both sides of the lookup', async () => {
+  for (const outcome of ['keep', 'withdrawn-before', 'withdrawn-during'] as const) {
+    const binding = await fixtureBinding('expired_preference', { work_preference: pin, deadline_ms: Date.now() - 1000 });
+    let checks = 0, lookups = 0, writes = 0;
+    const authority = {
+      resolveWork: async () => binding, prepareDispatch: async () => { throw new Error('unexpected prepare'); },
+      recordAdmission: async () => { writes++; },
+      readAdmission: async () => { throw new Error('unexpected ordinary read'); }, stop: async () => {},
+      readPreferenceAdmission: async () => {
+        checks++;
+        if (outcome === 'withdrawn-before' || (outcome === 'withdrawn-during' && checks === 2)) throw new Error('NATIVE_AUTHORITY_REVOKED');
+        return null;
+      },
+    } as unknown as NativeAuthority;
+    const bridge = new NativeRuntimeBridge(authority, () => { throw new Error('must not open'); }, async () => { lookups++; return receipt; });
+    if (outcome === 'keep') {
+      assert.deepEqual(await bridge.send(binding.binding_ref), receipt);
+      assert.deepEqual({ checks, lookups, writes }, { checks: 2, lookups: 1, writes: 1 });
+    } else {
+      await assert.rejects(bridge.send(binding.binding_ref), /NATIVE_AUTHORITY_REVOKED/);
+      assert.equal(writes, 0);
+      assert.equal(lookups, outcome === 'withdrawn-before' ? 0 : 1);
+    }
+  }
+});

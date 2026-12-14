@@ -1,3 +1,4 @@
+import type { NativeAdmissionNamespace } from './admission-recovery.ts';
 import { privateAgentProvider } from './private-agent-provider.ts';
 import type { PrivateAgentAuthority } from './private-agent-contract.ts';
 import { env } from 'cloudflare:workers';
@@ -10,6 +11,8 @@ import type { NativeResearchAuthority } from './native-research-contract.ts';
 
 export interface RuntimeEnv {
   NATIVE_WORK: NativeAuthority;
+  FLUE_SPAWN_BACKROOM_V1_AGENT?: NativeAdmissionNamespace;
+  FLUE_SPAWN_NATIVE_RESEARCH_V2_AGENT?: NativeAdmissionNamespace;
   NATIVE_RESEARCH?: NativeResearchAuthority;
   PRIVATE_AGENTS?: PrivateAgentAuthority;
 }

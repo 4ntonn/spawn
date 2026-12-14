@@ -1,4 +1,5 @@
 'use agent';
+import { nativeAdmissionRecoveryExtension } from '../admission-recovery-cloudflare.ts';
 import * as v from 'valibot';
 import { defineSubagent, useInitialData, useModel, useSubagent, useTool } from '@flue/runtime';
 import { MODEL_ID, PROVIDER_ID, SUMMARY_MODEL_ID, TOOL_VERSION, canonicalJson, requireCondition, sha256, summaryResultSchema, toolResultSchema, workPreferenceSchema } from '../contracts.ts';
@@ -92,3 +93,5 @@ export function Backroom() {
 Backroom.agentName = 'spawn-backroom-v1';
 Backroom.initialData = initialData;
 Backroom.durability = { maxAttempts: 3, timeoutMs: 60_000 };
+
+export const cloudflare = nativeAdmissionRecoveryExtension('spawn-backroom-v1');
