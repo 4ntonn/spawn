@@ -408,6 +408,11 @@ def _authorized(request, body: bytes) -> bool:
 
 def _view(job_id: str) -> dict:
     row = jobs.get(job_id)
+    # The spawned call id shares this dict under "call:<job_id>", and a
+    # status read can name that key directly: it is not a job row, so the
+    # read is a plain not_found instead of crashing on the call-id string.
+    if not isinstance(row, dict):
+        row = None
     if not row and job_id not in cancelled:
         return {"job_id": job_id, "state": "not_found", "suggestion_sha256": None, "error": None}
     row = row or {}
@@ -441,7 +446,9 @@ def _cancel_job(job_id: str) -> dict | None:
     if job_id in cancelled:
         return _view(job_id)
     row = jobs.get(job_id)
-    if not row:
+    if not isinstance(row, dict):
+        # Not a job row (e.g. the "call:<job_id>" call-id entry): there
+        # is nothing to cancel, exactly like an unknown job id.
         return None
     if row.get("state") in ("succeeded", "failed"):
         return _view(job_id)

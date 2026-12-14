@@ -344,6 +344,20 @@ class LateResultAfterCancelTests(unittest.TestCase):
     def test_cancel_unknown_job_returns_none(self):
         self.assertIsNone(app._cancel_job("job_missing"))
 
+    def test_call_id_key_is_not_a_job_row(self):
+        # The spawned GPU call id shares the jobs dict under
+        # "call:<job_id>". A status read or cancel naming that key
+        # directly must answer not_found, not crash on the call-id
+        # string or record a cancellation for it.
+        app.jobs["job_with_call"] = {"state": "running", "error": None}
+        app.jobs["call:job_with_call"] = "call-id-123"
+        view = app._view("call:job_with_call")
+        self.assertEqual(view["state"], "not_found")
+        self.assertIsNone(app._cancel_job("call:job_with_call"))
+        self.assertNotIn("call:job_with_call", app.cancelled)
+        self.assertEqual(app.jobs["call:job_with_call"], "call-id-123")
+        self.assertEqual(app._view("job_with_call")["state"], "running")
+
     def test_process_and_process_render_skip_work_when_cancel_record_set_before_start(self):
         for job_id, worker_fn, runner_attr in (
             ("job_cancelled_before_process", app.process, "run_job"),

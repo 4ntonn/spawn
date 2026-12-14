@@ -55,6 +55,7 @@ class StatusNoStoreTest(unittest.TestCase):
         import spawn_clipper.app as app
 
         app.jobs["clipjob_abc"] = {"state": "queued", "suggestion_sha256": None, "error": None}
+        app.jobs["call:clipjob_abc"] = "call-id-123"
         app.imports["srcimport_abc"] = {"state": "queued", "error": None}
         self.routes = app.api.fn().routes
 
@@ -65,6 +66,8 @@ class StatusNoStoreTest(unittest.TestCase):
         cases = [
             ("/v1/jobs/{job_id}", "/v1/jobs/clipjob_abc", True, 200),
             ("/v1/jobs/{job_id}", "/v1/jobs/clipjob_missing", True, 404),
+            # The internal call-id key is not a job: 404, not a 500.
+            ("/v1/jobs/{job_id}", "/v1/jobs/call:clipjob_abc", True, 404),
             ("/v1/jobs/{job_id}", "/v1/jobs/" + "c" * 161, True, 404),
             ("/v1/jobs/{job_id}", "/v1/jobs/clipjob_abc", False, 401),
             ("/v1/imports/{job_id}", "/v1/imports/srcimport_abc", True, 200),
