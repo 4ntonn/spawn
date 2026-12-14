@@ -112,13 +112,26 @@ export class BaseBullValidityJournal<Subject> {
     return scope.requestId===c.request_id&&scope.candidateDigest===c.candidate_digest&&
       scope.transactionHash===c.transaction_hash&&scope.typedDataDigest===c.typed_data_digest&&scope.wallet===c.sender;
   }
+  private nowMs(code="BULL_BASE_VALIDITY_AUTHORITY_REQUIRED"):number {
+    let now:unknown;
+    try {
+      check(typeof this.now==="function",code);
+      now=this.now();
+    } catch (error) {
+      if(error instanceof DomainError)throw error;
+      throw new DomainError(code,409);
+    }
+    check(typeof now==="number"&&Number.isSafeInteger(now)&&now>0,code);
+    return now;
+  }
   private currentOrder(orderId:string,slot:BaseValiditySlot,entry:OriginalSignedBaseRequest) {
     const order=this.orders.read(orderId),r=entry.request;
     check(order&&order.order_digest===r.order_digest&&hash(order.terms)===order.order_digest&&
       order.terms.max_gas_cost_wei===r.max_gas_cost_wei&&!order.terminal);
-    const before=Math.floor(this.now()/1000)<order.terms.expires_at_seconds;
+    const nowSec=Math.floor(this.nowMs()/1000);
+    const before=nowSec<order.terms.expires_at_seconds;
     if("step" in r) {
-      check(slot===r.step&&before&&Math.floor(this.now()/1000)<r.quote_expiry_seconds&&!order.lock&&
+      check(slot===r.step&&before&&nowSec<r.quote_expiry_seconds&&!order.lock&&
         !order.observed_settlement&&!order.deferred_credit&&
         (order.status==="funding_intent"||order.status==="funding_submitted")&&
         r.sender===order.terms.payer&&
@@ -138,7 +151,7 @@ export class BaseBullValidityJournal<Subject> {
         if(r.kind==="release")check(before&&order.review?.decision==="accept"&&
           order.review.receipt_id===r.review_receipt_id&&hash(order.review)===r.review_digest&&
           order.delivery&&hash(order.delivery)===hash(order.review.delivery)&&r.sender===order.terms.arbiter);
-        else check(r.kind==="refund"&&Math.floor(this.now()/1000)>order.terms.expires_at_seconds&&r.sender===order.terms.payer);
+        else check(r.kind==="refund"&&nowSec>order.terms.expires_at_seconds&&r.sender===order.terms.payer);
       }else{
         check(slot==="claim"&&r.schema==="spawn.bull-base-credit-wallet-request.v1"&&
           order.status==="settlement_intent"&&order.settlement_check==="credit_unclaimed"&&
@@ -176,7 +189,7 @@ export class BaseBullValidityJournal<Subject> {
     check(parsed.success);
     const scope=parsed.data;
     check(typeof observedBlock==="number"&&Number.isSafeInteger(observedBlock)&&observedBlock>=0&&observedBlock<=window.lastBlock&&
-      this.scopeMatches(scope,original.candidate)&&scope.expiresAtMs>this.now()&&this.ownerMatches(scope,order,slot));
+      this.scopeMatches(scope,original.candidate)&&scope.expiresAtMs>this.nowMs()&&this.ownerMatches(scope,order,slot));
     return {scope,orderDigest:hash(order),entryDigest:hash(original.entry),candidate:original.candidate,observedBlock};
   }
   private fresh(orderId:string,slot:BaseValiditySlot,window:Window,pool:BaseBullPoolGuardObservation|null,
@@ -184,12 +197,12 @@ export class BaseBullValidityJournal<Subject> {
     const original=this.reconstruct(orderId,slot,window,pool);
     const order=this.currentOrder(orderId,slot,original.entry);
     check(hash(order)===auth.orderDigest&&hash(original.entry)===auth.entryDigest&&
-      hash(original.candidate)===hash(auth.candidate)&&auth.scope.expiresAtMs>this.now()&&
+      hash(original.candidate)===hash(auth.candidate)&&auth.scope.expiresAtMs>this.nowMs("BULL_BASE_VALIDITY_STALE")&&
       this.ownerMatches(auth.scope,order,slot),"BULL_BASE_VALIDITY_STALE");
   }
   private summary(saved:{row:Row;pin:Pin},observedBlock?:number) {
     const {row,pin}=saved,c=pin.candidate;
-    const expired=pin.scope.expiresAtMs<=this.now()||(observedBlock!==undefined&&observedBlock>pin.window.lastBlock);
+    const expired=pin.scope.expiresAtMs<=this.nowMs()||(observedBlock!==undefined&&observedBlock>pin.window.lastBlock);
     return {requestId:c.request_id,transactionHash:c.transaction_hash,candidateDigest:c.candidate_digest,
       typedDataDigest:c.typed_data_digest,firstBlock:pin.window.firstBlock,lastBlock:pin.window.lastBlock,
       state:expired?"expired_hold" as const:row.signature?"authorization_retained" as const:
