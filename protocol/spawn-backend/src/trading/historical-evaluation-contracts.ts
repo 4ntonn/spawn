@@ -209,6 +209,10 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // feature_at_ms is the feature cut only when features were
+  // computed; otherwise advanceCell records the decision time.
+  if (attempt.feature_hash === null &&
+    attempt.feature_at_ms !== attempt.decision_at_ms) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
