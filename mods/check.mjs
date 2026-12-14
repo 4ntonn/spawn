@@ -253,6 +253,43 @@ async function manifests(errors) {
   }
   return out.sort();
 }
+const PNG_FLOAT = /^[+-]?(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+function isValidPngScalChunk(data, chunkLength) {
+  if (data.length < chunkLength) return false;
+  const sep = data.indexOf(0, 1);
+  if (sep <= 1 || data.indexOf(0, sep + 1) !== -1) return false;
+  const width = data.subarray(1, sep).toString("ascii");
+  const height = data.subarray(sep + 1).toString("ascii");
+  return (
+    (data[0] === 1 || data[0] === 2) &&
+    PNG_FLOAT.test(width) &&
+    PNG_FLOAT.test(height) &&
+    Number(width) > 0 &&
+    Number(height) > 0
+  );
+}
+function isValidPngPcalChunk(data, chunkLength) {
+  if (data.length < chunkLength) return false;
+  const nameEnd = data.indexOf(0);
+  if (nameEnd < 1 || nameEnd > 79) return false;
+  const unitStart = nameEnd + 11;
+  const unitEnd = data.indexOf(0, unitStart);
+  if (unitEnd < 0) return false;
+  const equation = data[nameEnd + 9];
+  const params = data.subarray(unitEnd + 1).toString("ascii").split(String.fromCharCode(0));
+  const printable = (bytes) => !bytes.some((byte) => byte < 32 || (byte > 126 && byte < 161));
+  return (
+    data[0] !== 32 &&
+    data[nameEnd - 1] !== 32 &&
+    printable(data.subarray(0, nameEnd)) &&
+    printable(data.subarray(unitStart, unitEnd)) &&
+    equation <= 3 &&
+    data[nameEnd + 10] === [2, 3, 3, 4][equation] &&
+    params.length === data[nameEnd + 10] &&
+    params.every((param) => PNG_FLOAT.test(param) && Number.isFinite(Number(param))) &&
+    data.readInt32BE(nameEnd + 1) !== data.readInt32BE(nameEnd + 5)
+  );
+}
 async function main() {
   const errors = [];
   const files = process.argv.length > 2 ? process.argv.slice(2) : await manifests(errors);
@@ -333,6 +370,10 @@ async function main() {
       let pngPhysOk = true;
       let pngTimeCount = 0;
       let pngTimeOk = true;
+      let pngScalCount = 0;
+      let pngScalOk = true;
+      let pngPcalCount = 0;
+      let pngPcalOk = true;
       let hasPngBadProfileChunk = false;
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
@@ -494,7 +535,17 @@ async function main() {
                     pngTimeOk = false;
                 }
               }
-              if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
+              if (chunkType === "sCAL") {
+            pngScalCount += 1;
+            if (hasPngIdat || sawPngIdat || chunkLength < 4 || chunkLength > 128) pngScalOk = false;
+            else if (!isValidPngScalChunk(await readAt(offset + 8, chunkLength), chunkLength)) pngScalOk = false;
+          }
+          if (chunkType === "pCAL") {
+            pngPcalCount += 1;
+            if (hasPngIdat || sawPngIdat || chunkLength < 16 || chunkLength > 512) pngPcalOk = false;
+            else if (!isValidPngPcalChunk(await readAt(offset + 8, chunkLength), chunkLength)) pngPcalOk = false;
+          }
+          if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
                 pngProfileChunkCounts[chunkType] += 1;
                 const data = await readAt(offset + 8, Math.min(chunkLength, 82));
                 const sbitLength = { 0: 1, 2: 3, 3: 3, 4: 2, 6: 4 }[header[25]];
@@ -632,6 +683,10 @@ async function main() {
         pngPhysOk &&
         pngTimeCount <= 1 &&
         pngTimeOk &&
+        pngScalCount <= 1 &&
+        pngScalOk &&
+        pngPcalCount <= 1 &&
+        pngPcalOk &&
         (header[25] !== 3 || hasPngPlte) &&
         !pngPlteMisplaced &&
           !pngBkgdMisplaced &&
