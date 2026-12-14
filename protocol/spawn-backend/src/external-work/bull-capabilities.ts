@@ -232,6 +232,19 @@ async function loadCatalog(read: typeof fetch) {
     seenBridgePairs.add(key);
   }
 
+  const seenTokenTradeKinds = new Set<string>();
+  for (const kind of tokenTrade.kinds) {
+    if (seenTokenTradeKinds.has(kind))
+      throw new Error("Duplicate token trade kind");
+    seenTokenTradeKinds.add(kind);
+  }
+  const seenProjectTokenBlocks = new Set<string>();
+  for (const block of project.blocks) {
+    if (seenProjectTokenBlocks.has(block))
+      throw new Error("Duplicate project token block");
+    seenProjectTokenBlocks.add(block);
+  }
+
   return {
     schema_version: "spawn.bull_capabilities.v1",
     observed_at: new Date().toISOString(),
