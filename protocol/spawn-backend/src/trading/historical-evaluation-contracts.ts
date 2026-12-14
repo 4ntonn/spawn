@@ -512,6 +512,9 @@ const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) =
   // max/min-max of the block and cluster statistics.
   const countsConsistent =
     result.blocks <= result.observations &&
+    // Blocks chunk observations at the registered block size,
+    // capped at 32 decisions in every registration.
+    result.observations <= 32 * result.blocks &&
     result.clusters <= result.observations &&
     (result.observations === 0) === (result.observed_mean === null) &&
     (result.observations === 0) === (result.blocks === 0) &&
