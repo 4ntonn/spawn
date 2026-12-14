@@ -889,3 +889,34 @@ test('interlinear annotation and Egyptian format controls do not bind an identit
     assert.throws(() => checkCatalog(room, contract), /identity_sets_invalid/, JSON.stringify(spoof));
   }
 });
+
+test('embedded invisible or control characters do not bind an identity', () => {
+  // visibleString only refused values made *only* of blank-rendering
+  // characters. Embedded in visible text, the purely invisible format
+  // characters (U+00AD, U+034F, U+180E), invisible mathematical operators
+  // (U+2061-U+2064), zero-width format characters (U+200B, U+2060, U+FEFF),
+  // bidi controls and C0/C1 controls render as a different identity than
+  // the one compared: "fixture\u00adowner" displays as "fixtureowner"
+  // yet binds as a distinct owner, and the same spoof in a room id makes
+  // two set entries render as one. backrooms/check.mjs, mods/check.mjs
+  // and connectors/check-connector.mjs already refuse this set in
+  // catalogue names and identifiers. A lone surrogate is likewise not a
+  // Unicode scalar value: UTF-8 encoding writes it as U+FFFD, so the
+  // identity compared is not the identity a reader sees.
+  const { contract, capture } = fixture();
+  for (const spoof of ['\u00ad', '\u034f', '\u180e', '\u2061', '\u2064', '\u200b', '\u2060', '\ufeff', '\u202e', '\u2066', '\u0007', '\u0085', '\ud800']) {
+    const owner = structuredClone(capture);
+    owner.before.owner_id = `fixture${spoof}owner`;
+    owner.after = structuredClone(owner.before);
+    assert.throws(() => checkCatalog(owner, contract), /identity_binding_missing/, JSON.stringify(spoof));
+    const room = structuredClone(capture);
+    room.before.room_ids = [`r${spoof}1`];
+    room.after = structuredClone(room.before);
+    assert.throws(() => checkCatalog(room, contract), /identity_sets_invalid/, JSON.stringify(spoof));
+  }
+  // Joiners inside a visible identifier still bind (see blank test above).
+  const joined = structuredClone(capture);
+  joined.before.owner_id = 'fixture\u200cowner';
+  joined.after = structuredClone(joined.before);
+  assert.equal(checkCatalog(joined, contract).overallMatch, true);
+});

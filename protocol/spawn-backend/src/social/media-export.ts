@@ -910,8 +910,13 @@ function webp(bytes: Uint8Array): Measurement {
       // order: the colour profile and the alpha bitstream belong before
       // the frame chunk. Metadata (EXIF/XMP) may sit on either side of
       // it (RFC 9649 section 2.7). Each may appear at most once.
+      // A zero-length chunk satisfies its VP8X flag below while carrying
+      // nothing to decode: an empty ALPH has not even its one-byte alpha
+      // header, an empty ICCP is not a profile, and empty EXIF/XMP chunks
+      // hold no metadata packet. The flag must name data that is present.
       requireValue(
-        ((type !== "ICCP" && type !== "ALPH") || !frame) &&
+        length > 0 &&
+          ((type !== "ICCP" && type !== "ALPH") || !frame) &&
           !extended.has(type),
       );
       extended.add(type);
@@ -1806,6 +1811,26 @@ export class ImmutableMediaExporter {
     if (!head || !this.validObject(head)) return missing();
     headers.set("Content-Type", head.httpMetadata!.contentType!);
     headers.set("Accept-Ranges", "bytes");
+    // RFC 9110 sections 13.1.1-13.1.2 and 13.2.2: If-Match and
+    // If-None-Match MUST be evaluated before the method, ahead of Range.
+    // This route issues no ETag, so a specific entity-tag can never
+    // match, while "*" matches this existing snapshot: an If-Match tag
+    // list without "*" is a failed precondition, and If-None-Match: *
+    // on GET/HEAD means the client's copy is current. A specific
+    // If-None-Match tag never matches, so the snapshot is served.
+    // The wildcard is the entire field value (sections 13.1.1-13.1.2),
+    // never a list element: section 8.8.3 permits commas and asterisks
+    // inside a quoted opaque tag, so splitting on commas would read
+    // the specific tag "x,*,y" as a wildcard. Compare the whole field
+    // after HTTP whitespace handling; a present non-wildcard If-Match
+    // (including an empty one) stays distinct from an absent field.
+    const isWildcard = (field: string) =>
+      request.headers.get(field)?.replace(/^[ \t]+|[ \t]+$/g, "") === "*";
+    const ifMatch = request.headers.get("If-Match");
+    if (ifMatch !== null && !isWildcard("If-Match"))
+      return new Response(null, { status: 412, headers });
+    if (isWildcard("If-None-Match"))
+      return new Response(null, { status: 304, headers });
     // RFC 9110 section 14.2: range handling is defined only for GET; a server
     // MUST ignore Range on other methods, so HEAD describes the whole snapshot.
     // Section 13.1.5 likewise requires ignoring Range when the If-Range

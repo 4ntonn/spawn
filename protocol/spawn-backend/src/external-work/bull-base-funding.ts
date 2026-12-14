@@ -624,10 +624,7 @@ async function verifyBaseBullCreditClaimEvidence(
   );
   const history = exclusive
     ? await boundedClaimHistory([claimed, "0x" + asset], firstBlock, block.number, rpc)
-    : nodeReply(z.array(positionedLog), await rpc("eth_getLogs", [{
-      address: agreement, topics: [claimed, "0x" + asset],
-      fromBlock: "0x" + firstBlock.toString(16), toBlock: "0x" + block.number.toString(16),
-    }]));
+    : await chunkedClaimHistory([claimed, "0x" + asset], firstBlock, block.number, rpc);
   if (!history) return null;
   const interval = history.filter((log) => {
     requireMatch(
@@ -696,10 +693,32 @@ const owedGetter = new Interface(["function owed(address asset,address owner) vi
 async function boundedClaimHistory(topics: string[], first: bigint, last: bigint, rpc: BullBaseRpc) {
   if (first < 0n || last < first || last - first + 1n > creditHistoryMaxBlocks) return null;
   const logs: z.infer<typeof positionedLog>[] = [];
-  const parse = z.array(positionedLog).max(creditHistoryMaxLogs);
+  // No per-page .max(): an overlong page must reach the accumulation
+  // check below and hold (null), not fail parse as an evidence mismatch.
+  const parse = z.array(positionedLog);
   for (let from = first; from <= last; from += creditHistoryChunk) {
     const to = from + creditHistoryChunk - 1n < last ? from + creditHistoryChunk - 1n : last;
     const page = nodeReply(parse, await rpc("eth_getLogs", [{
+      address: agreement, topics, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
+    }]));
+    if (logs.length + page.length > creditHistoryMaxLogs) return null;
+    requireMatch(page.every(log => log.address === agreement && log.blockNumber >= from &&
+      log.blockNumber <= to && topics.every((topic, i) => log.topics[i] === topic)));
+    logs.push(...page);
+  }
+  return logs;
+}
+
+/** Non-exclusive claim history. A beneficiary may claim long after the
+ * credit, so unlike boundedClaimHistory there is no total range cap; the
+ * scan is still chunked because hosted RPCs reject wide eth_getLogs
+ * ranges, and an overlong history holds (null) like the bounded scan. */
+async function chunkedClaimHistory(topics: string[], first: bigint, last: bigint, rpc: BullBaseRpc) {
+  if (first < 0n || last < first) return null;
+  const logs: z.infer<typeof positionedLog>[] = [];
+  for (let from = first; from <= last; from += creditHistoryChunk) {
+    const to = from + creditHistoryChunk - 1n < last ? from + creditHistoryChunk - 1n : last;
+    const page = nodeReply(z.array(positionedLog), await rpc("eth_getLogs", [{
       address: agreement, topics, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16),
     }]));
     if (logs.length + page.length > creditHistoryMaxLogs) return null;
@@ -1037,7 +1056,9 @@ async function exclusiveCreditHistory(
   const endBlock = lastInWindow < finalized.number ? lastInWindow : finalized.number;
   const anchor = endBlock === finalized.number ? finalized : await blockAt(endBlock, rpc);
   const asset = "0x" + word(credit.token), beneficiary = "0x" + word(credit.recipient);
-  const positioned = z.array(positionedLog).max(creditHistoryMaxLogs);
+  // No per-page .max(): an overlong page must reach the scannedLogs
+  // check below and hold (null), not fail parse as an evidence mismatch.
+  const positioned = z.array(positionedLog);
   // A checkpoint at or beyond the original receipt exists only after that
   // complete prefix contained exactly one matching original credit.
   let creditMatches = startBlock > first ? 1 : 0;

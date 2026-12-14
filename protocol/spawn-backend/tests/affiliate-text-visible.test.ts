@@ -54,4 +54,38 @@ describe("affiliate creative text must be visible", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  it("rejects bidi, control and lone-surrogate characters embedded in visible text", () => {
+    // Each value contains plenty of visible text, so the blank-rendering
+    // guard alone accepts it; the embedded character is what must refuse.
+    for (const disclosure of [
+      "Sponsored\u202E partner creative",
+      "Sponsored\u2066 partner creative",
+      "Sponsored\u0007 partner creative",
+      "Sponsored\u0085 partner creative",
+      "Sponsored\uD800 partner creative",
+    ]) {
+      expect(
+        affiliateCreativeCommand.safeParse({ ...validCommand, disclosure })
+          .success,
+      ).toBe(false);
+    }
+    expect(
+      affiliateCreativeCommand.safeParse({
+        ...validCommand,
+        creative: { ...validCommand.creative, name: "Launch\u202Eclip" },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts ordinary prose whitespace in visible text", () => {
+    const parsed = affiliateCreativeCommand.safeParse({
+      ...validCommand,
+      creative: {
+        ...validCommand.creative,
+        visual_direction: "Clean studio framing.\n\tSecond line.",
+      },
+    });
+    expect(parsed.success).toBe(true);
+  });
 });

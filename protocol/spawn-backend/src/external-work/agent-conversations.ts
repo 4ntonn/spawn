@@ -539,6 +539,20 @@ export class AgentConversationStore {
         "CONVERSATION_TRANSCRIPT_CHANGED",
         409,
       );
+      // agree() is the one mutating operation without an idempotency key,
+      // so a retry after a lost response replays this exact call. If the
+      // actor already agreed to this transcript, return the thread as-is:
+      // re-recording would move at_ms/updated_at_ms (reordering list()),
+      // shuffle the agreements order and rewrite the row on every repeat,
+      // with no rate-limit quota spent.
+      const existing = conversation.agreements.filter(
+        (item) => item.installation_id === actor.installation_id,
+      );
+      if (
+        existing.length === 1 &&
+        existing[0]!.transcript_hash === input.transcript_hash
+      )
+        return view(conversation);
       conversation.agreements = [
         ...conversation.agreements.filter(
           (item) => item.installation_id !== actor.installation_id,

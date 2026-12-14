@@ -84,6 +84,17 @@ describe('browser human wallet boundary with synthetic fixture-only signatures',
   expect(result.status).toBe('unknown');expect(result.submission.signature).toBeTruthy();
   await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('ALREADY_ATTEMPTED');expect(events.filter(e=>e==='wallet_signature')).toHaveLength(1);
  });
+ it('returns unknown instead of throwing when freshness fails after recording',async()=>{
+  const f=await setup();
+  let feeCalls=0;
+  // Freshness runs before mint signing, after it, after wallet signing and
+  // once more after recordSigned; the fee moves only on that last check.
+  const bridge=(candidate as any).createWalletBridge({public_key:f.launch.wallet_public_key,supported_networks:['devnet'],signTransaction:async(tx:any)=>{f.events.push('wallet_signature');tx.partialSign(fixtureWallet);return tx;}},rpc({getFeeForMessage:async()=> (++feeCalls>=4?'20000':'10000')}),clock);
+  const result=await bridge.executeReviewedLaunch(f.execution);
+  expect(result.status).toBe('unknown');expect(result.submission.signature).toBeTruthy();
+  expect(f.events).toContain('record');expect(f.events).not.toContain('submit');
+  await expect(bridge.executeReviewedLaunch(f.execution)).rejects.toThrow('ALREADY_ATTEMPTED');
+ });
  it('never submits when durable signature recording fails',async()=>{const {bridge,execution,events}=await setup();await expect(bridge.executeReviewedLaunch({...execution,recordSigned:async()=>{throw new Error('offline');}})).rejects.toThrow('offline');expect(events).not.toContain('submit');await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('ALREADY_ATTEMPTED');});
  it('rejects wallet refusal with no transport/retry',async()=>{const {bridge,execution,events}=await setup({signTransaction:async()=>{throw new Error('User rejected');}});await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('User rejected');expect(events).not.toContain('submit');await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('ALREADY_ATTEMPTED');});
  it('rejects stale quote without signing',async()=>{const {execution,events}=await setup();const bridge=(candidate as any).createWalletBridge({public_key:execution.launch.wallet_public_key,supported_networks:['devnet'],signTransaction:async()=>{events.push('wallet_signature');}},rpc(),{now:()=>new Date('2026-10-03T21:22:00.000Z')});await expect(bridge.executeReviewedLaunch(execution)).rejects.toThrow('EXPIRED');expect(events).toEqual([]);});

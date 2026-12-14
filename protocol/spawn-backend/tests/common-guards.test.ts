@@ -84,6 +84,25 @@ describe("common.ts guards", () => {
     expect(noSecrets("'password': 'say\"hi123456'")).toBe(false);
   });
 
+  it("noSecrets rejects generic values under the AWS secret-access-key and session-token labels", () => {
+    // aws_secret_access_key / secret_access_key / session_token are the
+    // canonical AWS config labels. The bare-secret alternative cannot
+    // reach them: after "secret" it allows only an optional "key", so
+    // "_access_key" (and the underscore before "secret", which defeats
+    // the word boundary) left a pasted AWS credential unrefused, and
+    // session_token was not a listed label at all.
+    expect(noSecrets("aws_secret_access_key = a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("secret_access_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "a1b2c3d4e5f6a7b8"')).toBe(false);
+    expect(noSecrets("aws_session_token = a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("session_token: a1b2c3d4e5f6a7b8")).toBe(false);
+    // Short values, markers and prose mentioning the labels still pass.
+    expect(noSecrets("aws_secret_access_key = short")).toBe(true);
+    expect(noSecrets("aws_secret_access_key = redacted")).toBe(true);
+    expect(noSecrets("the secret access key is required in the config")).toBe(true);
+    expect(noSecrets("session_token is required in the config")).toBe(true);
+  });
+
   it("noSecrets refuses a quoted multi-word passphrase under a secret label", () => {
     // A quoted value is one pasted config value, so the whole quoted
     // string — spaces included — is measured against the 8-character
@@ -144,6 +163,19 @@ describe("common.ts guards", () => {
     expect(noSecrets(`postgres://${user}:${pass}@db.example.com/app`)).toBe(false);
   });
 
+  it("noSecrets refuses a bare JWT, the same credential it refuses after Bearer", () => {
+    const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+    expect(noSecrets(`session ${jwt} here`)).toBe(false);
+    expect(noSecrets(`"${jwt}"`)).toBe(false);
+    expect(noSecrets(`${jwt}.`)).toBe(false);
+    // A five-segment JWE matches on its first three segments.
+    expect(noSecrets(`${jwt}.${"d4".repeat(10)}.${"e5".repeat(10)}`)).toBe(false);
+    // Short or two-segment dotted strings are not a credential shape.
+    expect(noSecrets("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0")).toBe(true);
+    expect(noSecrets("eyJshort.short.short")).toBe(true);
+    expect(noSecrets("ordinary dotted.text.here and eyJ alone")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
@@ -192,5 +224,16 @@ describe("common.ts guards", () => {
     const cyclicToJson: Record<string, unknown> = {};
     cyclicToJson.toJSON = () => ({ self: cyclicToJson });
     expect(() => canonical(cyclicToJson)).toThrow(TypeError);
+  });
+
+  it("noSecrets refuses aws_secret_access_key and passwd labels", () => {
+    expect(noSecrets("aws_secret_access_key=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "a1b2c3d4e5f6a7b8"')).toBe(false);
+    expect(noSecrets("secret_access_key: a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets("passwd=a1b2c3d4e5f6a7b8")).toBe(false);
+    expect(noSecrets('"passwd": "correct horse battery staple"')).toBe(false);
+    expect(noSecrets('"aws_secret_access_key": "redacted"')).toBe(true);
+    expect(noSecrets("passwd: short")).toBe(true);
+    expect(noSecrets("passwd is required in the config")).toBe(true);
   });
 });

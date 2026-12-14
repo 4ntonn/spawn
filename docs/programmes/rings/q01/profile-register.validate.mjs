@@ -18,11 +18,40 @@ export function validate(data,schema,at=new Date().toISOString()){
   if(s.enum&&!s.enum.includes(v))fail(p,"invalid enum");
   const types=[].concat(s.type||[]);const matches=t=>t==="null"?v===null:t==="object"?v!==null&&typeof v==="object"&&!Array.isArray(v):t==="array"?Array.isArray(v):t==="integer"?Number.isSafeInteger(v):typeof v===t;
   if(types.length&&!types.some(matches)){fail(p,"wrong type");return;}
-  if(typeof v==="string"){if(s.minLength&&!v.trim())fail(p,"empty");if(s.pattern&&!new RegExp(s.pattern).test(v))fail(p,"invalid reference");}
+  if(typeof v==="string"){
+   if(s.minLength&&!v.trim())fail(p,"empty");
+   // A lone surrogate is not a Unicode scalar value: UTF-8 encoding writes
+   // it as U+FFFD, so the register would carry different text than it was
+   // validated with. Other C0/C1 controls and the bidi embedding, override
+   // and isolate controls corrupt or spoof the listing the text is rendered
+   // into. Same set the sibling projection validator (validate.mjs) refuses;
+   // tabs and newlines stay legal in prose.
+   if(!v.isWellFormed())fail(p,"lone surrogate");
+   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(v))fail(p,"control characters");
+   if(s.pattern&&!new RegExp(s.pattern).test(v))fail(p,"invalid reference");
+  }
   if(Array.isArray(v)){if(v.length<(s.minItems||0))fail(p,"missing records");if(s.items)v.forEach((x,i)=>shape(x,s.items,p+"["+i+"]"));}
   if(v&&typeof v==="object"&&!Array.isArray(v)&&s.properties){for(const k of s.required||[])if(!Object.hasOwn(v,k))fail(p+"."+k,"missing");for(const k of Object.keys(v)){if(Object.hasOwn(s.properties,k))shape(v[k],s.properties[k],p+"."+k);else fail(p+"."+k,"unknown field");}}
  }
  shape(data,schema,"$");if(errors.length)return{valid:false,errors,structural_review_candidates:[],production_authorized:false};
+ // Owner, reviewer, role-binding and version fields are compared exactly
+ // below (owner against reviewer for independence, each against the
+ // "unassigned" sentinel, evidence reviewer against the profile reviewer),
+ // so a spelling that renders as the same identity must not count as a
+ // different one: "implementer\u200b" is not an independent reviewer of
+ // "implementer", "unassigned\u00ad" is not a bound role, padding is not a
+ // distinct identity, and a blank-rendering value names nobody. Refuse
+ // invisible format characters (the set mods/check.mjs refuses in mod
+ // names, plus the zero-width and word-joiner characters and invisible
+ // mathematical operators), non-space or repeated whitespace, and values
+ // with no visible text: combining marks (Mn/Me) are stripped too, since
+ // a lone mark renders nothing, while an accented letter (e + U+0301)
+ // stays visible. U+200C/U+200D stay allowed inside visible text: real
+ // scripts and emoji sequences need them.
+ const identity=(value)=>typeof value==="string"&&value===value.trim()&&
+  !/[^\S ]|\s{2,}/u.test(value)&&
+  !/[\u00ad\u034f\u180e\u200b\u2060-\u206f\ufeff\ufff9-\ufffb\u{13430}-\u{1343f}\u{e0001}\u{e0020}-\u{e007f}]/u.test(value)&&
+  value.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0]/gu,"").trim().length>0;
  const unique=(xs,p)=>{if(new Set(xs).size!==xs.length)fail(p,"duplicate");};
  const expected=schema.properties.profiles.items.properties.id.enum;
  unique(data.profiles.map(p=>p.id),"profiles");
@@ -34,6 +63,7 @@ export function validate(data,schema,at=new Date().toISOString()){
  const now=utcTime(at);if(now === null)fail("as_of","invalid validation clock");
  const receiptRefs = [];
  for (const e of data.evidence) {
+  if (!identity(e.reviewer)) fail(e.id, "evidence reviewer must be a visible identity");
   const observed = utcTime(e.observed_at);
   const expiry = e.expires_at === null ? null : utcTime(e.expires_at);
   if (observed === null || observed > now ||
@@ -60,6 +90,10 @@ export function validate(data,schema,at=new Date().toISOString()){
  const use={source:{observed:"public_source",native_observed:"native_source"},tested:{synthetic_pass:"synthetic",native_pass:"native_qualification"},serving:{serving:"serving"},enabled:{enabled:"activation",disabled:"activation"},accepted:{accepted:"owner_acceptance"}};
  const candidates=[];
  for(const p of data.profiles){
+  if(!identity(p.implementation_owner))fail(p.id,"implementation owner must be a visible identity");
+  if(!identity(p.reviewer))fail(p.id,"reviewer must be a visible identity");
+  for(const r of p.roles)if(!identity(r.binding))fail(p.id,"role binding must be a visible identity");
+  for(const [field,value] of Object.entries(p.versions))if(value!==null&&!identity(value))fail(p.id,"versions."+field+" must be a visible identity");
   unique(p.room_kinds,p.id+" room kinds");unique(p.roles.map(r=>r.role),p.id+" roles");unique(p.functions.map(f=>f.name),p.id+" functions");
   const active=p.stages;const used=[];const scopes=[];
   for(const [k,s] of Object.entries(active)){

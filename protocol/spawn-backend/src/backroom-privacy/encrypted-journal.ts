@@ -85,14 +85,24 @@ async function digest(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
   return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
 }
+// Non-spacing and enclosing combining marks (Mn/Me) only modify a base
+// character, so a key_ref or object version/etag of nothing but lone marks
+// (e.g. U+0301, U+20D0) names no key and no object either. Refuse them at
+// the fresh-write boundary only: these are opaque authenticated locators,
+// and a retained v1 record written before this rule (key_ref bound into
+// the AES-GCM AAD, version/etag compared exactly) must stay readable with
+// its exact spelling, so reads keep the legacy strip set. A mark on a
+// visible base stays accepted and stored unchanged either way. Spacing
+// marks (Mc) are not stripped.
 const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-function visibleText(x: unknown): x is string {
-  return typeof x === 'string' && x.replace(BLANK_RENDERING, '').length > 0;
+const BLANK_RENDERING_FRESH = /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+function visibleText(x: unknown, fresh: boolean): x is string {
+  return typeof x === 'string' && x.replace(fresh ? BLANK_RENDERING_FRESH : BLANK_RENDERING, '').length > 0;
 }
-function validKeyRef(x: unknown): x is string {
-  return visibleText(x) && x.length <= 512;
+function validKeyRef(x: unknown, fresh: boolean): x is string {
+  return visibleText(x, fresh) && x.length <= 512;
 }
-function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemoryRecord['object'] {
+function validObjectLocator(x: unknown, expectedKey: string, fresh: boolean): x is EncryptedMemoryRecord['object'] {
   if (!isPlainObject(x)) return false;
   const own = Object.keys(x);
   return (
@@ -101,8 +111,8 @@ function validObjectLocator(x: unknown, expectedKey: string): x is EncryptedMemo
     Object.hasOwn(x, 'version') &&
     Object.hasOwn(x, 'etag') &&
     x.key === expectedKey &&
-    visibleText(x.version) &&
-    visibleText(x.etag)
+    visibleText(x.version, fresh) &&
+    visibleText(x.etag, fresh)
   );
 }
 function requireAesKey(key: unknown, usage: 'encrypt' | 'decrypt'): asserts key is CryptoKey {
@@ -136,7 +146,7 @@ export class EncryptedRoomMemory<T> {
 
   private async key(scope: MemoryScope, actorId: string, action: 'read' | 'write', retainedKeyRef?: string) {
     const resolved = await this.keys.resolve(structuredClone(scope), actorId, action, retainedKeyRef);
-    requireCondition(!!resolved && typeof resolved === 'object' && validKeyRef(resolved.key_ref),
+    requireCondition(!!resolved && typeof resolved === 'object' && validKeyRef(resolved.key_ref, action === 'write'),
       'PRIVATE_ROOM_MEMORY_KEY_INVALID');
     requireAesKey(resolved.key, action === 'write' ? 'encrypt' : 'decrypt');
     if (retainedKeyRef !== undefined) requireCondition(resolved.key_ref === retainedKeyRef, 'PRIVATE_ROOM_MEMORY_KEY_CHANGED');
@@ -166,7 +176,7 @@ export class EncryptedRoomMemory<T> {
     const stored = await this.blobs.put(`private-backrooms/${ciphertext_sha256}`,new Uint8Array(ciphertext));
     let object: EncryptedMemoryRecord['object'];
     try { object = structuredClone(stored); } catch { throw new Error('PRIVATE_ROOM_MEMORY_OBJECT_CHANGED'); }
-    requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`),
+    requireCondition(validObjectLocator(object, `private-backrooms/${ciphertext_sha256}`, true),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.recheck(scope,actorId,'write',key.key_ref);
     return {version:'spawn.encrypted-backroom-memory.v1',scope,key_ref:key.key_ref,algorithm:'AES-GCM-256',iv_base64:btoa(String.fromCharCode(...iv)),ciphertext_sha256,ciphertext_bytes:ciphertext.byteLength,object};
@@ -191,8 +201,8 @@ export class EncryptedRoomMemory<T> {
       throw new Error('PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
     }
     requireCondition(recordScopeCanonical === expectedScopeCanonical, 'PRIVATE_ROOM_MEMORY_SCOPE_CHANGED');
-    requireCondition(validKeyRef(record.key_ref), 'PRIVATE_ROOM_MEMORY_KEY_INVALID');
-    requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && validObjectLocator(record.object, `private-backrooms/${record.ciphertext_sha256}`),
+    requireCondition(validKeyRef(record.key_ref, false), 'PRIVATE_ROOM_MEMORY_KEY_INVALID');
+    requireCondition(validDigest(record.ciphertext_sha256) && Number.isSafeInteger(record.ciphertext_bytes) && record.ciphertext_bytes >= 17 && record.ciphertext_bytes <= maxPlaintext+16 && validObjectLocator(record.object, `private-backrooms/${record.ciphertext_sha256}`, false),
       'PRIVATE_ROOM_MEMORY_OBJECT_CHANGED');
     await this.key(expected, actorId, 'read', record.key_ref);
     const object = await this.blobs.get(structuredClone(record.object));

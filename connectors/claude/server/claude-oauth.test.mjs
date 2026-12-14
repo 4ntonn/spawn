@@ -225,6 +225,19 @@ test("missing scope defaults to the 15; markets, Bull and commission scopes are 
   assert.deepEqual(narrow.scopes, ["jobs:read_open", "offers:read"]);
 });
 
+test("a present-but-empty authorize scope is refused, not widened to the full client set", async () => {
+  // RFC 6749 section 3.3: a present scope parameter must name at least one
+  // scope-token; only an absent scope takes the default. scope= or blanks
+  // declare nothing and must not resolve to all 15 scopes, mirroring the
+  // empty declared scope refused in the client document.
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
+  for (const scope of ["", "   "]) {
+    const err = await oauth.validateAuthorizeRequest(authorizeParams({ scope })).catch((e) => e);
+    assert.equal(err.code, "invalid_scope", JSON.stringify(scope));
+    assert.equal(err.redirectable, true);
+  }
+});
+
 test("scope is space-delimited: tab, newline and other whitespace do not separate scopes", async () => {
   // RFC 6749 section 3.3: scope = scope-token *(SP scope-token). Splitting
   // on any whitespace grants scopes a host re-parsing the same request
@@ -395,6 +408,13 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     hostedDoc({ scope: "   " }),
     // Present-but-null is a declared non-string scope, not an absent one.
     hostedDoc({ scope: null }),
+    // The same present-but-null rule binds the other defaulted fields:
+    // a declared null grant/response/auth-method is not an absent one,
+    // so it must not silently take the authorization_code / code / none
+    // defaults an omitted field takes.
+    hostedDoc({ grant_types: null }),
+    hostedDoc({ response_types: null }),
+    hostedDoc({ token_endpoint_auth_method: null }),
     hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],

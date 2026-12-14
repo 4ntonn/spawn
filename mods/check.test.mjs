@@ -136,6 +136,28 @@ test("rejects zero-width characters in name and description", () => {
   }
 });
 
+test("rejects a name or description of only lone combining marks", () => {
+  // A combining mark with no base character renders as nothing, so a name
+  // of only marks passes the non-empty check yet displays blank in the
+  // catalogue. Marks on a base letter stay allowed.
+  for (const [field, value] of [
+    ["name", "\u0301"],
+    ["name", "\u0301\u0302"],
+    ["description", " \u20d0 "],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("must contain visible text")),
+      `expected a visible-text error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const m = structuredClone(validStyle);
+  m.name = "Cafe\u0301 Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects invisible mathematical operators in the name, not in prose", () => {
   // U+2061-U+2064 render invisibly, so "Neon\u2061Karaoke" displays as a
   // different catalogue name than the one validated; backrooms/check.mjs
@@ -908,6 +930,58 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     });
     assert.equal(animated.status, 0, animated.stderr);
     rmSync(join(modDir, "preview.webp"));
+    // Every lossy frame in an animation gets the VP8 frame-tag check,
+    // not just the first accepted image: in a mixed-codec animation
+    // (VP8L, then two VP8 frames) a bad tag in either VP8 frame is
+    // refused, and the same holds for the last frame of an all-lossy
+    // animation. The valid animations are previews.
+    const riffChunk = (type, payload) => {
+      const head = Buffer.alloc(8);
+      head.write(type);
+      head.writeUInt32LE(payload.length, 4);
+      return Buffer.concat([head, payload, Buffer.alloc(payload.length % 2)]);
+    };
+    const vp8Frame = (tag) =>
+      riffChunk("ANMF", Buffer.concat([
+        Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0]),
+        riffChunk("VP8 ", Buffer.from(tag)),
+      ]));
+    const vp8lFrame = riffChunk("ANMF", Buffer.concat([
+      Buffer.from([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100, 0, 0, 0]),
+      riffChunk("VP8L", Buffer.from([0x2f, 0, 0, 0, 0])),
+    ]));
+    const goodVp8 = [0x10, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0];
+    const animation = (frames) => {
+      const body = Buffer.concat([
+        Buffer.from("WEBP"),
+        riffChunk("VP8X", Buffer.from([0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0])),
+        riffChunk("ANIM", Buffer.alloc(6)),
+        ...frames,
+      ]);
+      const riff = Buffer.alloc(8);
+      riff.write("RIFF");
+      riff.writeUInt32LE(body.length, 4);
+      return Buffer.concat([riff, body]);
+    };
+    for (const [label, frames, status] of [
+      ["mixed-codec valid", [vp8lFrame, vp8Frame(goodVp8), vp8Frame(goodVp8)], 0],
+      ["mixed-codec show_frame clear in second frame",
+        [vp8lFrame, vp8Frame([0x00, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0]), vp8Frame(goodVp8)], 1],
+      ["mixed-codec reserved version in third frame",
+        [vp8lFrame, vp8Frame(goodVp8), vp8Frame([0x1e, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0])], 1],
+      ["all-lossy valid", [vp8Frame(goodVp8), vp8Frame(goodVp8), vp8Frame(goodVp8)], 0],
+      ["all-lossy partition past chunk in third frame",
+        [vp8Frame(goodVp8), vp8Frame(goodVp8), vp8Frame([0x10, 0xff, 0xff, 0x9d, 0x01, 0x2a, 1, 0, 1, 0])], 1],
+    ]) {
+      writeFileSync(join(modDir, "preview.webp"), animation(frames));
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, status, `${label}: ${result.stdout} ${result.stderr}`);
+      if (status === 1)
+        assert.match(result.stderr, /preview[.]webp: preview image must be a WebP file/);
+    }
+    rmSync(join(modDir, "preview.webp"));
     // An ANMF frame with no image subchunk after its header is not a
     // preview, even with ANIM present.
     writeFileSync(
@@ -1143,6 +1217,14 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       Buffer.concat([Buffer.from([0, 0, 0, data.length]), Buffer.from(type), Buffer.from(data), Buffer.from([0, 0, 0, 0])]);
     const afterIdat = (chunk) =>
       Buffer.concat([validPng.subarray(0, validPng.length - 12), chunk, validPng.subarray(validPng.length - 12)]);
+    // PLTE must precede the first IDAT for every color type that
+    // carries one, suggested palettes included: the case in the list
+    // below is truecolor+alpha (type 6, the validPng default), so pin
+    // the truecolor (type 2) suggested-palette placement too, with the
+    // IHDR CRC recomputed so only the palette position can refuse it.
+    const plteAfterIdatTruecolor = afterIdat(plteChunk(1));
+    plteAfterIdatTruecolor[25] = 2;
+    fixIhdrCrc(plteAfterIdatTruecolor);
     for (const [name, png] of [
       ["two bKGD chunks", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(6)), pngChunk("bKGD", Buffer.alloc(6))] })],
       ["2-byte bKGD on truecolor+alpha", pltePng({ chunks: [pngChunk("bKGD", Buffer.alloc(2))] })],
@@ -1156,6 +1238,7 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       ["hIST before PLTE", pltePng({ colorType: 3, chunks: [pngChunk("hIST", Buffer.alloc(2)), plteChunk(1)] })],
       ["hIST after IDAT", Buffer.concat([validPng.subarray(0, 33), plteChunk(1), validPng.subarray(33, validPng.length - 12), pngChunk("hIST", Buffer.alloc(2)), validPng.subarray(validPng.length - 12)])],
       ["PLTE after IDAT", afterIdat(plteChunk(1))],
+      ["PLTE after IDAT on truecolor type 2", plteAfterIdatTruecolor],
     ]) {
       writeFileSync(join(modDir, "preview.png"), png);
       const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
@@ -1321,6 +1404,25 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       Buffer.from([
         0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
         0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]),
+      // A VP8 frame tag (RFC 6386 section 9.1) whose show_frame bit is
+      // clear, whose version is reserved (4-7), or whose first-partition
+      // size runs past the chunk: libwebp refuses all three, and the
+      // social media validator already requires the same fields.
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x00, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x1e, 0, 0, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
+      ]),
+      Buffer.from([
+        0x52, 0x49, 0x46, 0x46, 22, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x20, 10, 0, 0, 0,
+        0x10, 0xff, 0xff, 0x9d, 0x01, 0x2a, 1, 0, 1, 0,
       ]),
     ]) {
       writeFileSync(join(modDir, "preview.webp"), garbage);

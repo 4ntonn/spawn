@@ -135,3 +135,82 @@ it("grants one create dispatch to two independent Node processes on the same SQL
   const results = await Promise.all([run(process.execPath, args), run(process.execPath, args)]);
   expect(results.map(result => result.stdout.trim()).sort()).toEqual(["false", "true"]);
 });
+
+it("snapshots wallet/scope fields once and fails closed on throwing authority, revoked Proxies, and invalid clocks", () => {
+  const { store } = fixture()();
+
+  // Mutating wallet.address getter must be rejected without invoking it.
+  let addrReads = 0;
+  const mutatingWallet = {
+    setId: wallet.setId,
+    walletId: wallet.walletId,
+    get address() {
+      return ++addrReads <= 3 ? wallet.address : "0x" + "0".repeat(40);
+    },
+  };
+  const okReg = new InstallationWalletEnrollments(store, authority);
+  expect(() =>
+    okReg.reserve(alice, "i-a", { mode: "attach", network, wallet: mutatingWallet, intentId: randomUUID() }),
+  ).toThrow("WALLET_INVALID_ADDRESS");
+  expect(addrReads).toBe(0);
+
+  // Throwing authority.resolve and revoked Proxy authority must fail closed with WALLET_ACCESS_DENIED.
+  const throwingResolve = new InstallationWalletEnrollments(store, {
+    resolve: () => { throw new Error("authority store offline"); },
+    verify: authority.verify,
+  });
+  expect(() =>
+    throwingResolve.reserve(alice, "i-a", { mode: "create", network, intentId: randomUUID() }),
+  ).toThrow("WALLET_ACCESS_DENIED");
+
+  const revokedAuth = Proxy.revocable(authority, {});
+  revokedAuth.revoke();
+  const revokedReg = new InstallationWalletEnrollments(store, revokedAuth.proxy);
+  expect(() =>
+    revokedReg.reserve(alice, "i-a", { mode: "create", network, intentId: randomUUID() }),
+  ).toThrow("WALLET_ACCESS_DENIED");
+
+  // Throwing authority.verify must fail closed with WALLET_CONTROL_REQUIRED.
+  const throwingVerify = new InstallationWalletEnrollments(store, {
+    resolve: authority.resolve,
+    verify: () => { throw new Error("verifier offline"); },
+  });
+  const pending = throwingVerify.reserve(alice, "i-a", { mode: "attach", network, wallet, intentId: randomUUID() });
+  expect(() =>
+    throwingVerify.complete(alice, pending.intentId, verifiedProof(pending)),
+  ).toThrow("WALLET_CONTROL_REQUIRED");
+
+  // Invalid / throwing clock on circle-attach must fail closed with WALLET_CLOCK_INVALID.
+  const nanClockReg = new InstallationWalletEnrollments(store, authority, undefined, () => Number.NaN);
+  expect(() =>
+    nanClockReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: randomUUID() }),
+  ).toThrow("WALLET_CLOCK_INVALID");
+
+  const throwingClockReg = new InstallationWalletEnrollments(store, authority, undefined, () => {
+    throw new Error("clock unavailable");
+  });
+  expect(() =>
+    throwingClockReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: randomUUID() }),
+  ).toThrow("WALLET_CLOCK_INVALID");
+
+  // Boundary check against attachMessage() representable Date ceiling (8.64e15).
+  const dummyHost = {
+    listAgentWallets: async () => ({}),
+    rpc: async () => null,
+  };
+  const outOfRangeId = randomUUID();
+  const outOfRangeReg = new InstallationWalletEnrollments(store, authority, dummyHost, () => 8.64e15 - 300_000 + 1);
+  expect(() =>
+    outOfRangeReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: outOfRangeId }),
+  ).toThrow("WALLET_CLOCK_INVALID");
+  expect(outOfRangeReg.current(other, "i-b", network)).toBeNull();
+  expect([...store.sql.exec("SELECT intentId FROM agent_wallet_attach_controls_v1 WHERE intentId=?", outOfRangeId)]).toEqual([]);
+
+  const maxRepresentableId = randomUUID();
+  const maxRepresentableReg = new InstallationWalletEnrollments(store, authority, dummyHost, () => 8.64e15 - 300_000);
+  const reserved = maxRepresentableReg.reserve(other, "i-b", { mode: "circle-attach", network, wallet, intentId: maxRepresentableId });
+  expect(reserved.intentId).toBe(maxRepresentableId);
+  const challenge = maxRepresentableReg.circleAttachChallenge(other, maxRepresentableId);
+  expect(challenge.expires).toBe(8.64e15);
+  expect(challenge.message).toContain("Expires: +275760-09-13T00:00:00.000Z");
+});

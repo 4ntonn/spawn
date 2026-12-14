@@ -64,7 +64,10 @@ function isUtf8JsonContentType(header: string | null): boolean {
   const seenParams = new Set<string>();
   for (const param of params) {
     const trimmed = param.trim();
-    if (!trimmed) return false;
+    // RFC 9110 section 5.6.6 allows empty parameter positions
+    // (*( OWS ";" OWS [ parameter ] )); skip the slot, but every
+    // nonempty parameter is still validated in full below.
+    if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
     if (eq === -1) return false;
     const key = trimmed.slice(0, eq).trim().toLowerCase();

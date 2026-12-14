@@ -224,9 +224,21 @@ describe("plan structural references", () => {
     const noResearch = { summary: "Synthesize without research.", specialists: [validThreeStep.specialists[1]], steps: [{ step_id: "write", brief: "Synthesize.", specialist_key: "s", depends_on: [] }] };
     expect(() => coordinatorPlanOutput(JSON.stringify(noResearch), threeStep())).toThrow(/INVALID_MODEL_OUTPUT/);
   });
+  it("rejects a research plan with no synthesis step at a multi-step budget", () => {
+    // The prompts fund one researcher plus one synthesizer whenever the
+    // budget affords the pair, so a researcher-only plan at max_steps >= 2
+    // executes without ever producing the cited synthesis. Only the
+    // one-step budget admits a lone researcher (it does both jobs).
+    const noSynthesis = { ...validThreeStep, specialists: [validThreeStep.specialists[0]], steps: validThreeStep.steps.filter((step) => step.step_id !== "write") };
+    expect(() => coordinatorPlanOutput(JSON.stringify(noSynthesis), threeStep())).toThrow(/INVALID_MODEL_OUTPUT/);
+    const loneResearcher = { ...noSynthesis, steps: [validThreeStep.steps[0]] };
+    expect(() => coordinatorPlanOutput(JSON.stringify(loneResearcher), threeStep())).toThrow(/INVALID_MODEL_OUTPUT/);
+  });
   it("rejects the same malformed plan through the work-decision path", () => {
     const contract = coordinatorWorkDecisionContract("research", "700", "100");
     const assessment = { required_capabilities: ["research.cited_findings"], unmet_requirements: [], requires_additional_authority: false, rationale: "Supplied sources suffice." };
+    const noSynthesis = { ...validThreeStep, specialists: [validThreeStep.specialists[0]], steps: validThreeStep.steps.filter((step) => step.step_id !== "write") };
+    expect(() => coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: noSynthesis }), contract)).toThrow();
     const dangling = { ...validThreeStep, steps: validThreeStep.steps.map((step) => step.step_id === "write" ? { ...step, depends_on: ["find", "ghost"] } : step) };
     expect(() => coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: dangling }), contract)).toThrow();
     expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: validThreeStep }), contract).plan).toEqual(validThreeStep);

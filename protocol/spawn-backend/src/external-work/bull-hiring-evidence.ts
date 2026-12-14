@@ -9,7 +9,7 @@ import {
   bullTermsHash,
   type prepareBullHire,
 } from "./bull-hire";
-import { boundedBytes } from "./request-body";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 
 export const bullHireObservationInput = bullHireInput.extend({
   agreement_id: z.string().min(1).max(80),
@@ -111,6 +111,14 @@ export async function readBullHireObservation(
       void response.body?.cancel().catch(() => {});
       if (response.status === 404)
         return { ...base, observation: "unavailable_at_provider" as const };
+      throw new Error("Failed provider lookup");
+    }
+    // The body is decoded as UTF-8 JSON below, so a reply not declared
+    // JSON (an HTML error page, a non-UTF-8 charset, a malformed or
+    // repeated parameter) must refuse rather than be matched as the
+    // agreement state, like the Circle and CIMD provider readers.
+    if (!isJsonMediaType(response.headers.get("content-type"))) {
+      void response.body?.cancel().catch(() => {});
       throw new Error("Failed provider lookup");
     }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);

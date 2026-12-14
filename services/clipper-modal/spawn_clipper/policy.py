@@ -21,7 +21,9 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote_from_bytes, unquote_to_bytes, urlparse
+
+import httpx
 
 PIN_PATH = Path(__file__).resolve().parents[1] / "OPENSHORTS_PIN"
 OPENSHORTS_COMMIT = PIN_PATH.read_text(encoding="utf-8").strip()
@@ -361,12 +363,6 @@ def classify_import_url(url: str) -> tuple[str, str, tuple[str, ...]]:
     return "direct", "direct", ()
 
 
-_UNRESERVED = frozenset(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-)
-_PERCENT_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
-
-
 def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     """The object a signed URL names, ignoring how it was signed.
 
@@ -375,10 +371,15 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     when both name the same object. Whole-URL comparison therefore let a
     PUT land on the source object (or on another clip) whenever it was
     signed separately, which is how signed URLs always arrive. Host case,
-    a trailing root dot, the default port, percent-encoded unreserved
-    characters and dot segments are likewise spellings of one object, so
-    the key folds them; the query and fragment, which carry the
-    authorization rather than the object identity, are dropped.
+    a trailing root dot and the default port are folded; authorization
+    query parameters and fragments do not affect object identity.
+
+    Normalize the request path exactly as the pinned HTTPX transport
+    does, then decode the storage key once. Thus "a%2Fb" and "a/b"
+    identify the same flat key, while "%252F" retains a literal "%2F".
+    Do not normalize dot segments after decoding: HTTPX preserves an
+    encoded "." or ".." in its request target, and S3 permits these as
+    object-name data. Semicolons are also part of the complete path.
     """
     parsed = _parse_url(url, "REQUEST_INVALID")
     host = (parsed.hostname or "").lower().removesuffix(".")
@@ -389,24 +390,11 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     if port == 443:
         port = None
 
-    def unescape(match: re.Match) -> str:
-        char = chr(int(match.group(1), 16))
-        return char if char in _UNRESERVED else "%" + match.group(1).upper()
-
-    segments: list[str] = []
-    for segment in _PERCENT_ESCAPE.sub(unescape, parsed.path or "/").split("/"):
-        if segment == ".":
-            continue
-        if segment == "..":
-            if segments:
-                segments.pop()
-            continue
-        segments.append(segment)
-    path = "/".join(segments)
-    if parsed.path.endswith(("/.", "/..")) and not path.endswith("/"):
-        path += "/"
-    if not path.startswith("/"):
-        path = "/" + path
+    try:
+        wire_path = httpx.URL(url).raw_path.split(b"?", 1)[0]
+    except httpx.InvalidURL as error:
+        raise PolicyError("REQUEST_INVALID") from error
+    path = quote_from_bytes(unquote_to_bytes(wire_path), safe="/")
     return (parsed.scheme.lower(), host, port, path)
 
 
@@ -819,6 +807,14 @@ def parse_render_request(raw: bytes) -> dict:
             validate_captions(clip["captions"], end - start)
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
+            # Karaoke renders only words whose text matches the sentence
+            # captions, and edited sentence text falls back to those
+            # captions. With captions missing, null, or empty neither path
+            # emits anything, so the reviewed words would be silently
+            # dropped from the render; refuse instead, like the other
+            # caption rows admission rejects rather than truncating.
+            if not clip.get("captions"):
+                raise PolicyError("REQUEST_INVALID")
         if "caption_style" in clip:
             clip["caption_style"] = validate_caption_style(clip["caption_style"])
     return payload
@@ -863,13 +859,16 @@ def has_visible_text(text: str) -> bool:
     selectors, or the blank fillers outside Cf (U+2800 Braille blank,
     U+115F/U+1160/U+3164/U+FFA0 Hangul fillers, U+17B4/U+17B5, U+034F,
     U+180B-U+180D/U+180F), so text made only of those passes a non-empty
-    check yet displays as nothing. They stay allowed inside visible text
-    (word-break hints, joiners in real scripts); only a value with no
-    visible character at all is refused.
+    check yet displays as nothing. Mn/Me combining marks are the same:
+    a lone mark has no base character to render on, so text of only
+    combining marks is blank even though the marks are not Cf. They stay
+    allowed inside visible text (word-break hints, joiners in real
+    scripts, marks on a base); only a value with no visible character
+    at all is refused.
     """
     return any(
         not char.isspace()
-        and unicodedata.category(char) != "Cf"
+        and unicodedata.category(char) not in ("Cf", "Mn", "Me")
         and char not in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
         and not 0xFE00 <= ord(char) <= 0xFE0F
         and not 0xE0100 <= ord(char) <= 0xE01EF
@@ -907,6 +906,15 @@ def validate_captions(captions: object, duration_ms: int) -> None:
         # ASS generator would otherwise silently clamp or drop them.
         if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end or end > duration_ms:
             raise PolicyError("REQUEST_INVALID")
+    # Captions are one burned-in track: two rows covering the same moment
+    # cannot both render, so which text shows would be left to the ASS
+    # generator. The Creator schema refuses overlapping captions; admission
+    # here must too. Adjacent rows and out-of-order non-overlapping
+    # listings stay allowed, matching that schema.
+    intervals = sorted((caption["from_ms"], caption["to_ms"]) for caption in captions)
+    if any(next_start < previous_end
+           for (_, previous_end), (next_start, _) in zip(intervals, intervals[1:])):
+        raise PolicyError("REQUEST_INVALID")
 
 
 def validate_caption_style(style: object) -> dict:

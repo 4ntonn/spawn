@@ -558,7 +558,7 @@ describe("synthetic resampling mechanics without inference or economic qualifica
   it("retains every observation in transitively overlapping whole-event clusters", () => {
     const { registration, cells } = serializedInferenceFixture();
     for (const cell of cells.filter(value => value.partition === "final")) for (let i = 0; i < cell.attempts.length; i++)
-      replaceAttempt(cell, i, { cluster_ids: i ? [`event-${i}`, `event-${i - 1}`] : ["event-0"] });
+      replaceAttempt(cell, i, { cluster_ids: i ? [`event-${i}`, `event-${i - 1}`].sort() : ["event-0"] });
     const result = advanceInference(registration, cells, createInference(registration, cells));
     expect(result.state.results[0]).toMatchObject({ status: "unavailable", observations: 20, blocks: 20, clusters: 1,
       reason: "HISTORICAL_INSUFFICIENT_DEPENDENCE_UNITS", conservative_p: null, inference_qualification: "unavailable" });
@@ -625,6 +625,23 @@ describe("superseded revision availability", () => {
     });
     // At +10s the second mark revision is available and selected; the first
     // revision's unknown availability must not refuse the whole cut.
+    const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
+      TRUSTED_RESEARCH_FIXTURE_TIME + 10_000);
+    expect(result.status).toBe("resolved");
+    expect(result.reason).toBeNull();
+  });
+
+  it("resolves when a not-yet-effective revision has unknown first availability", () => {
+    const fixture = pureFixture(part => {
+      for (const record of part.records) {
+        if (record.id.endsWith("ordinary-base-mark-1"))
+          record.clocks = { ...record.clocks, historical_first_available_at_ms: null, available_at_ms: null,
+            effective_from_ms: record.clocks.effective_from_ms + 10_000 };
+      }
+    });
+    // At +10s the first mark revision is the effective evidence; the second
+    // revision only takes effect at +20s, so its unknown first availability
+    // cannot refuse this cut (a known availability at +15s would be skipped).
     const result = resolveResearchRecords(fixture.dataset, fixture.records.get("train")!,
       TRUSTED_RESEARCH_FIXTURE_TIME + 10_000);
     expect(result.status).toBe("resolved");

@@ -22,6 +22,24 @@ const amount = z.string().regex(AMOUNT_PATTERN);
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
 const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+// Visible text can still lie about what it says: a bidi embedding, override
+// or isolate (U+202A-U+202E, U+2066-U+2069) makes a disclosure or hook
+// render in a different order than the reviewed string, and other C0/C1
+// controls corrupt the displayed text. Tab/newline/CR stay allowed as
+// ordinary prose whitespace. A lone surrogate is not a Unicode scalar
+// value: UTF-8 encoding (the fingerprint hash input, storage) writes it as
+// U+FFFD, so distinct disclosures would hash and store as the same text.
+// Same set the clipper caption guard and backrooms/check.mjs refuse in
+// display text; the blank-rendering check above only catches values made
+// entirely of such characters, not ones embedded in visible text.
+const DISPLAY_SPOOF =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+// String.prototype.isWellFormed is ES2024, outside this package's ES2022
+// lib (tsc TS2550), so refuse lone surrogates with the same regex the
+// commissioning contracts and knowledge-release preview guards use: a high
+// surrogate not followed by a low one, or a low one not preceded by a high.
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const text = (max: number) =>
   z
     .string()
@@ -31,6 +49,10 @@ const text = (max: number) =>
     .refine(
       (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
       "Must contain visible text",
+    )
+    .refine(
+      (v) => !DISPLAY_SPOOF.test(v) && !LONE_SURROGATE.test(v),
+      "Must not contain bidi or control characters",
     );
 
 export const affiliateCreativeCommand = z

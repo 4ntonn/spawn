@@ -115,10 +115,12 @@ def normalize_transcript(raw: object, duration_ms: int, normalize_words) -> dict
         raise PolicyError("TRANSCRIPT_LANGUAGE_INVALID")
     # Joiners and variation selectors only modify a visible base
     # character, so a label of nothing but those still renders blank.
-    # They stay allowed inside a visible label; what is refused is a
-    # label with no visible content once they are ignored.
+    # Mn/Me combining marks are the same: a lone mark has no base to
+    # render on. They stay allowed inside a visible label; what is
+    # refused is a label with no visible content once they are ignored.
     if not any(
         not char.isspace()
+        and unicodedata.category(char) not in ("Mn", "Me")
         and char not in "\u200c\u200d"
         and not 0xFE00 <= ord(char) <= 0xFE0F
         and not 0xE0100 <= ord(char) <= 0xE01EF

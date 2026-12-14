@@ -58,8 +58,14 @@ export function resolveResearchRecords(dataset: ResearchDataset, records: readon
     for (const record of records) {
       const c = record.clocks;
       if (c.event_at_ms > atMs || record.payload.kind === "execution") continue;
+      // A revision that is not yet effective at the cut cannot be the
+      // applicable evidence there, whatever its first availability was:
+      // its unknown availability must not refuse a cut the earlier
+      // effective revision already proves, just as a future-effective
+      // revision with known availability is skipped below.
+      if (c.effective_from_ms > atMs) continue;
       if (c.historical_first_available_at_ms === null || c.available_at_ms === null) { pendingReasons.set(record.lineage, "RESEARCH_FIRST_AVAILABILITY_UNKNOWN"); continue; }
-      if (c.available_at_ms > atMs || c.historical_first_available_at_ms > atMs || c.effective_from_ms > atMs) continue;
+      if (c.available_at_ms > atMs || c.historical_first_available_at_ms > atMs) continue;
       if (mode === "contemporaneous" && c.locally_usable_at_ms > atMs) { pendingReasons.set(record.lineage, "RESEARCH_NOT_LOCALLY_AVAILABLE"); continue; }
       selected.set(record.lineage, record);
       pendingReasons.delete(record.lineage);

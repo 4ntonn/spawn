@@ -42,9 +42,10 @@ export const MONID_API_ORIGIN = 'https://api.monid.ai' as const;
 export const MONID_API_OBSERVED_DATE = '2026-12-11' as const;
 export const MONID_OPENAPI_VERSION = '0.1.0' as const;
 export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
-/** Revision of this adapter + its pinned API snapshot. Bump on any change. */
+/** Revision of this adapter + its pinned API snapshot. Bump on any change.
+ * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:45e282b2cece896bf73e2fab27b07a6d87034b857bc55419d3e7e533c6b866c6' as const;
+  'sha256:65c5123414f0f9d962f4efc8a85f87a39390e2e5ed126aecba5fac0999e9bcf3' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -828,6 +829,15 @@ export class MonidHttpAdapter {
     }
     if (route.revocationReason !== undefined) {
       throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is revoked.');
+    }
+    // Qualification is time-boxed: isRouteExecutableForRoom refuses a route
+    // outside validFrom..validUntil, but run() is the spending boundary and
+    // must not rely on every caller having checked first. Written as
+    // !(from <= now <= until) so an unparseable bound (NaN) fails closed
+    // instead of comparing false and never expiring.
+    const nowMs = Date.now();
+    if (!(Date.parse(route.validFrom) <= nowMs && nowMs <= Date.parse(route.validUntil))) {
+      throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is outside its validity window.');
     }
     // A run with a route always carries a bound: `run()` defaults maxCost
     // from the route's price bound, so an undefined bound here is a bug,

@@ -7,7 +7,7 @@ import { workerOutboundInit } from "../worker-fetch";
 import { BullProviderRateLimited } from "./bull-provider-rate";
 import type { AgentConversationStore } from "./agent-conversations";
 import { idSchema } from "./contracts";
-import { boundedBytes } from "./request-body";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 
 // Deployment identities from Bull's /api/v1/trust and each chain's native stablecoin.
 // A changed deployment requires a new pin before this host accepts its preview.
@@ -212,6 +212,14 @@ export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) 
     );
     if (!response.ok) {
       // Release the refused reply's connection; its body is never read.
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Bull planner unavailable");
+    }
+    // The body is decoded as UTF-8 JSON below, so a reply not declared
+    // JSON (an HTML error page, a non-UTF-8 charset, a malformed or
+    // repeated parameter) must refuse rather than be checked as the
+    // quote, like the Circle and CIMD provider readers.
+    if (!isJsonMediaType(response.headers.get("content-type"))) {
       void response.body?.cancel().catch(() => {});
       throw new Error("Bull planner unavailable");
     }

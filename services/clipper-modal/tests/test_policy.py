@@ -544,6 +544,120 @@ class PolicyTest(unittest.TestCase):
         # A different path under a different signature stays a different object.
         parse_job_request(_job(source_get_url=source))
 
+    def test_a_put_url_may_not_name_the_same_object_with_an_encoded_spelling(self):
+        # Percent-encoding a reserved character or a UTF-8 sequence is a
+        # spelling of the literal path, not a different object: the HTTP
+        # client sends "caf%C3%A9" for a literal "café" and "a%2Bb" names
+        # the "a+b" key. Folding only percent-encoded unreserved
+        # characters let a separately signed PUT land on the source
+        # object under either spelling.
+        for source, put in (
+            (
+                "https://account.r2.cloudflarestorage.com/bucket/caf%C3%A9?X-Amz-Signature=get",
+                "https://account.r2.cloudflarestorage.com/bucket/café?X-Amz-Signature=put",
+            ),
+            (
+                "https://account.r2.cloudflarestorage.com/bucket/a+b?X-Amz-Signature=get",
+                "https://account.r2.cloudflarestorage.com/bucket/a%2Bb?X-Amz-Signature=put",
+            ),
+        ):
+            with self.subTest(put=put):
+                with self.assertRaises(PolicyError):
+                    parse_job_request(_job(source_get_url=source, suggestion_put_url=put))
+        # A genuinely different object stays accepted.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A9?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A8?X-Amz-Signature=put",
+        ))
+        # An encoded slash names the same flat S3/R2 key as a literal
+        # separator ("a%2Fb" is the key "a/b"), so a PUT under either
+        # spelling may not land on the source, and two clips may not
+        # split the spellings between them. A key holding the literal
+        # characters "%2F" arrives as "%252F" and stays distinct.
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                render_clips=True, max_clips=2,
+                clip_put_urls=[
+                    "https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=one",
+                    "https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=two",
+                ],
+            ))
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%252Fb?X-Amz-Signature=put",
+        ))
+        # A ";params" suffix on the final segment is part of the object
+        # name: distinct takes stay distinct objects even when the rest
+        # of the name is spelled differently, while the same suffix
+        # under an encoded spelling still names the same object.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/Café;take01.mov?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/Caf%C3%A9;take02.mov?X-Amz-Signature=put",
+        ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/Café;take01.mov?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/Caf%C3%A9;take01.mov?X-Amz-Signature=put",
+            ))
+        # A trailing bare ";" is likewise part of the key: "file;" and
+        # "file" are distinct objects, while the encoded spelling of
+        # the semicolon still names the same object as the literal one.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/file;?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/file?X-Amz-Signature=put",
+        ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a;b?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%3Bb?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/file;?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/file%3B?X-Amz-Signature=put",
+            ))
+
+    def test_encoded_dot_segments_remain_object_key_data(self):
+        import httpx
+
+        root = "https://account.r2.cloudflarestorage.com"
+        # The transport preserves these encoded segments. S3 decodes the
+        # key but does not treat its period-only segments as directories.
+        for path in ("/bucket/a%2F..%2Fb", "/bucket/a/%2E%2E/b", "/bucket/%2e"):
+            self.assertEqual(httpx.URL(root + path).raw_path, path.encode())
+        for source, put in (
+            ("/bucket/a%2F..%2Fb", "/bucket/b"),
+            ("/bucket/b", "/bucket/a%2F..%2Fb"),
+            ("/bucket/%2e", "/bucket/"),
+            ("/bucket/%2e", "/bucket"),
+        ):
+            with self.subTest(source=source, put=put):
+                parse_job_request(_job(
+                    source_get_url=root + source + "?X-Amz-Signature=get",
+                    suggestion_put_url=root + put + "?X-Amz-Signature=put",
+                ))
+        for source, put in (
+            ("/bucket/a%2F..%2Fb", "/bucket/a/%2E%2E/b"),
+            ("/bucket/%2e", "/bucket/%2E"),
+            ("/bucket/.", "/bucket"),
+        ):
+            with self.subTest(source=source, put=put):
+                with self.assertRaises(PolicyError):
+                    parse_job_request(_job(
+                        source_get_url=root + source + "?X-Amz-Signature=get",
+                        suggestion_put_url=root + put + "?X-Amz-Signature=put",
+                    ))
+
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (
             "https://169.254.169.254/latest/meta-data",

@@ -50,5 +50,26 @@ describe("roomSchemas artifact provenance run identity", () => {
         ]),
       );
     }
+    // An empty or whitespace-only task_id names no task either.
+    expect(
+      artifact.safeParse(makeArtifact({ task_id: "", run_id: "run-1" }))
+        .success,
+    ).toBe(false);
+    expect(
+      artifact.safeParse(makeArtifact({ task_id: "   ", run_id: "run-1" }))
+        .success,
+    ).toBe(false);
+    // Blank-rendering-only spellings name no task (or no run) either:
+    // trim() alone leaves zero-width and braille-blank ids standing.
+    for (const blank of ["\u200b", "\u2800", " \u200b "]) {
+      expect(
+        artifact.safeParse(makeArtifact({ task_id: blank, run_id: "run-1" }))
+          .success,
+      ).toBe(false);
+      expect(
+        artifact.safeParse(makeArtifact({ task_id: "task-1", run_id: blank }))
+          .success,
+      ).toBe(false);
+    }
   });
 });

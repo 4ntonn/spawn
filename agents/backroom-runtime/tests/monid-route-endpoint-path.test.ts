@@ -41,3 +41,26 @@ test('parseQualifiedRoute refuses a non-path endpointId', () => {
   assert.throws(() => parseQualifiedRoute(route({ endpointId: '/search?debug=1' })));
   assert.throws(() => parseQualifiedRoute(route({ endpointId: '/../admin' })));
 });
+
+// Moving the path validator into contracts changes the adapter module, so
+// the revision qualifications bind must move with it (gl4sspr1sm review):
+// recompute by the documented recipe and keep the docs example in sync.
+// Records qualified under the previous revision are held for reassessment
+// by the registry (monid-endpoint-registry.test.ts).
+test('adapter revision is recomputed for this change and documented', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath, URL: NodeURL } = await import('node:url');
+  const { MONID_ADAPTER_REVISION } = await import('../src/monid-http-adapter.ts');
+  const adapter = readFileSync(fileURLToPath(new NodeURL('../src/monid-http-adapter.ts', import.meta.url)), 'utf8');
+  const normalized = adapter.replace(
+    /(MONID_ADAPTER_REVISION =\s*\n\s*'sha256:)[0-9a-f]{64}(')/,
+    `$1${'0'.repeat(64)}$2`,
+  );
+  const fixtures = readFileSync(fileURLToPath(new NodeURL('./fixtures/monid-http-fixtures.json', import.meta.url)));
+  const digest = createHash('sha256').update(normalized, 'utf8').update(Buffer.from([0])).update(fixtures).digest('hex');
+  assert.equal(MONID_ADAPTER_REVISION, `sha256:${digest}`);
+  assert.notEqual(MONID_ADAPTER_REVISION, 'sha256:e4d9975d99203b6805480fc8c51b1e748667e5d1f43a585d939c34078254b7e5');
+  const docs = readFileSync(fileURLToPath(new NodeURL('../../../docs/monid-http-adapter.md', import.meta.url)), 'utf8');
+  assert.ok(docs.includes(`| Adapter revision | \`${MONID_ADAPTER_REVISION}\` |`));
+});

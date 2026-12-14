@@ -375,6 +375,12 @@ export const monidToolResultSchema = v.pipe(
       (result.schemaValidation === 'passed' && result.domainValidation === 'passed'),
     'INVALID_MONID_RESULT_ACCEPTANCE',
   ),
+  v.check(
+    (result) =>
+      (result.artifactHash === undefined) ===
+      (result.artifactProvenance === undefined),
+    'INVALID_MONID_RESULT_ARTIFACT',
+  ),
 );
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 

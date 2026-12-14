@@ -7,7 +7,7 @@ describe("circleUserJson path validation", () => {
     const host = {
       fetch: async (input: string) => {
         seen.push(input);
-        return new Response("{}");
+        return new Response("{}", { headers: { "content-type": "application/json" } });
       },
     };
     for (const path of [
@@ -51,5 +51,45 @@ describe("circleUserJson path validation", () => {
     await expect(
       circleUserJson(hostFor('{"data":{"id":"only"}}') as never, { apiKey: "key" }, "/v1/w3s/wallets", "GET", "trace", "CIRCLE_TEST"),
     ).resolves.toEqual({ data: { id: "only" } });
+  });
+
+  it("refuses a provider reply that is not declared JSON", async () => {
+    // The request asks for application/json and the body is decoded as
+    // strict UTF-8 JSON, but the reply's own Content-Type was never
+    // checked: a 200 text/html (or a JSON type declaring a non-UTF-8
+    // charset, or a malformed/repeated parameter) carrying a JSON-shaped
+    // body was trusted as wallet/challenge data, the same parser
+    // differential the CIMD metadata fetch refuses.
+    const hostFor = (contentType?: string) => ({
+      fetch: async () =>
+        new Response(new TextEncoder().encode('{"data":{"id":"only"}}'), {
+          headers: contentType === undefined ? {} : { "content-type": contentType },
+        }),
+    });
+    for (const contentType of [
+      undefined,
+      "text/html",
+      "text/plain; charset=utf-8",
+      "application/json; charset=iso-8859-1",
+      "application/json;; charset=iso-8859-1",
+      "application/json; charset=utf-8; charset=utf-8",
+    ]) {
+      await expect(
+        circleUserJson(hostFor(contentType) as never, { apiKey: "key" }, "/v1/w3s/wallets", "GET", "trace", "CIRCLE_TEST"),
+      ).rejects.toMatchObject({ code: "CIRCLE_TEST" });
+    }
+    for (const contentType of [
+      "application/json",
+      "application/json; charset=utf-8",
+      // Empty parameter positions are valid (RFC 9110 section 5.6.6:
+      // parameters = *( OWS ";" OWS [ parameter ] )).
+      "application/json;; charset=utf-8",
+      "application/json; charset=utf-8;",
+      'Application/JSON; Charset="UTF-8"',
+    ]) {
+      await expect(
+        circleUserJson(hostFor(contentType) as never, { apiKey: "key" }, "/v1/w3s/wallets", "GET", "trace", "CIRCLE_TEST"),
+      ).resolves.toEqual({ data: { id: "only" } });
+    }
   });
 });
