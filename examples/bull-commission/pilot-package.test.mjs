@@ -431,7 +431,7 @@ test('one evidence file cannot be indexed under two refs', async t => {
 
 test('bidi, zero-width and lone-surrogate opaque references are refused', async t => {
   const data = await fixture(t);
-  for (const value of ['repo\u202eevil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil',
+  for (const value of ['repo\u202eevil', 'repo\u2028evil', 'repo\u2029evil', 'repo\u200bevil', 'repo\ud800evil', 'repo\u0085evil',
         'repo\u200eevil', 'repo\u061cevil', 'repo\u2061evil', 'repo\u00adevil', 'repo\ufff9evil',
         'repo\u{e0041}evil', '\u2800', '\u3164']) {
     data.manifest.source.repository = value;
