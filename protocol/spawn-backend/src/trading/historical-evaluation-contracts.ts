@@ -209,6 +209,11 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // The only failed outcome is the bytes-exhausted rewrite,
+  // which clears every completeness flag.
+  if (attempt.outcome === "failed" &&
+    (attempt.comparable || attempt.costs_complete ||
+      attempt.valuation_complete)) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
