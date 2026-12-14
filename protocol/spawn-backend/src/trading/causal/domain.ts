@@ -16,11 +16,12 @@ export const LIMITS = {
 } as const;
 const time = z.number().int().nonnegative().max(8e15);
 // Identifiers and evidence text must contain visible characters: a value
-// of only blank rendering (zero-width, Braille blank, NEL, control or
-// format controls) passes min(1) while naming no chain, mint, record or
-// claim, and distinct blank values render as the same empty label.
+// of only blank rendering (zero-width, Braille blank, NEL, control, format
+// controls or lone combining marks) passes min(1) while naming no chain,
+// mint, record or claim, and distinct blank values render as the same
+// empty label.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 export const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 const id = z

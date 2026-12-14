@@ -69,7 +69,8 @@ describe("causal controls declared permission", () => {
 
   it("refuses a declaration that renders as nothing", () => {
     for (const blank of ["", "   ", "\u200b", "\u2800", "\u0085",
-      "\u0007", "\uFFF9", "\u{13430}"]) {
+      "\u0007", "\uFFF9", "\u{13430}", "\u0301", "\u20d0",
+      "\u06dd", "\u0890"]) {
       const d = dataset(blank);
       expect(() => validateControls(d, registration(d)))
         .toThrow("DECLARED_PERMISSION_REQUIRED");

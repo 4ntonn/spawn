@@ -20,11 +20,11 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",
-      "git_blob_sha1": "5dc0a253189bbd2f85b88738be61ee79ec5f4f50"
+      "git_blob_sha1": "e5c814b7979bd43ccf05927f5a698d4771df79b0"
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/domain.ts",
-      "git_blob_sha1": "1a5107a054f0a6b107cc404b890e52342eb53f66"
+      "git_blob_sha1": "314366932153267d9e5ed9338fb1e40e86b976ae"
     },
     {
       "path": "protocol/spawn-backend/src/trading/contracts.ts",
