@@ -189,11 +189,10 @@ export const historicalAttemptSchema = z.object({
   // ids from a sorted Set. A duplicated balance row would be counted by
   // equity() but collapsed by quantities() on the next advance, and a
   // duplicated charge kind or cluster id double-counts cost/membership.
-  // Balances start from the two registration assets and only the native
-  // fee asset can join them; charges are the venue fee plus at most
-  // four cost kinds (the failed-attempt kind replaces, never adds).
-  if (attempt.balances.length > 3 || attempt.charges.length > 5)
-    return false;
+  // Charges are the venue fee plus at most four cost kinds (the
+  // failed-attempt kind replaces, never adds). Balances stay at the
+  // asset cap: successive native fee assets can each join them.
+  if (attempt.charges.length > 5) return false;
   if (new Set(attempt.balances.map(balance => balance.asset_id)).size !==
     attempt.balances.length) return false;
   if (new Set(attempt.charges.map(charge => charge.kind)).size !==
@@ -649,11 +648,6 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
-      // Final exposures are the cell balances (two registration assets
-      // plus at most the native fee asset) and aggregate charges are
-      // one row per kind across those assets.
-      summary.final_exposures.length <= 3 &&
-      summary.aggregate_charges.length <= 18 &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
