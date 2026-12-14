@@ -73,8 +73,10 @@ USD only. Errors are `{code, message}`. A run object carries `runId` (ULID),
 - **Route precheck (fail closed).** When a qualified route is supplied, the
   run is refused before the transport is called unless the route is
   `qualified`/`enabled`, names the same provider and endpoint as the
-  request, is not revoked, and the requested `maxCost` fits the route
-  price bound. When the request carries no `maxCost`, the route's price
+  request, is not revoked, the current time is inside the inclusive
+  `validFrom..validUntil` window, and the requested `maxCost` fits the route
+  price bound. An unreadable date bound also refuses the run. When the
+  request carries no `maxCost`, the route's price
   bound is used as the bound and is sent to the provider — a run with a
   route never spends unbounded.
 - **Inspect verifies the response identity.** A response naming a different
@@ -135,6 +137,24 @@ A value needing more than 6 decimals is rejected
 A metered rate cannot be bounded per call: the billing bound applies per
 run through `maxCost`, not by comparing the rate against the bound. The raw
 provider price is retained in `rawPrice` for audit.
+
+### Adapter revision
+
+`MONID_ADAPTER_REVISION` identifies the local adapter and its recorded API
+fixtures. Recompute it when either changes. Hash the following bytes with
+SHA-256, in order: the UTF-8 contents of
+`agents/backroom-runtime/src/monid-http-adapter.ts`, with only the 64 hex
+digits in the `MONID_ADAPTER_REVISION` literal replaced by 64 zeroes; one
+NUL byte; then the unchanged bytes of
+`agents/backroom-runtime/tests/fixtures/monid-http-fixtures.json`.
+Prefix the resulting hex digest with `sha256:`. This normalization avoids
+hashing the revision into itself.
+
+The validity-window precheck changes this local revision. The observed API
+date and OpenAPI version remain the same. Existing records qualified under
+the previous adapter revision require reassessment and re-qualification
+before new proposals can be admitted; updating the constant does not
+rewrite those records or their review receipts.
 
 ## Registry (`agents/backroom-runtime/src/monid-endpoint-registry.ts`)
 
@@ -293,7 +313,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:45e282b2cece896bf73e2fab27b07a6d87034b857bc55419d3e7e533c6b866c6` |
+| Adapter revision | `sha256:e4d9975d99203b6805480fc8c51b1e748667e5d1f43a585d939c34078254b7e5` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |

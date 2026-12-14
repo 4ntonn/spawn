@@ -227,6 +227,42 @@ describe("readBullCapabilities cache isolation and duplicate registry guards", (
     expect(result.bridge_pairs).toHaveLength(2);
   });
 
+  it("rejects duplicate registry chain names", async () => {
+    for (const chains of [
+      [
+        { name: "Ethereum", status: "planned" },
+        { name: "Ethereum", status: "planned" },
+      ],
+      [
+        { name: "Ethereum", status: "planned" },
+        { name: "Ethereum", status: "live" },
+      ],
+    ]) {
+      const { registry } = makeFixture();
+      await expect(
+        readBullCapabilities(
+          makeFixture({ "/api/v1": { ...registry, chains } }).read,
+        ),
+      ).rejects.toMatchObject({
+        code: "BULL_CAPABILITIES_UNAVAILABLE",
+        status: 502,
+      });
+    }
+    const { registry } = makeFixture();
+    const result = await readBullCapabilities(
+      makeFixture({
+        "/api/v1": {
+          ...registry,
+          chains: [
+            { name: "Ethereum", status: "planned" },
+            { name: "Base", status: "planned" },
+          ],
+        },
+      }).read,
+    );
+    expect(result.planned_chains).toEqual(["Ethereum", "Base"]);
+  });
+
   it("rejects a self-pair in cross-chain bridge pairs", async () => {
     const registry = makeTwoChainRegistry([
       { a: "solana", b: "solana", status: "live", assets: "USDC only" },

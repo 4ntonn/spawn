@@ -57,6 +57,7 @@ function transportFor(
 }
 
 function route(overrides: Partial<MonidQualifiedRoute> = {}): MonidQualifiedRoute {
+  const now = Date.now();
   return {
     version: MONID_ROUTE_VERSION,
     routeId: 'route-exa-search-01',
@@ -71,8 +72,8 @@ function route(overrides: Partial<MonidQualifiedRoute> = {}): MonidQualifiedRout
     cancelBehavior: 'supported',
     artifactRules: ['artifact:findings'],
     qualificationOwner: 'qualifier-01',
-    validFrom: '2026-12-01T00:00:00.000Z',
-    validUntil: '2027-06-01T00:00:00.000Z',
+    validFrom: new Date(now - 86_400_000).toISOString(),
+    validUntil: new Date(now + 86_400_000).toISOString(),
     lifecycle: 'qualified',
     ...overrides,
   };
@@ -315,6 +316,28 @@ test('run refuses an unqualified route or a bound-breaking maxCost before callin
   );
   assert.equal(result.kind, 'completed');
   assert.equal(calls.length, 1);
+});
+
+test('run refuses a route outside its validity window before calling', async () => {
+  const { transport, calls } = transportFor('run-completed');
+  const adapter = new MonidHttpAdapter(transport);
+  const base = { provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } };
+  // Expired: qualification ended before now.
+  await assert.rejects(
+    () => adapter.run(base, route({ validFrom: '2020-01-01T00:00:00.000Z', validUntil: '2020-06-01T00:00:00.000Z' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  // Not yet valid: qualification starts in the future.
+  await assert.rejects(
+    () => adapter.run(base, route({ validFrom: '2999-01-01T00:00:00.000Z', validUntil: '2999-06-01T00:00:00.000Z' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  // An unparseable bound fails closed instead of never expiring.
+  await assert.rejects(
+    () => adapter.run(base, route({ validUntil: 'not-a-timestamp' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  assert.equal(calls.length, 0);
 });
 
 test('getRun and stop follow the run lifecycle', async () => {
