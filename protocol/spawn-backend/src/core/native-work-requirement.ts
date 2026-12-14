@@ -114,7 +114,13 @@ export const externalToolPort = z
       ),
     request_digest: externalToolPortDigest,
   })
-  .strict();
+  .strict()
+  .superRefine((port, ctx) => {
+    if (!(monidExternalToolPortVersions as readonly string[]).includes(port.requested_version))
+      ctx.addIssue({ code: "custom", path: ["requested_version"], message: "Unknown external-tool port version" });
+    if (!port.supported_versions.includes(port.requested_version))
+      ctx.addIssue({ code: "custom", path: ["supported_versions"], message: "Requested version is not supported" });
+  });
 export type ExternalToolPort = z.infer<typeof externalToolPort>;
 
 /** Negotiate the external-tool port version: accept only a version both sides

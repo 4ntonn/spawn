@@ -46,9 +46,20 @@ function ownObservedHash(seen: unknown): string {
   check(!isArr && desc && desc.enumerable && "value" in desc && typeof desc.value === "string", "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
   return desc.value;
 }
+const SETTLEMENT_REQUEST_FIELDS = ["schema", "order_id", "order_digest", "agreement_id", "kind", "sender", "review_receipt_id", "review_digest", "approval_transaction_hash", "funding_transaction_hash", "unsigned_transaction", "additional_fee_bound_wei", "prior_gas_bound_wei", "settlement_gas_bound_wei", "aggregate_gas_bound_wei", "max_gas_cost_wei", "request_id"];
 function decoded(row: Row): BullBaseSettlementRequest {
   try {
     const request = JSON.parse(row.body) as BullBaseSettlementRequest;
+    const fields = new Set(SETTLEMENT_REQUEST_FIELDS);
+    if (request.kind === "release") {
+      fields.add("attestation_request_id");
+      fields.add("attestation_transaction_hash");
+    } else if (Object.hasOwn(request, "attestation_request_id")) {
+      fields.add("attestation_request_id");
+    }
+    const keys = Object.keys(request);
+    if (keys.length !== fields.size || keys.some((key) => !fields.has(key)))
+      throw Error("invalid request fields");
     const { request_id, ...rest } = request;
     const tx = Transaction.from(request.unsigned_transaction);
     if (request.schema !== "spawn.bull-base-settlement-wallet-request.v1" ||

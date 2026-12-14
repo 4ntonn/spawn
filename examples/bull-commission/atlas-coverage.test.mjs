@@ -155,3 +155,17 @@ test('export refuses to overwrite its input catalogue', t => {
     assert.equal(readFileSync(input, 'utf8'), source);
   }
 });
+
+
+test('self-preloading the atlas still prints one register and an inline import prints none', () => {
+  const target = new URL('./atlas-coverage.mjs', import.meta.url);
+  const direct = run(command);
+  const preloaded = spawnSync(process.execPath, ['--import', target.href, command], { encoding: 'utf8' });
+  assert.equal(preloaded.status, 0, preloaded.stderr);
+  assert.equal(preloaded.stdout, direct.stdout);
+  assert.ok(JSON.parse(preloaded.stdout).rooms.length > 0);
+  const imported = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `const m = await import(${JSON.stringify(target.href)}); process.stdout.write(typeof m.projectBullCatalogue);`, command], { encoding: 'utf8' });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, 'function');
+});

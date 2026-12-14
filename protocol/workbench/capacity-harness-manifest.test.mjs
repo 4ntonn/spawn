@@ -47,6 +47,14 @@ test('runCapacityHarness snapshots competing and list fields once against mutabl
   for (const ok of Object.values(report.checks)) assert.equal(ok, true);
 });
 
+test('runCapacityHarness rejects unknown manifest and competing fields instead of defaulting them', () => {
+  // A typo'd field name must not silently run the default workload and
+  // report a manifest the caller never asked for.
+  assert.throws(() => runCapacityHarness({ sample: 5 }), /HARNESS_MANIFEST/);
+  assert.throws(() => runCapacityHarness({ samples: 1, typo: true }), /HARNESS_MANIFEST/);
+  assert.throws(() => runCapacityHarness({ competing: { a: 2, b: 1, c: 1, d: 1 } }), /HARNESS_MANIFEST/);
+});
+
 test('runCapacityHarness rejects histories whose cumulative admission probes exceed retention', () => {
   // Each checkpoint alone fits (1900 + 100 and 1948 + 100 <= 2048), but the
   // first checkpoint's 100 probes stay retained, so the second checkpoint

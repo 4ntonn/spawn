@@ -62,6 +62,15 @@ export const bullCoverageCatalogue = z
           code: "custom",
           message: "Unknown exchange target in " + item.id,
         });
+      // An exchange direction is a peer direction (the report marks it
+      // requires_peer_receipt): a room naming itself is not a peer, and
+      // counting it inflates the room's peer coverage with a direction
+      // no peer can ever receipt.
+      if (item.exchanges.some((edge) => edge.target === item.id))
+        ctx.addIssue({
+          code: "custom",
+          message: "Exchange target is the room itself in " + item.id,
+        });
     }
   });
 type Room = z.infer<typeof room>;
@@ -203,6 +212,7 @@ async function collectPages<T extends Offer | InstalledOffer>(
   budget: CoverageBudget,
 ): Promise<PageScan<T & { available_slots: number }>> {
   const offers: (T & { available_slots: number })[] = [];
+  const seen = new Map<string, string>();
   let after = "";
   let complete = true;
   for (;;) {
@@ -233,6 +243,17 @@ async function collectPages<T extends Offer | InstalledOffer>(
         complete = false;
         budget.incomplete = true;
       } else if (slots > 0) {
+        // An installed discovery spans different rooms, so a service id is
+        // scoped to its actual installation. Exact repeated snapshots are
+        // harmless page overlap; conflicting snapshots are not one candidate.
+        const identity = JSON.stringify(["room_id" in offer ? offer.room_id : offer.card.room_id, offer.card.service_id]);
+        const observed = hash(offer);
+        const prior = seen.get(identity);
+        if (prior !== undefined) {
+          if (prior !== observed) throw new Error("Invalid Bull discovery response");
+          continue;
+        }
+        seen.set(identity, observed);
         // A host may reuse a mutable directory object between reads. Retain
         // this observation, not a reference to a later publication.
         offers.push({ ...structuredClone(offer), available_slots: slots });
@@ -386,7 +407,24 @@ export async function assessBullRoomCoverage(
       };
       stages: z.infer<typeof bullServiceQualification>["stages"];
     }[] = [];
+    const seenCandidates = new Set<string>();
     for (const { room_id, offer, enrollment_revision } of candidates) {
+      // A directory page may repeat one offer (overlapping pages, a
+      // re-publication mid-census). The repeat is the same candidate, not
+      // a second qualified offer: checking it again would burn the sample
+      // budget and list the same reference twice, as with the repeated
+      // bindings deduped above.
+      const candidateKey = JSON.stringify([
+        room_id,
+        offer.card.service_id,
+        offer.service_revision,
+        enrollment_revision ?? null,
+        hash(offer.card),
+        offer.reviewer_id,
+        offer.qualification_evidence_hash,
+      ]);
+      if (seenCandidates.has(candidateKey)) continue;
+      seenCandidates.add(candidateKey);
       if (!budget.take("maxSamples")) {
         complete = false;
         break;

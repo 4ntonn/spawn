@@ -486,6 +486,19 @@ describe("acceptance validation", () => {
       ).toThrow(code);
     }
 
+    // Two receipts are two-party approval: one approver signing both the
+    // requester and recipient sides (distinct approval ids and nonces, and
+    // a resolver naming that same approver for both sides) is not.
+    expect(() =>
+      validateCommissionAcceptance(
+        accepted,
+        checkedQuote,
+        receipts.map((receipt) => ({ ...receipt, approver_id: "approver_req" })),
+        { ...validCurrent, recipient_approver_id: "approver_req" },
+        now,
+      ),
+    ).toThrow("APPROVAL_REQUIRED");
+
     const manifest = {
       schema_version: "commission_manifest.v1" as const,
       order_id: accepted.order_id,

@@ -618,7 +618,10 @@ describe("Base buyer mandate and original wallet requests", () => {
     });
     const validBound = (BigInt(gas.gas_limit) * BigInt(gas.max_fee_per_gas_wei) + 2000n).toString();
     const corrupt = expect.objectContaining({ code: "BULL_WALLET_REQUEST_CORRUPT", status: 500 });
+    const { request_id: _requestId, ...requestBody } = request;
+    const extraBody = { ...requestBody, signed_bytes: "0xdeadbeef" };
     const cases = [
+      [JSON.stringify({ ...extraBody, request_id: hash(extraBody) }), validBound, signed, original, gas.nonce],
       [JSON.stringify({ ...request, additional_fee_bound_wei: "0" }), validBound, signed, original, gas.nonce],
       [JSON.stringify(request), "0", signed, original, gas.nonce],
       [JSON.stringify(request), validBound, different, original, gas.nonce],

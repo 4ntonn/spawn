@@ -913,7 +913,11 @@ it("bounds offer and sample work and preserves explicit owner withdrawal", async
   let samples = 0;
   const reader: BullCoverageReader = {
     bindings: async () => ["engineering"],
-    page: async () => ({ offers: [listed, listed], next_cursor: null }),
+    // Distinct candidates consume separate sample work; repeated pages of
+    // one exact candidate are deduplicated before sample admission.
+    page: async () => ({ offers: [listed,
+      { ...listed, card: { ...listed.card, service_id: listed.card.service_id + ".second" } },
+    ], next_cursor: null }),
     acceptedQualification: async () => { samples++; return null; },
   };
   const cappedOffers = await assessBullRoomCoverage(catalogue, reader, { maxOffers: 1 });

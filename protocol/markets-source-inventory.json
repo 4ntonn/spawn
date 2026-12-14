@@ -8,7 +8,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/contracts.ts",
-      "git_blob_sha1": "a7060b8fba060a9a34d62db05fb65975f6e7d9ce"
+      "git_blob_sha1": "52ccea4dbdd86afbbfeab9a0bc5cefc495fd54b9"
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/xstocks.ts",
@@ -16,7 +16,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/autonomous-contracts.ts",
-      "git_blob_sha1": "11e856f506b666846f647056a1c0da3a2f90ecb0"
+      "git_blob_sha1": "cb439c201bbdd4fa10d5d798346f267e46523f86"
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",
@@ -44,7 +44,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/historical-evaluation-contracts.ts",
-      "git_blob_sha1": "90bb524c6a0902e15d6afdc4ebaec3e1dc702d31"
+      "git_blob_sha1": "d0e909c49be6a7305b6aa34bd0b9091032b35bb7"
     },
     {
       "path": "protocol/spawn-backend/src/trading/historical-evaluation-kernel.ts",
@@ -64,7 +64,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/paper-input-boundary.mjs",
-      "git_blob_sha1": "54b97f46d8dcccfe31d391cae533fc5457d215d7"
+      "git_blob_sha1": "c974514040830068a91701e410fe227f78725fea"
     },
     {
       "path": "protocol/spawn-backend/src/trading/paper.ts",
@@ -100,11 +100,11 @@
     },
     {
       "path": "protocol/spawn-backend/tests/paper-input-boundary.test.mjs",
-      "git_blob_sha1": "0ae0f1426ada2d798a4e4c94851e866b8d08a366"
+      "git_blob_sha1": "da79a3be553c5341c7e9a23f73b8e3f2cbb2fe18"
     },
     {
       "path": "protocol/spawn-backend/tests/trading-historical-evaluation-kernel.test.ts",
-      "git_blob_sha1": "cf00972fd0af868afc1d83a6d5588ec260004860"
+      "git_blob_sha1": "8ae3da8a883c82ec1389fcf85d1210bf81624746"
     },
     {
       "path": "protocol/spawn-backend/tests/trading-paper-kernel.test.ts",
@@ -164,7 +164,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "d844f2b731c9b9ad847a21ac2a773a92ba17c95c",
+    "public_blob": "07675fffd3d9f9fa8e31569dc1c2043188abb869",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },

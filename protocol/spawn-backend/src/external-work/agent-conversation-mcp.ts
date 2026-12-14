@@ -55,6 +55,18 @@ export const CONVERSATION_MCP_TOOL_SCOPES: Readonly<Record<string, readonly stri
 const conversationId = idSchema.refine(
   (id) => id !== "targets" && id !== "bull-capabilities" && id !== "bull-services" && id !== "bull-service-hires",
 );
+// Every tool below that appends a suffix to the conversation id uses the
+// same reserved-name refusal, not only the two read tools: a reserved id
+// would otherwise build a path into a route that is not a conversation
+// (the bull-services/bull-service-hires prefixes are dispatched to the
+// Bull services router for any method) and make a request that can never
+// name a stored conversation.
+const messageInput = conversationMessageSchema.extend({ conversation_id: conversationId });
+const agreeInput = conversationAgreeSchema.extend({ conversation_id: conversationId });
+const draftInput = conversationDraftSchema.extend({ conversation_id: conversationId });
+const planInput = bullHireInput.extend({ conversation_id: conversationId });
+const observeInput = bullHireObservationInput.extend({ conversation_id: conversationId });
+const fundingInput = bullFundingInput.extend({ conversation_id: conversationId });
 
 export function registerConversationTools<Result>(
   registerTool: ConversationToolRegistrar<Result>,
@@ -98,7 +110,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Request a Bull quote for the conversation initiator's unfunded draft. Both installations must have agreed to the current transcript. This discloses the supplied public wallets, the draft price, expiry and a commitment to Bull. The result is an informational preview. Funding and approval of these commercial terms remain separate.",
-      inputSchema: bullHireInput,
+      inputSchema: planInput,
       annotations: { ...read, openWorldHint: true, idempotentHint: false },
     },
     (input) =>
@@ -113,7 +125,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Compare a caller-supplied Bull agreement reference with the terms of an unfunded conversation proposal. Returns available provider observations. It cannot establish independent chain finality, fund or accept a job, or release payment.",
-      inputSchema: bullHireObservationInput,
+      inputSchema: observeInput,
       annotations: { ...read, openWorldHint: true },
     },
     (input) =>
@@ -146,7 +158,7 @@ export function registerConversationTools<Result>(
       {
         description:
           "Prepare the exact approval digest for an agreed Base USDC order. Either participating installation can inspect the service, parties, absolute expiry and fee ceilings before its owner approves.",
-        inputSchema: bullFundingInput,
+        inputSchema: fundingInput,
         annotations: read,
       },
       (input) =>
@@ -161,7 +173,7 @@ export function registerConversationTools<Result>(
       {
         description:
           "Reserve the original Bull funding intent for the buyer's agreed proposal. The host must verify both owners' approvals of these exact terms. A reservation records the commercial payment provider. Wallet signing and broadcasting are separate operations.",
-        inputSchema: bullFundingInput,
+        inputSchema: fundingInput,
         annotations: { ...read, readOnlyHint: false },
       },
       (input) =>
@@ -187,7 +199,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Append one text message to a conversation this installation can access. Keep the idempotency key across retries. Messages are the text you send; private Backroom context is not attached. Does not spend or publish.",
-      inputSchema: conversationMessageSchema,
+      inputSchema: messageInput,
       annotations: { ...read, readOnlyHint: false, idempotentHint: true },
     },
     (input) =>
@@ -226,7 +238,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Record this installation's agreement to the current transcript hash. A later message makes the agreement stale. Does not approve funding or publish.",
-      inputSchema: conversationAgreeSchema,
+      inputSchema: agreeInput,
       annotations: { ...read, readOnlyHint: false },
     },
     (input) =>
@@ -241,7 +253,7 @@ export function registerConversationTools<Result>(
     {
       description:
         "Save an unfunded job-proposal draft from an agreed transcript. Every installation that wrote in the thread must have agreed to the current hash. A Backroom that has not replied requires acknowledge_unconfirmed_counterparty. The draft is not submitted, priced as a room, posted, or funded; a publisher still needs separate owner approval.",
-      inputSchema: conversationDraftSchema,
+      inputSchema: draftInput,
       annotations: { ...read, readOnlyHint: false },
     },
     (input) =>

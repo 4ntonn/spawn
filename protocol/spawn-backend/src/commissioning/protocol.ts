@@ -267,10 +267,13 @@ export function validateCommissionAcceptance(
   assert(Array.isArray(receipts) && receipts.length === 2, "APPROVAL_REQUIRED", 403);
   const approvals = receipts.map((v) => parse(acceptanceSchema, v));
   const digest = commissionOperationDigest(checkedTerms, checkedQuote);
+  // Two receipts are two-party approval: distinct sides, approval ids and
+  // nonces do not make one approver signing both sides into two parties.
   assert(
     new Set(approvals.map((v) => v.side)).size === 2 &&
       new Set(approvals.map((v) => v.approval_id)).size === 2 &&
-      new Set(approvals.map((v) => v.nonce)).size === 2,
+      new Set(approvals.map((v) => v.nonce)).size === 2 &&
+      new Set(approvals.map((v) => v.approver_id)).size === 2,
     "APPROVAL_REQUIRED",
     403,
   );

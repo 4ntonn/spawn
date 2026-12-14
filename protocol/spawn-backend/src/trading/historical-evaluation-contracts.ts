@@ -213,6 +213,14 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // A retained fill hash needs execution evidence. The byte-limit rewrite
+  // deliberately keeps this evidence while marking the attempt failed/refused.
+  if (attempt.fill_input_hash !== null &&
+    !(((attempt.action === "target" || attempt.action === "reduce") ||
+       (attempt.outcome === "failed" && attempt.action === "refuse" &&
+        attempt.reason === "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED")) &&
+      attempt.actual_delay_ms !== null && attempt.cost_input_hash !== null))
+    return false;
   // causal_input_hash is the feature input when features were computed
   // and the decision valuation otherwise, and features (and any donor)
   // are only computed after that valuation succeeds.
@@ -301,10 +309,12 @@ export const historicalAttemptSchema = z.object({
     (attempt.actual_delay_ms < 1 ||
       attempt.actual_delay_ms >
         attempt.score_at_ms - attempt.decision_at_ms)) return false;
-  // score_at_ms is the decision plus the registration label
-  // horizon, which every registration sets to at least 2000ms.
+  // Registration bounds the label horizon to 2000..60000ms and the
+  // semantic lookback to at most 60000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
+    attempt.feature_at_ms >= attempt.decision_at_ms - 60000 &&
     attempt.score_at_ms >= attempt.decision_at_ms + 2000 &&
+    attempt.score_at_ms <= attempt.decision_at_ms + 60000 &&
     (attempt.donor_at_ms === null ||
       attempt.donor_at_ms < attempt.decision_at_ms) &&
     (attempt.fill_at_ms === null ||
