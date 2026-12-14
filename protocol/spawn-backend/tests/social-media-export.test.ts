@@ -72,6 +72,8 @@ interface Fixture {
   audio?: Audio;
   /** mvhd timescale, which every duration below is in; defaults to 1000. */
   movieTimescale?: number;
+  /** Video tkhd track_ID; defaults to 1. */
+  trackId?: number;
 }
 interface Audio {
   /** elst media_time in audio ticks: the encoder delay the edit skips. */
@@ -96,9 +98,11 @@ interface Audio {
    * to ffmpeg's `mp4a` with an AAC-LC `esds`. The entry's own rate field always
    * says 44.1 kHz; the inspector reads the rate from the `esds`. */
   entry?: { type: string; description?: Buffer };
+  /** Audio tkhd track_ID; defaults to 2. */
+  trackId?: number;
 }
 
-function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE }: Fixture = {}): Uint8Array {
+function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE, trackId = 1 }: Fixture = {}): Uint8Array {
   const duration = SAMPLES * SAMPLE_TICKS;
   // The video track's duration in movie ticks: 2 seconds.
   const videoDuration = (duration * movieTimescale) / TIMESCALE;
@@ -136,7 +140,7 @@ function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE }: Fixtu
   );
   const tkhd = box(
     "tkhd",
-    u32(1 /* enabled */, 0, 0, 1, 0, videoDuration),
+    u32(1 /* enabled */, 0, 0, trackId, 0, videoDuration),
     u32(0, 0, 0, 0),
     u32(...MATRIX),
     u32(WIDTH << 16, HEIGHT << 16),
@@ -191,7 +195,7 @@ function mp4({ edit, ctts, audio, audioCtts, movieTimescale = TIMESCALE }: Fixtu
         "trak",
         box(
           "tkhd",
-          u32(3 /* enabled, in movie */, 0, 0, 2, 0, audio.trackDuration ?? segment),
+          u32(3 /* enabled, in movie */, 0, 0, audio.trackId ?? 2, 0, audio.trackDuration ?? segment),
           u32(0, 0, 0, 0),
           u32(...MATRIX),
           u32(0, 0),
@@ -661,5 +665,29 @@ describe("MP4 audio edit-list measurement", () => {
       "SOCIAL_MEDIA_INVALID",
       422,
     );
+  });
+});
+
+describe("MP4 track identity", () => {
+  it("refuses a zero track_ID", () => {
+    refusal(mp4({ trackId: 0 }), "SOCIAL_MEDIA_INVALID", 422);
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, trackId: 0 } }),
+      "SOCIAL_MEDIA_INVALID",
+      422,
+    );
+  });
+
+  it("refuses two tracks sharing one track_ID", () => {
+    // track_ID is how references name a track (ISO/IEC 14496-12); the
+    // audio track reusing the video track's ID leaves that name ambiguous.
+    refusal(
+      mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, trackId: 1 } }),
+      "SOCIAL_MEDIA_INVALID",
+      422,
+    );
+    expect(
+      inspectGeneratedMediaBytes(mp4({ edit: { mediaTime: 0 }, audio: { delay: AUDIO_PRIMING, trackId: 7 } })),
+    ).toEqual(MEASURED);
   });
 });

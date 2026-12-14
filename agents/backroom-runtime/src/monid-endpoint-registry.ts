@@ -433,6 +433,18 @@ function sunsetPassed(record: MonidQualifiedEndpointRecord, nowMs: number): bool
   return sunsetAt !== undefined && Date.parse(sunsetAt) <= nowMs;
 }
 
+function assertFreshInspectionMatches(
+  record: MonidQualifiedEndpointRecord,
+  fresh: MonidInspectedEndpoint,
+): void {
+  if (fresh.providerId !== record.providerId || fresh.endpointId !== record.endpointId) {
+    throw new MonidAdapterError(
+      'MONID_REGISTRY_MISMATCH',
+      'Monid fresh inspection does not name the record endpoint.',
+    );
+  }
+}
+
 /**
  * The qualified endpoint registry. Records are plain validated JSON, so a
  * registry can be serialized, stored, and re-parsed without losing the
@@ -486,7 +498,7 @@ export class MonidEndpointRegistry {
     if (input.billingBounds.maxCostMinor !== route.priceBound.maxCostMinor) {
       throw new MonidAdapterError('MONID_REGISTRY_MISMATCH', 'Monid billing bound does not match the route price bound.');
     }
-    if (inspected.price.pricing === 'fixed' && BigInt(inspected.price.amountMinor) > BigInt(input.billingBounds.maxCostMinor)) {
+    if ((inspected.price.pricingType === 'PER_CALL' || inspected.price.pricingType === 'PER_RESULT') && BigInt(inspected.price.amountMinor) > BigInt(input.billingBounds.maxCostMinor)) {
       throw new MonidAdapterError('MONID_REGISTRY_PRICE_EXCEEDS_BOUND', 'Monid fixed price exceeds the route price bound.');
     }
     // The review receipt is verified, not trusted: it must be well-formed,
@@ -597,6 +609,7 @@ export class MonidEndpointRegistry {
     fresh: MonidInspectedEndpoint,
     nowMs: number = Date.now(),
   ): MonidDriftAssessment {
+    assertFreshInspectionMatches(record, fresh);
     const details: string[] = [];
     let drift: MonidDriftKind = 'none';
     if (record.adapterRevision !== this.adapterRevision) {

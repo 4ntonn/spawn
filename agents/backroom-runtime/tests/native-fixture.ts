@@ -73,7 +73,9 @@ export async function syntheticGatewayResponse(input: SyntheticGatewayRequest): 
     tool = { name: 'native_summarize_v1', arguments: { text: 'inside harness' } };
   } else if (scenario === 'delegate' && priorRoot === 0) {
     tool = { name: 'task', arguments: { agent: 'bounded-inspector', prompt: 'inside delegate' } };
-  } else if ((scenario === 'compaction' || scenario === 'overflow') && priorRoot < 4) {
+  // Threshold compaction runs after a settled turn: finish after two long
+  // reads while the successful prompt still fits the model context window.
+  } else if ((scenario === 'compaction' && priorRoot < 2) || (scenario === 'overflow' && priorRoot < 4)) {
     if (scenario === 'overflow' && priorRoot === 2) {
       const responseText = JSON.stringify({
         id: providerId, error: { code: 'context_length_exceeded', message: 'synthetic overflow' },
@@ -224,7 +226,9 @@ export class SyntheticNativeAuthority implements NativeAuthority {
     requireCondition(['fixture_doc', 'fixture_long_doc'].includes(request.evidence_ref), 'NATIVE_EVIDENCE_NOT_AUTHORIZED');
     const output: NativeReadResult = { version: 'spawn.native-read-result.v1', operation_id: request.operation_id,
       evidence_ref: request.evidence_ref,
-      text: request.evidence_ref === 'fixture_long_doc' ? 'sealed evidence '.repeat(1500) : 'sealed native evidence' };
+      // Keep the third synthetic prompt below 16,384 tokens but above Flue's
+      // compaction threshold; an oversized successful usage record is invalid.
+      text: request.evidence_ref === 'fixture_long_doc' ? 'sealed evidence '.repeat(1400) : 'sealed native evidence' };
     this.store.set(key, output);
     if (work.scenario === 'tool_lost_ack') await new Promise(resolve => setTimeout(resolve, 25_000));
     return response(output);

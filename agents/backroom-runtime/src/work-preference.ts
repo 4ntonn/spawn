@@ -22,6 +22,10 @@ export function assertPreferenceTask(task: string): void {
   requireCondition(typeof task === 'string' && task.isWellFormed() && visibleText(task),
     'NATIVE_PREFERENCE_TASK_INVALID');
   requireCondition(task.length <= 32_768, 'NATIVE_PREFERENCE_TASK_TOO_LARGE');
+  // One visible character is the smallest possible preference. Refuse an
+  // impossible envelope before the authority pins intent or releases text.
+  const smallest = canonicalJson({ task, work_preference: { kind: 'preference', authority: 'context_only', text: 'x' } });
+  requireCondition(smallest.length <= 32_768, 'NATIVE_PREFERENCE_TASK_TOO_LARGE');
 }
 
 export function preferenceTaskMessage(task: string, text: string, pin: AcceptedWorkPreference): string {

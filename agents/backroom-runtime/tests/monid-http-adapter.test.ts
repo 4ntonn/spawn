@@ -651,3 +651,14 @@ test('inspect refuses a docUrl that is not a host-naming https URL', async () =>
   const inspected = await new MonidHttpAdapter(transport).inspect('exa', '/search');
   assert.equal(inspected.docUrl, docUrl);
 });
+
+test('canonicalJson charges number leaves at their encoded length', () => {
+  let dag: unknown = [1.7976931348623157e308];
+  for (let i = 0; i < 18; i++) dag = [dag, dag];
+  assert.throws(
+    () => canonicalJson(dag),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+  assert.equal(canonicalJson({ b: [1, null, true, false], a: 1.5 }),
+    '{"a":1.5,"b":[1,null,true,false]}');
+});

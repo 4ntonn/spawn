@@ -140,13 +140,15 @@ provider price is retained in `rawPrice` for audit.
 
 ### Adapter revision
 
-`MONID_ADAPTER_REVISION` identifies the local adapter and its recorded API
-fixtures. Recompute it when either changes. Hash the following bytes with
+`MONID_ADAPTER_REVISION` identifies the local adapter, its shared contracts
+(including endpoint-path validation), and its recorded API fixtures.
+Recompute it when any of these changes. Hash the following bytes with
 SHA-256, in order: the UTF-8 contents of
 `agents/backroom-runtime/src/monid-http-adapter.ts`, with only the 64 hex
 digits in the `MONID_ADAPTER_REVISION` literal replaced by 64 zeroes; one
-NUL byte; then the unchanged bytes of
-`agents/backroom-runtime/tests/fixtures/monid-http-fixtures.json`.
+NUL byte; the UTF-8 contents of
+`agents/backroom-runtime/src/monid-contracts.ts`; one NUL byte; then the
+unchanged bytes of `agents/backroom-runtime/tests/fixtures/monid-http-fixtures.json`.
 Prefix the resulting hex digest with `sha256:`. This normalization avoids
 hashing the revision into itself.
 
@@ -313,7 +315,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:16c728ef9732e441e522952894bff26698e7644a41dcade3a19306a7006ecf54` |
+| Adapter revision | `sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |

@@ -67,7 +67,16 @@ const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const time = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(Number.MAX_SAFE_INTEGER));
 const moneyMinor = v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,15})$/));
-const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+// Short text is prose a reviewer reads (semantic acceptance, output
+// semantics, rationale, dispatch claim): a blank-rendering-only value
+// names nothing yet passed minLength(1). Refuse it with the same set
+// sibling contracts use (contracts.ts / work-preference.ts); format
+// characters embedded in visible prose still pass.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max),
+  v.check(value => value.isWellFormed() && value.replace(BLANK_RENDERING, '').length > 0,
+    'MONID_TEXT_NOT_VISIBLE'));
 // Effect lists name a set of the five classes: downstream checks are
 // membership tests, defaultProfileForRoom deduplicates with a Set, and
 // unavailableCapabilities reports one row per stage entry, so a duplicate
@@ -201,21 +210,52 @@ export const monidStageRequirementSchema = v.strictObject({
   semanticAcceptance: shortText(1024),
   allowedEffects: effectClassSet,
   deadlineMs: time,
-  budgetPolicy: v.strictObject({
-    kind: v.picklist(['none', 'bounded']),
-    maxCostMinor: v.optional(moneyMinor),
-  }),
+  budgetPolicy: v.pipe(
+    v.strictObject({
+      kind: v.picklist(['none', 'bounded']),
+      maxCostMinor: v.optional(moneyMinor),
+    }),
+    v.check(
+      (policy) => (policy.kind === 'bounded') === (policy.maxCostMinor !== undefined),
+      'INVALID_MONID_BUDGET_POLICY',
+    ),
+  ),
   reviewer: identifier,
   continuationPoint: identifier,
   contribution: monidContributionSchema,
 });
 export type MonidStageRequirement = v.InferOutput<typeof monidStageRequirementSchema>;
 
+/**
+ * An endpoint path as Monid reports it (for example `/search` or
+ * `/users/{id}`). Segments are safe path characters only: no `..`, no empty
+ * segments, no query string or fragment, no absolute URL. Every Monid
+ * boundary carries `endpointId` in this grammar — discovered/inspected
+ * endpoints, review receipts, registry records and run requests — and
+ * qualify/run compare a route's endpointId against that path, so the route
+ * schema must accept the same grammar or no parsed route can ever qualify.
+ */
+export function isValidMonidEndpointPath(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  if (value.length < 1 || value.length > 200) return false;
+  if (!value.startsWith('/')) return false;
+  if (value.includes('?') || value.includes('#') || value.includes('\\')) return false;
+  const segments = value.slice(1).split('/');
+  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) return false;
+  return segments.every((segment) => /^[A-Za-z0-9._~{}-]+$/.test(segment));
+}
+const endpointPath = v.pipe(
+  v.string(),
+  v.minLength(1),
+  v.maxLength(200),
+  v.check((value: string) => isValidMonidEndpointPath(value), 'INVALID_MONID_ENDPOINT_PATH'),
+);
+
 /** A qualified tool route: endpoint identity, semantics, bounds and validity. */
 export const monidQualifiedRouteSchema = v.strictObject({
   version: v.literal(MONID_ROUTE_VERSION),
   routeId: identifier,
-  endpointId: identifier,
+  endpointId: endpointPath,
   providerId: identifier,
   adapterRevision: digest,
   inspectedMetadataDigest: digest,
@@ -251,7 +291,7 @@ export const monidRoomRouteBindingSchema = v.strictObject({
 export type MonidRoomRouteBinding = v.InferOutput<typeof monidRoomRouteBindingSchema>;
 
 /** A room's versioned capability profile. */
-export const monidRoomCapabilityProfileSchema = v.strictObject({
+const monidRoomCapabilityProfileObject = v.strictObject({
   version: v.literal(MONID_PROFILE_VERSION),
   profileId: identifier,
   sourceDefinitionHash: digest,
@@ -288,6 +328,17 @@ export const monidRoomCapabilityProfileSchema = v.strictObject({
   continuationPoint: identifier,
   supersedes: v.optional(digest),
 });
+export const monidRoomCapabilityProfileSchema = v.pipe(
+  monidRoomCapabilityProfileObject,
+  v.check(
+    (profile) =>
+      profile.stageRequirements.every(
+        (requirement) =>
+          requirement.workflowRevision === profile.workflowRevision,
+      ),
+    'MONID_STAGE_WORKFLOW_REVISION_MISMATCH',
+  ),
+);
 export type MonidRoomCapabilityProfile = v.InferOutput<typeof monidRoomCapabilityProfileSchema>;
 
 /** A model-authored tool proposal: an untrusted plan, never authority. */
@@ -360,21 +411,29 @@ export const monidToolResultSchema = v.pipe(
 export type MonidToolResult = v.InferOutput<typeof monidToolResultSchema>;
 
 /** A financial receipt: authenticated billing disposition for one original. */
-export const monidToolReceiptSchema = v.strictObject({
-  version: v.literal(MONID_RECEIPT_VERSION),
-  receiptId: identifier,
-  accountRef: identifier,
-  tenantRef: identifier,
-  runId: identifier,
-  originalId: identifier,
-  liabilityMinor: moneyMinor,
-  disposition: v.picklist(['estimated', 'provisional', 'final']),
-  currency: v.literal('USD'),
-  units: moneyMinor,
-  refundMinor: v.optional(moneyMinor),
-  disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8))),
-  reservationReconciliation: v.strictObject({ reservationRef: identifier, reconciled: v.boolean() }),
-});
+export const monidToolReceiptSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_RECEIPT_VERSION),
+    receiptId: identifier,
+    accountRef: identifier,
+    tenantRef: identifier,
+    runId: identifier,
+    originalId: identifier,
+    liabilityMinor: moneyMinor,
+    disposition: v.picklist(['estimated', 'provisional', 'final']),
+    currency: v.literal('USD'),
+    units: moneyMinor,
+    refundMinor: v.optional(moneyMinor),
+    disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8))),
+    reservationReconciliation: v.strictObject({ reservationRef: identifier, reconciled: v.boolean() }),
+  }),
+  v.check(
+    (receipt) =>
+      receipt.refundMinor === undefined ||
+      BigInt(receipt.refundMinor) <= BigInt(receipt.liabilityMinor),
+    'INVALID_MONID_RECEIPT_REFUND',
+  ),
+);
 export type MonidToolReceipt = v.InferOutput<typeof monidToolReceiptSchema>;
 
 export function parseRoomCapabilityProfile(raw: unknown): MonidRoomCapabilityProfile {
@@ -420,7 +479,8 @@ export type MonidExecutableCheck =
  * Decide whether a route may execute for one room and stage right now.
  * Fails closed: any unknown version, any unqualified/disabled/expired/revoked
  * route, any binding mismatch, any room binding not yet enabled or expired, any effect outside
- * the stage's allowance or the profile's room-level ceiling, a malformed
+ * the stage's allowance or the profile's room-level ceiling, a route price
+ * bound above the stage's budget policy, a malformed
  * clock, or a missing stage requirement means "not executable". A model
  * proposal, catalog entry, role name or room template is never consulted
  * here and can never enable a route: only a qualified route plus an enabled
@@ -482,6 +542,9 @@ export function isRouteExecutableForRoom(
     return { executable: false, reason: 'MONID_STAGE_REQUIREMENT_DUPLICATE' };
   }
   const requirement = matches[0]!;
+  if (requirement.workflowRevision !== profile.workflowRevision) {
+    return { executable: false, reason: 'MONID_STAGE_WORKFLOW_REVISION_MISMATCH' };
+  }
   const forbidden = route.effectClasses.filter(
     (effect) => !requirement.allowedEffects.includes(effect) || !profile.allowedEffects.includes(effect),
   );
@@ -490,6 +553,23 @@ export function isRouteExecutableForRoom(
   }
   if (!(nowMs >= Date.parse(route.validFrom) && nowMs <= Date.parse(route.validUntil))) {
     return { executable: false, reason: 'MONID_ROUTE_EXPIRED' };
+  }
+  // Operational readiness includes funding: the route's price bound must fit
+  // the stage's budget policy. 'none' is a zero budget, so only a free route
+  // executes; 'bounded' caps the price at maxCostMinor, inclusive. Amounts
+  // are compared as BigInt so a 16-digit minor amount never loses precision.
+  // A record built without the parser (a 'bounded' policy with no bound, or
+  // an amount moneyMinor would refuse) fails closed instead of throwing or
+  // being read leniently by BigInt.
+  const moneyValue = (value: unknown): bigint | undefined =>
+    typeof value === 'string' && /^(0|[1-9][0-9]{0,15})$/.test(value)
+      ? BigInt(value) : undefined;
+  const priceMinor = moneyValue(route.priceBound.maxCostMinor);
+  const policy = requirement.budgetPolicy;
+  const budgetMinor = policy.kind === 'none' && policy.maxCostMinor === undefined
+    ? 0n : policy.kind === 'bounded' ? moneyValue(policy.maxCostMinor) : undefined;
+  if (priceMinor === undefined || budgetMinor === undefined || priceMinor > budgetMinor) {
+    return { executable: false, reason: 'MONID_BUDGET_EXCEEDED' };
   }
   return { executable: true };
 }

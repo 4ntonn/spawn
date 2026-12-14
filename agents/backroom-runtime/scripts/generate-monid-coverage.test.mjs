@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadAtlas, renderCoverageMarkdown } from './generate-monid-coverage.mjs';
+import { contributionForStage, effectsForEvidence, loadAtlas, renderCoverageMarkdown } from './generate-monid-coverage.mjs';
 
 const script = fileURLToPath(new URL('./generate-monid-coverage.mjs', import.meta.url));
 const atlas = fileURLToPath(new URL('../../../backrooms/catalogue/bull-atlas.v1.json', import.meta.url));
@@ -56,6 +56,17 @@ test('preloading the generator does not suppress the intended CLI invocation', (
   assert.equal(readFileSync(output, 'utf8'), expected);
 
   assert.equal(readFileSync(doc, 'utf8'), originalBefore);
+});
+
+test('unknown evidence kinds and contributors fail instead of being silently reclassified', () => {
+  assert.throws(() => effectsForEvidence('vidio'), /unknown evidence kind: vidio/);
+  assert.throws(() => contributionForStage({ contributor: 'humna' }), /unknown contributor: humna/);
+  assert.equal(contributionForStage({ contributor: 'human' }), 'human-supplied');
+  assert.equal(contributionForStage({ contributor: 'agent' }), 'required');
+  // A typo outside the sample room must also fail generation.
+  const mutated = loadAtlas(atlas);
+  mutated.rooms[1].stages[0].evidence = 'vidio';
+  assert.throws(() => renderCoverageMarkdown(mutated), /unknown evidence kind: vidio/);
 });
 
 test('importing the generator from an inline caller does not regenerate the coverage doc', () => {

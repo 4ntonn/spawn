@@ -30,12 +30,19 @@ export function effectsForEvidence(evidence) {
     case 'video':
       return ['artifact'];
     default:
-      return ['read'];
+      // An unknown kind is a typo'd atlas entry, not text evidence:
+      // defaulting to ['read'] would understate the stage's required
+      // effects in the generated coverage doc.
+      throw new Error(`unknown evidence kind: ${evidence}`);
   }
 }
 
 export function contributionForStage(stage) {
-  return stage.contributor === 'human' ? 'human-supplied' : 'required';
+  if (stage.contributor === 'human') return 'human-supplied';
+  if (stage.contributor === 'agent') return 'required';
+  // Anything else is a typo'd atlas entry; calling it 'required' would
+  // claim an automation obligation nobody authored.
+  throw new Error(`unknown contributor: ${stage.contributor}`);
 }
 
 export function coverageSummary(atlas) {
@@ -71,6 +78,14 @@ export function roomStageRows(room) {
 }
 
 export function renderCoverageMarkdown(atlas) {
+  // Only the sample room's rows are rendered below, so validate every
+  // stage's evidence kind and contributor up front: a typo anywhere in
+  // the atlas must fail generation, not slip into the summary counts.
+  for (const room of atlas.rooms ?? [])
+    for (const stage of room.stages ?? []) {
+      effectsForEvidence(stage.evidence);
+      contributionForStage(stage);
+    }
   const summary = coverageSummary(atlas);
   const sample = atlas.rooms.find((room) => room.id === 'FIELDNOTE-26') ?? atlas.rooms[0];
   const rows = roomStageRows(sample);

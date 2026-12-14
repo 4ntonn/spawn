@@ -71,6 +71,11 @@ const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
+// The URL parser strips tab/CR/LF anywhere in the URL and replaces a lone
+// surrogate with U+FFFD, so either one in a route (including its query)
+// would silently dispatch a different request than the caller named.
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 export interface PublisherClientOptions {
   binding: {
     fetch(request: Request): Promise<Response>;
@@ -218,9 +223,7 @@ export class PublisherClient {
     }
     if (bytes.length < 32 || !this.config.issuer || !this.config.audience)
       throw new PublisherFailure("SOCIAL_SIGNING_KEY_UNCONFIGURED", 503);
-    const now = this.now();
-    if (!Number.isSafeInteger(now) || now <= 0 || now > 8.64e15)
-      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    const now = this.nowMs();
     const issued = Math.floor(now / 1000);
     // Tenant = verified project, subject = verified SPAWN owner. Browser never sets either.
     const value =
@@ -252,6 +255,25 @@ export class PublisherClient {
       expiresAtSeconds: issued + TOKEN_LIFETIME_SECONDS,
     };
   }
+  private nowMs(): number {
+    let now: unknown;
+    try {
+      if (typeof this.now !== "function")
+        throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+      now = this.now();
+    } catch (error) {
+      if (error instanceof PublisherFailure) throw error;
+      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    }
+    if (
+      typeof now !== "number" ||
+      !Number.isSafeInteger(now) ||
+      now <= 0 ||
+      now > 8.64e15
+    )
+      throw new PublisherFailure("SOCIAL_CLOCK_INVALID", 500);
+    return now;
+  }
   async request<T>(
     scope: SocialScope,
     path: string,
@@ -267,6 +289,9 @@ export class PublisherClient {
     if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 30000)
       throw new PublisherFailure("SOCIAL_TIMEOUT_INVALID", 500);
     if (
+      typeof path !== "string" ||
+      /[\t\r\n]/.test(path) ||
+      LONE_SURROGATE.test(path) ||
       !path.startsWith("/v1/") ||
       path.includes("#") ||
       path.includes("\\") ||
@@ -311,7 +336,7 @@ export class PublisherClient {
         const minted = await this.mintToken(scope);
         await input.guard();
         const remainingSeconds =
-          minted.expiresAtSeconds - Math.floor(this.now() / 1000);
+          minted.expiresAtSeconds - Math.floor(this.nowMs() / 1000);
         if (remainingSeconds > TOKEN_FRESHNESS_MARGIN_SECONDS) {
           freshToken = minted.token;
           break;

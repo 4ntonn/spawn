@@ -9,6 +9,11 @@ export function cloneStructured<T>(value: T, code: string): T {
 }
 // TextEncoder, and so the on-chain borsh string, writes a lone surrogate as U+FFFD.
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+// Unicode RGI flag tag sequences (UTS #51, Annex C). Explicit strings keep
+// the SDK's ES2022/browser target; Unicode-set /v regexes require ES2024.
+const SUBDIVISION_FLAGS = ['gbeng', 'gbsct', 'gbwls'].map(region =>
+  '\u{1f3f4}' + [...region].map(char => String.fromCodePoint(0xe0000 + char.charCodeAt(0))).join('') + '\u{e007f}');
+
 export function validateText(value: unknown, maxBytes: number, code: string, { zeroWidth = 'refuse', allowLoneSurrogate = false }: { zeroWidth?: 'refuse' | 'visible' | 'stored'; allowLoneSurrogate?: boolean } = {}): asserts value is string {
   // Zero-width format characters are invisible, and trim() does not remove
   // U+200B, so a name of only U+200B passes the non-empty check above yet
@@ -18,22 +23,34 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
   // Free text (a proposal reason) is not a name: Thai, Khmer or Japanese
   // prose carries U+200B word breaks. 'visible' allows them in new free text
   // as long as visible text remains, like a mod description (mods/check.mjs).
+// The strip must cover the whole blank-rendering set (default-ignorable
+  // format characters plus the blank fillers, as requireVisibleText does)
+  // and the interlinear annotation anchors U+FFF9-U+FFFB and Egyptian
+  // hieroglyph format controls U+13430-U+1343F, none of which trim() removes:
+  // a reason made only of them would otherwise pass as "visible text".
   // 'stored' re-reads text written before this rule existed (#1048): it
   // applies the old rule unchanged, so an entry the old writer stored, even
   // one of only U+200B, never makes its whole ledger unreadable.
   const zeroWidthOk = typeof value === 'string' && (
     zeroWidth === 'stored' ? true
-      : zeroWidth === 'visible' ? value.replace(/[\u200b\u2060\ufeff]/gu, '').trim().length > 0
-      : !/[\u200b\u2060\ufeff]/u.test(value));
+      : zeroWidth === 'visible' ? value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0
+    : !/[\u200b\u2060\ufeff]/u.test(value));
   // U+2028/U+2029 are line/paragraph separators (Zl/Zp), not controls or
   // format characters, so the regex below let them through: a new token
   // name like "Neon\u2028Karaoke" rendered on two lines on the token page
   // and in wallets, the single-line display spoof mods/check.mjs refuses
   // for mod names. New single-line text only ('refuse' mode): 'stored'
   // re-reads and 'visible' free text keep the old rule.
+  // Complete subdivision flag emoji contain tag format characters that
+  // are essential to their visible identity. Exempt recognized sequences
+  // in the validation copy, while refusing stray/incomplete invisible tags.
+  const formatOk = typeof value === 'string' && (
+    zeroWidth !== 'refuse' || !/(?![\u200c\u200d])\p{Cf}/u.test(
+      SUBDIVISION_FLAGS.reduce((text, flag) => text.replaceAll(flag, ''), value),
+    ));
   const lineSeparatorOk = typeof value === 'string' && (
     zeroWidth !== 'refuse' || !/[\u2028\u2029]/u.test(value));
-  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && lineSeparatorOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
+  requireCondition(typeof value === 'string' && value.length > 0 && value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value) && zeroWidthOk && formatOk && lineSeparatorOk && (allowLoneSurrogate === true || !LONE_SURROGATE.test(value)) && new TextEncoder().encode(value).length <= maxBytes, code);
 }
 // U+200C/U+200D and the other default-ignorable format characters render as
 // nothing on their own, as do the blank fillers outside that property
@@ -48,7 +65,13 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
 // so they survived this strip set: a description made only of them passed
 // requireVisibleText yet displays blank. Same gap mods/check.mjs and
 // backrooms/check.mjs closed for their visible-text rules.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
+// Mn/Me combining marks are the same: a lone mark (U+0301, U+20D0) has no
+// base character to render on, so a name, symbol or description made only
+// of marks passed requireVisibleText yet displays blank. Stripping marks
+// from the validation copy leaves the base letters of real text standing,
+// the lone-mark rule backrooms/check.mjs and the clipper caption guard
+// apply.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
 export function requireVisibleText(value: string, code: string): void {
   requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
 }
