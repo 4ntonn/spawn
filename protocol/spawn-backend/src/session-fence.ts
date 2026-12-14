@@ -259,6 +259,12 @@ export class WorkspaceSessionFence {
       500,
     );
     const raw = parsed as FenceRow;
+    assert(
+      Object.keys(raw).sort().join(",") ===
+        "activation_id,binding,epoch,revocation,state",
+      "SESSION_FENCE_CORRUPT",
+      500,
+    );
     const binding = storedValue(() => sessionBinding(raw.binding));
     assert(
       binding.session_ref === ref &&
