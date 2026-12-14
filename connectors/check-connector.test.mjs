@@ -920,6 +920,8 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
     'Pay\u202Eyal',
     'A\u2066gent',
     'A\u0085gent',
+    'A\u2028gent',
+    'A\u2029gent',
     'A\ud800gent',
     'A\udc00gent',
     '\u200b',
