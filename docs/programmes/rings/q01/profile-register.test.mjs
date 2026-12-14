@@ -119,6 +119,15 @@ function cases(register,schema,validate){
   ready(x);
   x.profiles[0].implementation_owner = "\u200b\u2800";
  }, false);
+ test("a lone combining mark is not an assigned owner", x => {
+  ready(x);
+  x.profiles[0].implementation_owner = "\u0301";
+ }, false);
+ test("an enclosing mark alone is not a reviewer", x => {
+  ready(x);
+  x.profiles[0].reviewer = "\u20d0";
+  for (const e of x.evidence) e.reviewer = "\u20d0";
+ }, false);
  test("an invisible suffix cannot disguise an unassigned role binding", x => {
   ready(x);
   x.profiles[0].roles[0].binding = "unassigned\u00ad";
