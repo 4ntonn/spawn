@@ -689,6 +689,35 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.match(headerOnlyWebp.stderr, /preview\.webp: preview image must be a WebP file/);
     rmSync(join(modDir, "preview.webp"));
     const profilePng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"); const profileChunk = (type, data) => { const chunk = Buffer.alloc(12 + data.length); chunk.writeUInt32BE(data.length, 0); chunk.write(type, 4, "ascii"); data.copy(chunk, 8); return chunk; }; const iccpData = (name, method, profile) => Buffer.concat([Buffer.from(name, "latin1"), Buffer.from([0, method]), profile]); const iccp = profileChunk("iCCP", iccpData("profile", 0, Buffer.from([0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x62, 0x60]))); const sbit = profileChunk("sBIT", Buffer.from([8, 8, 8, 8])); const withChunks = (...chunks) => Buffer.concat([profilePng.subarray(0, 33), ...chunks, profilePng.subarray(33)]); const profileAfterIdat = (chunk) => Buffer.concat([profilePng.subarray(0, profilePng.length - 12), chunk, profilePng.subarray(profilePng.length - 12)]); for (const [label, png, status] of [["iCCP and sBIT before IDAT", withChunks(iccp, sbit), 0], ["duplicate iCCP", withChunks(iccp, iccp), 1], ["iCCP after IDAT", profileAfterIdat(iccp), 1], ["iCCP empty name", withChunks(profileChunk("iCCP", iccpData("", 0, Buffer.from([1])))), 1], ["iCCP method 1", withChunks(profileChunk("iCCP", iccpData("profile", 1, Buffer.from([1])))), 1], ["iCCP no profile", withChunks(profileChunk("iCCP", iccpData("profile", 0, Buffer.alloc(0)))), 1], ["duplicate sBIT", withChunks(sbit, sbit), 1], ["sBIT after IDAT", profileAfterIdat(sbit), 1], ["sBIT wrong length", withChunks(profileChunk("sBIT", Buffer.from([8, 8]))), 1], ["sBIT zero", withChunks(profileChunk("sBIT", Buffer.from([8, 8, 8, 0]))), 1], ["sBIT over bit depth", withChunks(profileChunk("sBIT", Buffer.from([9, 8, 8, 8]))), 1], ["over-long iCCP after IDAT", Buffer.concat([profilePng.subarray(0, profilePng.length - 12), Buffer.from([0, 0, 0, 100]), Buffer.from("iCCP", "ascii"), Buffer.alloc(4), profilePng.subarray(profilePng.length - 12)]), 1]]) { writeFileSync(join(modDir, "preview.png"), png); const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" }); assert.equal(result.status, status, label + ": " + result.stderr); rmSync(join(modDir, "preview.png")); } // PNG signature + IHDR + IEND, with no IDAT chunk, carries no image data.
+    // Text chunks and sPLT open with a 1-79 byte printable Latin-1 keyword
+    // and a null separator; the sibling PNG validator refuses malformed
+    // ones, so a preview carrying e.g. a zTXt compression method no decoder
+    // can inflate must not pass here either.
+    const textData = (keyword, body) => Buffer.concat([Buffer.from(keyword, "latin1"), Buffer.from([0]), body]);
+    const splt = profileChunk("sPLT", textData("palette", Buffer.from([8, 255, 0, 0, 255, 0, 1])));
+    for (const [label, png, status] of [
+      ["tEXt valid", withChunks(profileChunk("tEXt", textData("Comment", Buffer.from("hello", "latin1")))), 0],
+      ["tEXt no separator", withChunks(profileChunk("tEXt", Buffer.from("Commenthello", "latin1"))), 1],
+      ["tEXt keyword over 79 bytes", withChunks(profileChunk("tEXt", textData("k".repeat(80), Buffer.from("x", "latin1")))), 1],
+      ["tEXt keyword trailing space", withChunks(profileChunk("tEXt", textData("Comment ", Buffer.from("x", "latin1")))), 1],
+      ["zTXt method 1", withChunks(profileChunk("zTXt", textData("Comment", Buffer.from([1, 0x78])))), 1],
+      ["zTXt no compressed text", withChunks(profileChunk("zTXt", textData("Comment", Buffer.from([0])))), 1],
+      ["iTXt flag 2", withChunks(profileChunk("iTXt", textData("Comment", Buffer.concat([Buffer.from([2, 0, 0, 0]), Buffer.from("x", "latin1")])))), 1],
+      ["iTXt missing translated terminator", withChunks(profileChunk("iTXt", textData("Comment", Buffer.concat([Buffer.from([0, 0]), Buffer.from("en", "latin1"), Buffer.from([0]), Buffer.from("unterminated", "latin1")])))), 1],
+      ["iTXt invalid UTF-8 text", withChunks(profileChunk("iTXt", textData("Comment", Buffer.concat([Buffer.from([0, 0, 0, 0]), Buffer.from([0xff, 0xfe])])))), 1],
+      ["iTXt valid", withChunks(profileChunk("iTXt", textData("Comment", Buffer.concat([Buffer.from([0, 0]), Buffer.from("en", "latin1"), Buffer.from([0, 0]), Buffer.from("héllo", "utf8")])))), 0],
+      ["sPLT depth 7", withChunks(profileChunk("sPLT", textData("palette", Buffer.from([7, 1, 2, 3, 4, 5, 6])))), 1],
+      ["sPLT ragged entries", withChunks(profileChunk("sPLT", textData("palette", Buffer.from([8, 1, 2, 3])))), 1],
+      ["sPLT valid", withChunks(splt), 0],
+      ["sPLT duplicate name", withChunks(splt, splt), 1],
+      ["sPLT after IDAT", profileAfterIdat(splt), 1],
+      ["tEXt after IDAT valid", profileAfterIdat(profileChunk("tEXt", textData("Comment", Buffer.from("late", "latin1")))), 0],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], { encoding: "utf8" });
+      assert.equal(result.status, status, label + ": " + result.stderr);
+      rmSync(join(modDir, "preview.png"));
+    }
     const validPng = Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
@@ -1507,8 +1536,9 @@ test("CLI rejects a preview PNG whose chunks do not end at the closing IEND", ()
     );
     const beforeIend = validPng.subarray(0, validPng.length - 12);
     const iend = validPng.subarray(validPng.length - 12);
-    // Zero-length tEXt chunk (length, type, CRC).
-    const textChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Well-formed tEXt chunk: keyword "k", null separator, text "v"
+    // (the walk does not verify ancillary CRCs).
+    const textChunk = Buffer.from([0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x6b, 0, 0x76, 0, 0, 0, 0]);
     // Each file keeps a real IDAT and a closing IEND, so only the bytes
     // the chunk walk cannot account for before that IEND can refuse it.
     for (const [name, png] of [
@@ -1567,9 +1597,11 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
-    // Zero-length tEXt chunk (length, type, CRC); the walk does not verify
-    // ancillary CRCs, it only steps over chunk headers to find the IDAT.
-    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Zero-length private ancillary chunk (length, type, CRC); the walk
+    // does not verify ancillary CRCs, it only steps over chunk headers to
+    // find the IDAT. (A zero-length tEXt would be malformed: text chunks
+    // open with a keyword and null separator.)
+    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x70, 0x72, 0x56, 0x74, 0, 0, 0, 0]);
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([
