@@ -340,6 +340,24 @@ class RepeatedJobIdTest(unittest.TestCase):
         self.assertEqual(response.content["error"], "CANCELLED")
         self.assertEqual(stopped, ["fc-race"])
 
+    def test_repeat_import_cancel_retries_the_call_stop(self):
+        # The stop is best-effort and swallows failures, so a repeat
+        # cancel must retry it, as the job cancel does. Gating the stop
+        # on winning the terminal record meant the second cancel -- the
+        # only retry a caller has -- never stopped a still-running
+        # import, which then ran to its timeout uploading an unwanted
+        # result.
+        stopped = self._record_stops()
+        asyncio.run(self.routes[("POST", "/v1/imports")](_Request("/v1/imports", _import_body())))
+        cancel = self.routes[("POST", "/v1/imports/{job_id}/cancel")]
+        for _ in range(2):
+            response = asyncio.run(
+                cancel("srcimport_abc", _Request("/v1/imports/srcimport_abc/cancel", b""))
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content["error"], "CANCELLED")
+        self.assertEqual(stopped, ["fc-1", "fc-1"])
+
     def test_cancelling_a_finished_job_does_not_stop_its_call(self):
         stopped = self._record_stops()
         asyncio.run(self.routes[("POST", "/v1/jobs")](_Request("/v1/jobs", _job_body())))
