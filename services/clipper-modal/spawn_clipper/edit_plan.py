@@ -234,7 +234,10 @@ def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,
         # casefold, not lower: caseless matching must equate "STRASSE" with
         # "straße" and final sigma with sigma, or valid manifests are rejected.
         comparable = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-        if comparable(" ".join(value["text"] for value in plan["captions"])) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
+        # Captions may be listed out of order (see _cues); words are sequential.
+        # Compare both in time order, not listing order.
+        ordered_captions = sorted(plan["captions"], key=lambda cue: (cue["from_ms"], cue["to_ms"]))
+        if comparable(" ".join(value["text"] for value in ordered_captions)) != comparable(" ".join(value["text"] for value in plan["caption_words"])):
             _invalid()
         if any(
             not any(
