@@ -328,6 +328,11 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  // policy targets the fixed 5000 bps for every arm except
+  // training-average-exposure, whose target is the frozen fit's.
+  if (cell.arm !== "training-average-exposure" &&
+    cell.attempts.some(attempt => attempt.action === "target" &&
+      attempt.target_weight_bps !== 5000)) return false;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
       cell.partition_input_hash === null && cell.initial_equity === null;
