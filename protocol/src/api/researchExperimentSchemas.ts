@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { workflowTagKey } from "./contentWorkflowSchemas";
 
-export const RESEARCH_EXPERIMENT_LIMITS = {
+export const RESEARCH_EXPERIMENT_LIMITS = Object.freeze({
   recordBytes: 1_048_576,
   conditions: 32,
   tasks: 2_000,
@@ -9,25 +9,25 @@ export const RESEARCH_EXPERIMENT_LIMITS = {
   attempts: 4_000,
   resources: 8_000,
   endpoints: 24,
-} as const;
+} as const);
 
-export const RESEARCH_CLAIMS = [
+export const RESEARCH_CLAIMS = Object.freeze([
   "transfer", "revision", "durability", "autonomy", "sustainability", "participation",
-] as const;
-export const RESEARCH_CONTROLS = [
+] as const);
+export const RESEARCH_CONTROLS = Object.freeze([
   "returning_room", "shared_repository", "parallel_nonsharing", "no_memory",
   "raw_transcript", "ordinary_retrieval", "v0_learner",
-] as const;
-export const RESEARCH_MATCHING_DIMENSIONS = [
+] as const);
+export const RESEARCH_MATCHING_DIMENSIONS = Object.freeze([
   "model_versions", "tool_versions", "information", "schedule", "total_compute",
   "review_and_selection", "human_help",
-] as const;
-export const RESEARCH_RESOURCE_CATEGORIES = [
+] as const);
+export const RESEARCH_RESOURCE_CATEGORIES = Object.freeze([
   "generation", "coordination", "review", "retrieval", "proof", "storage", "human", "other",
-] as const;
-export const RESEARCH_EVIDENCE_CLASSES = [
+] as const);
+export const RESEARCH_EVIDENCE_CLASSES = Object.freeze([
   "synthetic", "local_chain", "native_execution", "real_provider", "production_serving",
-] as const;
+] as const);
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 // trim().min(1) alone accepts text made only of blank-rendering fillers
