@@ -7,6 +7,7 @@ import { Wallet } from "ethers/wallet";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hash } from "../src/common";
 import { BullFundedOrderStore, type BullOrder, type BullFundedTerms } from "../src/external-work/bull-funded-order";
+import type { BullBaseRpc } from "../src/external-work/bull-base-funding";
 import { BullBaseBuyerWalletJournal, type BullBaseBuyerMandate } from "../src/external-work/bull-base-buyer-wallet";
 import { BullBaseSettlementWalletJournal, type BullBaseSettlementMandate } from "../src/external-work/bull-base-settlement-wallet";
 import { terms, quote } from "./bull-base-signed-fixtures";
@@ -169,5 +170,58 @@ describe("durable direct Base Bull settlement", () => {
       "other-order", terms.payer, gas.nonce, "{}");
     expect(() => buyer.prepare(id, "approve", gas, quote, "2000", buyerMandate)).toThrow("BULL_WALLET_NONCE_RESERVED");
     expect(buyer.read(id, "approve")).toBeNull();
+  });
+  it("rejects prototype-inherited or accessor transaction hashes and non-callable RPC in observe()", async () => {
+    await fund();
+    journal.prepare(id, "refund", terminalGas, "7000", mandate);
+    const signed = await journal.sign(id, mandate);
+
+    const inheritedRpc: BullBaseRpc = async (method) => {
+      if (method === "eth_chainId") return "0x2105";
+      if (method === "eth_getTransactionByHash") return Object.create({ hash: signed });
+      throw Error("unexpected");
+    };
+    await expect(journal.observe(id, inheritedRpc)).rejects.toMatchObject({
+      code: "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      status: 409,
+    });
+
+    let getterRan = false;
+    const getterRpc: BullBaseRpc = async (method) => {
+      if (method === "eth_chainId") return "0x2105";
+      if (method === "eth_getTransactionByHash") {
+        return {
+          get hash() {
+            getterRan = true;
+            return signed;
+          },
+        };
+      }
+      throw Error("unexpected");
+    };
+    await expect(journal.observe(id, getterRpc)).rejects.toMatchObject({
+      code: "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      status: 409,
+    });
+    expect(getterRan).toBe(false);
+
+    const nonEnumRpc: BullBaseRpc = async (method) => {
+      if (method === "eth_chainId") return "0x2105";
+      if (method === "eth_getTransactionByHash") {
+        const obj = {};
+        Object.defineProperty(obj, "hash", { value: signed, enumerable: false });
+        return obj;
+      }
+      throw Error("unexpected");
+    };
+    await expect(journal.observe(id, nonEnumRpc)).rejects.toMatchObject({
+      code: "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      status: 409,
+    });
+
+    await expect(journal.observe(id, null as unknown as BullBaseRpc)).rejects.toMatchObject({
+      code: "BULL_BASE_CHAIN_REQUIRED",
+      status: 409,
+    });
   });
 });

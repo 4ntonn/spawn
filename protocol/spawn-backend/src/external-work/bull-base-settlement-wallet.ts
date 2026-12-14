@@ -33,6 +33,17 @@ type Row = {
 function check(ok: unknown, code: string): asserts ok {
   assert(ok, code, 409);
 }
+function ownObservedHash(seen: unknown): string {
+  check(seen !== null && typeof seen === "object" && !Array.isArray(seen), "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(seen, "hash");
+  } catch {
+    check(false, "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  }
+  check(desc && desc.enumerable && "value" in desc && typeof desc.value === "string", "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  return desc.value;
+}
 function decoded(row: Row): BullBaseSettlementRequest {
   try {
     const request = JSON.parse(row.body) as BullBaseSettlementRequest;
@@ -208,9 +219,10 @@ export class BullBaseSettlementWalletJournal {
   async observe(id: string, rpc: BullBaseRpc) {
     const { row } = this.must(id);
     if (!row.tx_hash) return { transaction_hash: null, observed: false };
+    check(typeof rpc === "function", "BULL_BASE_CHAIN_REQUIRED");
     check(await rpc("eth_chainId", []) === "0x2105", "BULL_BASE_CHAIN_REQUIRED");
     const seen = await rpc("eth_getTransactionByHash", [row.tx_hash]);
-    check(seen === null || (typeof seen === "object" && "hash" in seen && seen.hash === row.tx_hash),
+    check(seen === null || ownObservedHash(seen) === row.tx_hash,
       "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
     return { transaction_hash: row.tx_hash, observed: seen !== null };
   }
