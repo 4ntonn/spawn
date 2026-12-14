@@ -21,13 +21,14 @@ const service = z
   .max(160)
   .regex(/^[a-z0-9][a-z0-9._-]*(?![\s\S])/);
 const reference = z.string().regex(/^inquiry_[a-f0-9]{32}$/);
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const brief = z
   .string()
   .min(1)
   .max(2048)
   .refine(
     (s) =>
-      s.trim().length > 0 &&
+      s.replace(BLANK_RENDERING, "").trim().length > 0 &&
       bytes(s) <= 4096 &&
       noSecrets(s) &&
       !/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/.test(s),
