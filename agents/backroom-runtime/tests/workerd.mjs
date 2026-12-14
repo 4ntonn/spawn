@@ -183,11 +183,17 @@ try {
     await post('/read', { ref, submissionId: first.submissionId }, 409);
     assert.deepEqual((await snapshot(ref)).gateway, before.gateway);
   });
-  await check('lost admission acknowledgment across separate durable objects', async () => {
-    const binding = await configure('lost_ack');
+  await check('lost admission acknowledgment recovered after expiry across durable objects', async () => {
+    const binding = await configure('lost_ack', 'lost_ack', undefined, 1500);
     await post('/send', { ref: binding.binding_ref }, 409);
     const intent = (await snapshot(binding.binding_ref)).intent;
     assert.ok(intent);
+    // Let the original finish, then restart with the deadline already expired.
+    // The retry must read the durable admission without replaying dispatch.
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, binding.deadline_ms - Date.now() + 50)));
+    const beforeRecovery = await snapshot(binding.binding_ref);
+    assert.equal(beforeRecovery.effects.length, 1);
+    assert.equal(beforeRecovery.receipt, undefined);
     await runtime.dispose();
     runtime = start();
     await runtime.ready;
@@ -197,6 +203,14 @@ try {
     assert.deepEqual(state.intent, intent);
     assert.equal(state.effects.length, 1);
     assert.equal(state.receipt.submissionId, receipt.submissionId);
+    assert.deepEqual(state.effects, beforeRecovery.effects);
+    assert.deepEqual(state.gateway, beforeRecovery.gateway);
+    const fresh = await configure('fresh_expired', 'text', undefined, -1000);
+    const refused = await post('/send', { ref: fresh.binding_ref }, 409);
+    assert.equal(refused.error, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
+    const untouched = await snapshot(fresh.binding_ref);
+    assert.equal(untouched.intent, undefined);
+    assert.equal(untouched.effects.length, 0);
   });
   for (const scenario of ['read', 'harness', 'two_summaries', 'delegate']) {
     await check(`${scenario} through native provider and versioned tools`, async () => {

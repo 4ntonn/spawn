@@ -1,4 +1,5 @@
 'use agent';
+import { nativeAdmissionRecoveryExtension } from '../admission-recovery-cloudflare.ts';
 import * as v from 'valibot';
 import { useInitialData, useModel } from '@flue/runtime';
 import { NATIVE_RESEARCH_MODEL, NATIVE_RESEARCH_PROVIDER } from '../native-research-contract.ts';
@@ -17,3 +18,5 @@ export function NativeResearch() {
 NativeResearch.agentName = 'spawn-native-research-v2';
 NativeResearch.initialData = initialData;
 NativeResearch.durability = { maxAttempts: 3, timeoutMs: 60_000 };
+
+export const cloudflare = nativeAdmissionRecoveryExtension('spawn-native-research-v2');

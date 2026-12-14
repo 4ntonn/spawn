@@ -1,3 +1,4 @@
+import { existingAdmission, type NativeAdmissionRecovery } from './admission-recovery.ts';
 import * as v from 'valibot';
 import { assertPreferenceTask, preferenceTaskMessage } from './work-preference.ts';
 import {
@@ -30,8 +31,9 @@ function hasMethods(value: unknown, methods: readonly string[]): boolean {
 export class NativeRuntimeBridge {
   private native: NativeAuthority;
   private conversation: (id: string) => RuntimeConversation;
+  private readonly recoverAdmission?: NativeAdmissionRecovery;
 
-  constructor(native: NativeAuthority, conversation: (id: string) => RuntimeConversation) {
+  constructor(native: NativeAuthority, conversation: (id: string) => RuntimeConversation, recoverAdmission?: NativeAdmissionRecovery) {
     requireCondition(
       hasMethods(native, ['resolveWork', 'prepareDispatch', 'recordAdmission', 'readAdmission', 'stop']),
       'NATIVE_AUTHORITY_UNAVAILABLE',
@@ -39,6 +41,7 @@ export class NativeRuntimeBridge {
     requireCondition(typeof conversation === 'function', 'NATIVE_CONVERSATION_UNAVAILABLE');
     this.native = native;
     this.conversation = conversation;
+    this.recoverAdmission = recoverAdmission;
   }
 
   private openConversation(id: string): RuntimeConversation {
@@ -57,6 +60,28 @@ export class NativeRuntimeBridge {
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
     const intent = await bindingIdentity(binding);
     const pin = binding.work_preference;
+    const recoverExpired = async (): Promise<NativeDispatchReceipt> => {
+      const readPreferenceAdmission = pin ? this.native.readPreferenceAdmission : undefined;
+      if (pin) requireCondition(typeof readPreferenceAdmission === 'function', 'NATIVE_PREFERENCE_AUTHORITY_REQUIRED');
+      const recorded = await existingAdmission(() => pin
+        ? Reflect.apply(readPreferenceAdmission!, this.native, [structuredClone(intent), structuredClone(pin)])
+        : this.native.readAdmission(binding.binding_ref), 'NATIVE_ADMISSION_NOT_RECORDED');
+      if (recorded) return recorded;
+      const recovered = await this.recoverAdmission?.({ binding_ref: intent.binding_ref, binding_hash: intent.binding_hash,
+        conversation_id: intent.conversation_id, delivery_key: intent.delivery_key });
+      requireCondition(recovered, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
+      const receipt = v.parse(receiptSchema, recovered);
+      if (pin) {
+        const current = await existingAdmission(() => Reflect.apply(readPreferenceAdmission!, this.native,
+          [structuredClone(intent), structuredClone(pin)]), 'NATIVE_ADMISSION_NOT_RECORDED');
+        if (current) requireCondition(current.submissionId === receipt.submissionId && current.uid === receipt.uid &&
+          current.acceptedAt === receipt.acceptedAt, 'NATIVE_SUBMISSION_MISMATCH');
+      }
+      await this.native.recordAdmission(structuredClone(intent), structuredClone(receipt));
+      return receipt;
+    };
+    // Expiry prevents a fresh delivery; it must not hide an existing original.
+    if (Date.now() >= binding.deadline_ms) return recoverExpired();
     // Validate the conversation handle before any authority side-effect: a
     // failed send must not leave a prepared intent with no dispatch behind.
     const conversation = this.openConversation(intent.conversation_id);
@@ -73,6 +98,8 @@ export class NativeRuntimeBridge {
     } else {
       await this.native.prepareDispatch(structuredClone(intent));
     }
+    // Preparation may have outlived the deadline. Only read recovery is legal now.
+    if (Date.now() >= binding.deadline_ms) return recoverExpired();
     const receipt = v.parse(receiptSchema, await conversation.dispatch({
       message,
       initialData: { binding_ref: binding.binding_ref, binding_hash: intent.binding_hash,

@@ -13,7 +13,8 @@ import type { NativeResearchSelector } from './native-research-contract.ts';
 export class BackroomRuntime extends WorkerEntrypoint<RuntimeEnv> {
   private bridge(): NativeRuntimeBridge {
     if (!this.env?.NATIVE_WORK) throw new Error('NATIVE_AUTHORITY_UNAVAILABLE');
-    return new NativeRuntimeBridge(this.env.NATIVE_WORK, id => init(Backroom, { id }));
+    return new NativeRuntimeBridge(this.env.NATIVE_WORK, id => init(Backroom, { id }),
+      async intent => this.env.FLUE_SPAWN_BACKROOM_V1_AGENT?.getByName(intent.conversation_id).recoverNativeAdmission(intent) ?? null);
   }
 
   send(bindingRef: string) { return this.bridge().send(bindingRef); }
@@ -25,7 +26,8 @@ export class BackroomRuntime extends WorkerEntrypoint<RuntimeEnv> {
 export class NativeResearchRuntime extends WorkerEntrypoint<RuntimeEnv> {
   private bridge(): NativeResearchBridge {
     if (!this.env?.NATIVE_RESEARCH) throw new Error('NATIVE_RESEARCH_AUTHORITY_UNAVAILABLE');
-    return new NativeResearchBridge(this.env.NATIVE_RESEARCH, id => init(NativeResearch, { id }));
+    return new NativeResearchBridge(this.env.NATIVE_RESEARCH, id => init(NativeResearch, { id }),
+      async intent => this.env.FLUE_SPAWN_NATIVE_RESEARCH_V2_AGENT?.getByName(intent.conversation_id).recoverNativeAdmission(intent) ?? null);
   }
   send(selector: NativeResearchSelector) { return this.bridge().send(selector); }
   read(selector: NativeResearchSelector) { return this.bridge().read(selector); }

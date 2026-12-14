@@ -10,7 +10,7 @@ The runtime owns the conversation and the tool loop. SPAWN's backend stays the a
 
 The boundary is the `NativeAuthority` port in [`src/contracts.ts`](src/contracts.ts):
 
-- `prepareDispatch` durably records the original intent before Flue is contacted. `recordAdmission` binds the receipt idempotently, so a lost acknowledgement is recovered by sending the same command and key.
+- `prepareDispatch` durably records the original intent before Flue is contacted. `recordAdmission` binds the receipt idempotently. Before expiry, retries use the same command and key. After expiry, the bridges read an existing native receipt or recover the exact durable Flue admission without redispatching. A fresh expired binding cannot prepare or enqueue work.
 - `executeModel` journals and funds one original operation before any provider call. Its key binds the work, command, actor, call site and exact wire bytes. A repeated call recovers the original result instead of spending again; a model request hash alone is never a spending identity.
 - The runtime checks the original response hashes before showing text or tool calls to Flue. Flue's own usage costs are informational only.
 
@@ -19,6 +19,7 @@ Other rules the code enforces:
 - The only model provider is the native service binding in `src/provider.ts`. No environment credentials, default provider or outbound provider fetch.
 - `src/app.ts` serves no public route. `BackroomRuntime` is a named Worker entrypoint for a private service binding.
 - Separate commands always get separate conversations, so Flue can't merge independently funded work.
+- The read-only recovery adapter is qualified against pinned Flue 2.3.0 submission storage and its frozen keyed-delivery format. Re-run the workerd persistence gate when upgrading Flue; a lookup never creates or repairs a submission.
 - Keep `Backroom.agentName`, its SQLite class migration, the runtime version and in-flight tool contracts stable. Add a new version instead of changing what retained work means.
 - The agents have no shell or filesystem. The bounded delegate only sees the text it is given and can't approve delivery.
 
