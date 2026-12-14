@@ -575,7 +575,8 @@ export const historicalInferenceSchema = z.object({
     return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
       value.reason === null && value.results.every(result => result.status === "descriptive");
   return value.contrast_index === HISTORICAL_FAMILY.length && value.replicate === 0 &&
-    value.reason !== null && value.results.some(result => result.status === "unavailable");
+    value.reason === "HISTORICAL_COMPLETE_FAMILY_UNAVAILABLE" &&
+    value.results.some(result => result.status === "unavailable");
 });
 export type HistoricalInference = z.infer<typeof historicalInferenceSchema>;
 
