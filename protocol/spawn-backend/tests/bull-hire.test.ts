@@ -312,9 +312,10 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
     for (const patch of [
       { amountRaw: "1" },
       { quoteExpiresAt: 1 },
-      // Past the safe-integer range the expiry cannot name an exact
-      // second; it must refuse like the sibling planner schema instead
-      // of presenting the quote as valid until an unrepresentable time.
+      // Regression coverage: past the safe-integer range the expiry
+      // cannot name an exact second. The locked Zod .int() already
+      // refuses it; pin that so a schema change cannot silently
+      // present the quote as valid until an unrepresentable time.
       { quoteExpiresAt: Number.MAX_SAFE_INTEGER + 1 },
       { termsHash: "changed" },
       { agreement: "changed" },
@@ -327,6 +328,27 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
       );
       await expect(f.route()).rejects.toThrow("BULL_HIRE_QUOTE_MISMATCH");
     }
+  });
+  it("refuses a quote whose feeUsd is not finite", async () => {
+    const f = fixture();
+    // Regression coverage: JSON text 1e999 decodes to Infinity, which
+    // would serialize back as fee_usd: null in the preview. The reply
+    // is decoded by parseCommissioningJson, whose number check already
+    // refuses non-finite values before quoteSchema sees them; pin that
+    // refusal so the fee can never reach the preview non-finite.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, init) => {
+        const quote = provider(url, init);
+        return new Response(
+          JSON.stringify(quote).replace('"feeUsd":0.13', '"feeUsd":1e999'),
+          { headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    await expect(f.route()).rejects.toThrow(
+      "BULL_HIRE_PLANNER_UNAVAILABLE",
+    );
   });
   it("refuses a quote carrying two amountRaw values", async () => {
     const f = fixture();
