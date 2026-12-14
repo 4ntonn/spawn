@@ -156,9 +156,11 @@ export const researchSourceSchema = z.object({
   account_authentication: z.literal("unqualified_fixture"), destination_profile_id: z.literal("fixture_local_observation_v1"),
   operation_id: z.literal("read_authored_observation_v1"), producer_policy_hash: researchHash,
   request_hash: researchHash, receipt_id: researchId.nullable(), rights_hash: researchHash,
-  rights_version: z.number().int().positive(), source_universe: z.array(researchId).max(16),
-  source_universe_hash: researchHash, gaps: z.array(visibleText(256)).max(16),
-  exclusions: z.array(visibleText(256)).max(16),
+  rights_version: z.number().int().positive(),
+  source_universe: z.array(researchId).max(16).refine(v => new Set(v).size === v.length),
+  source_universe_hash: researchHash,
+  gaps: z.array(visibleText(256)).max(16).refine(v => new Set(v).size === v.length),
+  exclusions: z.array(visibleText(256)).max(16).refine(v => new Set(v).size === v.length),
 }).strict();
 export const trustedResearchRecordSchema = z.object({
   version: z.literal("spawn.trusted-research-record.v1"), scope, dataset_id: researchId,
