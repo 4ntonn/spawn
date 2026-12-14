@@ -6,7 +6,7 @@ import { z } from "zod";
 import { hasVisibleText } from "./visibleText";
 import { characterRequest } from "./characterMediaSchemas";
 
-export const CREATOR_LIMITS = {
+export const CREATOR_LIMITS = Object.freeze({
   nodes: 8,
   generations: 4,
   clips: 4,
@@ -16,7 +16,7 @@ export const CREATOR_LIMITS = {
   outputBytes: 64 * 1024 * 1024,
   captions: 32,
   definitionBytes: 32_768,
-} as const;
+} as const);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/);
 const externalId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
