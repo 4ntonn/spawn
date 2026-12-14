@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, rows, type SqlLike } from "../common";
 import {
   parsePlatformSeedConfiguration,
   type PlatformRoomSeedConfiguration,
@@ -139,7 +139,17 @@ export class PlatformRoomDirectoryStore {
         "PLATFORM_DIRECTORY_IDENTITY_CONFLICT",
         409,
       );
-    } else
+    } else {
+      const roomOwner = rows<{ identity_key: string }>(
+        this.sql,
+        "SELECT identity_key FROM platform_room_directory WHERE room_id=?",
+        p.projection.room_id,
+      );
+      assert(
+        roomOwner.length === 0,
+        "PLATFORM_DIRECTORY_IDENTITY_CONFLICT",
+        409,
+      );
       this.sql.exec(
         "INSERT INTO platform_room_directory(namespace,identity_key,room_id,owner_hash,publication_id,projection_hash,body) VALUES(?,?,?,?,?,?,?)",
         packet.catalogue_id,
@@ -150,6 +160,7 @@ export class PlatformRoomDirectoryStore {
         p.projection_hash,
         JSON.stringify(p.projection),
       );
+    }
     return {
       publication_id: p.publication_id,
       projection_hash: p.projection_hash,
@@ -163,7 +174,13 @@ export class PlatformRoomDirectoryStore {
       this.configured.packet.catalogue_id,
       hash(this.configured.operator),
     ).map((row) => {
-      const parsed = projectionSchema.safeParse(JSON.parse(row.body));
+      let body: unknown;
+      try {
+        body = JSON.parse(row.body);
+      } catch {
+        throw new DomainError("PLATFORM_DIRECTORY_CORRUPT", 500);
+      }
+      const parsed = projectionSchema.safeParse(body);
       assert(
         parsed.success && hash(parsed.data) === row.projection_hash,
         "PLATFORM_DIRECTORY_CORRUPT",
