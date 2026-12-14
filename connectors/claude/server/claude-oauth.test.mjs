@@ -750,6 +750,45 @@ test("the cache never outlives the shortest or a malformed max-age", async () =>
   assert.equal(await resolveTwice('private="Set-Cookie, max-age=86400', 0), 2);
 });
 
+test("the cache honours an Expires lifetime when no max-age is sent", async () => {
+  const base = Date.UTC(2026, 11, 14, 12, 0, 0);
+  const resolveTwice = async (headers, secondAt) => {
+    let clock = base;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = base + secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  const expiresIn = (ms) => new Date(base + ms).toUTCString();
+  assert.equal(await resolveTwice({ expires: expiresIn(-1000) }, 0), 2);
+  assert.equal(await resolveTwice({ expires: expiresIn(0) }, 0), 2);
+  for (const expires of ["0", "not-a-date", ""]) {
+    assert.equal(await resolveTwice({ expires }, 0), 2, expires);
+  }
+  assert.equal(await resolveTwice({ expires: expiresIn(120_000) }, 0), 1);
+  assert.equal(await resolveTwice({ expires: expiresIn(120_000) }, 121_000), 2);
+  assert.equal(await resolveTwice({ expires: expiresIn(30_000) }, 29_000), 1);
+  assert.equal(await resolveTwice({ expires: expiresIn(30_000) }, 31_000), 2);
+  assert.equal(await resolveTwice({ expires: expiresIn(600_000), age: "570" }, 29_000), 1);
+  assert.equal(await resolveTwice({ expires: expiresIn(600_000), age: "570" }, 31_000), 2);
+  assert.equal(
+    await resolveTwice({ "cache-control": "max-age=600", expires: expiresIn(-1000) }, 0),
+    1,
+  );
+  assert.equal(
+    await resolveTwice({ "cache-control": "max-age=600", expires: expiresIn(-1000) }, 601_000),
+    2,
+  );
+});
+
 test("concurrent resolutions share one in-flight metadata fetch", async () => {
   // The authorize and token endpoints are reachable without a session, and
   // resolving a CIMD client_id fetches claude.ai. Without single-flight, a
