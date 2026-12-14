@@ -7,28 +7,28 @@ import {
 } from "./trusted-research-contracts";
 
 export const HISTORICAL_IMPLEMENTATION = "historical-evaluation-kernel.v4";
-export const HISTORICAL_ARMS = ["sentiment-flow", "price-flow-only", "quote-residual",
-  "delayed-residual", "earlier-semantic-donor", "training-average-exposure"] as const;
+export const HISTORICAL_ARMS = Object.freeze(["sentiment-flow", "price-flow-only", "quote-residual",
+  "delayed-residual", "earlier-semantic-donor", "training-average-exposure"] as const);
 export type HistoricalArm = typeof HISTORICAL_ARMS[number];
-export const HISTORICAL_STRESSES = [
-  { id: "fee1-min-delay500", fee_multiplier: 1, minimum_delay_ms: 500 },
-  { id: "fee2-min-delay2000", fee_multiplier: 2, minimum_delay_ms: 2000 },
-] as const;
+export const HISTORICAL_STRESSES = Object.freeze([
+  Object.freeze({ id: "fee1-min-delay500", fee_multiplier: 1, minimum_delay_ms: 500 } as const),
+  Object.freeze({ id: "fee2-min-delay2000", fee_multiplier: 2, minimum_delay_ms: 2000 } as const),
+] as const);
 export const HISTORICAL_LIMITS = Object.freeze({
   cells: 48, decisions: 64, samples: 32, assets: 8, record_bytes: 8192,
   attempt_bytes: 3072, inference_bytes: 384 * 1024, refusal_bytes: 16 * 1024,
   slot_bytes: 2 * 1024 * 1024, total_work: 20_000_000, chunk_work: 4096,
   replicates: 1999, tail_size: 52, minimum_units: 20,
 });
-export const HISTORICAL_FIXED_RISK = {
+export const HISTORICAL_FIXED_RISK = Object.freeze({
   target_weight_bps: 5000, max_position_bps: 6000, max_order_bps: 2500,
-  daily_turnover_bps: 10000, daily_loss_bps: 500, minimum_order_value: { numerator: "25", denominator: "1" },
+  daily_turnover_bps: 10000, daily_loss_bps: 500, minimum_order_value: Object.freeze({ numerator: "25", denominator: "1" } as const),
   max_spread_bps: 100, max_impact_bps: 100, max_slippage_bps: 50, max_all_in_cost_bps: 100,
-} as const;
-export const HISTORICAL_FIXED_SUCCESS = {
-  minimum_coverage_bps: 10000, minimum_mean_effect: { numerator: "1", denominator: "10000" },
+} as const);
+export const HISTORICAL_FIXED_SUCCESS = Object.freeze({
+  minimum_coverage_bps: 10000, minimum_mean_effect: Object.freeze({ numerator: "1", denominator: "10000" } as const),
   drawdown_rule: "sentiment-not-worse-than-every-control", family_rule: "all-ten-final-contrasts",
-} as const;
+} as const);
 export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
   HISTORICAL_ARMS.slice(1).map(control => `${stress.id}:sentiment-flow-minus-${control}`));
 
