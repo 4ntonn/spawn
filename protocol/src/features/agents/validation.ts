@@ -1,4 +1,7 @@
 import type { CreateAgentInput, ModelRoute } from "../../api/types";
+import { hasVisibleText } from "../../api/visibleText";
+
+const tokenPrice = /^\d+(?:\.\d+)?$/;
 export const utf8Bytes = (text: string) =>
   new TextEncoder().encode(text).length;
 export function modelUsable(model: ModelRoute) {
@@ -8,9 +11,12 @@ export function modelUsable(model: ModelRoute) {
     model.authorized !== false &&
     model.configured !== false &&
     model.available !== false &&
-    model.pricing_version !== null &&
-    model.input_micro_usd_per_token !== null &&
-    model.output_micro_usd_per_token !== null
+    typeof model.pricing_version === "string" &&
+    hasVisibleText(model.pricing_version) &&
+    typeof model.input_micro_usd_per_token === "string" &&
+    tokenPrice.test(model.input_micro_usd_per_token) &&
+    typeof model.output_micro_usd_per_token === "string" &&
+    tokenPrice.test(model.output_micro_usd_per_token)
   );
 }
 export function validateAgent(input: CreateAgentInput, models: ModelRoute[]) {
