@@ -47,6 +47,25 @@ function makeCatalog(expiresAt = 2_000) {
 }
 
 describe("knowledgeReleasePreview clock and selection guards", () => {
+  it("rejects an offer addressed back to the source owner and project", () => {
+    const raw = makeCatalog(2_000);
+    raw.offers[0].recipient = {
+      ownerId: SOURCE.ownerId,
+      projectId: SOURCE.projectId,
+      label: "Same project",
+    };
+    expect(() => readReleaseCatalog(raw, SOURCE, 1_000)).toThrow(
+      /Release preview is unavailable/,
+    );
+    const otherProject = makeCatalog(2_000);
+    otherProject.offers[0].recipient = {
+      ownerId: SOURCE.ownerId,
+      projectId: "project-2",
+      label: "Other project",
+    };
+    expect(readReleaseCatalog(otherProject, SOURCE, 1_000).offers).toHaveLength(1);
+  });
+
   it("rejects NaN, non-positive, non-finite, and fractional now in readReleaseCatalog", () => {
     const raw = makeCatalog(2_000);
     for (const badNow of [Number.NaN, -Infinity, -1, 0, 1.5]) {
