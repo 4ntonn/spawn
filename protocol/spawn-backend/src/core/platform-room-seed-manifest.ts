@@ -13,7 +13,7 @@ const stage = z.strictObject({
   roleId: identifier,
   action: text,
   // Absent means previous stage. An explicit empty array means blind review.
-  inputStepIds: z.array(identifier).optional(),
+  inputStepIds: z.array(identifier).refine(v => new Set(v).size === v.length).optional(),
   roleName: text,
 });
 const prompt = z.strictObject({
