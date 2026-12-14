@@ -263,6 +263,14 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.balances) !==
       JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
     return false;
+  // advanceCell sets the cell's initial equity and the first
+  // attempt's day opening from the same opening valuation (both stay
+  // null when that valuation was unavailable), and assertCell checks
+  // the equality: a cell whose initial equity disagrees with its
+  // first day opening prices its first return off a different base.
+  if (cell.attempts.length &&
+    JSON.stringify(cell.initial_equity) !==
+      JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
