@@ -634,6 +634,43 @@ test("the cache ignores s-maxage and honours the max-age directive", async () =>
   }
 });
 
+test("the cache counts the Age header against the freshness lifetime", async () => {
+  // RFC 9111 §5.1/§5.3: Age is how long an intermediary already held the
+  // response, so only the unspent remainder of max-age (or of the local
+  // default) may be cached here. A document arriving at or past its
+  // lifetime is already stale and must be refetched, not trusted for
+  // another full max-age; a malformed Age leaves the age unknown.
+  const resolveTwice = async (headers, secondAt) => {
+    let clock = 0;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  // Already stale on arrival, and stale against the one-hour default.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "600" }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "86400" }, 0), 2);
+  assert.equal(await resolveTwice({ age: "3600" }, 0), 2);
+  // Half the lifetime spent in an intermediary: only 300s remain here.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "300" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "300" }, 301_000), 2);
+  // A fresh document (no Age, or Age 0) still caches for its max-age.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "0" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", age: "0" }, 601_000), 2);
+  // Malformed Age is not a zero age.
+  for (const age of ["600junk", "600.5", "-1", ""]) {
+    assert.equal(await resolveTwice({ "cache-control": "max-age=600", age }, 0), 2, age);
+  }
+});
+
 test("the cache never outlives the shortest or a malformed max-age", async () => {
   // max-age is delta-seconds: bare digits (RFC 9111 §5.2.2.1). A regex
   // that reads the digit prefix of "86400junk", keeps the first of two

@@ -330,6 +330,21 @@ function parseMaxAge(cacheControl) {
   return maxAge === null ? null : maxAge * 1000;
 }
 
+// The Age header (RFC 9111 §5.1) is how long an intermediary cache has
+// already held the response, and the corrected age (§5.3) counts against
+// the freshness lifetime: a document that arrives with Age at or past its
+// max-age is already stale, so caching it for another full max-age trusts
+// a rotated redirect_uris list past the lifetime the origin granted — the
+// same staleness the no-cache handling above refuses. Age is
+// delta-seconds, bare digits like max-age; a malformed value leaves the
+// age unknown, so nothing is cached rather than assuming zero.
+function parseAgeMs(age) {
+  if (age === null) return 0;
+  const value = age.trim();
+  if (!/^\d+$/.test(value)) return Infinity;
+  return Number(value) * 1000;
+}
+
 /**
  * @param {object} [config]
  * @param {string} [config.issuer]
@@ -655,8 +670,13 @@ export function createClaudeOAuth(config = {}) {
       throw new OAuthError("invalid_client", "Client metadata is not valid JSON");
     }
     const maxAge = parseMaxAge(response.headers.get("cache-control"));
-    const ttl =
-      maxAge == null ? CIMD_TTL_DEFAULT_MS : maxAge === 0 ? 0 : Math.min(Math.max(maxAge, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    // Only the freshness the intermediary has not already spent remains,
+    // whether the lifetime came from max-age or the local default; a
+    // remainder of zero (already stale, or max-age=0/no-store/no-cache
+    // above) caches nothing. The existing bounds still apply to a
+    // positive remainder.
+    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(response.headers.get("age"));
+    const ttl = remaining <= 0 ? 0 : Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 
