@@ -28,6 +28,8 @@ export const pixelGridResultSchema = z.object({
     pixels: z.array(z.number().int().min(0).max(15)).min(1).max(4096),
   }).strict()).min(1).max(32),
 }).strict().superRefine((value, context) => {
+  if (new Set(value.palette.map(color => color.toLowerCase())).size !== value.palette.length)
+    context.addIssue({code:"custom", path:["palette"], message:"Palette colors must be unique"});
   if (new Set(value.frames.map(frame => frame.id)).size !== value.frames.length)
     context.addIssue({code:"custom", path:["frames"], message:"Frame IDs must be unique"});
   if (value.frames.reduce((total, frame) => total + frame.pixels.length, 0) > 16384)
