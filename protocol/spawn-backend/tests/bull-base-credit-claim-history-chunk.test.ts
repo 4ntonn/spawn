@@ -45,7 +45,8 @@ function claimFixture(creditBlock: number, claimBlock: number) {
   const finalized = {
     number: hex(claimBlock + 10),
     hash: finalizedHash,
-    timestamp: "0x1002",
+    // Refund credit settles after expiry; keep fixture chronology valid.
+    timestamp: hex(terms.expires_at_seconds + 3),
   };
   const creditReceipt = {
     transactionHash: creditTx,
@@ -122,14 +123,14 @@ function claimFixture(creditBlock: number, claimBlock: number) {
         return {
           number: hex(creditBlock),
           hash: creditBlockHash,
-          timestamp: "0x1000",
+          timestamp: hex(terms.expires_at_seconds + 1),
           transactions: [creditTx],
         };
       if (params[0] === hex(claimBlock))
         return {
           number: hex(claimBlock),
           hash: claimBlockHash,
-          timestamp: "0x1001",
+          timestamp: hex(terms.expires_at_seconds + 2),
           transactions: [claimTx],
         };
     }

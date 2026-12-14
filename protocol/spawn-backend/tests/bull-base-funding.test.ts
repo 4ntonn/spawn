@@ -339,6 +339,13 @@ function terminal(kind: "release" | "refund") {
     terms.terms_hash,
   );
   f.state.attestation = encode(kind === "release" ? 1 : 0);
+  if (kind === "refund") {
+    // A refund settles only after expiry; keep the fixture chronology valid.
+    const hex = (n: number) => "0x" + n.toString(16);
+    f.state.canonical.timestamp = hex(terms.expires_at_seconds + 1);
+    f.state.finalized.timestamp = hex(terms.expires_at_seconds + 3);
+    f.state.head.timestamp = hex(terms.expires_at_seconds + 5);
+  }
   return f;
 }
 
@@ -395,6 +402,32 @@ describe("direct Base USDC settlement", () => {
     await expect(
       verifyBaseBullSettlement(terms, "6", "release", tx, rpc),
     ).rejects.toThrow();
+  });
+  it("refuses a release after expiry and a refund at or before expiry", async () => {
+    // The discovery reader already enforces this chronology; the direct
+    // settlement observer must not accept a terminal block on the wrong
+    // side of expiry as paid/credit evidence.
+    const hex = (n: number) => "0x" + n.toString(16);
+    const late = terminal("release");
+    late.state.canonical.timestamp = hex(terms.expires_at_seconds + 1);
+    await expect(
+      verifyBaseBullSettlement(terms, "6", "release", tx, late.rpc),
+    ).rejects.toThrow();
+    const atExpiryRelease = terminal("release");
+    atExpiryRelease.state.canonical.timestamp = hex(terms.expires_at_seconds);
+    await expect(
+      verifyBaseBullSettlement(terms, "6", "release", tx, atExpiryRelease.rpc),
+    ).resolves.toMatchObject({ kind: "release" });
+    const early = terminal("refund");
+    early.state.canonical.timestamp = hex(terms.expires_at_seconds);
+    await expect(
+      verifyBaseBullSettlement(terms, "6", "refund", tx, early.rpc),
+    ).rejects.toThrow();
+    const afterExpiryRefund = terminal("refund");
+    afterExpiryRefund.state.canonical.timestamp = hex(terms.expires_at_seconds + 1);
+    await expect(
+      verifyBaseBullSettlement(terms, "6", "refund", tx, afterExpiryRefund.rpc),
+    ).resolves.toMatchObject({ kind: "refund" });
   });
   it("refuses unmatched order id, action, or simultaneous contradictory credit", async () => {
     const { rpc, state } = terminal("release");
