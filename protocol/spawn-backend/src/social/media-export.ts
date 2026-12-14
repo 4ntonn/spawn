@@ -955,6 +955,18 @@ function webp(bytes: Uint8Array): Measurement {
           ((type !== "ICCP" && type !== "ALPH") || !frame) &&
           !extended.has(type),
       );
+      if (type === "ALPH") {
+        const header = bytes[start];
+        requireValue(
+          (header & 0xc0) === 0 &&
+            (header & 0x03) <= 1 &&
+            ((header >> 4) & 0x03) <= 1 &&
+            ((header & 0x03) === 1
+              ? length > 1
+              : canvas !== undefined &&
+                length - 1 === canvas.width * canvas.height),
+        );
+      }
       extended.add(type);
     }
     offset = end + (length & 1);
