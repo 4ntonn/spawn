@@ -83,7 +83,7 @@ export const modelSettlementSchema = z
   .strict();
 
 // Closed vocabulary/projection: never store raw messages, headers or payloads.
-export const diagnosticCodes = [
+export const diagnosticCodes = Object.freeze([
   "UNCLASSIFIED_ERROR",
   "EXECUTION_INTERRUPTED",
   "INVALID_MODEL_CONFIG",
@@ -107,10 +107,10 @@ export const diagnosticCodes = [
   "RECEIPT_CONFLICT",
   "TEST_PROVIDER_UNCONFIGURED",
   "TEST_PROVIDER_FAILED",
-] as const;
-export const responseFinishReasons = [
+] as const);
+export const responseFinishReasons = Object.freeze([
   "stop", "length", "content_filter", "tool_calls", "function_call", "error",
-] as const;
+] as const);
 const actionIssueFields = [
   "type", "text", "memories", "question", "operation", "left", "right",
   "helper_ids", "summary", "specialists", "key", "name", "instructions",
