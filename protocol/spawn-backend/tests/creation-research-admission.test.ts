@@ -74,4 +74,29 @@ describe("fresh research creation admission and retained recovery", () => {
     expect(nextCreationStep(plan, succeeded)).toBeNull();
     expect(plan.steps[0]).toEqual(step);
   });
+
+  it("refuses a creation package that names a field twice", () => {
+    const retained = parseCreationDraft(draft(["What changed?"]));
+    const exported = exportCreationDraft(retained);
+    const duplicated = exported.replace(
+      '"draft_id":"draft-1"',
+      '"draft_id":"other-draft","draft\\u005fid":"draft-1"',
+    );
+    expect(duplicated).not.toBe(exported);
+    expect(() => importCreationDraft(duplicated)).toThrow(
+      "INVALID_CREATION_JSON",
+    );
+    const nested = exported.replace(
+      '"kind":"research","name":"Lab"',
+      '"kind":"research","name":"Other","name":"Lab"',
+    );
+    expect(nested).not.toBe(exported);
+    expect(() => importCreationDraft(nested)).toThrow(
+      "INVALID_CREATION_JSON",
+    );
+    const quoted = draft(['{"draft_id":"a","draft_id":"b"}']);
+    expect(importCreationDraft(exportCreationDraft(quoted))).toEqual(
+      parseCreationDraft(quoted),
+    );
+  });
 });
