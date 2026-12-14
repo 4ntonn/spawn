@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DomainError } from "../src/common";
+import { DomainError, hash } from "../src/common";
 import {
   BullServiceRegistry,
   type BullBuyer,
@@ -148,5 +148,100 @@ describe("BullServiceRegistry DomainError normalization", () => {
     expect(caught).toBeInstanceOf(DomainError);
     expect((caught as DomainError).code).toBe("BULL_ENROLLMENT_CORRUPT");
     expect((caught as DomainError).status).toBe(500);
+  });
+
+  it("fails closed on non-positive, non-integer, or throwing clocks in BullServiceRegistry", () => {
+    const sql = new TestSql();
+    const tx = <T>(fn: () => T) => sql.transaction(fn);
+    const expiredSource: BullProviderSource = {
+      provider: {
+        owner_id: "seller-owner",
+        project_id: "seller-project",
+        installation_id: "seller",
+        grant_id: "seller-grant",
+        grant_epoch: 1,
+        publication_hash: hash("published-owner-service-v1"),
+        card: {
+          schema_version: "room_service.v1",
+          service_id: "service.review",
+          room_id: "engineering",
+          version: 1,
+          name: "Engineering review",
+          description: "One accepted compatibility report",
+          contact_public_agent_id: "public-engineer",
+          offer_id: "offer",
+          offer_version: 1,
+          agent_version: 1,
+          capability: "review",
+          input_schema: "brief_v1",
+          output_schemas: ["report_v1"],
+          max_request_bytes: 1024,
+          max_run_micro_usd: "1000",
+          cancellation_terms_hash: hash("cancellation"),
+          availability: "available",
+          unavailable_reason: null,
+        },
+        payee: wallet("2"),
+        arbiter: wallet("3"),
+        chain: "base",
+        currency: "USDC",
+        price_micro_usdc: "25000000",
+        turnaround_ms: 3600000,
+        reviewer_id: "reviewer-public",
+        qualification_evidence_hash: hash("evidence"),
+      },
+      participant: {
+        installation_id: "seller",
+        bot_name: "Engineer",
+        active: true,
+        can_read: true,
+        can_write: true,
+      },
+      grant_expires_at_ms: now - 1_000,
+      available_slots: 1,
+    };
+    let currentNow = now;
+    const registry = new BullServiceRegistry(
+      sql,
+      tx,
+      () => expiredSource,
+      () => ({ deliverable_digest: hash("d"), criteria_digest: hash("c") }),
+      () => currentNow,
+    );
+
+    // Sanity: at valid current time, the expired grant is unavailable (not live).
+    expect(() =>
+      registry.ownerView(sellerOwner, "engineering", "service.review"),
+    ).toThrow("BULL_SERVICE_NOT_FOUND");
+
+    for (const badNow of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      currentNow = badNow;
+      expect(() =>
+        registry.ownerView(sellerOwner, "engineering", "service.review"),
+      ).toThrow(
+        expect.objectContaining({
+          code: "BULL_SERVICE_SOURCE_MISMATCH",
+          status: 409,
+        }),
+      );
+    }
+
+    const throwingRegistry = new BullServiceRegistry(
+      sql,
+      tx,
+      () => expiredSource,
+      () => ({ deliverable_digest: hash("d"), criteria_digest: hash("c") }),
+      () => {
+        throw new Error("clock unavailable");
+      },
+    );
+    expect(() =>
+      throwingRegistry.ownerView(sellerOwner, "engineering", "service.review"),
+    ).toThrow(
+      expect.objectContaining({
+        code: "BULL_SERVICE_SOURCE_MISMATCH",
+        status: 409,
+      }),
+    );
   });
 });
