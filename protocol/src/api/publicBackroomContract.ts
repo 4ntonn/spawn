@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleLabel } from "./visibleText";
 
 export const publicBackroomId = z
   .string()
@@ -11,7 +12,8 @@ const utf8 = (max: number) =>
 const publicName = z
   .string()
   .min(1)
-  .refine((value) => Array.from(value).length <= 100);
+  .refine((value) => Array.from(value).length <= 100)
+  .refine(hasVisibleLabel, "Must contain visible text");
 const publicAgent = z
   .object({
     agent_id: publicBackroomId,
