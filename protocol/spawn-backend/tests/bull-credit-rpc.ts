@@ -27,6 +27,11 @@ export function deferredPayment(
   const block = (number: number) => "0x" + (blockOffset + number).toString(16);
   const creditHeight = block(0x20), claimHeight = block(0x24), finalizedHeight = block(0x25);
   const owner = kind === "release" ? terms.payee : terms.payer;
+  // Settlement chronology: release at or before expiry, refund after it.
+  const creditTime = kind === "release"
+    ? terms.expires_at_seconds - 16
+    : terms.expires_at_seconds + 1;
+  const time = (offset: number) => "0x" + (creditTime + offset).toString(16);
   const amount = encode(terms.amount_micro);
   const id = lock!.agreement_id;
   const original = intent!.transaction_hash,
@@ -107,20 +112,20 @@ export function deferredPayment(
           return {
             number: finalizedHeight,
             hash: "0x" + "d".repeat(64),
-            timestamp: "0x70",
+            timestamp: time(16),
           };
         if (params[0] === creditHeight)
           return {
             number: creditHeight,
             hash: originalBlock,
-            timestamp: "0x60",
+            timestamp: time(0),
             transactions: [original],
           };
         if (params[0] === claimHeight)
           return {
             number: claimHeight,
             hash: claimBlock,
-            timestamp: "0x69",
+            timestamp: time(9),
             transactions: [claim],
           };
         break;
