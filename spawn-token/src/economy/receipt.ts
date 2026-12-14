@@ -62,7 +62,10 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   requireCondition(Object.hasOwn(transaction,'meta_err'),'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   const metaErr=transaction.meta_err;requireCondition(metaErr!==undefined,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   if(metaErr!==null)return {status:'failed',reason:'FINALIZED_TRANSACTION_ERROR'};
-  requireCondition(Array.isArray(transaction.signatures)&&transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
+  // The planned distribution has exactly one signer, the fee payer, in both
+  // phases (see distributionInstructions), so an observation carrying extra
+  // signatures cannot be the planned transaction.
+  requireCondition(Array.isArray(transaction.signatures)&&transaction.signatures.length===1&&transaction.signatures[0]===signature&&transaction.fee_payer===plan.fee_payer,'SUBMISSION_IDENTITY_MISMATCH');
   requireCondition(canonicalJson(transaction.instructions)===canonicalJson(expected),'TRANSACTION_INSTRUCTION_MISMATCH');
   if(transaction.inner_instructions===null||transaction.inner_instructions===undefined)return {status:'inconclusive',reason:'INNER_INSTRUCTIONS_UNAVAILABLE'};
   requireCondition(Array.isArray(transaction.inner_instructions),'MALFORMED_FEE_TRANSACTION_OR_EVENT');

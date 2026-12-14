@@ -131,4 +131,15 @@ describe('verifyEconomyFeeReceipt slot and status shape guards',()=>{
   const res=await verifyEconomyFeeReceipt(baseBinding,policy,plan,SIG,makeRpc(tx));
   expect(res).toEqual({status:'rejected',reason:'SUBMISSION_IDENTITY_MISMATCH'});
  });
+
+ it('rejects extra signatures beyond the sole fee-payer signer',async()=>{
+  const plan=await makePlan(45);
+  const tx=await makeTx(plan,50);
+  // Control: the planned distribution has exactly one signer (the fee
+  // payer) in both phases, so the single-signature observation finalizes.
+  expect((await verifyEconomyFeeReceipt(baseBinding,policy,plan,SIG,makeRpc(tx))).status).toBe('finalized');
+  const extra={...tx,signatures:[SIG,bs58.encode(new Uint8Array(64).fill(22))]};
+  const res=await verifyEconomyFeeReceipt(baseBinding,policy,plan,SIG,makeRpc(extra));
+  expect(res).toEqual({status:'rejected',reason:'SUBMISSION_IDENTITY_MISMATCH'});
+ });
 });
