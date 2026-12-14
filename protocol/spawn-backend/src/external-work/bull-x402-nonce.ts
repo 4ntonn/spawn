@@ -262,7 +262,8 @@ export class BullX402NonceJournal {
       let admitted: unknown;
       try {
         admitted = admitsFn.call(auth, view.offer, view.candidate, immutable);
-      } catch {
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
         check(false, "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
       }
       check(admitted===true, "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
@@ -277,7 +278,14 @@ export class BullX402NonceJournal {
       const pinned=this.admissionOriginal(n,auth);
       check(pinned.admission?.admission_digest===admission.admission_digest,
         "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
-      check(enqueue(body.job_id,view,immutable)===body.job_id,"BULL_X402_ORIGINAL_JOB_REQUIRED");
+      let enqueuedId: unknown;
+      try {
+        enqueuedId = enqueue(body.job_id, view, immutable);
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        check(false, "BULL_X402_ORIGINAL_JOB_REQUIRED");
+      }
+      check(enqueuedId === body.job_id, "BULL_X402_ORIGINAL_JOB_REQUIRED");
       const committed=this.admissionOriginal(n,auth);
       check(!committed.disposition&&committed.admission?.admission_digest===admission.admission_digest,
         "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
@@ -324,7 +332,8 @@ export class BullX402NonceJournal {
       let qualification: unknown;
       try {
         qualification = qualifyFn.call(auth, dispositionOriginalView(original), freezeEvidence(proof));
-      } catch {
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
         check(false, "BULL_X402_HOST_AUTHORITY_REQUIRED");
       }
       if(qualification===null)return null;
