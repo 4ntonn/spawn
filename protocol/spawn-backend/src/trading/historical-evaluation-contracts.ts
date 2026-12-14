@@ -644,6 +644,9 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      // Only a pending cell has no partition input hash, and summaries
+      // are terminal: advanceCell sets it on the first advance.
+      summary.partition_input_hash !== null &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
