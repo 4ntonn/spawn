@@ -196,6 +196,8 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       ["Look x\u00B2", "Look x\u2082"],
       ["Look \u2460\u00BD", "Look 11/2"],
       ["Look 1\ufe0f\u20e3\u00BD", "Look 11/2"],
+      ["Look A\u1d40", "Look AT"],
+      ["Look x\u1d4f", "Look xk"],
     ])
       expect(
         memeLookCatalogue.safeParse(catalogue(first, second)).success,

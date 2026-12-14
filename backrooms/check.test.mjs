@@ -72,6 +72,13 @@ test("a mixed number or a script position is a different room name", () => {
   assert.equal(roomNameKey("Room 1\u22152"), roomNameKey("Room 1/2"));
   assert.equal(roomNameKey("Room incl\ufeffudes"), roomNameKey("Room includes"));
   assert.equal(roomNameKey("Room incl\u034fudes"), roomNameKey("Room includes"));
+  // Superscript modifier letters keep their position, and an ignored
+  // joiner between the whole digit and the fraction does not move
+  // the mixed-number boundary.
+  assert.notEqual(roomNameKey("Room A\u1d40"), roomNameKey("Room AT"));
+  assert.notEqual(roomNameKey("Room x\u1d4f"), roomNameKey("Room xk"));
+  assert.equal(roomNameKey("Room 1\u034f\u00BD"), roomNameKey("Room 1\u00BD"));
+  assert.notEqual(roomNameKey("Room 1\u034f\u00BD"), roomNameKey("Room 11/2"));
 });
 
 test("distinct room names stay distinct", () => {

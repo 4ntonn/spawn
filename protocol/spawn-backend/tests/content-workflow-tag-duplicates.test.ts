@@ -87,7 +87,7 @@ describe("content workflow tag uniqueness", () => {
     // as duplicates; a standalone fraction still folds to 1/2.
     expect(
       contentWorkflowSaveCommand.safeParse(
-        makeSave(["1\u00BD hours", "11/2 hours", "x\u00B2", "x\u2082"]),
+        makeSave(["1\u00BD hours", "11/2 hours", "x\u00B2", "x\u2082", "A\u1d40A", "ATA", "e\u02e3", "ex"]),
       ).success,
     ).toBe(true);
     expect(
