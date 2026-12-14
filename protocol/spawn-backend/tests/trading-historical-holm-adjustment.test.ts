@@ -91,6 +91,25 @@ describe("historical Holm adjustment", () => {
     // Decimal-form text in either component of conservative_p or
     // holm_adjusted_p is refused by the ratio regex; the continuable
     // refinements must not convert it with BigInt and throw.
+    // A decimal-form tail ratio reaches tailConsistent's ordering
+    // check the same way: ratioAtMost must refuse it, not convert it.
+    const badTail = {
+      ...terminal("complete", HISTORICAL_FAMILY.map((_, index) =>
+        descriptive(index, ratio("1", "1000"), ratio("1", "100")))),
+      replicate: 2,
+      block: {
+        lower: [ratio("1", "1000"), ratio("0.5", "1")],
+        upper: [ratio("1", "1000"), ratio("1", "500")],
+        exceedances: 0,
+      },
+      cluster: {
+        lower: [ratio("1", "1000"), ratio("1", "500")],
+        upper: [ratio("1", "1000"), ratio("1", "500")],
+        exceedances: 0,
+      },
+    };
+    expect(() => historicalInferenceSchema.safeParse(badTail)).not.toThrow();
+    expect(historicalInferenceSchema.safeParse(badTail).success).toBe(false);
     for (const forged of [ratio("0.5", "1"), ratio("1", "2.0")]) {
       const badConservative = HISTORICAL_FAMILY.map((_, index) =>
         descriptive(index, ratio("1", "1000"), ratio("1", "100")));

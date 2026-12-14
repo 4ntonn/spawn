@@ -287,6 +287,7 @@ const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z
 type HistoricalTails = z.infer<typeof tails>;
 const ratioAtMost = (a: { numerator: string; denominator: string },
   b: { numerator: string; denominator: string }) =>
+  ratioLexical(a) && ratioLexical(b) &&
   BigInt(a.numerator) * BigInt(b.denominator) <= BigInt(b.numerator) * BigInt(a.denominator);
 // retainReplicate inserts every replicate into both tails (capped at the
 // tail size, kept sorted) and counts at most one exceedance per replicate.
