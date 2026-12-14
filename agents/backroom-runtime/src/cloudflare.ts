@@ -1,3 +1,6 @@
+import { PrivateNativeAgent } from './agents/private.ts';
+import { PrivateAgentBridge } from './private-agent-bridge.ts';
+import type { PrivateAgentSelector } from './private-agent-contract.ts';
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { init } from '@flue/runtime';
 import { Backroom } from './agents/backroom.ts';
@@ -27,4 +30,14 @@ export class NativeResearchRuntime extends WorkerEntrypoint<RuntimeEnv> {
   send(selector: NativeResearchSelector) { return this.bridge().send(selector); }
   read(selector: NativeResearchSelector) { return this.bridge().read(selector); }
   abort(selector: NativeResearchSelector) { return this.bridge().abort(selector); }
+}
+
+export class PrivateNativeRuntime extends WorkerEntrypoint<RuntimeEnv> {
+  private bridge(): PrivateAgentBridge {
+    if (!this.env.PRIVATE_AGENTS) throw new Error('PRIVATE_ROOM_RUNTIME_AUTHORITY_UNAVAILABLE');
+    return new PrivateAgentBridge(this.env.PRIVATE_AGENTS, id => init(PrivateNativeAgent, { id }));
+  }
+  send(selector: PrivateAgentSelector) { return this.bridge().send(selector); }
+  read(selector: PrivateAgentSelector) { return this.bridge().read(selector); }
+  abort(selector: PrivateAgentSelector) { return this.bridge().abort(selector); }
 }

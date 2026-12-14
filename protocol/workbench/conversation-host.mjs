@@ -34,7 +34,7 @@ const REGISTERED = [
 ];
 const HOST_SCOPE = {project_ref: 'conversation-host', room_ref: 'host'};
 const FIXTURE_TIME = 1_800_000_000_000;
-const CATALOG = new URL('../../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url);
+const CATALOG = new URL('../../agents/mcp-contract/reference-conversation-tools.v1.json', import.meta.url);
 const GRANTS = 'fixture-conversation-grants';
 const fail = code => { throw Error(code); };
 

@@ -65,7 +65,10 @@ function fixture() {
   };
 }
 
-function realContractCapture(scopes, capabilities = ["bull_funded_orders", "room_arrivals"]) {
+const ALL_HOST_CAPABILITIES = [...new Set(REAL_CONTRACT.tools
+  .map(tool => tool.required_host_capability).filter(Boolean))];
+
+function realContractCapture(scopes, capabilities = ALL_HOST_CAPABILITIES) {
   const scopeSet = new Set(scopes);
   const inScopeTools = REAL_CONTRACT.tools
     .filter(t => t.required_scopes.every(s => scopeSet.has(s)) && (!t.required_host_capability || capabilities.includes(t.required_host_capability)))
@@ -369,9 +372,9 @@ test('schema negative zero distinction does not change numeric identity counter 
   assert.equal(run(f).overallMatch, true);
 });
 
-test('real contract: full-scope capture matches all 67 tools; drift on ungrouped or optional in-scope tools fails', () => {
+test('real contract: full-scope capture matches all 85 tools; drift on ungrouped or optional in-scope tools fails', () => {
   const allScopes = [...new Set(REAL_CONTRACT.tools.flatMap(t => t.required_scopes))].sort();
-  assert.equal(REAL_CONTRACT.tools.length, 67);
+  assert.equal(REAL_CONTRACT.tools.length, 85);
 
   const valid = checkCatalog(realContractCapture(allScopes), REAL_CONTRACT);
   assert.equal(valid.overallMatch, true);
@@ -426,6 +429,11 @@ test('conversation schemas retain their generated scopes and participate in full
     spawn_open_conversation: ['conversations:write'],
     spawn_read_conversation: ['conversations:read'],
     spawn_send_message: ['conversations:write'],
+    spawn_list_wake_hosts: ['conversations:read', 'conversations:write'],
+    spawn_read_wake_host_probe: ['conversations:read', 'conversations:write'],
+    spawn_confirm_wake_host: ['conversations:read', 'conversations:write'],
+    spawn_claim_room_wake: ['rooms:read_selected', 'conversations:read', 'conversations:write'],
+    spawn_reply_to_room_wake: ['rooms:read_selected', 'conversations:read', 'conversations:write'],
   };
   const actual = REAL_CONTRACT.tools.filter(t => t.required_scopes.some(scope => scope.startsWith('conversations:')));
   assert.deepEqual(actual.map(t => t.name).sort(), Object.keys(expected).sort());
@@ -494,6 +502,32 @@ test('room arrival requires its own host capability and selected-room scope', ()
   enabled.before.host_capabilities = [];
   enabled.after.host_capabilities = [];
   assert.deepEqual(checkCatalog(enabled, REAL_CONTRACT).outsideCapability, names);
+});
+
+test('new directory, commissioning, outsourcing, wake and market profiles remain opt-in observations', () => {
+  const scopes = [...new Set(REAL_CONTRACT.tools.flatMap(tool => tool.required_scopes))];
+  const profiles = {
+    public_directory: ['spawn_find_public_capabilities', 'spawn_read_public_custodian'],
+    native_backroom_work: ['spawn_get_backroom_request', 'spawn_request_backroom_work'],
+    owner_approved_outsource: ['spawn_cancel_outsource', 'spawn_get_outsource_status', 'spawn_propose_outsource'],
+    native_host_wake: ['spawn_confirm_wake_host', 'spawn_list_wake_hosts', 'spawn_read_wake_host_probe'],
+    native_room_wake: ['spawn_claim_room_wake', 'spawn_reply_to_room_wake'],
+    market_execution: ['spawn_agent_wallet_challenge', 'spawn_agent_wallet_status', 'spawn_begin_market_order',
+      'spawn_connect_agent_wallet', 'spawn_get_market_order', 'spawn_submit_market_order'],
+  };
+  for (const [capability, names] of Object.entries(profiles)) {
+    const enabled = realContractCapture(scopes, [capability]);
+    assert.equal(checkCatalog(enabled, REAL_CONTRACT).overallMatch, true, capability);
+    assert.deepEqual(REAL_CONTRACT.tools.filter(tool => tool.required_host_capability === capability)
+      .map(tool => tool.name).sort(), [...names].sort());
+    enabled.before.host_capabilities = [];
+    enabled.after.host_capabilities = [];
+    assert.deepEqual(checkCatalog(enabled, REAL_CONTRACT).outsideCapability, [...names].sort());
+  }
+  const directory = REAL_CONTRACT.tools.filter(tool => tool.required_host_capability === 'public_directory');
+  assert.ok(directory.every(tool => tool.required_scopes.length === 0 && tool.annotations.readOnlyHint === true));
+  const outsource = REAL_CONTRACT.tools.filter(tool => tool.required_host_capability === 'owner_approved_outsource');
+  assert.ok(outsource.every(tool => tool.required_scopes.join(',') === 'commissions:request,rooms:read_selected'));
 });
 
 test('CLI still compares when it is reached through a symlinked directory', () => {
@@ -870,9 +904,8 @@ test('interlinear annotation and Egyptian format controls do not bind an identit
      // them: a blank-only owner_id binds a capture whose authority was never
      // identified, and "fixture<U+13430>owner" binds as a distinct owner that
      // renders as "fixtureowner". backrooms/check.mjs and mods/check.mjs
-     // refuse the same set in catalogue names; open PR #1753 refuses a
-     // different invisible/control set in this same function but does not
-     // cover either range.
+     // refuse the same set in catalogue names; this identity check also
+     // covers both ranges.
      const { contract, capture } = fixture();
   for (const blank of ['\uFFF9', '\uFFFA', '\uFFFB', '\u{13430}', '\u{1343F}']) {
     const blankOwner = structuredClone(capture);

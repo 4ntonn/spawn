@@ -59,6 +59,17 @@ node protocol/workbench/check.mjs --all --verify-upstream
 node --experimental-sqlite protocol/workbench/demo.mjs
 ```
 
+## Current Backrooms core
+
+The public protocol now includes the **111-room catalogue** and the Backroom implementations for cloning and skill customization, owner-only lifecycle control, Custodian portfolios, capability discovery, consented inquiries, owner-approved outsourcing, and private-bay allocation. Host authority, persistence, and dispatch are explicit adapter boundaries.
+
+```sh
+npm ci --prefix protocol --ignore-scripts
+npm --prefix protocol run test:backrooms
+```
+
+[Module map, catalogue digests, and host requirements](protocol/docs/backrooms-core.md) · [Protocol source](protocol/spawn-backend/src/core/)
+
 ## Public-to-private contribution and sync flow
 
 ```mermaid
@@ -82,7 +93,7 @@ Each of the 15 SPAWN capability families maps to its public source (on `main` or
 | 3 | **Engineering teams & review** | Coordination & automation on `main` (merged via [#137](https://github.com/Spawn-Backrooms/spawn/pull/137)), capability register [#72](https://github.com/Spawn-Backrooms/spawn/issues/72) | `node protocol/workbench/check.mjs --all` (on `main`) | Coordination/review planning on `main`; complete native author/reviewer host not included; pilot scoped to AL1C3/Codex/Hermes. |
 | 4 | **Background work, capacity & recovery** | `agents/backroom-runtime/` (`main`), offline workbench on `main` (merged via [#173](https://github.com/Spawn-Backrooms/spawn/pull/173)) | `(cd agents/backroom-runtime && npm ci --ignore-scripts && npm test)` | Runtime unit + Workerd fixtures on `main`. Issues [#68](https://github.com/Spawn-Backrooms/spawn/issues/68), [#69](https://github.com/Spawn-Backrooms/spawn/issues/69). |
 | 5 | **Authorization, disclosure & funding** | `protocol/spawn-backend/src/commissioning/` (`main`) | `(cd protocol && npm run check)` | Policy/authority contracts on `main`; live keys/ledgers remain host-owned. Issues [#38](https://github.com/Spawn-Backrooms/spawn/issues/38), [#49](https://github.com/Spawn-Backrooms/spawn/issues/49), [#52](https://github.com/Spawn-Backrooms/spawn/issues/52). |
-| 6 | **Coordinator, functions & connected agents** | `protocol/`, `agents/mcp-contract/`, `connectors/`, [#138](https://github.com/Spawn-Backrooms/spawn/pull/138), [hermes-spawn](https://github.com/Spawn-Backrooms/hermes-spawn) | `node --test connectors/openai/prepare-registered.test.mjs` | Generated MCP schemas on `main` (67-tool snapshot; conversation descriptors merged via [#138](https://github.com/Spawn-Backrooms/spawn/pull/138)); Hermes/Grok identity verified, Codex/ChatGPT pending. |
+| 6 | **Coordinator, functions & connected agents** | `protocol/`, `agents/mcp-contract/`, `connectors/`, [#138](https://github.com/Spawn-Backrooms/spawn/pull/138), [hermes-spawn](https://github.com/Spawn-Backrooms/hermes-spawn) | `node --test connectors/openai/prepare-registered.test.mjs` | Generated MCP schemas include 85 tools from the enabled native registry and optional public reference-host registrars. Host capabilities and granted scopes govern availability; see [the contract profile](agents/mcp-contract/README.md). |
 | 7 | **Privacy host & encrypted knowledge** | Core [#148](https://github.com/Spawn-Backrooms/spawn/pull/148), [backroom-rings](https://github.com/Spawn-Backrooms/backroom-rings) | `(cd backrooms && npm ci && npm test)` (in Rings) | Encrypted journal ports on `main` (merged via [#148](https://github.com/Spawn-Backrooms/spawn/pull/148)); Rings client/proofs in `backroom-rings`. Issue [#38](https://github.com/Spawn-Backrooms/spawn/issues/38). |
 | 8 | **Accepted knowledge, teams & workflow forks** | Core [#147](https://github.com/Spawn-Backrooms/spawn/pull/147), [#150](https://github.com/Spawn-Backrooms/spawn/pull/150), [#151](https://github.com/Spawn-Backrooms/spawn/pull/151); Rings [#40](https://github.com/Spawn-Backrooms/backroom-rings/pull/40), [#41](https://github.com/Spawn-Backrooms/backroom-rings/pull/41) | `(cd protocol && npm run test:knowledge)` (on `main`) | Knowledge/release code on `main` (merged via [#147](https://github.com/Spawn-Backrooms/spawn/pull/147), [#150](https://github.com/Spawn-Backrooms/spawn/pull/150) and [#151](https://github.com/Spawn-Backrooms/spawn/pull/151)); integration pending. Issues [#47](https://github.com/Spawn-Backrooms/spawn/issues/47), [#56](https://github.com/Spawn-Backrooms/spawn/issues/56). |
 | 9 | **Creator, CLIPS, ComfyUI & mods** | `services/clipper-modal/`, `mods/`, `protocol/` (`main`), continuation on `main` (merged via [#149](https://github.com/Spawn-Backrooms/spawn/pull/149)) | `node mods/check.mjs`; Clipper `unittest`; `protocol/verification/held-content-local.test.mjs` (on `main`) | CPU policy/rendering + graph checks on `main`; Creator→Publisher held-draft on `main`. Issues [#57](https://github.com/Spawn-Backrooms/spawn/issues/57), [#60](https://github.com/Spawn-Backrooms/spawn/issues/60). |
@@ -97,11 +108,11 @@ Each of the 15 SPAWN capability families maps to its public source (on `main` or
 
 Use Node.js 24 or newer and the checked-in lockfile for each Node package. The [public Checks workflow](.github/workflows/checks.yml) is the CI reference.
 
-> **Hosted CI status note:** On `7613c4dc`, 7 of 8 hosted jobs pass; `checks/backroom-runtime` currently fails its `npm audit --omit=dev` step on upstream advisory `GHSA-ghv9-86vm-4v8m` (`cross-spawn`), tracked separately in [#177](https://github.com/Spawn-Backrooms/spawn/pull/177). Local `agents/backroom-runtime` unit and Workerd suites pass independently of that audit.
 
 | Changed surface | Reproduce | What it establishes |
 | --- | --- | --- |
 | Room catalogue or mod schemas | `node backrooms/check.mjs && node --test backrooms/check.test.mjs && node mods/check.mjs && node --test mods/check.test.mjs` | Local JSON and catalogue invariants; no hosted room provisioning. |
+| Backroom catalogue, skills, lifecycle, Custodian, inquiries, outsourcing and bays | `(cd protocol && npm run test:backrooms && npm run check:types)` | Local owner/consent/replay/privacy and budget boundaries with injected hosts. |
 | Commissioning, coordinator, graph or exchange wire | `(cd protocol && npm ci --ignore-scripts && npm run check)` | TypeScript and contract fixtures; no agents, provider, or funds. | 
 | Accepted knowledge forks, encrypted journal & release preview | `(cd protocol && npm run test:knowledge)` | Knowledge fork coordination, admission, recipient lifecycle, correction delivery, process recovery, composed flow, definition transfer and encrypted journal; synthetic fixtures only, no live Rings checkout. |
 | Flue/Worker adapter | `(cd agents/backroom-runtime && npm ci --ignore-scripts && npm test && npm run check:types && npm run test:workerd && npm run build)` | Unit and Worker-hosted fixture behavior; synthetic authority and provider by default. |

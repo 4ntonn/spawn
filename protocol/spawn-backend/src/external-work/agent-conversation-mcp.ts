@@ -29,7 +29,7 @@ const READ = "conversations:read",
   WRITE = "conversations:write",
   COMMISSION = "commissions:request";
 /** The generated contract's required_scopes for each conversation tool. */
-const TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
+export const CONVERSATION_MCP_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   spawn_list_conversation_targets: [READ],
   spawn_bull_capabilities: [READ],
   spawn_plan_bull_hire: [WRITE, COMMISSION],
@@ -64,7 +64,7 @@ export function registerConversationTools<Result>(
   // Given the installation's scopes, list only the tools they allow. Without
   // them, the host's own registry filters the list.
   const register: ConversationToolRegistrar<Result> = (name, tool, handler) =>
-    !host || TOOL_SCOPES[name].every((scope) => host.scopes.includes(scope))
+    !host || CONVERSATION_MCP_TOOL_SCOPES[name].every((scope) => host.scopes.includes(scope))
       ? registerTool(name, tool, handler)
       : undefined;
   const read = {

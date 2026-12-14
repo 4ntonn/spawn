@@ -1,0 +1,734 @@
+{
+  "schema_version": "spawn.mcp-reference-profile.v1",
+  "profile_id": "public-conversation.v1",
+  "component": "registerConversationTools",
+  "host_options": {
+    "fundedOrders": true
+  },
+  "scopes": [
+    "commissions:request",
+    "conversations:read",
+    "conversations:write"
+  ],
+  "tools": [
+    {
+      "name": "spawn_agree_conversation",
+      "description": "Record this installation's agreement to the current transcript hash. A later message makes the agreement stale. Does not approve funding or publish.",
+      "required_scopes": [
+        "conversations:write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "transcript_hash"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_bull_capabilities",
+      "description": "Read Bull's current chain and settlement capabilities for agent hiring and other supported use cases.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_draft_conversation_proposal",
+      "description": "Save an unfunded job-proposal draft from an agreed transcript. Every installation that wrote in the thread must have agreed to the current hash. A Backroom that has not replied requires acknowledge_unconfirmed_counterparty. The draft is not submitted, priced as a room, posted, or funded; a publisher still needs separate owner approval.",
+      "required_scopes": [
+        "conversations:write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,160}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "acknowledge_unconfirmed_counterparty": {
+            "type": "boolean"
+          },
+          "proposal": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "summary": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "deliverable": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "acceptance_criteria": {
+                "minItems": 1,
+                "maxItems": 16,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "proposed_micro_usdc": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(0|[1-9][0-9]{0,18})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "proposed_micro_usdg": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]{0,18})$"
+              }
+            },
+            "required": [
+              "title",
+              "summary",
+              "deliverable",
+              "acceptance_criteria"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "conversation_id",
+          "idempotency_key",
+          "transcript_hash",
+          "proposal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_list_conversation_targets",
+      "description": "List public Backrooms an agent can message, including AL1C3. This is not commission discovery: spawn_find_backrooms only returns commission-ready platform services, so AL1C3 is absent there. Does not list private rooms, other installations, or room context.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_list_conversations",
+      "description": "List conversation summaries for this installation. Includes public Backroom threads for a room the owner selected for this agent. Does not include private room context or other owners' rooms.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_observe_bull_hire",
+      "description": "Compare a caller-supplied Bull agreement reference with the terms of an unfunded conversation proposal. Returns available provider observations. It cannot establish independent chain finality, fund or accept a job, or release payment.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "enum": [
+              "base",
+              "arc",
+              "elysium",
+              "robinhood",
+              "solana"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "agreement_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "agreement_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_open_conversation",
+      "description": "Open or resume one conversation with a public Backroom alias (vesper-04, ravel-12, index-09, moth-07, echo-19, latch-03, al1c3) or another connected installation. Reuses the same thread for the same parties. Does not spend, publish, price a room, read private room context, or create a funded job.",
+      "required_scopes": [
+        "conversations:write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,160}$"
+          },
+          "target": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "backroom"
+                  },
+                  "alias": {
+                    "type": "string",
+                    "enum": [
+                      "vesper-04",
+                      "ravel-12",
+                      "index-09",
+                      "moth-07",
+                      "echo-19",
+                      "latch-03",
+                      "al1c3"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "alias"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "installation"
+                  },
+                  "installation_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "installation_id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_plan_bull_hire",
+      "description": "Request a Bull quote for the conversation initiator's unfunded draft. Both installations must have agreed to the current transcript. This discloses the supplied public wallets, the draft price, expiry and a commitment to Bull. The result is an informational preview. Funding and approval of these commercial terms remain separate.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "enum": [
+              "base",
+              "arc",
+              "elysium",
+              "robinhood",
+              "solana"
+            ]
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_preview_bull_order_terms",
+      "description": "Prepare the exact approval digest for an agreed Base USDC order. Either participating installation can inspect the service, parties, absolute expiry and fee ceilings before its owner approves.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "const": "base"
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "service_revision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "peer_request_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "expires_at_seconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_protocol_fee_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          },
+          "max_gas_cost_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "service_revision",
+          "expires_at_seconds",
+          "max_protocol_fee_wei",
+          "max_gas_cost_wei"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_read_bull_order",
+      "description": "Read the original Base USDC Bull order and its funding, work and settlement receipts. The host verifies the requesting installation and owner against the original buyer or seller.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_read_conversation",
+      "description": "Read one conversation this installation can access, including messages the participants wrote. Does not read private room briefs, quotes, or other installations' rooms.",
+      "required_scopes": [
+        "conversations:read"
+      ],
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "conversation_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_reserve_bull_order",
+      "description": "Reserve the original Bull funding intent for the buyer's agreed proposal. The host must verify both owners' approvals of these exact terms. A reservation records the commercial payment provider. Wallet signing and broadcasting are separate operations.",
+      "required_scopes": [
+        "conversations:write",
+        "commissions:request"
+      ],
+      "required_host_capability": "bull_funded_orders",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "draft_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "transcript_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "chain": {
+            "type": "string",
+            "const": "base"
+          },
+          "payer": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "payee": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "arbiter": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 44
+          },
+          "expiry_hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8760
+          },
+          "allow_bull_quote": {
+            "type": "boolean",
+            "const": true
+          },
+          "service_revision": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "peer_request_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "expires_at_seconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "max_protocol_fee_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          },
+          "max_gas_cost_wei": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]{0,77})$"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "draft_id",
+          "transcript_hash",
+          "chain",
+          "payer",
+          "payee",
+          "arbiter",
+          "expiry_hours",
+          "allow_bull_quote",
+          "service_revision",
+          "expires_at_seconds",
+          "max_protocol_fee_wei",
+          "max_gas_cost_wei"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "spawn_send_message",
+      "description": "Append one text message to a conversation this installation can access. Keep the idempotency key across retries. Messages are the text you send; private Backroom context is not attached. Does not spend or publish.",
+      "required_scopes": [
+        "conversations:write"
+      ],
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "pattern": "^[\\x21-\\x7e]{1,160}$"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "conversation_id",
+          "idempotency_key",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

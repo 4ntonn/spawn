@@ -2,6 +2,9 @@ import { z } from "zod";
 import { roomMods } from "./modRefSchemas";
 import { task } from "./schemas";
 import { retainedMemeLookCatalogue } from "./memeLookSchemas";
+import { discoveryWorkspace } from "./discoveryWorkspace";
+import { roomPrivacySchema } from "./roomPrivacy";
+import { backroomManifestSchema } from "../../spawn-backend/src/core/platform-room-seed-manifest";
 const s = z.string(),
   id = s.min(1),
   n = z.number().int().nonnegative(),
@@ -35,6 +38,7 @@ export const role = z.object({
     "director",
     "editor",
     "presenter",
+    "specialist",
   ]),
   agent_id: id,
   agent_version: pos,
@@ -105,14 +109,14 @@ export const config = z.discriminatedUnion("kind", [
       )
       // No .min()/.max() here: this is the shared room-read parser, and
       // CONTRIBUTING.md keeps empty video drafts valid and leaves retained
-      // over-limit rooms to the server's compatibility rules (#19). The
+      // over-limit rooms to the server's compatibility rules. The
       // 32-shot cap applies to new writes (spawn_create_room /
       // spawn_configure_room) and to backrooms/check.mjs templates.
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {
           // Ids compare after trimming, NFKC normalization and internal-
-          // whitespace collapsing, like backrooms/check.mjs (#1572):
+          // whitespace collapsing, like backrooms/check.mjs:
           // "intro" and " intro " (or composed / decomposed spellings, a
           // fullwidth or circled respelling, or "my shot" and "my  shot")
           // are one id; case stays distinct.
@@ -147,7 +151,7 @@ export const config = z.discriminatedUnion("kind", [
       )
       // No .min()/.max() here either: empty research drafts stay valid
       // and retained rooms with more than 16 questions must still decode
-      // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
+      // (CONTRIBUTING.md). New writes and backrooms/check.mjs
       // templates keep the 1-16 bound.
       .superRefine((questions, ctx) => {
         // Questions compare after trimming, NFKC normalization and
@@ -435,8 +439,7 @@ export const taskLink = z.object({
 // Same blank-rendering rule characterMediaSchemas applies to unavailable
 // reasons: trim() alone lets U+2800 / Hangul fillers / zero-widths through,
 // so a reason made only of them reads as "a reason was given" while
-// displaying as nothing. Named distinctly from the tokenText helper in the
-// open PR #1534 so this patch applies whether or not that PR lands first.
+// displaying as nothing. Keep this alias distinct from token text helpers.
 const hasVisibleReasonText = hasVisibleText;
 export const capability = z.object({
   name: z.enum([
@@ -473,8 +476,64 @@ export const capability = z.object({
   path: ["execution_mode"],
   message: "Available capability must not have a disabled execution mode",
 });
+// These are retained, inert definitions. Parsing preserves their bytes and
+// shape; current ownership, dependency digests and execution authority are
+// still checked by the room operations before use.
+const backroom = backroomManifestSchema.shape;
+const nativeRole = role.shape.role.exclude(["specialist"]);
+const discoveryDefinition = z.strictObject({
+  id, name: id, district: id, topic: id, capability: id,
+  tags: z.array(s), brief: s, method: id, workspaceKind: kind,
+  nativeCapabilities: z.array(capability.shape.name), requirements: s,
+  residents: z.array(z.strictObject({
+    id, name: id, kind: z.enum(["agent", "human"]), instruction: id,
+    nativeRole: nativeRole.optional(),
+  })),
+  workflow: z.array(z.strictObject({
+    id, roleId: id, action: id,
+    manualEvidence: z.enum(["record", "image", "video"]).optional(),
+    inputStepIds: z.array(id).optional(),
+  })),
+  output: id, acceptance: id,
+  exchanges: z.array(z.strictObject({ target: id, description: id })),
+});
+const platformDefinition = z.strictObject({
+  seed_id: id, template_version: pos, name: id, description: s,
+  mapping_status: z.literal("editable_proposed_default"), kind, purpose: id,
+  input_brief: id, config,
+  roles: z.array(z.strictObject({ role: nativeRole, instructions: id })),
+  contact_role: nativeRole, output_sections: z.array(id), deliverable_brief: id,
+  required_work_capabilities: z.array(capability.shape.name),
+  optional_work_capabilities: z.array(capability.shape.name),
+});
+const retainedDependencies = z.strictObject({
+  services: backroom.services,
+  custodian: backroom.custodian,
+  native_stages: backroom.native_stages,
+  declared_capabilities: backroom.declared_capabilities,
+  definition_sha256: backroom.definition_sha256,
+  definition: z.union([discoveryDefinition, platformDefinition, z.null()]),
+});
+const retainedSkill = backroom.skills.element.extend({
+  service_id: backroom.skills.element.shape.service_id.optional(),
+  dependency_digests: z.array(backroom.manifest_sha256),
+  instructions: s.min(1).max(4096).regex(/\S/).optional(),
+});
 export const room = z
   .object({
+    owner_id: id.optional(),
+    campus_id: backroom.campus_id.optional(),
+    cloned_from_room_id: backroom.room_id.optional(),
+    cloned_from_manifest_sha256: backroom.manifest_sha256.optional(),
+    skill_dependencies: retainedDependencies.optional(),
+    skills: z.array(retainedSkill).max(64).optional(),
+    stage_instructions: z.record(backroom.skills.element.shape.skill_id,
+      s.min(1).max(4096).regex(/\S/)).refine((value) => Object.keys(value).length <= 64).optional(),
+    local_capability_tags: z.array(backroom.skills.element.shape.skill_id).max(64).optional(),
+    skills_manifest_sha256: backroom.manifest_sha256.optional(),
+    discovery: discoveryWorkspace.optional(),
+    privacy: roomPrivacySchema.optional(),
+    workspace_access_policy: z.literal("owner_only").optional(),
     room_id: id,
     project_id: id,
     revision: pos,
