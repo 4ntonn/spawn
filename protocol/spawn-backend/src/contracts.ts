@@ -242,7 +242,7 @@ export interface ApiError {
   message: string;
   retryable: boolean;
 }
-export const LIMITS = {
+export const LIMITS = Object.freeze({
   steps: 12,
   calls: 8,
   depth: 1,
@@ -254,4 +254,4 @@ export const LIMITS = {
   input_tokens: 8192,
   output_tokens: 2048,
   total_micro_usd: 1000000n,
-} as const;
+} as const);
