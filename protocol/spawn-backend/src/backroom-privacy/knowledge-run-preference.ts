@@ -41,6 +41,10 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
     typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value);
   const digest = (value: unknown): value is string =>
     typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  const dispatchableText = (value: unknown): value is string =>
+    typeof value === 'string' && value.length <= 32768 && value.isWellFormed() &&
+    value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, '').length > 0 &&
+    `{"task":"x","work_preference":{"authority":"context_only","kind":"preference","text":${JSON.stringify(value)}}}`.length <= 32768;
   // Scope and recipient owner/project are checked before their equality
   // test below: matching malformed values on both sides must not satisfy it
   // and seal an unusable recipient into the pin.
@@ -62,7 +66,7 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   if (!accepted || recipientLocalReuse(state) !== accepted.revision || view.purpose !== 'retrieve' ||
       view.mediaType !== 'text/plain' || view.recipient.ownerId !== scope.ownerId ||
       view.recipient.projectId !== scope.projectId || accepted.candidate !== view.objectSha256 ||
-      typeof view.text !== 'string' ||
+      !dispatchableText(view.text) ||
       createHash('sha256').update(view.text, 'utf8').digest('hex') !== view.objectSha256 ||
       accepted.sources.length !== 1 || !source || source.releaseDigest !== view.manifestSha256 ||
       source.revisionDigest !== view.revisionBindingDigest) {
