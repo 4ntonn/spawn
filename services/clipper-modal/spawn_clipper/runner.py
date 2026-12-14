@@ -610,12 +610,23 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
                 continue
             box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
             x, y, w, h = box
+            # Clamp the box as an interval, not origin and size separately:
+            # a face half out of the left edge (x=-0.1, w=0.2) clamped
+            # per-field became x=0, width=0.2, shifting its centre from the
+            # edge to 0.1 and dragging the crop with it. The visible part
+            # is x=0, width=0.1, centred where the face actually is.
+            left = max(0, min(width, x))
+            right = max(left, min(width, x + w))
+            top = max(0, min(height, y))
+            bottom = max(top, min(height, y + h))
+            if right <= left or bottom <= top:
+                continue
             track = {
                 "t_ms": int((clip["in_ms"] + clip["out_ms"]) / 2),
-                "x": max(0, min(1, x / width)),
-                "y": max(0, min(1, y / height)),
-                "width": max(0, min(1, w / width)),
-                "height": max(0, min(1, h / height)),
+                "x": left / width,
+                "y": top / height,
+                "width": (right - left) / width,
+                "height": (bottom - top) / height,
             }
             clip["face_track"] = [track]
             if clip["aspect"] == "9:16":

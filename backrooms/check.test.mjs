@@ -406,6 +406,30 @@ test("template text must contain visible text, not only blank-rendering characte
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
+test("template text of only lone combining marks has no visible text", () => {
+  for (const value of ["\u0301", "\u20d0", "\u0301\u093c", " \u0301 ", "\u0301\u2800"]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.name = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".name:") && error.includes("visible text")),
+      `expected a visible-text error for name ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["\u0301"];
+  assert.ok(checkTemplate(sections, "test", "proposed").some((error) => error.includes(".output_sections[0]:") && error.includes("visible text")));
+  for (const blank of ["\u0301", "\u20d0"]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.input_brief = `Ask [${blank}].`;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));
+  }
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Cafe\u0301 Room";
+  template.input_brief = "Ask [cafe\u0301].";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
 test("template text rejects bidi embedding, override and isolate controls", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\u202ERoom";

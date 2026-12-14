@@ -186,9 +186,14 @@ function exactKeys(errors, where, value, required, optional = []) {
 // check yet renders blank in the listing — and two different blank room
 // names would defeat the uniqueness rule. Strip them from a validation
 // copy only, so joiners inside visible text keep working. Same rule
-// mods/check.mjs applies to mod display text since #1314.
+// mods/check.mjs applies to mod display text since #1314. Mn/Me combining
+// marks strip too: a lone mark has no base character to render on, so a
+// name of only combining marks is blank even though they are not
+// Default_Ignorable — the same lone-mark rule mods/check.mjs and the
+// work-preference visible-text check apply. Marks on a visible base keep
+// working, since the base letter remains in the validation copy.
 function hasVisibleText(value) {
-  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0;
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\p{Mn}\p{Me}]/gu, "").trim().length > 0;
 }
 // U+200B can separate words in sentence or instruction prose (e.g. Thai).
 // Names, headings and identifiers must reject it even within visible text.
@@ -351,9 +356,12 @@ export function checkTemplate(template, where, status) {
     // stripped from a validation copy of each bracket's contents; a
     // placeholder counts only when visible text remains, so such
     // characters inside a visible name stay allowed.
+        // Lone Mn/Me
+        // combining marks strip too, as in hasVisibleText above: a bracket
+        // holding only marks names no field a customer can see or fill in.
     check(errors, where + ".input_brief",
       [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
-        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0),
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, "").trim().length > 0),
       "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384, { allowWordBreak: true });
   checkConfig(errors, where + ".config", template.kind, template.config);

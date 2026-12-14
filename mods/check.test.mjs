@@ -1382,7 +1382,43 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(result.status, 0, name + ": " + result.stderr);
     }
     rmSync(join(modDir, "preview.png"));
-    // The image chunk type alone is not image data: a VP8L chunk whose
+    // oFFs and sTER are singletons that must precede IDAT: oFFs is
+  // 9 bytes with a unit byte of 0 or 1; sTER is 1 byte, mode 0 or 1.
+  const offsChunk = (unit = 1) =>
+    pngChunk("oFFs", [0, 0, 0, 1, 0, 0, 0, 2, unit]);
+  const sterChunk = (mode = 0) => pngChunk("sTER", [mode]);
+  for (const [name, png] of [
+    ["two oFFs chunks", pngWithChunks(offsChunk(), offsChunk())],
+    ["oFFs after IDAT", pngWithLateChunks(offsChunk())],
+    ["8-byte oFFs", pngWithChunks(pngChunk("oFFs", [0, 0, 0, 1, 0, 0, 0, 1]))],
+    ["oFFs unit 2", pngWithChunks(offsChunk(2))],
+    ["two sTER chunks", pngWithChunks(sterChunk(), sterChunk())],
+    ["sTER after IDAT", pngWithLateChunks(sterChunk())],
+    ["2-byte sTER", pngWithChunks(pngChunk("sTER", [0, 0]))],
+    ["sTER mode 2", pngWithChunks(sterChunk(2))],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+    assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+  }
+  for (const [name, png] of [
+    ["oFFs unit 0", pngWithChunks(offsChunk(0))],
+    ["oFFs unit 1", pngWithChunks(offsChunk(1))],
+    ["sTER mode 0", pngWithChunks(sterChunk(0))],
+    ["sTER mode 1", pngWithChunks(sterChunk(1))],
+    ["oFFs and sTER together", pngWithChunks(offsChunk(), sterChunk())],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, name + ": " + result.stderr);
+  }
+  rmSync(join(modDir, "preview.png"));
+  // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
     // hint, version), a VP8L header whose version bits are nonzero, and
