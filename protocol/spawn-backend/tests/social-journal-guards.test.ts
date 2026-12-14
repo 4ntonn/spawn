@@ -164,4 +164,39 @@ describe("SocialJournal clock, postId, and observation JSON guards", () => {
     }
     expect(ownerReads).toBe(0);
   });
+
+  it("fails closed on throwing or non-callable clocks in approve() and referenceState()", () => {
+    const pointer = {
+      owner_id: SCOPE.owner_id,
+      project_id: SCOPE.project_id,
+      key: `social-exports/v1/${HEX64}`,
+      etag: "etag-1",
+      artifact_id: "art-1",
+      content_sha256: SHA64,
+      expires_at_ms: 1_700_000_000_000,
+    };
+
+    for (const badClock of [
+      () => {
+        throw new Error("clock unavailable");
+      },
+      "not-a-function" as unknown as () => number,
+    ]) {
+      const { sql, tx } = makeSqlite();
+      const journal = new SocialJournal(sql, tx, badClock);
+      const review = makeReview("rev-clock-err", 1_700_000_000_000);
+      journal.create(review);
+
+      try {
+        journal.approve(SCOPE, review.id, review.request_hash);
+        expect.unreachable("expected SocialJournalError");
+      } catch (err) {
+        expect(err).toBeInstanceOf(SocialJournalError);
+        expect((err as SocialJournalError).code).toBe("SOCIAL_CLOCK_INVALID");
+        expect((err as SocialJournalError).status).toBe(500);
+      }
+      expect(journal.get(SCOPE, review.id)?.approved).toBe(false);
+      expect(journal.referenceState(pointer)).toBe("unknown");
+    }
+  });
 });
