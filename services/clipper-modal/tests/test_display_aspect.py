@@ -59,7 +59,8 @@ class DisplayAspectCropTest(unittest.TestCase):
         self.assertIsNone(runner._center_crop(None, "9:16", 4 / 3))
 
     def test_face_track_crop_uses_the_displayed_width(self):
-        capture = types.SimpleNamespace(get=lambda *_: 30, set=lambda *_: None, read=lambda: (True, object()), release=lambda: None)
+        # The decoded sample reports its PTS at the 1000ms clip midpoint.
+        capture = types.SimpleNamespace(get=lambda prop: 1000 if prop == cv2.CAP_PROP_POS_MSEC else 30, set=lambda *_: True, read=lambda: (True, object()), release=lambda: None)
         # cv2 reports stored pixels; the box is 300x400 stored pixels at the centre of the grid.
         cv2 = types.SimpleNamespace(VideoCapture=lambda _: capture, CAP_PROP_FPS=1, CAP_PROP_POS_MSEC=0)
         main = types.SimpleNamespace(detect_face_candidates=lambda _: [{"score": 1, "box": (570, 340, 300, 400)}])
@@ -78,7 +79,7 @@ class DisplayAspectCropTest(unittest.TestCase):
         self.assertEqual((crop["x"], crop["width"]), (0, 1))
         self.assertAlmostEqual(crop["height"], 0.8)
         self.assertAlmostEqual(crop["y"], 0.1)
-        capture = types.SimpleNamespace(get=lambda *_: 30, set=lambda *_: None, read=lambda: (True, object()), release=lambda: None)
+        capture = types.SimpleNamespace(get=lambda prop: 1000 if prop == cv2.CAP_PROP_POS_MSEC else 30, set=lambda *_: True, read=lambda: (True, object()), release=lambda: None)
         cv2 = types.SimpleNamespace(VideoCapture=lambda _: capture, CAP_PROP_FPS=1, CAP_PROP_POS_MSEC=0)
         # A face near the top of the frame: the window follows it, inside the picture.
         main = types.SimpleNamespace(detect_face_candidates=lambda _: [{"score": 1, "box": (440, 120, 200, 240)}])
