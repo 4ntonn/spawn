@@ -16,9 +16,10 @@ import {maps,W,H} from './layout.mjs';
     if(!d?.pop||!Number.isFinite(t)||t<0)throw RangeError();
     if(s.phase!==PLAYING)return s;
     const n={...s,block:{...s.block},time:s.time+t};
+    if(!Number.isFinite(n.time))throw RangeError();
     let [dx,dy]=d;
     if(n.time+1e-9<n.moveAt){dx=0;dy=0;}
-    if(dx||dy)n.moveAt=n.time+MOVE_SECONDS;
+    if(dx||dy){n.moveAt=n.time+MOVE_SECONDS;if(!Number.isFinite(n.moveAt))throw RangeError();}
     let x=n.x+dx,y=n.y+dy,r=n.room;
       const stay=()=>{x=n.x;y=n.y;r=n.room;};
     if(x===W-1&&y===6&&r<2){r++;x=1;}
