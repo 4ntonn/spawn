@@ -360,7 +360,10 @@ export const historicalReportSchema = z.object({
     // or hide a complete cell's equities.
     const chargeKeys = summary.aggregate_charges.map(
       charge => `${charge.kind}:${charge.asset_id}`);
-    return summary.filled + summary.no_fills + summary.refused +
+    // summarizeCell asserts a terminal cell before summarizing, so a
+    // pending/running summary is a shape no report cell can carry.
+    return summary.state !== "pending" && summary.state !== "running" &&
+      summary.filled + summary.no_fills + summary.refused +
         summary.failed <= summary.attempts &&
       (summary.state !== "complete" || (summary.reason === null &&
         summary.initial_equity !== null && summary.net_equity !== null &&
