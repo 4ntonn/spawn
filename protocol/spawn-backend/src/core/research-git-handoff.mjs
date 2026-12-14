@@ -26,7 +26,8 @@ const shape=(x,k)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys
 const scope=x=>shape(x,['owner_id','project_id','room_id'])&&Object.values(x).every(id);
 const assignment=x=>shape(x,['agenda_id','question_id','assignment_id'])&&Object.values(x).every(id);
 const retainedPath=x=>typeof x==='string'&&!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(x)&&new TextEncoder().encode(x).byteLength<=512&&!x.startsWith('/')&&!/[\\:\x00-\x1f\x7f]/.test(x)&&x.split('/').every(p=>p&&!/[. ]$/.test(p)&&p!=='.'&&p!=='..'&&p.toLowerCase()!=='.git');
-const path=x=>retainedPath(x)&&!/["<>|?*]/.test(x)&&x.split('/').every(p=>new TextEncoder().encode(p).byteLength<=255&&!/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(p.split('.')[0]));
+// Windows also reserves COM¹-³/LPT¹-³ and CONIN$/CONOUT$ (see research-exchange).
+const path=x=>retainedPath(x)&&!/["<>|?*]/.test(x)&&x.split('/').every(p=>new TextEncoder().encode(p).byteLength<=255&&!/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(p.split('.')[0]));
 // Same portable duplicate key as research-exchange: case-colliding and
 // canonically equivalent (NFC vs NFD) spellings are one file on case- or
 // normalization-insensitive filesystems, so fresh capture refuses both.
@@ -250,6 +251,16 @@ export function researchGitConsent({sql,canonicalJson,hash,now,principal,root},c
     need(nat(t) && root.active && spec.expires_at_ms > t && (operation === 'offer' ? author : recipient), 'RESEARCH_GIT_SUBJECT');
     // At most one selected Git handoff per accepted root. Changing it requires fresh owner intents.
     sql.exec('INSERT INTO research_git_consents_v1 VALUES(?,?,?,?,0,0,0) ON CONFLICT(exchange_id) DO NOTHING',root.exchange_id,ref,canonicalJson(spec.recipient),spec.expires_at_ms);
+  }
+  if (operation === 'revoke') {
+    // A denial can arrive before either intent is recorded (the caller
+    // bypasses the active/side checks for revoke and retries the same
+    // cleanup on repeat), so install the tombstone row here too;
+    // otherwise the first revoke fails and a later offer/accept revives
+    // a selection a party already denied. ON CONFLICT keeps an existing
+    // row untouched, and the ref check below still rejects a revoke
+    // naming a different selection than the recorded one.
+    sql.exec('INSERT INTO research_git_consents_v1 VALUES(?,?,?,?,0,0,1) ON CONFLICT(exchange_id) DO NOTHING',root.exchange_id,ref,canonicalJson(spec.recipient),spec.expires_at_ms);
   }
   const row = firstRow(sql,'SELECT * FROM research_git_consents_v1 WHERE exchange_id=?',root.exchange_id);
   need(row?.ref === ref,'RESEARCH_GIT_SELECTION');

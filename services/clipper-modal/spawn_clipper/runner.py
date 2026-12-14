@@ -424,6 +424,7 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
     if max_clips <= 0:
         return []
     scan_limit = min(MAX_SHORTS_SCAN, max_clips * 8)
+    suggested: set[tuple[int, int]] = set()
     for short in shorts[:scan_limit]:
         if len(clips) >= max_clips:
             break
@@ -440,6 +441,14 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         # be rendered and only consumes a max_clips slot.
         if start < 0 or end - start < 1000:
             continue
+        # The upstream picker can return the same moment twice, and two
+        # different raw ranges can also clamp to the same clip above
+        # (e.g. ends past the 60s cap or the source tail). A repeat is
+        # the same suggestion, not a second moment: it would only burn
+        # a max_clips slot and push a distinct clip out of the list.
+        if (start, end) in suggested:
+            continue
+        suggested.add((start, end))
         # The upstream title/hook are display text, not arbitrary values:
         # a non-string title was stringified ("True", "{'x': 1}") and a
         # whitespace- or blank-rendering-only title blocked the hook
@@ -585,6 +594,159 @@ def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
     return result
 
 
+# Bounds for locating the face-track sample by decoded presentation
+# timestamp: at most this many seeks, then at most this many sequential
+# frames decoded forward from a frame at or before the clip midpoint.
+_FACE_SAMPLE_MAX_SEEKS = 20
+_FACE_SAMPLE_MAX_WALK = 600
+
+
+def _face_sample(capture, cv2, in_ms: int, out_ms: int):
+    """The frame displayed at the clip midpoint, or None.
+
+    A seek cannot be trusted to land there: OpenCV's FFmpeg backend turns
+    a CAP_PROP_POS_MSEC request back into a frame number with the average
+    fps, so on a variable-frame-rate source the decoded frame can sit
+    seconds outside the clip. Selection therefore depends on the decoded
+    frame's own presentation timestamp (CAP_PROP_POS_MSEC after the read):
+    aim at the midpoint, then bisect the seek target between a frame
+    decoded at or before the midpoint and one decoded after it until a
+    frame from inside the clip interval turns up, and finally walk
+    forward sequentially (timestamps only advance) to the frame displayed
+    at the midpoint. A frame whose interval spans the midpoint counts
+    even if it starts before in_ms. When no such frame can be obtained
+    within the bounds, return None so the caller keeps the fallback crop
+    instead of attaching a face from another interval.
+    """
+    midpoint = (in_ms + out_ms) / 2
+    # A frame decoded just after the midpoint is the sample when it is
+    # within about a frame interval of it; the reported fps only sizes
+    # that tolerance, it never selects the frame.
+    fps = capture.get(cv2.CAP_PROP_FPS)
+    tolerance = max(50.0, 2000 / fps) if isinstance(fps, (int, float)) and math.isfinite(fps) and fps > 0 else 50.0
+    seeks = 0
+    best = None  # Closest frame decoded inside the interval, as a fallback.
+
+    def decoded_pts() -> float | None:
+        pts = capture.get(cv2.CAP_PROP_POS_MSEC)
+        if isinstance(pts, (int, float)) and math.isfinite(pts) and pts >= 0:
+            return float(pts)
+        return None
+
+    def probe(target_ms: float):
+        nonlocal seeks
+        seeks += 1
+        if capture.set(cv2.CAP_PROP_POS_MSEC, target_ms) is False:
+            return None
+        ok, image = capture.read()
+        pts = decoded_pts() if ok else None
+        return (image, pts, target_ms) if pts is not None else None
+
+    def walk(image, pts: float):
+        # The capture sits just after (image, pts), with pts <= midpoint.
+        for _ in range(_FACE_SAMPLE_MAX_WALK):
+            if pts >= midpoint:
+                break
+            ok, next_image = capture.read()
+            next_pts = decoded_pts() if ok else None
+            if next_pts is None:
+                break  # EOF: (image, pts) is the last frame.
+            if next_pts <= pts:
+                return None  # Timestamps do not advance; selection is blind.
+            if next_pts > midpoint:
+                return image  # This frame is the one displayed at the midpoint.
+            image, pts = next_image, next_pts
+        return image if in_ms <= pts <= out_ms else None
+
+    def settle(sample):
+        """(done, image) for a frame decoded inside the interval. Not done
+        when it sits too far past the midpoint to be the displayed frame
+        and the search should keep narrowing toward it."""
+        nonlocal best
+        image, pts, _target = sample
+        if pts < midpoint:
+            return True, walk(image, pts)
+        if pts - midpoint <= tolerance:
+            return True, image
+        if best is None or pts < best[1]:
+            best = sample
+        return False, None
+
+    target = midpoint
+    sample = probe(target)
+    while sample is None and target > 1 and seeks < _FACE_SAMPLE_MAX_SEEKS:
+        # The seek may have landed past EOF under a nominal reported fps.
+        target /= 2
+        sample = probe(target)
+    if sample is None:
+        return None
+    if in_ms <= sample[1] <= out_ms:
+        done, image = settle(sample)
+        if done:
+            return image
+
+    if sample[1] < in_ms:
+        # Undershoot: the frames before the clip are denser than the
+        # average fps suggests. Aim later until a frame lands past the
+        # clip (or past EOF), bracketing the midpoint from below.
+        lo_target, lo_sample, hi_target = target, sample, None
+        while seeks < _FACE_SAMPLE_MAX_SEEKS:
+            target = max(lo_target * 2, lo_target + (midpoint - lo_sample[1]))
+            sample = probe(target)
+            if sample is not None and in_ms <= sample[1] <= out_ms:
+                done, image = settle(sample)
+                if done:
+                    return image
+                hi_target = target
+                break
+            if sample is None or sample[1] > out_ms:
+                hi_target = target
+                break
+            lo_target, lo_sample = target, sample
+        if hi_target is None:
+            return best[0] if best is not None else None
+    else:
+        # Overshoot: bracket the midpoint between the start of the
+        # source and this seek target.
+        lo_target, lo_sample, hi_target = 0.0, None, target
+
+    while seeks < _FACE_SAMPLE_MAX_SEEKS and hi_target - lo_target > 1:
+        target = (lo_target + hi_target) / 2
+        sample = probe(target)
+        if sample is None:
+            hi_target = target
+            continue
+        if in_ms <= sample[1] <= out_ms:
+            done, image = settle(sample)
+            if done:
+                return image
+            hi_target = target
+            continue
+        if sample[1] <= midpoint:
+            lo_target = target
+            if lo_sample is None or sample[1] > lo_sample[1]:
+                lo_sample = sample
+        else:
+            hi_target = target
+
+    # No seek landed close enough to the midpoint (the interval may hold
+    # no frame timestamp at all). Walk sequentially from the best frame
+    # decoded at or before the midpoint, re-seeking to it first because
+    # the capture has moved; failing that, keep the closest frame decoded
+    # inside the interval, if any.
+    if seeks >= _FACE_SAMPLE_MAX_SEEKS:
+        return best[0] if best is not None else None
+    sample = probe(lo_sample[2] if lo_sample is not None else 0)
+    if sample is None:
+        return best[0] if best is not None else None
+    if sample[1] <= midpoint:
+        image = walk(sample[0], sample[1])
+        return image if image is not None else (best[0] if best is not None else None)
+    if in_ms <= sample[1] <= out_ms and (best is None or sample[1] < best[1]):
+        return sample[0]
+    return best[0] if best is not None else None
+
+
 def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sample_aspect: float = 1.0) -> None:
     """Best-effort MediaPipe sample. A missing model does not fail the suggestion."""
     if not frame:
@@ -596,41 +758,48 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         return
     capture = cv2.VideoCapture(str(source))
     try:
-        fps = capture.get(cv2.CAP_PROP_FPS) or 30
         width = frame["width"]
         height = frame["height"]
         for clip in clips:
-            midpoint = (clip["in_ms"] + clip["out_ms"]) / 2000
-            capture.set(cv2.CAP_PROP_POS_FRAMES, int(midpoint * fps))
-            ok, image = capture.read()
-            if not ok:
+            try:
+                # Sample the frame displayed at the clip midpoint, selected by
+                # its decoded presentation timestamp; without one, keep the
+                # fallback crop rather than follow a face from another moment.
+                image = _face_sample(capture, cv2, clip["in_ms"], clip["out_ms"])
+                if image is None:
+                    continue
+                candidates = main.detect_face_candidates(image) or []
+                if not candidates:
+                    continue
+                box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
+                x, y, w, h = box
+                # Clamp the box as an interval, not origin and size separately:
+                # a face half out of the left edge (x=-0.1, w=0.2) clamped
+                # per-field became x=0, width=0.2, shifting its centre from the
+                # edge to 0.1 and dragging the crop with it. The visible part
+                # is x=0, width=0.1, centred where the face actually is.
+                left = max(0, min(width, x))
+                right = max(left, min(width, x + w))
+                top = max(0, min(height, y))
+                bottom = max(top, min(height, y + h))
+                if right <= left or bottom <= top:
+                    continue
+                track = {
+                    "t_ms": int((clip["in_ms"] + clip["out_ms"]) / 2),
+                    "x": left / width,
+                    "y": top / height,
+                    "width": (right - left) / width,
+                    "height": (bottom - top) / height,
+                }
+                clip["face_track"] = [track]
+                if clip["aspect"] == "9:16":
+                    clip["crop"] = _crop_around(track, width * sample_aspect / height)
+            except Exception:
+                # Best-effort is per clip: one clip's failed sample (a
+                # detector error, a malformed candidate box, a seek/read
+                # failure) keeps its fallback crop and must not strip
+                # face tracks from every later clip in the suggestion.
                 continue
-            candidates = main.detect_face_candidates(image) or []
-            if not candidates:
-                continue
-            box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
-            x, y, w, h = box
-            # Clamp the box as an interval, not origin and size separately:
-            # a face half out of the left edge (x=-0.1, w=0.2) clamped
-            # per-field became x=0, width=0.2, shifting its centre from the
-            # edge to 0.1 and dragging the crop with it. The visible part
-            # is x=0, width=0.1, centred where the face actually is.
-            left = max(0, min(width, x))
-            right = max(left, min(width, x + w))
-            top = max(0, min(height, y))
-            bottom = max(top, min(height, y + h))
-            if right <= left or bottom <= top:
-                continue
-            track = {
-                "t_ms": int((clip["in_ms"] + clip["out_ms"]) / 2),
-                "x": left / width,
-                "y": top / height,
-                "width": (right - left) / width,
-                "height": (bottom - top) / height,
-            }
-            clip["face_track"] = [track]
-            if clip["aspect"] == "9:16":
-                clip["crop"] = _crop_around(track, width * sample_aspect / height)
     except Exception:
         return
     finally:
