@@ -263,6 +263,29 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.balances) !==
       JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
     return false;
+  // advanceCell sets a comparable attempt's period_return to its net
+  // equity over the previous net equity (the initial equity for the
+  // first attempt) minus one, and pairing reads that return directly:
+  // a forged return that disagrees with the cell's own equity chain
+  // must not parse. Cross-multiplied, so no division is introduced.
+  for (const [index, attempt] of cell.attempts.entries()) {
+    if (!attempt.comparable) continue;
+    const previous = index ? cell.attempts[index - 1].net_equity
+      : cell.initial_equity;
+    if (!previous || !attempt.net_equity || !attempt.period_return ||
+      !ratioLexical(previous) || !ratioLexical(attempt.net_equity) ||
+      !ratioLexical(attempt.period_return) ||
+      BigInt(previous.numerator) <= 0n ||
+      BigInt(attempt.period_return.numerator) *
+          BigInt(attempt.net_equity.denominator) *
+          BigInt(previous.numerator) !==
+        BigInt(attempt.period_return.denominator) *
+          (BigInt(attempt.net_equity.numerator) *
+            BigInt(previous.denominator) -
+            BigInt(attempt.net_equity.denominator) *
+              BigInt(previous.numerator)))
+      return false;
+  }
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
