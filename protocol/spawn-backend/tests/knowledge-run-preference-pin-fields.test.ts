@@ -26,7 +26,7 @@ function fixture() {
     mediaType: "text/plain",
     purpose: "retrieve",
     text,
-    source: { ownerId: "donor", projectId: "donor-project", roomId: "room" },
+    source: { ownerId: "donor", projectId: "donor-project", roomId: hash("room") },
     recipient: {
       ownerId: scope.ownerId,
       projectId: scope.projectId,
@@ -125,6 +125,67 @@ describe("buildAcceptedPreferencePin identity fields", () => {
       expect(() =>
         buildAcceptedPreferencePin({ ...scope, childId: blank }, state, view),
       ).toThrowError("WORK_PREFERENCE_NOT_ACCEPTED");
+    }
+  });
+
+  it("refuses pin fields that the native work-preference schema cannot carry", () => {
+    const { scope, state, view } = fixture();
+    for (const bad of [
+      { ...view, selectionId: "sel id" },
+      { ...view, selectionId: "s".repeat(201) },
+      { ...view, releaseId: "release/id" },
+      { ...view, operationId: "-op" },
+      { ...view, source: { ...view.source, ownerId: "donor owner" } },
+      { ...view, source: { ...view.source, roomId: "room" } },
+      { ...view, recipient: { ...view.recipient, audienceId: "team audience" } },
+    ]) {
+      expect(() => buildAcceptedPreferencePin(scope, state, bad)).toThrowError(
+        "WORK_PREFERENCE_NOT_ACCEPTED",
+      );
+    }
+    expect(() =>
+      buildAcceptedPreferencePin({ ...scope, childId: "local child" }, state, view),
+    ).toThrowError("WORK_PREFERENCE_NOT_ACCEPTED");
+    expect(() =>
+      buildAcceptedPreferencePin(
+        { ...scope, ownerId: "recipient owner" },
+        state,
+        { ...view, recipient: { ...view.recipient, ownerId: "recipient owner" } },
+      ),
+    ).toThrowError("WORK_PREFERENCE_NOT_ACCEPTED");
+
+    for (const field of ["manifestSha256", "revisionBindingDigest"] as const) {
+      const badView = { ...view, [field]: "not-a-digest" };
+      const source = {
+        releaseDigest: badView.manifestSha256,
+        revisionDigest: badView.revisionBindingDigest,
+      };
+      const badState = {
+        ...state,
+        initialSources: [source],
+        known: [source],
+        accepted: { ...state.accepted!, sources: [source] },
+      } as unknown as RecipientState;
+      expect(() => buildAcceptedPreferencePin(scope, badState, badView)).toThrowError(
+        "WORK_PREFERENCE_NOT_ACCEPTED",
+      );
+    }
+
+    for (const receipts of [
+      { reviewReceipt: "review" },
+      { acceptanceReceipt: "" },
+      { authorityReceipt: "authority" },
+      { acceptanceReceipt: state.accepted!.reviewReceipt },
+      { authorityReceipt: state.accepted!.reviewReceipt },
+      { authorityReceipt: state.accepted!.acceptanceReceipt },
+    ]) {
+      const badState = {
+        ...state,
+        accepted: { ...state.accepted!, ...receipts },
+      } as unknown as RecipientState;
+      expect(() => buildAcceptedPreferencePin(scope, badState, view)).toThrowError(
+        "WORK_PREFERENCE_NOT_ACCEPTED",
+      );
     }
   });
 
