@@ -163,11 +163,17 @@ export function validatePublicMetadata(value: unknown): PublicMetadata {
 // count alone does not bound the output either: an array repeating one
 // long string visits few nodes but expands to the string length times
 // the repeat count, so charge string and key characters against a
-// second budget before materializing the expansion.
+// second budget before materializing the expansion. Neither budget bounds
+// nesting depth: a value nested tens of thousands of levels deep stays
+// within both while recursing until the stack overflows with an uncaught
+// RangeError instead of the typed refusal below, so cap depth as the
+// backroom-runtime canonicalizer does; hashed launch/economy values are
+// only a few levels deep.
 const CANONICAL_NODE_BUDGET = 200_000;
 const CANONICAL_CHAR_BUDGET = 1_000_000;
-function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: number; chars: number }): string {
-  requireCondition(--budget.nodes >= 0, 'NON_CANONICAL_VALUE');
+const CANONICAL_DEPTH_BUDGET = 32;
+function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: number; chars: number }, depth: number): string {
+  requireCondition(depth <= CANONICAL_DEPTH_BUDGET && --budget.nodes >= 0, 'NON_CANONICAL_VALUE');
   if (typeof value === 'string') {
     budget.chars -= value.length;
     requireCondition(budget.chars >= 0, 'NON_CANONICAL_VALUE');
@@ -205,7 +211,7 @@ function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: 
           throw new LaunchError('NON_CANONICAL_VALUE');
         }
         requireCondition(descriptor !== undefined && descriptor.enumerable === true && 'value' in descriptor, 'NON_CANONICAL_VALUE');
-        items.push(serializeCanonical(descriptor.value, seen, budget));
+        items.push(serializeCanonical(descriptor.value, seen, budget, depth + 1));
       }
       return `[${items.join(',')}]`;
     }
@@ -233,13 +239,13 @@ function serializeCanonical(value: unknown, seen: Set<object>, budget: { nodes: 
       entries.push([key, descriptor.value]);
     }
     entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen, budget)}`).join(',')}}`;
+    return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${serializeCanonical(entryValue, seen, budget, depth + 1)}`).join(',')}}`;
   } finally {
     seen.delete(value);
   }
 }
 export function canonicalJson(value: unknown): string {
-  return serializeCanonical(value, new Set<object>(), { nodes: CANONICAL_NODE_BUDGET, chars: CANONICAL_CHAR_BUDGET });
+  return serializeCanonical(value, new Set<object>(), { nodes: CANONICAL_NODE_BUDGET, chars: CANONICAL_CHAR_BUDGET }, 0);
 }
 const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Uint8Array;
 const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
