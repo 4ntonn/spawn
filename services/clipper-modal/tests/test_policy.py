@@ -568,16 +568,37 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(put=put):
                 with self.assertRaises(PolicyError):
                     parse_job_request(_job(source_get_url=source, suggestion_put_url=put))
-        # A genuinely different object stays accepted, and an encoded
-        # slash stays inside its segment rather than naming the
-        # two-segment path.
+        # A genuinely different object stays accepted.
         parse_job_request(_job(
             source_get_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A9?X-Amz-Signature=get",
             suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/caf%C3%A8?X-Amz-Signature=put",
         ))
+        # An encoded slash names the same flat S3/R2 key as a literal
+        # separator ("a%2Fb" is the key "a/b"), so a PUT under either
+        # spelling may not land on the source, and two clips may not
+        # split the spellings between them. A key holding the literal
+        # characters "%2F" arrives as "%252F" and stays distinct.
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                render_clips=True, max_clips=2,
+                clip_put_urls=[
+                    "https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=one",
+                    "https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=two",
+                ],
+            ))
         parse_job_request(_job(
             source_get_url="https://account.r2.cloudflarestorage.com/bucket/a/b?X-Amz-Signature=get",
-            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%2Fb?X-Amz-Signature=put",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%252Fb?X-Amz-Signature=put",
         ))
         # A ";params" suffix on the final segment is part of the object
         # name: distinct takes stay distinct objects even when the rest

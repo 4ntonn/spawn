@@ -383,8 +383,11 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     versus its literal spelling ("a%2Bb" / "a+b", "caf%C3%A9" / "café"):
     the HTTP client sends the encoded form either way, so each segment
     is decoded to bytes and re-encoded canonically. An encoded slash
-    stays inside its segment ("%2F" is not a separator), so it does not
-    fold onto a two-segment path.
+    folds too: S3/R2 keys are flat names and percent-encoding is URL
+    representation, so "a%2Fb" and "a/b" name the same key "a/b" (a key
+    holding the literal characters "%2F" arrives as "%252F" and stays
+    distinct). Decoded segments are therefore split on "/" before the
+    dot-segment handling, exactly like literal separators.
     """
     parsed = _parse_url(url, "REQUEST_INVALID")
     host = (parsed.hostname or "").lower().removesuffix(".")
@@ -426,15 +429,15 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
     raw_segments = full_path.split("/")
     last_was_dot_segment = False
     for segment in raw_segments:
-        decoded = decode_segment(segment)
-        last_was_dot_segment = decoded in (b".", b"..")
-        if decoded == b".":
-            continue
-        if decoded == b"..":
-            if segments:
-                segments.pop()
-            continue
-        segments.append(encode_segment(decoded))
+        for decoded in decode_segment(segment).split(b"/"):
+            last_was_dot_segment = decoded in (b".", b"..")
+            if decoded == b".":
+                continue
+            if decoded == b"..":
+                if segments:
+                    segments.pop()
+                continue
+            segments.append(encode_segment(decoded))
     path = "/".join(segments)
     # A trailing dot segment (literal or percent-encoded) names the
     # directory itself, like a trailing slash: "/bucket/." and
