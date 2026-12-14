@@ -26,7 +26,7 @@ function fixture() {
     mediaType: "text/plain",
     purpose: "retrieve",
     text,
-    source: { ownerId: "donor", projectId: "donor-project", roomId: "room" },
+    source: { ownerId: "donor", projectId: "donor-project", roomId: hash("room") },
     recipient: {
       ownerId: scope.ownerId,
       projectId: scope.projectId,
@@ -67,15 +67,16 @@ describe("buildAcceptedPreferencePin identity controls", () => {
     const { scope, state, view } = fixture();
     const pin = buildAcceptedPreferencePin(scope, state, {
       ...view,
-      recipient: { ...view.recipient, audienceId: "team\u200d1" },
+      recipient: { ...view.recipient, audienceId: "team.v1:local-group_1" },
     });
     expect(pin.selectionId).toBe("sel");
-    expect(pin.recipient.audienceId).toBe("team\u200d1");
+    expect(pin.recipient.audienceId).toBe("team.v1:local-group_1");
   });
 
   it("refuses identity fields embedding controls, bidi overrides, separators or lone surrogates", () => {
     const { scope, state, view } = fixture();
     for (const bad of [
+      { ...view, recipient: { ...view.recipient, audienceId: "team\u200d1" } },
       { ...view, selectionId: "sel\u202eevil" },
       { ...view, releaseId: "rel\u0007ease" },
       { ...view, operationId: "op\ud800" },

@@ -31,31 +31,32 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   }
   const accepted = state.accepted;
   const source = accepted?.sources[0];
-  // Identity fields are sealed into the immutable pin, so a blank,
-  // blank-rendering (e.g. U+2800, Hangul fillers, zero-width chars, U+0085),
-  // control-only (C0/C1), format-only (U+FFF9-U+FFFB, U+13430-U+1343F), or
-  // non-string value must fail here rather than pinning an unnamed selection,
-  // release, operation, source room, audience or child. A visible value that
-  // still embeds a C0/C1 control, a bidi embedding/override/isolate, or a
-  // line/paragraph separator is refused too: sealed verbatim, it would spoof
-  // or split whatever listing the pin's identity is rendered into. A lone
-  // surrogate is not a Unicode scalar value, so UTF-8 encoding would seal
-  // U+FFFD in its place and distinct identities would collide.
-  const named = (value: unknown): value is string =>
-    typeof value === 'string' &&
-    !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value) &&
-    !/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value) &&
-    value
-      .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '')
-      .trim().length > 0;
-  // Scope and recipient owner/project are checked for non-blank values
-  // before their equality test below: matching whitespace on both sides
-  // must not satisfy it and seal a blank recipient into the pin.
-  if (!named(scope.ownerId) || !named(scope.projectId) || !named(scope.childId) ||
-      !named(view.selectionId) || !named(view.releaseId) ||
-      !named(view.operationId) || !named(view.source.ownerId) || !named(view.source.projectId) ||
-      !named(view.source.roomId) || !named(view.recipient.ownerId) ||
-      !named(view.recipient.projectId) || !named(view.recipient.audienceId)) {
+  // The pin is sealed directly into the native work binding, whose
+  // work-preference schema carries identifiers and bare SHA-256 digests.
+  // Validate those exact forms here: a merely non-blank identity (with a
+  // space, slash, control or more than 200 characters), a non-digest source
+  // room/manifest/revision, or a malformed receipt would otherwise build a
+  // pin that the receiving runtime can never carry.
+  const identifier = (value: unknown): value is string =>
+    typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value);
+  const digest = (value: unknown): value is string =>
+    typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  // Scope and recipient owner/project are checked before their equality
+  // test below: matching malformed values on both sides must not satisfy it
+  // and seal an unusable recipient into the pin.
+  if (!identifier(scope.ownerId) || !identifier(scope.projectId) || !identifier(scope.childId) ||
+      !identifier(view.selectionId) || !identifier(view.releaseId) ||
+      !identifier(view.operationId) || !identifier(view.source.ownerId) ||
+      !identifier(view.source.projectId) || !digest(view.source.roomId) ||
+      !identifier(view.recipient.ownerId) || !identifier(view.recipient.projectId) ||
+      !identifier(view.recipient.audienceId) ||
+      !digest(view.manifestSha256) || !digest(view.revisionBindingDigest) ||
+      !digest(view.objectSha256) ||
+      !digest(accepted.reviewReceipt) || !digest(accepted.acceptanceReceipt) ||
+      !digest(accepted.authorityReceipt) ||
+      accepted.reviewReceipt === accepted.acceptanceReceipt ||
+      accepted.reviewReceipt === accepted.authorityReceipt ||
+      accepted.acceptanceReceipt === accepted.authorityReceipt) {
     throw Error('WORK_PREFERENCE_NOT_ACCEPTED');
   }
   if (!accepted || recipientLocalReuse(state) !== accepted.revision || view.purpose !== 'retrieve' ||

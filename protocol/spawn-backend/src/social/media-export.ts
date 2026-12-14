@@ -1795,14 +1795,23 @@ export class ImmutableMediaExporter {
       url: receipt.url,
     };
   }
+  private readClock(): number | null {
+    if (typeof this.now !== "function") return null;
+    try {
+      const now = this.now();
+      return validClock(now) ? now : null;
+    } catch {
+      return null;
+    }
+  }
   private clock(): number {
-    const now = this.now();
-    requireValue(validClock(now), "SOCIAL_CLOCK_INVALID", 500);
+    const now = this.readClock();
+    requireValue(now !== null, "SOCIAL_CLOCK_INVALID", 500);
     return now;
   }
   private validObject(object: R2Object): boolean {
-    const now = this.now();
-    if (!validClock(now)) return false;
+    const now = this.readClock();
+    if (now === null) return false;
     const meta = object.customMetadata;
     if (!meta || meta.schema !== SCHEMA) return false;
     const expires = Number(meta.expires_at_ms);
@@ -1841,7 +1850,7 @@ export class ImmutableMediaExporter {
       return new Response(null, { status: 405, headers });
     }
     // A lease's expiry cannot be judged without a valid clock.
-    if (!validClock(this.now())) return unavailable();
+    if (this.readClock() === null) return unavailable();
     const key =
       STORAGE_PREFIX + (await digest(new TextEncoder().encode(match[1])));
     let head: R2Object | null;

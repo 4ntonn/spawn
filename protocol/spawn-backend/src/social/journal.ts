@@ -292,6 +292,15 @@ export class SocialJournal implements SocialJournalPort {
     );
     return found.length ? storedReview(found[0].body) : null;
   }
+  private readClock(): number | null {
+    if (typeof this.now !== "function") return null;
+    try {
+      const now = this.now();
+      return expiration(now) ? now : null;
+    } catch {
+      return null;
+    }
+  }
   approve(scope: SocialScope, id: string, hash: string): SocialReview {
     return this.transaction(() => {
       const review = this.get(scope, id);
@@ -304,8 +313,8 @@ export class SocialJournal implements SocialJournalPort {
       if (review.request_hash !== hash)
         throw new SocialJournalError("SOCIAL_REVIEW_CHANGED", 409);
       if (!review.approved) {
-        const now = this.now();
-        if (!expiration(now))
+        const now = this.readClock();
+        if (now === null)
           throw new SocialJournalError("SOCIAL_CLOCK_INVALID", 500);
         if (review.expires_at_ms <= now)
           throw new SocialJournalError("SOCIAL_REVIEW_EXPIRED", 409);
@@ -512,8 +521,8 @@ export class SocialJournal implements SocialJournalPort {
   ): SocialExportReferenceState {
     const snap = snapshotReferencePointer(pointer);
     if (!snap) return "unknown";
-    const now = this.now();
-    if (!expiration(now)) return "unknown";
+    const now = this.readClock();
+    if (now === null) return "unknown";
     if (snap.expires_at_ms > now) return "active";
     try {
       // Older reviews contain the raw lease URL, not an indexed export key.

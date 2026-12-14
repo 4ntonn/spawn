@@ -111,4 +111,36 @@ describe("ImmutableMediaExporter clock", () => {
     expect(await serve(EXPIRES_AT_MS - 1)).toEqual({ calls: ["head", "get"], status: 200 });
     expect(await serve(EXPIRES_AT_MS)).toEqual({ calls: ["head"], status: 404 });
   });
+
+  it("fails closed on throwing or non-callable clocks in prepare() and serve()", async () => {
+    for (const badClock of [
+      () => {
+        throw new Error("clock offline");
+      },
+      "not-a-function" as unknown as () => number,
+    ]) {
+      const { calls: prepCalls, exporter: prepMedia } = exporter(badClock);
+      await expect(
+        prepMedia.prepare(SCOPE, REF as never, RETAIN_UNTIL_MS),
+      ).rejects.toMatchObject({ code: "SOCIAL_CLOCK_INVALID", status: 500 });
+      expect(prepCalls).toEqual([]);
+
+      const { calls: serveCalls, exporter: serveMedia } = exporter(badClock);
+      const response = await serveMedia.serve(new Request(`${ORIGIN}/_social/media/${TOKEN}`));
+      expect(response.status).toBe(503);
+      expect(serveCalls).toEqual([]);
+    }
+  });
+
+  it("does not read a media body if the clock fails after the initial route check", async () => {
+    let readings = 0;
+    const { calls, exporter: media } = exporter(() => {
+      if (++readings === 1) return EXPIRES_AT_MS - 1;
+      throw new Error("clock unavailable after storage lookup");
+    });
+    const response = await media.serve(new Request(`${ORIGIN}/_social/media/${TOKEN}`));
+    expect(response.status).toBe(404);
+    expect(calls).toEqual(["head"]);
+    expect(readings).toBe(2);
+  });
 });
