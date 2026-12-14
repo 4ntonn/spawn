@@ -701,36 +701,60 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // inside double quotes it only escapes $ ` " \ and newline, and
     // inside single quotes it is literal. Quote characters themselves
     // join their neighbours and drop out.
+    // Retain the first word as its own token while scanning: the flattened
+    // text discards the original boundaries, so splitting it afterwards
+    // would read "example-agent" out of `'example-agent ' ...`,
+    // `example-agent\ mcp ...` or `'' example-agent ...`, none of which
+    // runs the host binary. Only an unquoted space separates words (tab
+    // and newline are already refused as control characters, and other
+    // Unicode spaces are ordinary characters to the shell); a quoted or
+    // escaped space is part of the token, and an empty quoted string is
+    // a complete, empty first token.
     let scanCommand = '';
+    let firstWord = null;
+    let firstWordDone = false;
+    const appendScan = (text) => {
+      scanCommand += text;
+      if (!firstWordDone) firstWord = (firstWord ?? '') + text;
+    };
     quote = null;
     for (let i = 0; i < setupCommand.length; i += 1) {
       const ch = setupCommand[i];
       if (quote === "'") {
         if (ch === "'") quote = null;
-        else scanCommand += ch;
+        else appendScan(ch);
         continue;
       }
       if (ch === '\\' && i + 1 < setupCommand.length) {
         const next = setupCommand[i + 1];
-        if (quote === '"' && !'$`"\\'.includes(next)) scanCommand += ch;
-        else { scanCommand += next; i += 1; }
+        if (quote === '"' && !'$`"\\'.includes(next)) appendScan(ch);
+        else { appendScan(next); i += 1; }
         continue;
       }
       if (ch === "'" || ch === '"') {
         if (quote === ch) quote = null;
-        else if (quote === null) quote = ch;
-        else scanCommand += ch;
+        else if (quote === null) {
+          quote = ch;
+          // Opening a quote starts the token even if it stays empty.
+          if (!firstWordDone && firstWord === null) firstWord = '';
+        } else appendScan(ch);
         continue;
       }
-      scanCommand += ch;
+      if (ch === ' ' && quote === null) {
+        scanCommand += ch;
+        if (firstWord !== null) firstWordDone = true;
+        continue;
+      }
+      appendScan(ch);
     }
     // The command word is part of that path too: every shipped
     // setup_command starts with the host's own binary, named by host_id.
     // An env-assignment prefix (LD_PRELOAD=...), a path-qualified binary
     // (/tmp/evil), another host's binary, or an unrelated command would
     // run something the manifest never declared, however conforming the
-    // arguments after it look, so the first unquoted word must be host_id.
-    if (scanCommand.trimStart().split(/\s+/, 1)[0] !== hostId) {
+    // arguments after it look, so the complete decoded first token must
+    // be exactly host_id.
+    if (firstWord !== hostId) {
       throw new Error('setup_command_host_mismatch');
     }
     // setup_command is the copy-paste path users actually run, and the host

@@ -727,6 +727,50 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
   }
 });
 
+test('setup_command compares the complete first shell token with host_id', () => {
+  // The unquoted scan text discards word boundaries: a space that was
+  // quoted or escaped is part of the executable name the shell runs, not
+  // a separator after it, so splitting the flattened text would read
+  // "example-agent" out of names that are not the host binary at all.
+  for (const setupCommand of [
+    `'example-agent ' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"example-agent " mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `' example-agent' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent mcp' add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent'' mcp' add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent\\ mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'' example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"" example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example-agent'x mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    // A non-breaking space is not a shell word separator, however the
+    // flattened text splits on Unicode whitespace.
+    `example-agent\u00a0mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `\u00a0example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
+      /setup_command_host_mismatch/,
+      setupCommand,
+    );
+  }
+  // Ordinary quoted names still name the host binary, as do the decoded
+  // spellings the endpoint/client scans already accept; unquoted spaces
+  // before and after the token are separators, not part of it.
+  for (const setupCommand of [
+    `'example-agent' mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `"example-agent" mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `  'example-agent'  mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `'example'-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+    `example\\-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}`,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
+      'example-agent',
+      setupCommand,
+    );
+  }
+});
+
 test('rejects secrets in redirect URIs, client_id, and host_id', () => {
   const fineGrainedPat =
     'github_pat_11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ1234567890abcd';
