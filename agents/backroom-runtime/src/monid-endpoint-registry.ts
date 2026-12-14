@@ -642,7 +642,15 @@ export class MonidEndpointRegistry {
    * invalidate or refresh its replacement. The fresh inspection must name
    * the same endpoint, and the caller-supplied record must still match the
    * stored identity the assessment was computed against — reviewed fields,
-   * method, price and the latest metadata observation.
+   * method, price and the latest metadata observation. The assessment
+   * itself must also be the one this fresh inspection produces: a
+   * metadata-only assessment paired with a later schema-drifted inspection
+   * of the same endpoint would otherwise refresh the record past the
+   * schema drift and keep it qualified, and a schema assessment paired
+   * with a metadata-only inspection would invalidate it on evidence that
+   * never drifted. Recomputing here binds the pair; a mismatch (including
+   * a sunset that passed between assess and apply) fails closed and the
+   * caller re-assesses.
    */
   applyAssessment(
     record: MonidQualifiedEndpointRecord,
@@ -671,6 +679,19 @@ export class MonidEndpointRegistry {
       throw new MonidAdapterError(
         'MONID_REGISTRY_MISMATCH',
         'Monid drift assessment is not bound to the stored record it would be applied to (stale or superseded assessment, or a fresh inspection of a different endpoint).',
+      );
+    }
+    const expected = this.assess(stored, fresh, this.now());
+    if (
+      assessment.drift !== expected.drift ||
+      assessment.invalidated !== expected.invalidated ||
+      !Array.isArray(assessment.details) ||
+      assessment.details.length !== expected.details.length ||
+      assessment.details.some((detail, index) => detail !== expected.details[index])
+    ) {
+      throw new MonidAdapterError(
+        'MONID_REGISTRY_MISMATCH',
+        'Monid drift assessment was not computed against this fresh inspection; re-assess before applying.',
       );
     }
     let updated: MonidQualifiedEndpointRecord;
