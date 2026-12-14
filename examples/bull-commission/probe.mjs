@@ -34,6 +34,9 @@ export function summarizeFixtureQuote(plan, quote, now = Date.now()) {
       Math.abs(agreementExpiry - Math.floor(now / 1_000) - plan.request.body.expiryHours * 3600) > 60) {
     throw new Error('Bull quote agreement expiry does not match the requested expiryHours');
   }
+  if (quoteExpiry > agreementExpiry) {
+    throw new Error('Bull quote expiry extends past the agreement expiry');
+  }
   const step = quote.steps?.[0];
   if (quote.steps?.length !== 1 || step?.name !== 'createAgreement' ||
       step.transaction?.feePayer !== payer || step.transaction?.from !== payer) {
