@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  diagnosticCodes,
   diagnosticSchema,
   initialDiagnostic,
   modelSettlementSchema,
   projectActionIssues,
   projectContentFormat,
   projectJsonParseError,
+  responseFinishReasons,
 } from "../src/model-diagnostics";
 
 function parseError(source: string): unknown {
@@ -18,6 +20,19 @@ function parseError(source: string): unknown {
 }
 
 describe("model diagnostics projection", () => {
+  it("keeps the diagnostic code and finish-reason vocabularies frozen", () => {
+    expect(Object.isFrozen(diagnosticCodes)).toBe(true);
+    expect(Object.isFrozen(responseFinishReasons)).toBe(true);
+    expect(() =>
+      (diagnosticCodes as unknown as string[]).push("FORGED_CODE"),
+    ).toThrow(TypeError);
+    expect(() =>
+      (responseFinishReasons as unknown as string[]).push("forged"),
+    ).toThrow(TypeError);
+    expect(diagnosticCodes).not.toContain("FORGED_CODE");
+    expect(responseFinishReasons).not.toContain("forged");
+  });
+
   it("classifies V8 truncated JSON errors at EOF as unexpected_end", () => {
     for (const truncated of ['{"a":1', "[1,2", '{"a"', '{"a":"hi', '{"a":']) {
       const projected = projectJsonParseError(parseError(truncated), truncated.length, truncated);
