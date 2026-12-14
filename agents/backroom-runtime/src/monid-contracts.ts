@@ -82,6 +82,11 @@ const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLengt
 // unavailableCapabilities reports one row per stage entry, so a duplicate
 // entry would report the same (stage, effect) pair repeatedly. Refuse
 // duplicates at parse time, as disclosure-policy's setOf does for its sets.
+const uniqueStrings = (code: string) =>
+  v.check(
+    (values: string[]) => new Set(values).size === values.length,
+    code,
+  );
 const effectClassSet = v.pipe(
   v.array(monidEffectClassSchema), v.minLength(1), v.maxLength(5),
   v.check(values => new Set(values).size === values.length, 'MONID_EFFECT_CLASS_DUPLICATE'),
@@ -204,8 +209,8 @@ export const monidStageRequirementSchema = v.strictObject({
   stageId: identifier,
   workflowRevision: digest,
   stageRevision: digest,
-  inputSelectors: v.pipe(v.array(shortText(512)), v.minLength(1), v.maxLength(16)),
-  exportSelectors: v.pipe(v.array(shortText(512)), v.maxLength(16)),
+  inputSelectors: v.pipe(v.array(shortText(512)), v.minLength(1), v.maxLength(16), uniqueStrings('MONID_SELECTOR_DUPLICATE')),
+  exportSelectors: v.pipe(v.array(shortText(512)), v.maxLength(16), uniqueStrings('MONID_SELECTOR_DUPLICATE')),
   acceptedArtifactSchema: identifier,
   semanticAcceptance: shortText(1024),
   allowedEffects: effectClassSet,
@@ -268,7 +273,7 @@ export const monidQualifiedRouteSchema = v.strictObject({
   }),
   idempotency: v.strictObject({ keyScope: identifier, windowMs: time }),
   cancelBehavior: v.picklist(['supported', 'unsupported']),
-  artifactRules: v.pipe(v.array(shortText(512)), v.maxLength(8)),
+  artifactRules: v.pipe(v.array(shortText(512)), v.maxLength(8), uniqueStrings('MONID_ARTIFACT_RULE_DUPLICATE')),
   qualificationOwner: identifier,
   validFrom: timestamp,
   validUntil: timestamp,
@@ -317,10 +322,10 @@ const monidRoomCapabilityProfileObject = v.strictObject({
   allowedEffects: effectClassSet,
   outputContract: identifier,
   acceptanceContract: identifier,
-  permittedAlternatives: v.pipe(v.array(identifier), v.maxLength(16)),
+  permittedAlternatives: v.pipe(v.array(identifier), v.maxLength(16), uniqueStrings('MONID_ALTERNATIVE_DUPLICATE')),
   actorAssignment: v.strictObject({ actorId: identifier, role: identifier }),
   exportPolicy: v.strictObject({
-    allowedDestinations: v.pipe(v.array(identifier), v.maxLength(16)),
+    allowedDestinations: v.pipe(v.array(identifier), v.maxLength(16), uniqueStrings('MONID_DESTINATION_DUPLICATE')),
     scope: v.picklist(['room', 'workflow', 'public']),
   }),
   payerReference: v.optional(identifier),
@@ -349,8 +354,8 @@ export const monidToolProposalSchema = v.strictObject({
   stageId: identifier,
   workflowRevision: digest,
   routeId: identifier,
-  inputReferences: v.pipe(v.array(digest), v.maxLength(16)),
-  requiredEvidence: v.pipe(v.array(shortText(512)), v.maxLength(16)),
+  inputReferences: v.pipe(v.array(digest), v.maxLength(16), uniqueStrings('MONID_INPUT_REFERENCE_DUPLICATE')),
+  requiredEvidence: v.pipe(v.array(shortText(512)), v.maxLength(16), uniqueStrings('MONID_REQUIRED_EVIDENCE_DUPLICATE')),
   deadlineMs: time,
   proposedCost: v.strictObject({ interpretation: shortText(1024), maxCostMinor: moneyMinor }),
   rationale: shortText(1024),
@@ -424,7 +429,7 @@ export const monidToolReceiptSchema = v.pipe(
     currency: v.literal('USD'),
     units: moneyMinor,
     refundMinor: v.optional(moneyMinor),
-    disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8))),
+    disputeAdjustments: v.optional(v.pipe(v.array(shortText(512)), v.maxLength(8), uniqueStrings('MONID_DISPUTE_ADJUSTMENT_DUPLICATE'))),
     reservationReconciliation: v.strictObject({ reservationRef: identifier, reconciled: v.boolean() }),
   }),
   v.check(
