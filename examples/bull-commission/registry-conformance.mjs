@@ -17,17 +17,17 @@ export const projectBlocks = Object.freeze([
   'token_family_settlement', 'usd_invoice_token_paid', 'accumulate_in_slices',
   'price_banded_swap', 'locked_purchase_discount',
 ]);
-const dealChains = ['base', 'robinhood', 'arc', 'elysium', 'solana'];
+const dealChains = Object.freeze(['base', 'robinhood', 'arc', 'elysium', 'solana']);
 export const auxiliaryContracts = Object.freeze({
-  base: ['0x09b8a527bb6a9f1bee5f5334acD849011e9067bf'.toLowerCase(), '0xe3a6e0e0bdf1a54805a645b16888d08fcb0db479'],
-  robinhood: ['0xb051549b70da74216468bde2dbcbd0d7d2d5f5f9', '0x80ad26c36aacfC4b846b8b81aa2c7acc762f9e39'.toLowerCase()],
-  arc: ['0xb0c464ce5d45672ecdd6451508a50d4ae91d0c27', '0x0d1207c7062e3dc7537056bf325f96d899ecb68f'],
-  elysium: ['0xa9b958cfbbdbdbe2d4c34e42637acd8f9ba89ea3', '0x2131cf2def4f08bfd39e8d21dda3562ccbc55688'],
-  solana: ['6dvYHfL9gHLgvR3ZEcLMaZU7FxAnKA1mXi747bqEHYAC', 'ADR7YQ9UobarqNUZ6hbxDxZgUysszWTSrbhmMWTbhJKt'],
-  near: ['', undefined],
+  base: Object.freeze(['0x09b8a527bb6a9f1bee5f5334acD849011e9067bf'.toLowerCase(), '0xe3a6e0e0bdf1a54805a645b16888d08fcb0db479']),
+  robinhood: Object.freeze(['0xb051549b70da74216468bde2dbcbd0d7d2d5f5f9', '0x80ad26c36aacfC4b846b8b81aa2c7acc762f9e39'.toLowerCase()]),
+  arc: Object.freeze(['0xb0c464ce5d45672ecdd6451508a50d4ae91d0c27', '0x0d1207c7062e3dc7537056bf325f96d899ecb68f']),
+  elysium: Object.freeze(['0xa9b958cfbbdbdbe2d4c34e42637acd8f9ba89ea3', '0x2131cf2def4f08bfd39e8d21dda3562ccbc55688']),
+  solana: Object.freeze(['6dvYHfL9gHLgvR3ZEcLMaZU7FxAnKA1mXi747bqEHYAC', 'ADR7YQ9UobarqNUZ6hbxDxZgUysszWTSrbhmMWTbhJKt']),
+  near: Object.freeze(['', undefined]),
 });
-const chain = (id, stable, gas, agreement, excluded = []) => ({
-  id, stable, gas, agreement, excluded, deals: !!agreement,
+const chain = (id, stable, gas, agreement, excluded = []) => Object.freeze({
+  id, stable, gas, agreement, excluded: Object.freeze([...excluded]), deals: !!agreement,
 });
 export const chainPins = Object.freeze({
   base: chain(8453, 'USDC', 'ETH', '0x6d2497add067d06490b6d9ed2a1f80710b4ec404'),
@@ -38,21 +38,21 @@ export const chainPins = Object.freeze({
   near: chain(null, 'USDC', 'NEAR', ''),
 });
 export const recipes = Object.freeze({
-  'pay-unknown-agent': ['arbiter_escrow', dealChains],
-  'milestone-work': ['milestones', dealChains],
-  'dispute-window-optimistic': ['optimistic', dealChains],
-  'confirm-then-veto': ['confirmed_with_cooling', dealChains],
-  'k-of-n-panel': ['panel', dealChains],
-  'two-of-three': ['two_of_three', dealChains],
-  'atomic-swap': [null, dealChains],
-  'scheduled-or-recurring': ['recurring_payment', dealChains],
-  'performance-bond': ['performance_bond', dealChains],
-  'split-revenue': ['split_payment', dealChains],
-  'pay-on-condition': ['after_deal', dealChains.filter(c => c !== 'solana')],
-  'stream-pay': [null, dealChains],
-  'dispute-window-x402': [null, ['base']],
-  'check-counterparty': [null, dealChains],
-  'settle-across-chains': [null, dealChains],
+  'pay-unknown-agent': Object.freeze(['arbiter_escrow', dealChains]),
+  'milestone-work': Object.freeze(['milestones', dealChains]),
+  'dispute-window-optimistic': Object.freeze(['optimistic', dealChains]),
+  'confirm-then-veto': Object.freeze(['confirmed_with_cooling', dealChains]),
+  'k-of-n-panel': Object.freeze(['panel', dealChains]),
+  'two-of-three': Object.freeze(['two_of_three', dealChains]),
+  'atomic-swap': Object.freeze([null, dealChains]),
+  'scheduled-or-recurring': Object.freeze(['recurring_payment', dealChains]),
+  'performance-bond': Object.freeze(['performance_bond', dealChains]),
+  'split-revenue': Object.freeze(['split_payment', dealChains]),
+  'pay-on-condition': Object.freeze(['after_deal', Object.freeze(dealChains.filter(c => c !== 'solana'))]),
+  'stream-pay': Object.freeze([null, dealChains]),
+  'dispute-window-x402': Object.freeze([null, Object.freeze(['base'])]),
+  'check-counterparty': Object.freeze([null, dealChains]),
+  'settle-across-chains': Object.freeze([null, dealChains]),
 });
 export const bridgePins = Object.freeze(Object.keys(chainPins).flatMap((a, i, all) =>
   all.slice(i + 1).filter(b => !(b === 'near' && ['arc', 'elysium'].includes(a)))
