@@ -209,6 +209,11 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // One attempt's charges are denominated in the base, quote or
+  // that execution's native asset (cost assets are restricted to
+  // those three; venue is quote, native is the native asset).
+  if (new Set(attempt.charges.map(charge => charge.asset_id)).size > 3)
+    return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
