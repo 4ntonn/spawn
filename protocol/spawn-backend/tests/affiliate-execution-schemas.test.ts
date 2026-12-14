@@ -171,6 +171,36 @@ describe("affiliateExecutionSchemas guards", () => {
     if (consonant.success) expect(consonant.data.creative.name).toBe("\u11FF");
   });
 
+  it("rejects creative text made only of lone combining marks", () => {
+    // Mn/Me marks with no base character render as nothing (or a dotted
+    // circle in some fonts), yet they are neither whitespace nor
+    // Default_Ignorable, so the blank-rendering guard accepted a name,
+    // hook or disclosure of only U+0301 / U+20D0.
+    for (const bad of ["\u0301", "\u20D0", "\u0301\u20D0", " \u0301 ", "\u2800\u0301"]) {
+      for (const mutate of [
+        (c: AffiliateCreativeCommand) => ({ ...c, creative: { ...c.creative, name: bad } }),
+        (c: AffiliateCreativeCommand) => ({ ...c, creative: { ...c.creative, hook: bad } }),
+        (c: AffiliateCreativeCommand) => ({ ...c, disclosure: bad }),
+        (c: AffiliateCreativeCommand) => ({
+          ...c,
+          creative: { ...c.creative, reference_pattern: { reference_id: "ref_1", summary: bad } },
+        }),
+      ]) {
+        expect(affiliateCreativeCommand.safeParse(mutate(validCommand)).success, JSON.stringify(bad)).toBe(false);
+      }
+    }
+    // Marks attached to a base character are real text, stored unchanged;
+    // a spacing mark (Mc, U+093E) renders visibly and is not stripped.
+    for (const good of ["Cafe\u0301", "\u0915\u093E", "\u093E"]) {
+      const parsed = affiliateCreativeCommand.safeParse({
+        ...validCommand,
+        creative: { ...validCommand.creative, name: good },
+      });
+      expect(parsed.success, JSON.stringify(good)).toBe(true);
+      if (parsed.success) expect(parsed.data.creative.name).toBe(good);
+    }
+  });
+
   it("computes deterministic fingerprint and retirement key for valid inputs", () => {
     const fp1 = affiliateCreativeFingerprint("room.1:alpha", "camp_1", validCommand);
     const fp2 = affiliateCreativeFingerprint("room.1:alpha", "camp_1", validCommand);

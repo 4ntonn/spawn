@@ -63,6 +63,30 @@ describe("plan output", () => {
   it("rejects text that is not one JSON object", () => {
     expect(() => coordinatorPlanOutput("Here is the plan: {}", research())).toThrow();
   });
+    it("rejects blank-rendering-only plan text and keeps visible text", () => {
+          const blank = "\u2800";
+          expect(() => coordinatorPlanOutput(JSON.stringify({ ...plan, summary: blank }), research())).toThrow();
+          expect(() =>
+                  coordinatorPlanOutput(
+                            JSON.stringify({ ...plan, specialists: [{ ...plan.specialists[0], name: blank }, plan.specialists[1]] }),
+                            research(),
+                          ),
+                     ).toThrow();
+          expect(() =>
+                  coordinatorPlanOutput(
+                            JSON.stringify({ ...plan, specialists: [{ ...plan.specialists[0], instructions: blank }, plan.specialists[1]] }),
+                            research(),
+                          ),
+                     ).toThrow();
+          expect(() =>
+                  coordinatorPlanOutput(
+                            JSON.stringify({ ...plan, steps: [{ ...plan.steps[0], brief: blank }, plan.steps[1]] }),
+                            research(),
+                          ),
+                     ).toThrow();
+          const visible = { ...plan, summary: "Launch \u2800flow" };
+          expect(coordinatorPlanOutput(JSON.stringify(visible), research())).toEqual(visible);
+    });
 });
 
 describe("work decision", () => {
@@ -129,6 +153,12 @@ describe("review output", () => {
     expect(() => coordinatorStructuredOutput(JSON.stringify({ ...review, candidate_hash: "sha256:" + "b".repeat(64) }),
       { kind: "coordinator_review_json_v1", candidate_hash: candidate })).toThrow();
   });
+    it("rejects blank-rendering-only review evidence", () => {
+          const review = { decision: "approve", candidate_hash: candidate, evidence: "\u2800" };
+          expect(() =>
+                  coordinatorStructuredOutput(JSON.stringify(review), { kind: "coordinator_review_json_v1", candidate_hash: candidate }),
+                     ).toThrow();
+    });
 });
 
 describe("prompts", () => {

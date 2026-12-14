@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, DomainError, hash, noSecrets } from "../common";
+import { assert, bytes, DomainError, hash, noSecrets, hasVisibleText, hasVisibleLabel } from "../common";
 import { LIMITS } from "../contracts";
 import type { RoomKind, RoomRoleName } from "../room-contracts";
 import { parseCommissioningJson } from "../commissioning/raw-json";
@@ -39,9 +39,6 @@ const oneStepResearchInstruction =
 // BLANK_RENDERING rule used across the backend: Default_Ignorable code
 // points, U+2800 (not in that property), white space, control and format
 // characters, interlinear annotation anchors and Egyptian format controls.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string): boolean =>
-  value.replace(BLANK_RENDERING, "").trim().length > 0;
 const identifier = z
   .string()
   .regex(/^[A-Za-z0-9_-]{1,80}$/)
@@ -55,7 +52,7 @@ const text = (limit: number) =>
 // schema rejection.
 const planBaseSchema = z
   .object({
-    summary: text(2048).trim().min(1).refine(hasVisibleText),
+    summary: text(2048).trim().min(1).refine(hasVisibleLabel),
     specialists: z
       .array(
         z
@@ -65,8 +62,8 @@ const planBaseSchema = z
               .refine((value) => value === value.trim())
               .refine((value) => Array.from(value).length <= 100)
               .min(1)
-              .refine(hasVisibleText),
-            instructions: text(8192).refine(hasVisibleText),
+              .refine(hasVisibleLabel),
+            instructions: text(8192).refine(hasVisibleLabel),
             role: z.enum([
               "builder",
               "reviewer",
@@ -87,7 +84,7 @@ const planBaseSchema = z
         z
           .object({
             step_id: identifier,
-            brief: text(8192).refine(hasVisibleText),
+            brief: text(8192).refine(hasVisibleLabel),
             specialist_key: identifier,
             depends_on: z.array(identifier).max(maxSteps - 1),
           })
@@ -213,7 +210,7 @@ export const coordinatorReviewSchema = z
   .object({
     decision: z.enum(["approve", "request_changes"]),
     candidate_hash: z.string().regex(/^sha256:[a-f0-9]{64}$/),
-    evidence: text(4096).refine(hasVisibleText),
+    evidence: text(4096).refine(hasVisibleLabel),
   })
   .strict();
 

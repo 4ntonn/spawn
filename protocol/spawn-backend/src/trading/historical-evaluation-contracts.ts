@@ -215,10 +215,14 @@ export const historicalAttemptSchema = z.object({
     return false;
   // A retained fill hash needs execution evidence. The byte-limit rewrite
   // deliberately keeps this evidence while marking the attempt failed/refused.
+  // The hash is set only after requireFact(before) in the target/reduce
+  // branch, so it also implies decision valuation evidence, which the
+  // rewrite likewise retains.
   if (attempt.fill_input_hash !== null &&
     !(((attempt.action === "target" || attempt.action === "reduce") ||
        (attempt.outcome === "failed" && attempt.action === "refuse" &&
         attempt.reason === "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED")) &&
+      attempt.decision_input_hash !== null &&
       attempt.actual_delay_ms !== null && attempt.cost_input_hash !== null))
     return false;
   // causal_input_hash is the feature input when features were computed
@@ -286,6 +290,13 @@ export const historicalAttemptSchema = z.object({
   if (attempt.outcome === "no_fill" &&
     !((attempt.action === "target" || attempt.action === "reduce") &&
       attempt.fill_at_ms === null)) return false;
+  // fill_at_ms and fill_input_hash are set only once a fill is
+  // attempted, which leaves the outcome filled or no_fill (the
+  // byte-limit rewrite then marks it failed, retaining both); a
+  // refused attempt never reached a fill and carries neither.
+  if (attempt.outcome === "refused" &&
+    (attempt.fill_at_ms !== null || attempt.fill_input_hash !== null))
+    return false;
   // Turnover is set only by a successful fill, to |delta| at the
   // fill price with delta nonzero, so it is positive exactly for a
   // filled attempt and zero otherwise; summary turnover sums it.

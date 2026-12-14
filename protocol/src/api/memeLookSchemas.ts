@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleLabel } from "./visibleText";
 
 export const memeProduct = z.enum([
   "meme_pack",
@@ -20,7 +21,6 @@ export type MemeProduct = z.infer<typeof memeProduct>;
 // U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
@@ -28,7 +28,14 @@ const visibleText = (max: number) =>
     .min(1)
     .max(max)
     .refine(
-      (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
+      // Nonspacing/enclosing combining marks (Mn/Me) with no base
+      // character render as nothing of their own, are not
+      // Default_Ignorable, and survive trim(), so a name, prompt or alt
+      // of only lone marks (e.g. U+0301, U+20D0) passed the
+      // blank-rendering guard alone. Strip them from the validation copy
+      // only: marks on a visible base (cafe\u0301) still parse and are
+      // stored unchanged, and spacing marks (Mc) are not stripped.
+      hasVisibleLabel,
       "Must contain visible text",
     );
 
@@ -202,7 +209,7 @@ const LEGACY_BLANK_LABEL = "Untitled look";
 
 const rendersBlank = (value: unknown): boolean =>
   typeof value === "string" &&
-  value.replace(BLANK_RENDERING, "").trim().length === 0;
+  !hasVisibleLabel(value);
 
 // A room saved before the visible-text guard (#1154) could carry a look
 // whose name or sample alt renders as nothing: the base schema only

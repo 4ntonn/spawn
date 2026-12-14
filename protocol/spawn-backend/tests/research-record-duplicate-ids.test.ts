@@ -41,6 +41,16 @@ function expectDuplicate(record: ResearchExperimentRecord, path: (string | numbe
 }
 
 describe("research record assignment and resource coverage", () => {
+  it("refuses duplicate evidence classes in an attempt", () => {
+    const record = fixture();
+    record.attempts[0]!.evidence_classes.push(record.attempts[0]!.evidence_classes[0]!);
+    expectDuplicate(record, ["attempts", 0, "evidence_classes", 1], "RESEARCH_DUPLICATE_EVIDENCE_CLASS");
+  });
+  it("refuses duplicate usage units in a resource entry", () => {
+    const record = fixture();
+    record.resources.entries[0]!.usage.push({ ...record.resources.entries[0]!.usage[0]! });
+    expectDuplicate(record, ["resources", "entries", 0, "usage", 1, "unit"], "RESEARCH_DUPLICATE_USAGE_UNIT");
+  });
   it("refuses duplicate lineage units after verifying the original manifest", () => {
     const record = fixture();
     record.assignments[1]!.lineage_id = record.assignments[0]!.lineage_id;

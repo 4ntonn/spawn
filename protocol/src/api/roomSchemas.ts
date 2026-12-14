@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleText } from "./visibleText";
 import { roomMods } from "./modRefSchemas";
 import { task } from "./schemas";
 import { retainedMemeLookCatalogue } from "./memeLookSchemas";
@@ -15,10 +16,6 @@ const s = z.string(),
 // say why something is blocked. Validation only; stored values are
 // unchanged. Shared by the code_review finding rule and the reason
 // checks below (hasVisibleReasonText).
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
-  value.replace(BLANK_RENDERING, "").trim().length > 0;
 export const kind = z.enum([
   "coding",
   "art",
@@ -182,6 +179,14 @@ export const config = z.discriminatedUnion("kind", [
     feed_mode: z.literal("text"),
   }),
 ]);
+// Reuse the research branch's length, byte and duplicate-key rules. Only
+// new writes add visibility; retained rooms keep the original reader grammar.
+export const researchConfigForWrite = config.options[4].superRefine((value, ctx) => {
+  value.questions.forEach((question, index) => {
+    if (!hasVisibleText(question)) ctx.addIssue({ code: "custom",
+      path: ["questions", index], message: "Question must contain visible text" });
+  });
+});
 export const context = z.object({
   context_id: id,
   kind: z.enum(["note", "source_file", "reference"]),
@@ -288,10 +293,10 @@ export const artifact = z.object({
       "model_generated",
       "workflow_derived",
     ]),
-    task_id: s.nullable(),
-    run_id: s.nullable(),
-    workflow_id: s.nullable(),
-    agent_id: s.nullable(),
+    task_id: id.nullable(),
+    run_id: id.nullable(),
+    workflow_id: id.nullable(),
+    agent_id: id.nullable(),
     agent_version: pos.nullable(),
     context_ids: z.array(id),
     input_artifact_ids: z.array(id),
@@ -327,13 +332,14 @@ export const artifact = z.object({
       message: "Artifact provenance agent_version requires agent_id",
     });
   }
-  // A run is one attempt of one task: provenance naming a run
+  // Task runs name their task; generated image/video runs legitimately
+  // have no task (native media materialization). Provenance naming a run
   // without its task attributes the artifact to an attempt of
   // nothing (the same rule workflow steps follow for run_id).
   if (
     value.provenance.run_id !== null &&
-    (value.provenance.task_id === null ||
-      !hasVisibleText(value.provenance.task_id))
+    ((value.provenance.task_id === null && value.kind !== "image" && value.kind !== "video") ||
+      (value.provenance.task_id !== null && !hasVisibleText(value.provenance.task_id)))
   ) {
     ctx.addIssue({
       code: "custom",

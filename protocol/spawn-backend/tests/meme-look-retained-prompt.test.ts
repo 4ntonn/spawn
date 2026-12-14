@@ -52,6 +52,7 @@ const storedRoom = (memeLooks: ReturnType<typeof catalogue>) => ({
 });
 
 const legacyPrompts = [
+  { label: "lone combining marks", prompt: "\u0301\u20dd" },
   { label: "Braille blank", prompt: "\u2800" },
   { label: "Hangul choseong filler", prompt: "\u115F" },
   { label: "Hangul jungseong filler", prompt: "\u1160" },

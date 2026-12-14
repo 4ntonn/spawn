@@ -182,3 +182,18 @@ it("captures one immutable enrollment and challenge at entry so mid-flight mutat
     blockHash: validHash.toLowerCase(),
   }));
 });
+
+it("rejects blank-rendering and bidi/format-spoofed challenge nonces", () => {
+  // The nonce is rendered in the message a wallet signs: a blank-only nonce
+  // shows an empty Challenge line, and an embedded bidi override / format
+  // character makes the displayed challenge differ from the signed bytes.
+  for (const nonce of [
+    "\u200b", "\u2800", "\uFFF9", "\u{13430}", " \u200b ",
+    "nonce\u202eabc", "nonce\u2066abc", "nonce\u061cabc",
+    "nonce\u200eabc", "nonce\ufeffabc", "nonce\ud800abc",
+  ]) {
+    expect(() => attachMessage(baseRow, { nonce, expires: validChallenge.expires }))
+      .toThrow("WALLET_CHALLENGE_INVALID");
+  }
+  expect(attachMessage(baseRow, validChallenge)).toContain("Challenge: nonce-abc\nExpires: ");
+});

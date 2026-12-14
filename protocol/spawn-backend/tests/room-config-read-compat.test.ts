@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { config, room } from "../../src/api/roomSchemas";
+import {
+config,
+researchConfigForWrite,
+  room,
+} from "../../src/api/roomSchemas";
 import { memeLookCatalogue } from "../../src/api/memeLookSchemas";
 
 // `room` and `config` are the shared room-read parser. CONTRIBUTING.md
@@ -56,6 +60,26 @@ describe("room config read compatibility", () => {
     expect(config.safeParse(research(17)).success).toBe(true);
     expect(room.safeParse(readRoom(video(40))).success).toBe(true);
     expect(room.safeParse(readRoom(research(20))).success).toBe(true);
+  });
+
+  it("decodes a retained room with a blank-rendering-only research question", () => {
+    // A room saved before the visible-text write rule (#1697) could carry
+    // a question of only blank-rendering characters: the previous rule
+    // accepted it, so the stored-room reader must keep accepting it, or
+    // the whole room becomes unreadable (rndrntwrk review on #1697).
+    // New writes reject the same question through
+    // `researchConfigForWrite` (see room-schemas-guards.test.ts).
+    const retained = (question: string) => ({
+      ...research(1),
+      questions: [question],
+    });
+    for (const blank of ["\u2800", "\u200B", "\u115F\u1160", " \u2800 "]) {
+      expect(config.safeParse(retained(blank)).success).toBe(true);
+      expect(room.safeParse(readRoom(retained(blank))).success).toBe(true);
+      expect(researchConfigForWrite.safeParse(retained(blank)).success).toBe(
+        false,
+      );
+    }
   });
 
   it("keeps the per-entry rules", () => {

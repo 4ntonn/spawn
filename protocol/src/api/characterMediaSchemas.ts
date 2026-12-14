@@ -733,7 +733,12 @@ export const characterJob = z
         (ids) => new Set(ids).size === ids.length,
         "Duplicate artifact_id in artifact_ids",
       ),
-    error_code: z.string().nullable(),
+    // A non-null error_code must name an error: blank or blank-rendering
+    // only text (zero-width, braille blank, ...) is neither null nor a
+    // code, and trim() alone would let it through. Null stays valid in
+    // every state: settling a failed job's cost re-records it without a
+    // code, clearing error_code.
+    error_code: z.string().refine(hasVisibleText, "error_code must not be blank").nullable(),
     cancel_capability: z.literal("stop_future_steps_only"),
     bank_state: z.enum([
       "unacknowledged",
@@ -773,10 +778,8 @@ export const characterJob = z
         "character job reservation and bank_state must not settle opposite ways",
     },
   )
-  // error_code names the failure, as on a workflow step: a completed
-  // job carrying one reports two outcomes for one job, and a failed
-  // job without a visible one names no failure at all. Other states
-  // may still carry the last error they saw, so they stay unchanged.
+  // Successful jobs do not carry an error. Failed jobs may have no code
+  // after native settlement re-observes the terminal state; null is valid.
   .superRefine((job, ctx) => {
     if (job.state === "completed" && job.error_code !== null)
       ctx.addIssue({
@@ -790,15 +793,6 @@ export const characterJob = z
         path: ["artifact_ids"],
         message:
           "completed character jobs must carry at least one artifact_id",
-      });
-    if (
-      job.state === "failed" &&
-      (job.error_code === null || !hasVisibleText(job.error_code))
-    )
-      ctx.addIssue({
-        code: "custom",
-        path: ["error_code"],
-        message: "failed character jobs must include a visible error_code",
       });
   });
 export const characterStatus = z

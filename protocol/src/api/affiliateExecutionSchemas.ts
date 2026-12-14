@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleLabel } from "./visibleText";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
@@ -21,7 +22,6 @@ const amount = z.string().regex(AMOUNT_PATTERN);
 // U+11FF is NOT stripped: it is HANGUL JONGSEONG SSANGNIEUN, a real
 // trailing consonant that renders visibly in isolation (see the dd12m54
 // review on #1153).
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 // Visible text can still lie about what it says: a bidi embedding, override
 // or isolate (U+202A-U+202E, U+2066-U+2069) makes a disclosure or hook
 // render in a different order than the reviewed string, and other C0/C1
@@ -47,7 +47,7 @@ const text = (max: number) =>
     .min(1)
     .max(max)
     .refine(
-      (v) => v.replace(BLANK_RENDERING, "").trim().length > 0,
+      hasVisibleLabel,
       "Must contain visible text",
     )
     .refine(

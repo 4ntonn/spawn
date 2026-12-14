@@ -35,9 +35,16 @@ export function buildAcceptedPreferencePin(scope: RecipientScope, state: Recipie
   // blank-rendering (e.g. U+2800, Hangul fillers, zero-width chars, U+0085),
   // control-only (C0/C1), format-only (U+FFF9-U+FFFB, U+13430-U+1343F), or
   // non-string value must fail here rather than pinning an unnamed selection,
-  // release, operation, source room, audience or child.
+  // release, operation, source room, audience or child. A visible value that
+  // still embeds a C0/C1 control, a bidi embedding/override/isolate, or a
+  // line/paragraph separator is refused too: sealed verbatim, it would spoof
+  // or split whatever listing the pin's identity is rendered into. A lone
+  // surrogate is not a Unicode scalar value, so UTF-8 encoding would seal
+  // U+FFFD in its place and distinct identities would collide.
   const named = (value: unknown): value is string =>
     typeof value === 'string' &&
+    !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value) &&
+    !/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/u.test(value) &&
     value
       .replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '')
       .trim().length > 0;

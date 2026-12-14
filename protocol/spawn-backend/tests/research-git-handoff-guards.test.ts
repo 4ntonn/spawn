@@ -388,4 +388,38 @@ describe("research-git-handoff clock, sparse-array, and null-input guards", () =
     });
     expect(Buffer.from(storedRecord!.files[0].bytes)).toEqual(Buffer.from(FILE_BYTES));
   });
+
+  it("fails closed with RESEARCH_GIT_DENIED on zero, non-callable, or throwing clocks in ResearchGitHandoff", async () => {
+    const sel = makeSelection(50_000);
+    const makeHandoff = (clock: unknown) =>
+      new ResearchGitHandoff({
+        wire,
+        hashCanonical: sha256Hex,
+        hashBytes: sha256Hex,
+        resolveSelection: () => sel,
+        resolveRead: () => null,
+        retained: { get: async () => null, putIfAbsent: async () => {} },
+        readRevision: async () => ({
+          repo_ref: "repo-1",
+          base: COMMIT_BASE,
+          commit: COMMIT_HEAD,
+          tree: TREE_HASH,
+          ancestor_verified: true,
+          files: [{ path: "notes.txt", mode: "100644", bytes: FILE_BYTES }],
+        }),
+        now: clock as () => number,
+      });
+
+    await expect(makeHandoff(() => 0).capture("sel-1", 1, {})).rejects.toThrow(
+      "RESEARCH_GIT_DENIED",
+    );
+    await expect(
+      makeHandoff(() => {
+        throw new Error("clock unavailable");
+      }).capture("sel-1", 1, {}),
+    ).rejects.toThrow("RESEARCH_GIT_DENIED");
+    await expect(makeHandoff("not-a-function").capture("sel-1", 1, {})).rejects.toThrow(
+      "RESEARCH_GIT_DENIED",
+    );
+  });
 });

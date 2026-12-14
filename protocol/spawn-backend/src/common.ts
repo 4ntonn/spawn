@@ -51,8 +51,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // script shaping and is only refused when nothing visible remains.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
+export const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
+/** Required labels need a base beyond nonspacing/enclosing marks; Mc stays. */
+export const hasVisibleLabel = (value: string) =>
+  hasVisibleText(value.replace(/[\p{Mn}\p{Me}]/gu, ""));
 // White_Space stays out of the code strip: an internal space is a visible
 // separator, not an invisible disguise, and trim() already handles padding.
 const INVISIBLE_IN_CODE =
@@ -258,6 +261,24 @@ export function rows<T>(
 export function bytes(s: string): number {
   return new TextEncoder().encode(s).length;
 }
+// Raw authority parsing keeps embedded/encoded @ inside the whole password.
+// A placeholder exemption applies only to the complete decoded password.
+function hasCredentialUserinfo(value: string): boolean {
+  for (const match of value.matchAll(/(?:\b[a-z][a-z0-9+.-]*:)?\/\/([^\s/?#]+)/gi)) {
+    const authority = match[1]!;
+    const at = authority.lastIndexOf("@");
+    if (at < 0) continue;
+    const userinfo = authority.slice(0, at);
+    const colon = userinfo.indexOf(":");
+    if (colon < 0) continue;
+    const rawPassword = userinfo.slice(colon + 1);
+    let password = rawPassword;
+    try { password = decodeURIComponent(password); } catch { /* Keep malformed escapes literal. */ }
+    if (rawPassword.length >= 8 && !/^(?:redacted|placeholder|changeme|example)$/i.test(password)) return true;
+  }
+  return false;
+}
+
 export function noSecrets(s: string): boolean {
   if (typeof s !== "string") return false;
 // The credential shapes below mirror the SECRET list the mods and
@@ -299,7 +320,7 @@ export function noSecrets(s: string): boolean {
     // secret label or token shape for the clauses above to catch; refuse a
     // password of 8+ chars there too, while exact placeholders, passwordless
     // userinfo and host:port still pass. URL parsers treat the last @ as the userinfo delimiter, so allow @ inside the password (and protocol-relative //user:pass@host), still excluding / and ? so query shapes like ?next=/a:b@c pass.
-    !/(?:\b[a-z][a-z0-9+.-]*:)?\/\/[^\s\/:?]*:(?!(?:redacted|placeholder|changeme|example)@)[^\s\/?]{8,}@/i.test(s) &&
+    !hasCredentialUserinfo(s) &&
     // A Slack token pasted on its own has no secret label either: its
     // documented prefixes (xoxb/xoxp/xoxa/xoxr/xoxs/xoxc, xapp app-level,
     // xwfp workflow, and the xoxe/xoxe.xoxb rotating forms) name the

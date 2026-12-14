@@ -65,7 +65,7 @@ const run = {
   review,
   shared_budget_id: null,
   state: "running" as const,
-  nodes: [],
+  nodes: [{ node_id: "gen_1", state: "waiting" as const }],
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
 };

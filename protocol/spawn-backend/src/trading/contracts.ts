@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, noSecrets } from "../common";
+import { assert, noSecrets, hasVisibleLabel } from "../common";
 import type { ExactRatio, StockAmountContext } from "../stock-assets/contracts";
 import { stockRawAmountSchema } from "../stock-assets/contracts";
 
@@ -21,6 +21,7 @@ const identifier = z
     (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
     "Must contain visible text",
   );
+const visibleIdentifier = identifier.refine(hasVisibleLabel, "Must contain visible text");
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const bps = z.number().int().min(0).max(10000);
 const ratio = z
@@ -29,9 +30,9 @@ const ratio = z
 export const paperInstrument = z
   .object({
     chain: z.enum(["solana:mainnet-beta", "solana:devnet"]),
-    mint: identifier,
-    issuer_id: identifier,
-    instrument_id: identifier,
+    mint: visibleIdentifier,
+    issuer_id: visibleIdentifier,
+    instrument_id: visibleIdentifier,
   })
   .strict();
 export type PaperInstrument = z.infer<typeof paperInstrument>;
@@ -151,7 +152,7 @@ const paperSessionBase = z
 function makePaperSnapshotSchema<T extends z.ZodTypeAny>(sessionSchema: T) {
   return z
     .object({
-      snapshot_id: identifier,
+      snapshot_id: visibleIdentifier,
       evidence_mode: z.literal("fixture"),
       source_id: z.literal(FIXTURE_SOURCE),
       endpoint: z.literal("local/replay"),
@@ -194,8 +195,8 @@ const historicalPaperSnapshot = makePaperSnapshotSchema(paperSessionBase);
 export type PaperSnapshot = z.infer<typeof paperSnapshot>;
 export const paperQuoteObservation = z
   .object({
-    quote_id: identifier,
-    snapshot_id: identifier,
+    quote_id: visibleIdentifier,
+    snapshot_id: visibleIdentifier,
     source_id: z.literal(FIXTURE_SOURCE),
     evidence_mode: z.literal("fixture"),
     side: z.enum(["buy", "sell"]),

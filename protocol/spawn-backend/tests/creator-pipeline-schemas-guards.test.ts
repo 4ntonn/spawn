@@ -72,6 +72,45 @@ const baseRun = {
 };
 
 describe("creatorPipelineSchemas cross-field guards", () => {
+  it("rejects creatorRun missing a definition node's state", () => {
+    const clipNode = {
+      node_id: "clip_1",
+      kind: "render_clip",
+      source: { kind: "node", node_id: "gen_1" },
+      in_ms: 0,
+      out_ms: 2000,
+      aspect: "9:16",
+      crop: { x: 0, y: 0, width: 1, height: 1 },
+      captions: [],
+      audio: "source",
+    } as const;
+    const twoNodeReview = {
+      ...baseReview,
+      definition: { ...baseDef, nodes: [genNode, clipNode] },
+    };
+    const missing = creatorRun.safeParse({ ...baseRun, review: twoNodeReview });
+    expect(missing.success).toBe(false);
+    if (!missing.success) {
+      expect(missing.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["nodes"],
+            message: "Run must carry a state for every definition node",
+          }),
+        ]),
+      );
+    }
+    expect(
+      creatorRun.safeParse({
+        ...baseRun,
+        review: twoNodeReview,
+        nodes: [
+          { node_id: "gen_1", state: "waiting" },
+          { node_id: "clip_1", state: "waiting" },
+        ],
+      }).success,
+    ).toBe(true);
+  });
   it("rejects creatorReview with dangling generation node_id, under-reported total_micro_usd, or duplicate input_artifact_ids", () => {
     expect(creatorReview.safeParse(baseReview).success).toBe(true);
     const badGen = creatorReview.safeParse({
@@ -242,7 +281,10 @@ describe("creatorPipelineSchemas cross-field guards", () => {
     // generate_video node in clip-only state
     const genWithLocal = creatorRun.safeParse({
       ...clipRun,
-      nodes: [{ node_id: "gen_1", state: "awaiting_local_export" }],
+      nodes: [
+        { node_id: "gen_1", state: "awaiting_local_export" },
+        { node_id: "clip_1", state: "waiting" },
+      ],
     });
     expect(genWithLocal.success).toBe(false);
     if (!genWithLocal.success) {
@@ -254,6 +296,7 @@ describe("creatorPipelineSchemas cross-field guards", () => {
       ...clipRun,
       nodes: [
         { node_id: "clip_1", state: "completed", workflow_id: "wf_1", artifact_ids: ["art_1"] },
+        { node_id: "gen_1", state: "waiting" },
       ],
     });
     expect(clipWithCompleted.success).toBe(false);

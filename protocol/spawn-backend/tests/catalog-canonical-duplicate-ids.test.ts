@@ -3,7 +3,7 @@ import { contentWorkflowCatalog } from "../../src/api/contentWorkflowSchemas";
 
 const provider = (id: string) => ({
   id,
-  name: "Provider",
+  name: `Provider ${id}`,
   delivery: "open_source" as const,
   status: "inspect_only" as const,
   summary: "Summary.",
@@ -11,7 +11,7 @@ const provider = (id: string) => ({
 });
 const moduleEntry = (id: string) => ({
   id,
-  title: "Module",
+  title: `Module ${id}`,
   deliverable: "Deliverable.",
   acceptance: "Acceptance.",
   status: "not_evaluated" as const,

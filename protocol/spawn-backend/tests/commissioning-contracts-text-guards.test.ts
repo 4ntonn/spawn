@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hash } from "../src/common";
 import {
   artifactManifestSchema,
+  retainedTermsSchema,
   reviewSchema,
   serviceCardSchema,
   termsSchema,
@@ -269,6 +270,55 @@ describe("commissioning contracts boundedText and mime_type guards", () => {
     expect(consonant.success).toBe(true);
     if (consonant.success)
       expect(consonant.data.brief).toBe("\u11FF");
+  });
+
+  it("rejects a boundedText value made only of lone combining marks", () => {
+    // A combining mark (Mn/Me) with no base character renders as nothing
+    // of its own, is not Default_Ignorable and is not stripped by trim(),
+    // so a brief, name, acceptance test or review reason made only of
+    // them passed the visible-content check — the same lone-mark gap the
+    // conversation-negotiation and offline-conversation visible-text
+    // checks already close by stripping Mn/Me from the validation copy.
+    for (const bad of ["\u0301", "\u20D0", " \u0301 ", "\u0301\u093C"]) {
+      expect(
+        termsSchema.safeParse({ ...baseTerms, brief: bad }).success,
+        `brief ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        serviceCardSchema.safeParse({ ...baseCard, name: bad }).success,
+        `name ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        termsSchema.safeParse({ ...baseTerms, acceptance_tests: [bad] }).success,
+        `acceptance_tests ${JSON.stringify(bad)}`,
+      ).toBe(false);
+      expect(
+        reviewSchema.safeParse({
+          review_id: "rev_1",
+          order_id: "order_1",
+          manifest_hash: HASH,
+          reviewer_agent_id: "rev_agent",
+          reviewer_agent_version: 1,
+          decision: "approve",
+          evidence_hash: HASH,
+          reason: bad,
+        }).success,
+        `reason ${JSON.stringify(bad)}`,
+      ).toBe(false);
+    }
+    // Visible text carrying combining marks on a base still parses,
+    // unchanged.
+    const parsed = termsSchema.safeParse({
+      ...baseTerms,
+      brief: "Cafe\u0301 dataset A.",
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.brief).toBe("Cafe\u0301 dataset A.");
+    // Retained (pre-guard) terms keep re-reading under the old rule, so a
+    // stored lone-mark brief keeps its exact text and digest.
+    expect(
+      retainedTermsSchema.safeParse({ ...baseTerms, brief: "\u0301" }).success,
+    ).toBe(true);
   });
 
   it("validates RFC 9110 media-type syntax on artifactManifestSchema items[].mime_type", () => {

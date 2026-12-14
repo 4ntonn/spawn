@@ -2,6 +2,7 @@ import {
   CONTENT_WORKFLOW_LIMITS,
   type ComfyGraphInspection,
 } from "../../../src/api/contentWorkflowSchemas";
+import { hasVisibleText } from "../../../src/api/visibleText";
 
 /** Offline reference only. No runtime discovery, dependency loading or execution.
  * https://github.com/Comfy-Org/ComfyUI/blob/4d64a8bc072b81c9b47321789b4d83fb7348ae2a/nodes.py
@@ -35,17 +36,9 @@ type Issue = ComfyGraphInspection["issues"][number];
 type Node = { classType: string; inputs: Record<string, Json> };
 const record = (value: Json): value is Record<string, Json> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-// Default-ignorable format characters (U+200B, U+2060, U+FEFF, joiners on
-// their own, variation selectors) and the blank fillers outside that
-// property (U+2800, U+115F/U+1160/U+3164/U+FFA0) survive trim(), as does
-// U+0085 (White_Space trim() does not remove), so an identifier made only
-// of them passed the nonempty checks while rendering blank in the report.
-// Strip them from a validation copy only, so joiners inside visible text
-// keep working. Same rule characterMediaSchemas applies.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
-  value.replace(BLANK_RENDERING, "").trim().length > 0;
+// The producer uses the same validation-only visibility predicate as the
+// report schema. Invalid input names are reported without echoing an empty
+// input field; raw invalid node ids remain available for diagnostics.
 
 class InspectionError extends Error {
   constructor(

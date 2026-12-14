@@ -29,8 +29,9 @@ export function attachMessage(row: WalletEnrollment, challenge: AttachChallenge)
   const expires = ownChallengeField(challenge, "expires");
   check(
     typeof nonce === "string" &&
-      nonce.length > 0 &&
-      !/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(nonce) &&
+      !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(nonce) &&
+      /[^\p{White_Space}\u2800\u115f\u3164\uffa0]/u.test(nonce) &&
+      !/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\u2028\u2029]/u.test(nonce) &&
       typeof expires === "number" &&
       Number.isSafeInteger(expires) &&
       expires > 0 &&

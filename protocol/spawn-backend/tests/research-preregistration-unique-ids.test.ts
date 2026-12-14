@@ -67,4 +67,52 @@ describe("schemas researchPreregistration uniqueness", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  it("rejects an analysis unit that differs from the assignment unit", () => {
+    const plan = basePreregistration();
+    const parsed = researchPreregistration.safeParse({
+      ...plan,
+      assignment: { ...plan.assignment, analysis_unit: "room" as const },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects sharing interference declared at room level", () => {
+    const plan = basePreregistration();
+    const parsed = researchPreregistration.safeParse({
+      ...plan,
+      assignment: {
+        ...plan.assignment,
+        unit: "room" as const,
+        analysis_unit: "room" as const,
+        sharing_interference: true,
+      },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects a phase that disagrees with the sampling kind", () => {
+    const plan = basePreregistration();
+    const parsed = researchPreregistration.safeParse({ ...plan, phase: "pilot" });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects a confirmatory sample size locked after registration", () => {
+    const plan = basePreregistration();
+    if (plan.sampling.kind !== "confirmatory") throw new Error("fixture must be confirmatory");
+    const parsed = researchPreregistration.safeParse({
+      ...plan,
+      sampling: { ...plan.sampling, locked_at: "2026-11-24T00:00:00.000Z" },
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("rejects a confirmatory plan with no heldout task", () => {
+    const plan = basePreregistration();
+    const parsed = researchPreregistration.safeParse({
+      ...plan,
+      tasks: plan.tasks.map((task) => ({ ...task, split: "practice" as const })),
+    });
+    expect(parsed.success).toBe(false);
+  });
 });
