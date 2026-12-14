@@ -866,7 +866,7 @@ test('a blank-rendering identity or set entry does not bind a capture', () => {
   joined.before.owner_id = 'fixture\u200downer';
   joined.after = structuredClone(joined.before);
   assert.equal(checkCatalog(joined, contract).overallMatch, true);
-  for (const spoof of ['fixture\u{e0061}_owner', 'fixture\u206a_owner', 'fixture\u206f_owner']) {
+  for (const spoof of ['fixture\u{e0061}_owner', 'fixture\u2028_owner', 'fixture\u2029_owner', 'fixture\u206a_owner', 'fixture\u206f_owner']) {
     const spoofed = structuredClone(capture);
     spoofed.before.owner_id = spoof;
     spoofed.after = structuredClone(spoofed.before);
