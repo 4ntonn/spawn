@@ -644,6 +644,11 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      // Coverage counts comparable filled/held attempts: none are
+      // comparable in an incomparable cell, and a partial cell
+      // finished with at least one incomparable attempt.
+      (summary.state !== "incomparable" || summary.coverage_bps === 0) &&
+      (summary.state !== "partial" || summary.coverage_bps < 10000) &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
