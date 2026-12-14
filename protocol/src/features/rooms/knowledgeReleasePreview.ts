@@ -166,6 +166,7 @@ export function readReleaseCatalog(raw: unknown, expected: ReleaseSource, now: n
       !source(data.source) || releaseSourceKey(data.source) !== releaseSourceKey(expectedSource) ||
       !id(data.catalogId) || !instant(data.expiresAt) || data.expiresAt <= now ||
       !denseArray(data.offers) || data.offers.length > 32 || !data.offers.every(offer) ||
+      data.offers.some(o => o.recipient.ownerId === data.source.ownerId && o.recipient.projectId === data.source.projectId) ||
       new Set(data.offers.map(o => o.offerId)).size !== data.offers.length) return fail();
   return data as ReleaseCatalog;
 }
@@ -188,7 +189,8 @@ export function makeReleasePreviewRequest(catalog: ReleaseCatalog, offerId: stri
   const sel = safeClone(selected);
   if (!record(c,["source","catalogId","expiresAt","offers"]) || !source(c.source) || !id(c.catalogId) ||
       !instant(c.expiresAt) || c.expiresAt <= now || !denseArray(c.offers) || c.offers.length > 32 ||
-      !c.offers.every(offer) || new Set(c.offers.map(o => o.offerId)).size !== c.offers.length ||
+      !c.offers.every(offer) || c.offers.some(o => o.recipient.ownerId === c.source.ownerId && o.recipient.projectId === c.source.projectId) ||
+      new Set(c.offers.map(o => o.offerId)).size !== c.offers.length ||
       !denseArray(sel) || !sel.every(s => typeof s === "string")) return fail();
   const matchedOffer = c.offers.find(o => o.offerId === offerId);
   if (!matchedOffer || !sel.length || new Set(sel).size !== sel.length) return fail();
