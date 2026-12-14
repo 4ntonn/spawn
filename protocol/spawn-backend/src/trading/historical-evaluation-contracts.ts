@@ -644,6 +644,11 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      // Timing copies the attempts, and a fill clears the stress
+      // minimum delay (500ms fee1, 2000ms fee2).
+      summary.timing.every(row => row.outcome !== "filled" ||
+        (row.actual_delay_ms !== null && row.actual_delay_ms >=
+          (summary.stress_id === "fee2-min-delay2000" ? 2000 : 500))) &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
