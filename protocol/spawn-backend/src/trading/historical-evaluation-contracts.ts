@@ -209,6 +209,11 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // Only the earlier-semantic-donor arm donors, and its feature
+  // cut is the decision time; the earlier cut belongs to the
+  // delayed-residual arm, which never donors.
+  if (attempt.donor_at_ms !== null &&
+    attempt.feature_at_ms !== attempt.decision_at_ms) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
