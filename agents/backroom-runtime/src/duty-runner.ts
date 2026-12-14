@@ -187,11 +187,20 @@ async function manualReceipt(
     submitted_by: submission.submitted_by,
     output,
   };
+  // slice() counts UTF-16 code units, so an astral character straddling
+  // the 120-unit summary cap would leave a lone high surrogate in the
+  // receipt summary: not well-formed UTF-16, and a UTF-8 round trip
+  // rewrites it to U+FFFD. Drop the split character whole; the full
+  // content stays in the evidence output and its digest stays unchanged.
+  const truncated = submission.content.slice(0, 120);
+  const summaryText = /[\uD800-\uDBFF]$/.test(truncated)
+    ? truncated.slice(0, -1)
+    : truncated;
   return {
     ...evidence,
     role_name: stage.roleName,
     input_stage_ids: inputStageIds,
-    summary: `[human] ${roomId}/${stage.id}: ${submission.content.slice(0, 120)}`,
+    summary: `[human] ${roomId}/${stage.id}: ${summaryText}`,
     artifact_sha256: await sha256Hex(evidence),
     checks_passed: true,
   };
