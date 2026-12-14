@@ -395,6 +395,13 @@ test("documents with a mismatched id, a secret, a confidential auth method or od
     hostedDoc({ scope: "   " }),
     // Present-but-null is a declared non-string scope, not an absent one.
     hostedDoc({ scope: null }),
+    // The same present-but-null rule binds the other defaulted fields:
+    // a declared null grant/response/auth-method is not an absent one,
+    // so it must not silently take the authorization_code / code / none
+    // defaults an omitted field takes.
+    hostedDoc({ grant_types: null }),
+    hostedDoc({ response_types: null }),
+    hostedDoc({ token_endpoint_auth_method: null }),
     hostedDoc({ scope: ["rooms:read_selected"] }),
     hostedDoc({ redirect_uris: [] }),
     [],

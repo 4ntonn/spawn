@@ -522,7 +522,11 @@ export function createClaudeOAuth(config = {}) {
     if ("client_secret" in doc || "client_secret_expires_at" in doc) {
       throw new OAuthError("invalid_client", "Client metadata must not carry a secret");
     }
-    const authMethod = doc.token_endpoint_auth_method ?? "none";
+    // Present-but-null is a declared value, not an absent one (the rule
+    // the scope check below already applies): only an omitted field takes
+    // the default, so a null grant/response/auth-method declaration is
+    // refused by the shape checks instead of silently widening to it.
+    const authMethod = doc.token_endpoint_auth_method === undefined ? "none" : doc.token_endpoint_auth_method;
     if (authMethod !== "none") {
       throw new OAuthError("invalid_client", "Only public clients (token_endpoint_auth_method none) are accepted");
     }
@@ -537,7 +541,7 @@ export function createClaudeOAuth(config = {}) {
     if (allowedRedirects.length === 0) {
       throw new OAuthError("invalid_client", "None of the client's redirect_uris are allowed for SPAWN");
     }
-    const grantTypes = doc.grant_types ?? ["authorization_code"];
+    const grantTypes = doc.grant_types === undefined ? ["authorization_code"] : doc.grant_types;
     if (!Array.isArray(grantTypes) || !grantTypes.includes("authorization_code")) {
       throw new OAuthError("invalid_client", "Client must use the authorization_code grant");
     }
@@ -547,7 +551,7 @@ export function createClaudeOAuth(config = {}) {
     )) {
       throw new OAuthError("invalid_client", "Client asks for an unsupported grant type");
     }
-    const responseTypes = doc.response_types ?? ["code"];
+    const responseTypes = doc.response_types === undefined ? ["code"] : doc.response_types;
     if (!Array.isArray(responseTypes) || !responseTypes.includes("code") || responseTypes.some((t) => t !== "code")) {
       throw new OAuthError("invalid_client", "Client must use response_type code");
     }
