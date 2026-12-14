@@ -29,21 +29,21 @@ const READ = "conversations:read",
   WRITE = "conversations:write",
   COMMISSION = "commissions:request";
 /** The generated contract's required_scopes for each conversation tool. */
-export const CONVERSATION_MCP_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
-  spawn_list_conversation_targets: [READ],
-  spawn_bull_capabilities: [READ],
-  spawn_plan_bull_hire: [WRITE, COMMISSION],
-  spawn_observe_bull_hire: [WRITE, COMMISSION],
-  spawn_read_bull_order: [READ],
-  spawn_preview_bull_order_terms: [WRITE, COMMISSION],
-  spawn_reserve_bull_order: [WRITE, COMMISSION],
-  spawn_open_conversation: [WRITE],
-  spawn_send_message: [WRITE],
-  spawn_list_conversations: [READ],
-  spawn_read_conversation: [READ],
-  spawn_agree_conversation: [WRITE],
-  spawn_draft_conversation_proposal: [WRITE],
-};
+export const CONVERSATION_MCP_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  spawn_list_conversation_targets: Object.freeze([READ] as const),
+  spawn_bull_capabilities: Object.freeze([READ] as const),
+  spawn_plan_bull_hire: Object.freeze([WRITE, COMMISSION] as const),
+  spawn_observe_bull_hire: Object.freeze([WRITE, COMMISSION] as const),
+  spawn_read_bull_order: Object.freeze([READ] as const),
+  spawn_preview_bull_order_terms: Object.freeze([WRITE, COMMISSION] as const),
+  spawn_reserve_bull_order: Object.freeze([WRITE, COMMISSION] as const),
+  spawn_open_conversation: Object.freeze([WRITE] as const),
+  spawn_send_message: Object.freeze([WRITE] as const),
+  spawn_list_conversations: Object.freeze([READ] as const),
+  spawn_read_conversation: Object.freeze([READ] as const),
+  spawn_agree_conversation: Object.freeze([WRITE] as const),
+  spawn_draft_conversation_proposal: Object.freeze([WRITE] as const),
+});
 
 // GET /conversations/targets and /conversations/bull-capabilities are other
 // routes. Stored conversation ids never take these names. "bull-services" and
