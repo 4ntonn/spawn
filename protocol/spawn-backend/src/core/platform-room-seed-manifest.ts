@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { hash } from "../common.ts";
 
-const text = z.string().min(1).regex(/\S/);
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\u2800]/gu;
+const text = z
+  .string()
+  .min(1)
+  .refine((value) => value.replace(BLANK_RENDERING, "").length > 0);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const identifier = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/);
 export const campusIdSchema = z.string().regex(/^C(0[1-9]|1[01])$/);
