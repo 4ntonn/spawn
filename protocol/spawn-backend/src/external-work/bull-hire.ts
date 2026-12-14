@@ -11,38 +11,38 @@ import { boundedBytes, isJsonMediaType } from "./request-body";
 
 // Deployment identities from Bull's /api/v1/trust and each chain's native stablecoin.
 // A changed deployment requires a new pin before this host accepts its preview.
-export const bullHireChains = {
-  base: {
+export const bullHireChains = Object.freeze({
+  base: Object.freeze({
     id: 8453,
     asset: "usdc",
     token: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
     agreement: "0x6d2497add067d06490b6d9ed2a1f80710b4ec404",
-  },
-  arc: {
+  }),
+  arc: Object.freeze({
     id: 5042,
     asset: "usdc",
     token: "0x3600000000000000000000000000000000000000",
     agreement: "0x502035b1d7951e7827add7e7fcbfcbbafa3f77ca",
-  },
-  elysium: {
+  }),
+  elysium: Object.freeze({
     id: 99901,
     asset: "usdc",
     token: "0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65",
     agreement: "0xcf509c2eabbdf00870d731523cdc5469274d8c65",
-  },
-  robinhood: {
+  }),
+  robinhood: Object.freeze({
     id: 4663,
     asset: "usdg",
     token: "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
     agreement: "0x68ea365b103f98392b1e5be9f38d4ad47b5178ed",
-  },
-  solana: {
+  }),
+  solana: Object.freeze({
     id: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
     asset: "usdc",
     token: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     agreement: "6uhj2rB3axeVpHrF4vye1o8nrPkCHHUKNL8HazqDVWvf",
-  },
-} as const;
+  }),
+} as const);
 const wallet = z.string().min(32).max(44);
 export const bullHireInput = z
   .object({
