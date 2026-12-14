@@ -48,14 +48,35 @@ function canonicalJson(value: unknown, depth = 0): string {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalJson(item, depth + 1)).join(',')}]`;
+    if (Reflect.ownKeys(value).length !== value.length + 1) {
+      throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
+    }
+    const items: string[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index);
+      if (!descriptor || !descriptor.enumerable || !('value' in descriptor)) {
+        throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
+      }
+      items.push(canonicalJson(descriptor.value, depth + 1));
+    }
+    return `[${items.join(',')}]`;
   }
   if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entryValue]) => entryValue !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
+    }
+    if (Object.getOwnPropertySymbols(value).length !== 0) {
+      throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
+    }
+    const entries = Object.entries(Object.getOwnPropertyDescriptors(value));
+    if (entries.some(([, descriptor]) => !descriptor.enumerable || !('value' in descriptor))) {
+      throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
+    }
     return `{${entries
-      .map(([key, entryValue]) => `${JSON.stringify(key)}:${canonicalJson(entryValue, depth + 1)}`)
+      .filter(([, descriptor]) => descriptor.value !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, descriptor]) => `${JSON.stringify(key)}:${canonicalJson(descriptor.value, depth + 1)}`)
       .join(',')}}`;
   }
   throw new DutyRuntimeError('DUTY_JSON_TYPE_INVALID', 422);
