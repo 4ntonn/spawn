@@ -673,10 +673,12 @@ export function createClaudeOAuth(config = {}) {
     // Only the freshness the intermediary has not already spent remains,
     // whether the lifetime came from max-age or the local default; a
     // remainder of zero (already stale, or max-age=0/no-store/no-cache
-    // above) caches nothing. The existing bounds still apply to a
-    // positive remainder.
-    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(response.headers.get("age"));
-    const ttl = remaining <= 0 ? 0 : Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
+    // above) caches nothing. When Age was counted, the remainder is the
+    // exact freshness left, so the minimum TTL must not floor it back up
+    // past that lifetime; the bounds still apply when no Age was sent.
+    const ageHeader = response.headers.get("age");
+    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
+    const ttl = remaining <= 0 ? 0 : ageHeader === null ? Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS) : Math.min(remaining, CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 
