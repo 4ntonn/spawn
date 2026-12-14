@@ -612,6 +612,15 @@ export const historicalReportSchema = z.object({
       !summary.turnover_value.numerator.startsWith("-") &&
       (summary.mean_base_weight_bps !== null ||
         summary.target_mismatch_bps === null) &&
+      // The mismatch is the mean weight minus a target weight in
+      // 0..10000 bps (the fixed 5000 or the frozen fit target), so
+      // it can neither exceed the mean nor fall more than 10000
+      // below it; the training-average arm was otherwise unbounded.
+      (summary.mean_base_weight_bps === null ||
+        summary.target_mismatch_bps === null ||
+        (summary.target_mismatch_bps <= summary.mean_base_weight_bps &&
+          summary.target_mismatch_bps >=
+            summary.mean_base_weight_bps - 10000)) &&
       (summary.arm === "training-average-exposure" ||
         summary.mean_base_weight_bps === null ||
         summary.target_mismatch_bps ===
