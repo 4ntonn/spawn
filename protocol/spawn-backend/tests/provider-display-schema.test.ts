@@ -99,6 +99,32 @@ describe("providerDisplaySchema additional_prices unit invariants", () => {
     }
   });
 
+  it("rejects a blank-rendering name and blank or duplicate output modalities", () => {
+    const valid = makeDisplay([]);
+    expect(providerDisplaySchema.safeParse(valid).success).toBe(true);
+    for (const name of ["", "   ", "\u200b", "\u2800", "\u0301"]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...valid, name }).success,
+      ).toBe(false);
+    }
+    for (const output_modalities of [
+      ["text", "text"],
+      ["text", "\u200b"],
+      [""],
+    ]) {
+      expect(
+        providerDisplaySchema.safeParse({ ...valid, output_modalities })
+          .success,
+      ).toBe(false);
+    }
+    expect(
+      providerDisplaySchema.safeParse({
+        ...valid,
+        output_modalities: ["text", "image"],
+      }).success,
+    ).toBe(true);
+  });
+
   it("rejects unit_unavailable for canonical dimensions with a known unit", () => {
     const knownDimUnavailable = makeDisplay([
       {
