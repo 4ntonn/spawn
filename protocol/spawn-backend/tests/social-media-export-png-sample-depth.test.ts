@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   inspectGeneratedMediaBytes,
-  SocialMediaError,
 } from "../src/social/media-export";
 
 // PNG chunk CRC-32 (ISO/IEC 15948), table-driven like the inspector's.
@@ -68,26 +67,26 @@ describe("PNG tRNS/bKGD sample values and the IHDR bit depth", () => {
       });
   });
 
-  it("rejects a tRNS sample value beyond the bit depth", () => {
+  it("accepts tRNS samples with unused high bits set", () => {
     for (const bytes of [
-      // Grey value 2 names no pixel at depth 1.
+      // PNG3 requires a decoder to mask unused bits before interpretation.
       png(0, 1, [chunk("tRNS", sample(2))]),
-      // Red value 256 names no pixel at depth 8.
+      // The low byte names the sample in an eight-bit image.
       png(2, 8, [chunk("tRNS", [...sample(256), ...sample(0), ...sample(0)])]),
       png(2, 8, [chunk("tRNS", [...sample(0), ...sample(0), ...sample(65_535)])]),
     ])
-      expect(() => inspectGeneratedMediaBytes(bytes)).toThrow(SocialMediaError);
+      expect(inspectGeneratedMediaBytes(bytes)).toMatchObject({ mime_type: "image/png", width: 1, height: 1 });
   });
 
-  it("rejects a bKGD sample value beyond the bit depth", () => {
+  it("accepts bKGD samples with unused high bits set", () => {
     for (const bytes of [
       png(0, 1, [chunk("bKGD", sample(2))]),
       png(2, 8, [chunk("bKGD", [...sample(0), ...sample(256), ...sample(0)])]),
       // Grey+alpha and RGBA carry no tRNS, but their bKGD samples are
-      // bounded by the depth the same way.
+      // interpreted after masking the unused high bits.
       png(4, 8, [chunk("bKGD", sample(256))]),
       png(6, 8, [chunk("bKGD", [...sample(0), ...sample(0), ...sample(256)])]),
     ])
-      expect(() => inspectGeneratedMediaBytes(bytes)).toThrow(SocialMediaError);
+      expect(inspectGeneratedMediaBytes(bytes)).toMatchObject({ mime_type: "image/png", width: 1, height: 1 });
   });
 });

@@ -83,4 +83,26 @@ describe('frontend reviewAndSubmit keeps the intent when a check fails before th
   expect(result.outcome).toBe('submitted');
   expect(f.events).toEqual(['review','review','mint','wallet','record','submit']);
  });
+ it('still submits after resolution returns the wrong mint signer once',async()=>{
+  const f=await setup();
+  f.advance(3_000);
+  let resolutions=0;
+  const resolve=f.options.resolveMintSigner;
+  f.options.resolveMintSigner=async launch=>{
+   resolutions+=1;
+   // The signer store hands back a signer for the wrong key: the wallet
+   // bridge refuses it before its fence, signing and submitting nothing.
+   if(resolutions===1)return {public_key:launch.wallet_public_key,partialSign:async tx=>tx};
+   return resolve(launch);
+  };
+  const bridge=createFrontendWalletBridge(f.options);
+  await expect(bridge.reviewAndSubmit(f.envelope)).rejects.toMatchObject({name:'LaunchError',code:'CLIENT_MINT_SIGNER_MISMATCH'});
+  expect(f.events).toEqual(['review']);
+  // Like a resolution that throws, a resolved-but-wrong signer is
+  // infrastructure before any signing, so the intent stays usable and
+  // the retry shows the review again for a fresh explicit approval.
+  const result=await bridge.reviewAndSubmit(f.envelope);
+  expect(result.outcome).toBe('submitted');
+  expect(f.events).toEqual(['review','review','mint','wallet','record','submit']);
+ });
 });

@@ -77,7 +77,7 @@ function route(overrides: Partial<MonidQualifiedRoute> = {}): MonidQualifiedRout
   return {
     version: MONID_ROUTE_VERSION,
     routeId: 'route-read-01',
-    endpointId: 'endpoint-read-01',
+    endpointId: '/search',
     providerId: 'provider-read-01',
     adapterRevision: D('1'),
     inspectedMetadataDigest: D('2'),
@@ -476,6 +476,91 @@ test('effect class lists are sets: duplicate entries are refused', () => {
   const all = ['read', 'artifact', 'external', 'financial', 'persistent'] as const;
   assert.deepEqual(parseQualifiedRoute(route({ effectClasses: [...all] })).effectClasses, [...all]);
   assert.deepEqual(parseRoomCapabilityProfile(profile({ allowedEffects: [...all] })).allowedEffects, [...all]);
+});
+
+test('a tool receipt refund must not exceed its liability', () => {
+  const fixtures = JSON.parse(readFileSync(fixturesPath, 'utf8'));
+  const receipt = fixtures.valid.receipt;
+  assert.equal(parseToolReceipt(receipt).disposition, 'final');
+  assert.equal(
+    parseToolReceipt({ ...receipt, liabilityMinor: '100', refundMinor: '100' }).refundMinor,
+    '100',
+  );
+  assert.throws(
+    () => parseToolReceipt({ ...receipt, liabilityMinor: '100', refundMinor: '250' }),
+    /INVALID_MONID_RECEIPT_REFUND/,
+  );
+});
+
+test('a budget policy must match its kind: none carries no bound, bounded requires one', () => {
+  // A 'bounded' policy without maxCostMinor bounds nothing, and a 'none'
+  // policy carrying one is ambiguous about whether the stage is funded.
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded' } })],
+  })), /INVALID_MONID_BUDGET_POLICY/);
+  assert.throws(() => parseRoomCapabilityProfile(profile({
+    stageRequirements: [requirement({ budgetPolicy: { kind: 'none', maxCostMinor: '100' } })],
+  })), /INVALID_MONID_BUDGET_POLICY/);
+  // Both well-formed policies still parse.
+  assert.deepEqual(parseRoomCapabilityProfile(profile()).stageRequirements[0].budgetPolicy,
+    { kind: 'none' });
+  assert.deepEqual(parseRoomCapabilityProfile(profile({
+    stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded', maxCostMinor: '100' } })],
+  })).stageRequirements[0].budgetPolicy, { kind: 'bounded', maxCostMinor: '100' });
+});
+
+test('a route priced above the stage budget is not executable', () => {
+  const priced = (maxCostMinor: string) => route({
+    priceBound: { pricing: 'fixed', maxCostMinor, currency: 'USD' },
+  });
+  const bounded = profile({
+    stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded', maxCostMinor: '100' } })],
+  });
+  // profile() has budgetPolicy 'none': a zero budget, so only a free route runs.
+  assert.deepEqual(isRouteExecutableForRoom(profile(), priced('500'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  assert.throws(() => assertRouteExecutableForRoom(profile(), priced('500'), binding(), 'step-01', NOW),
+    /MONID_BUDGET_EXCEEDED/);
+  assert.deepEqual(isRouteExecutableForRoom(profile(), priced('0'), binding(), 'step-01', NOW),
+    { executable: true });
+  // A bounded budget caps the price bound, inclusive of the bound itself.
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced('500'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced('101'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced('100'), binding(), 'step-01', NOW),
+    { executable: true });
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced('99'), binding(), 'step-01', NOW),
+    { executable: true });
+  // unavailableCapabilities truthfully reports an over-budget route as no
+  // enabled route, instead of claiming the effect is covered.
+  assert.deepEqual(unavailableCapabilities(profile(), [priced('500')], [binding()], NOW), [
+    { stageId: 'step-01', effectClass: 'read', reason: 'MONID_NO_ENABLED_ROUTE' },
+    { stageId: 'step-01', effectClass: 'artifact', reason: 'MONID_NO_ENABLED_ROUTE' },
+  ]);
+  // Records built without the parser fail closed: a 'bounded' policy with no
+  // bound, and a price moneyMinor would refuse, never execute.
+  const unbounded = profile({
+    stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded' } })],
+  });
+  assert.deepEqual(isRouteExecutableForRoom(unbounded, priced('0'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced('0x10'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  const ambiguous = profile({ stageRequirements: [requirement({
+    budgetPolicy: { kind: 'none', maxCostMinor: '100' },
+  })] });
+  assert.deepEqual(isRouteExecutableForRoom(ambiguous, priced('0'), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+  assert.deepEqual(isRouteExecutableForRoom(bounded, priced(100 as unknown as string), binding(), 'step-01', NOW),
+    { executable: false, reason: 'MONID_BUDGET_EXCEEDED' });
+});
+
+test('a stage budget is bounded only with a cap, and none carries none', () => {
+  assert.throws(() => parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded' } })] })), /INVALID_MONID_BUDGET_POLICY/);
+  assert.throws(() => parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'none', maxCostMinor: '500' } })] })), /INVALID_MONID_BUDGET_POLICY/);
+  const bounded = parseRoomCapabilityProfile(profile({ stageRequirements: [requirement({ budgetPolicy: { kind: 'bounded', maxCostMinor: '500' } })] }));
+  assert.equal(bounded.stageRequirements[0].budgetPolicy.maxCostMinor, '500');
 });
 
 test('a tool result artifact hash and its provenance come together', () => {

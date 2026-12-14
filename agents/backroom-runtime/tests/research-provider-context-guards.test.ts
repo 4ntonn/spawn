@@ -82,8 +82,12 @@ test('nativeResearchProvider rejects non-string or blank conversation IDs before
   for (const badFlue of [
     { instanceId: 123 },
     { instanceId: '   ' },
+    { instanceId: '\u200b' },
+    { instanceId: '\u2800' },
+    { instanceId: '\u0301' },
     { eventContext: { id: {} } },
     { eventContext: { id: '   ' } },
+    { eventContext: { id: '\u2060\u0301' } },
   ]) {
     const reply = await instrumentation.interceptor!(
       { type: 'model', turnId: 'turn-res-id' },

@@ -98,10 +98,21 @@ describe('economy proposal reason with zero-width characters', () => {
  });
 
  it('still refuses a new reason with no visible text',()=>{
-  for(const reason of ['\u200b','\u200b\u2060\u200b','\ufeff\u2060'])
+  for(const reason of ['\u200b','\u200b\u2060\u200b','\ufeff\u2060',
+   // Interlinear annotation anchors and Egyptian hieroglyph format
+   // controls render as nothing, as do the blank fillers and the other
+   // default-ignorable format characters — none of them is visible text.
+   '\ufff9','\ufffa','\ufffb','\u{13430}','\u{13435}','\u{1343f}',
+   '\ufff9\ufffb','\u{13430}\u{1343f}','\u2800','\u115f','\u3164','\uffa0',
+   '\u00ad','\u034f','\u061c'])
    expect(()=>evaluateEconomyProposal(binding,policy,proposal('p_blank',reason),[])).toThrow(
     expect.objectContaining({name:'LaunchError',code:'INVALID_PROPOSAL_REASON'}),
    );
+ });
+
+ it('still accepts a new reason with format controls embedded in visible prose',()=>{
+  for(const reason of ['Pay hosting\u{13430} invoice','Pay\ufff9 hosting','Pay\u2800hosting','Pay\u061chosting'])
+   expect(evaluateEconomyProposal(binding,policy,proposal('p_embedded',reason),[]).status).toBe('eligible_human_review');
  });
 
  it('keeps the zero-width rule on ids',()=>{

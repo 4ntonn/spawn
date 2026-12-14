@@ -409,6 +409,11 @@ export async function prepareModelRequest(binding: NativeWorkBinding, bindingHas
       throw new Error('NATIVE_MESSAGE_ROLE_NOT_QUALIFIED');
     }
   }
+  // Same wire rule at the end of the transcript: a declared call still
+  // unanswered when the context ends (interrupted tool, compaction cut)
+  // would dispatch a wire ending on the assistant tool_calls turn with no
+  // tool message answering it, so refuse it locally too.
+  requireCondition(declaredCalls.size === 0, 'NATIVE_TOOL_CALL_ID_INVALID');
   // Every funded call prompts with a non-system turn (the dispatched command,
   // a tool result, or the summary/compaction text). A system-only or empty
   // context has nothing for the model to answer and must not be dispatched
@@ -515,7 +520,9 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
     // silently dropped in favour of the computed one.
     (raw.usage.total_tokens === undefined ||
       raw.usage.total_tokens === raw.usage.prompt_tokens + raw.usage.completion_tokens) &&
-    (content.length === 0 || raw.usage.completion_tokens > 0),
+    (content.length === 0 || raw.usage.completion_tokens > 0) &&
+    Number.isSafeInteger(modelContextWindow) && (modelContextWindow as number) > 0 &&
+    raw.usage.prompt_tokens <= (modelContextWindow as number),
   'NATIVE_USAGE_REQUIRED');
   return {
     role: 'assistant', content, api: WIRE_PROTOCOL, provider: PROVIDER_ID, model: modelId,

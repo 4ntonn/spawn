@@ -8,6 +8,18 @@ import { nativeExecutionContext } from './execution-context.ts';
 import { parseResearchBinding, researchReplySchema } from './research-contracts.ts';
 import { selectResearchOriginal } from './research-wire.ts';
 
+// trim() removes neither default-ignorable format characters (U+200B,
+// U+2060, joiners on their own) nor blank fillers (U+2800) nor lone
+// combining marks (Mn/Me, e.g. U+0301), so a conversation ID made only
+// of them passed the blank check while naming nothing visible. Strip
+// them from a validation copy only, so marks on a visible base and
+// joiners inside visible text keep working, and the ID itself is
+// passed through unchanged.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string): boolean =>
+  value.replace(BLANK_RENDERING, '').trim().length > 0;
+
 function abortable<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
   // The signal is caller-supplied: a broken stand-in whose aborted getter or
   // listener registration throws must fail closed as an abort, never throw
@@ -80,8 +92,8 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
       const eventId = eventContext?.id;
       const runtimeInstanceId = execution.flue.instanceId;
       requireCondition(
-        (eventId === undefined || (typeof eventId === 'string' && eventId.trim().length > 0)) &&
-          (runtimeInstanceId === undefined || (typeof runtimeInstanceId === 'string' && runtimeInstanceId.trim().length > 0)),
+        (eventId === undefined || (typeof eventId === 'string' && hasVisibleText(eventId))) &&
+          (runtimeInstanceId === undefined || (typeof runtimeInstanceId === 'string' && hasVisibleText(runtimeInstanceId))),
         'NATIVE_RESEARCH_CONTEXT_REQUIRED',
       );
       requireCondition(

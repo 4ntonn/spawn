@@ -113,15 +113,7 @@ function readResearchSystemSections(rawSections: unknown, budget: SystemBudget):
   return sections;
 }
 
-/** Closed Flue 2.3.0 normalization. The native side already retains the entire
- * route-specific wire; this only verifies that Flue asked for that exact input. */
-export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
-  model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): Promise<NativeResearchModelSelector> {
-  requireCondition(callSite === 'root' &&
-    model !== null && typeof model === 'object' && !Array.isArray(model) &&
-    model.provider === NATIVE_RESEARCH_PROVIDER &&
-    model.id === NATIVE_RESEARCH_MODEL && model.api === NATIVE_RESEARCH_PROTOCOL,
-    'NATIVE_RESEARCH_MODEL_NOT_QUALIFIED');
+function qualifyResearchOptions(binding: NativeResearchBinding, options: SimpleStreamOptions | undefined): void {
   requireCondition(options === undefined || (options !== null && typeof options === 'object' && !Array.isArray(options)),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
   const opts = options as (SimpleStreamOptions & {
@@ -144,10 +136,34 @@ export async function selectResearchOriginal(binding: NativeResearchBinding, cal
     opts?.maxRetryDelayMs === undefined &&
     (opts?.maxTokens === undefined || opts.maxTokens === binding.max_output_tokens),
     'NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
-  requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
-    'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
+}
+
+/** Closed Flue 2.3.0 normalization. The native side already retains the entire
+ * route-specific wire; this only verifies that Flue asked for that exact input. */
+export async function selectResearchOriginal(binding: NativeResearchBinding, callSite: string,
+  model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions): Promise<NativeResearchModelSelector> {
+  // The model and options are caller-supplied, as in prepareModelRequest: a
+  // revoked Proxy or a throwing getter must fail the gate with its own code,
+  // not surface a raw TypeError that the provider reports as
+  // NATIVE_RESEARCH_PROVIDER_FAILED.
+  let modelQualified = false;
+  try {
+    modelQualified = model !== null && typeof model === 'object' && !Array.isArray(model) &&
+      model.provider === NATIVE_RESEARCH_PROVIDER &&
+      model.id === NATIVE_RESEARCH_MODEL && model.api === NATIVE_RESEARCH_PROTOCOL;
+  } catch {
+    modelQualified = false;
+  }
+  requireCondition(callSite === 'root' && modelQualified, 'NATIVE_RESEARCH_MODEL_NOT_QUALIFIED');
+  try {
+    qualifyResearchOptions(binding, options);
+  } catch {
+    throw new Error('NATIVE_RESEARCH_OVERRIDE_NOT_QUALIFIED');
+  }
   let rawMessages: unknown;
   try {
+    requireCondition(context !== null && typeof context === 'object' && !Array.isArray(context),
+      'NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');
     rawMessages = context.messages;
   } catch {
     throw new Error('NATIVE_RESEARCH_SINGLE_CALL_REQUIRED');

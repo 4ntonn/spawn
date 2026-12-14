@@ -17,6 +17,20 @@ const response = (usage: Record<string, unknown>) => JSON.stringify({
   usage,
 });
 
+test('assistantFromResponse refuses a prompt larger than the model context window', () => {
+  assert.throws(
+    () => assistantFromResponse(response({ prompt_tokens: 16_385, completion_tokens: 5, total_tokens: 16_390 }), model, 200),
+    /NATIVE_USAGE_REQUIRED/,
+  );
+  assert.throws(
+    () => assistantFromResponse(response({ prompt_tokens: 1_000_000, completion_tokens: 5, total_tokens: 1_000_005 }), model, 200),
+    /NATIVE_USAGE_REQUIRED/,
+  );
+  const exact = assistantFromResponse(
+    response({ prompt_tokens: 16_384, completion_tokens: 5, total_tokens: 16_389 }), model, 200);
+  assert.equal(exact.usage.input, 16_384);
+});
+
 test('assistantFromResponse rejects a usage total that disagrees with prompt + completion', () => {
   assert.throws(
     () => assistantFromResponse(response({ prompt_tokens: 10, completion_tokens: 5, total_tokens: 999 }), model, 200),

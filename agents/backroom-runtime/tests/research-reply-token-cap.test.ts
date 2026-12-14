@@ -63,6 +63,18 @@ test('a research reply reporting output above the binding cap is refused', async
   assert.equal(reply.errorMessage, 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
 });
 
+test('a settled research reply reporting zero output tokens for its output is refused', async () => {
+  const reply = await invokeWithOutputTokens(0);
+  assert.equal(reply.stopReason, 'error');
+  assert.match(reply.errorMessage ?? '', /NATIVE_RESEARCH_ORIGINAL_CHANGED/);
+});
+
+test('a settled research reply reporting one output token still completes', async () => {
+  const reply = await invokeWithOutputTokens(1);
+  assert.equal(reply.stopReason, 'stop');
+  assert.equal(reply.usage.output, 1);
+});
+
 test('a research reply at the binding cap still completes', async () => {
   const reply = await invokeWithOutputTokens(512);
   assert.equal(reply.stopReason, 'stop');

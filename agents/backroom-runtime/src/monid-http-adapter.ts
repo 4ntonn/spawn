@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import * as v from 'valibot';
-import type { MonidQualifiedRoute } from './monid-contracts.ts';
+import { isValidMonidEndpointPath, type MonidQualifiedRoute } from './monid-contracts.ts';
+
+export { isValidMonidEndpointPath };
 
 /**
  * Monid hosted-service HTTP adapter + qualified endpoint registry support
@@ -43,7 +45,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:16c728ef9732e441e522952894bff26698e7644a41dcade3a19306a7006ecf54' as const;
+  'sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -213,6 +215,7 @@ export function canonicalJson(value: unknown): string {
     }
     charge(1);
     if (typeof input === 'string') charge(jsonStringLength(input));
+    else if (input === null || typeof input !== 'object') charge((JSON.stringify(input) ?? 'null').length);
     if (input === null || typeof input !== 'object') return JSON.stringify(input) ?? 'null';
     if (Array.isArray(input)) return `[${input.map((item) => encode(item, depth + 1)).join(',')}]`;
     const record = input as Record<string, unknown>;
@@ -229,21 +232,6 @@ export function canonicalJson(value: unknown): string {
 
 export function sha256Digest(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
-}
-
-/**
- * An endpoint path as Monid reports it (for example `/search` or
- * `/users/{id}`). Segments are safe path characters only: no `..`, no empty
- * segments, no query string or fragment, no absolute URL.
- */
-export function isValidMonidEndpointPath(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  if (value.length < 1 || value.length > 200) return false;
-  if (!value.startsWith('/')) return false;
-  if (value.includes('?') || value.includes('#') || value.includes('\\')) return false;
-  const segments = value.slice(1).split('/');
-  if (segments.some((segment) => segment.length === 0 || segment === '.' || segment === '..')) return false;
-  return segments.every((segment) => /^[A-Za-z0-9._~{}-]+$/.test(segment));
 }
 
 const endpointPath = v.pipe(
@@ -316,7 +304,7 @@ export interface MonidHttpResponse {
 export type MonidTransport = (request: MonidHttpRequest) => Promise<MonidHttpResponse>;
 
 /** A Monid price, normalized for SPAWN. The original is kept in `rawPrice`. */
-export const monidPriceInterpretationSchema = v.strictObject({
+const monidPriceInterpretationObject = v.strictObject({
   pricing: monidPriceKindSchema,
   amountMinor: moneyMinor,
   currency: v.literal('USD'),
@@ -325,6 +313,17 @@ export const monidPriceInterpretationSchema = v.strictObject({
   pricingType: monidPricingTypeSchema,
   rawPrice: v.unknown(),
 });
+export const monidPriceInterpretationSchema = v.pipe(
+  monidPriceInterpretationObject,
+  v.check(
+    (price) =>
+      price.pricing ===
+      (price.pricingType === 'METERED' || price.pricingType === 'PER_UNIT'
+        ? 'metered'
+        : 'fixed'),
+    'MONID_PRICE_KIND_MISMATCH',
+  ),
+);
 export type MonidPriceInterpretation = v.InferOutput<typeof monidPriceInterpretationSchema>;
 
 /**
@@ -962,6 +961,13 @@ export class MonidHttpAdapter {
         throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect docUrl is not https (${source}).`);
       }
     }
+    // A present-but-malformed input is unknown, not empty: normalizing it
+    // to {} would qualify the endpoint with schemaDigest sha256('{}') and
+    // no required fields, as if its input schema were known to be empty.
+    // An absent input keeps the empty-schema reading for no-input endpoints.
+    if (raw['input'] !== undefined && !isPlainObject(raw['input'])) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect input is not an object (${source}).`);
+    }
     const input = isPlainObject(raw['input']) ? raw['input'] : {};
     const requiredBodyFields = extractRequiredFields(input['body']);
     const inspectedAt = new Date().toISOString();
@@ -978,7 +984,23 @@ export class MonidHttpAdapter {
         deprecation: raw['deprecation'],
       }),
     );
+    // Same fail-closed rule for deprecation: a present-but-malformed
+    // deprecation (or a non-string deprecatedAt/sunsetAt/query inside it,
+    // for example an epoch-number sunset) must not silently vanish, or a
+    // retired endpoint normalizes as live and can qualify. `null` keeps
+    // the absent reading.
+    if (raw['deprecation'] !== undefined && raw['deprecation'] !== null && !isPlainObject(raw['deprecation'])) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect deprecation is not an object (${source}).`);
+    }
     const deprecationRaw = isPlainObject(raw['deprecation']) ? raw['deprecation'] : undefined;
+    if (
+      deprecationRaw !== undefined &&
+      ['deprecatedAt', 'sunsetAt', 'query'].some(
+        (field) => deprecationRaw[field] !== undefined && typeof deprecationRaw[field] !== 'string',
+      )
+    ) {
+      throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', `Monid inspect deprecation field is not a string (${source}).`);
+    }
     const parsed = parseOrMalformed(
       () =>
         v.parse(
@@ -1220,16 +1242,28 @@ function isMonidRunStatus(value: string): value is MonidRunStatus {
   );
 }
 
-/** `required` names of a JSON Schema body object, if the inspect response carries one. */
+/**
+ * `required` names of a JSON Schema body object, if the inspect response
+ * carries one. An absent body / absent `required` keeps the
+ * no-required-fields reading; a present-but-malformed body, `required`, or
+ * entry is unknown, not empty, and fails closed — otherwise an endpoint
+ * whose required fields are unknown qualifies as if it required none.
+ */
 function extractRequiredFields(bodySchema: unknown): string[] {
-  if (!isPlainObject(bodySchema)) return [];
+  if (bodySchema === undefined) return [];
+  if (!isPlainObject(bodySchema)) {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid inspect input.body is not an object.');
+  }
   const required = bodySchema['required'];
-  if (!Array.isArray(required)) return [];
-  // Do not truncate to the schema's 64-field cap here: silently dropping
-  // required names would present an incomplete input contract as complete.
-  // Returning every name lets the inspected-endpoint schema reject an
-  // over-cap response as malformed, like over-cap tags/categories.
-  return required.filter((name): name is string => typeof name === 'string' && name.length > 0);
+  if (required === undefined) return [];
+  if (
+    !Array.isArray(required) ||
+    required.length > 64 ||
+    required.some((name) => typeof name !== 'string' || name.length === 0)
+  ) {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid inspect input.body.required is malformed.');
+  }
+  return required as string[];
 }
 
 function retryAfterFrom(headers: Record<string, string>): number | undefined {
