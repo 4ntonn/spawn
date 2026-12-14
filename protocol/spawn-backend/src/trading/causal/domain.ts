@@ -21,7 +21,7 @@ const time = z.number().int().nonnegative().max(8e15);
 // claim, and distinct blank values render as the same empty label.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
+export const hasVisibleText = (value: string) =>
   value.replace(BLANK_RENDERING, "").trim().length > 0;
 const id = z
   .string()
