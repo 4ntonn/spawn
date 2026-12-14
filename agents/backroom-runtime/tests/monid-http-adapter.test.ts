@@ -317,6 +317,28 @@ test('run refuses an unqualified route or a bound-breaking maxCost before callin
   assert.equal(calls.length, 1);
 });
 
+test('run refuses a route outside its validity window before calling', async () => {
+  const { transport, calls } = transportFor('run-completed');
+  const adapter = new MonidHttpAdapter(transport);
+  const base = { provider: 'exa', endpoint: '/search', input: { body: { query: 'spawn' } } };
+  // Expired: qualification ended before now.
+  await assert.rejects(
+    () => adapter.run(base, route({ validFrom: '2020-01-01T00:00:00.000Z', validUntil: '2020-06-01T00:00:00.000Z' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  // Not yet valid: qualification starts in the future.
+  await assert.rejects(
+    () => adapter.run(base, route({ validFrom: '2999-01-01T00:00:00.000Z', validUntil: '2999-06-01T00:00:00.000Z' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  // An unparseable bound fails closed instead of never expiring.
+  await assert.rejects(
+    () => adapter.run(base, route({ validUntil: 'not-a-timestamp' })),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_ROUTE_NOT_QUALIFIED',
+  );
+  assert.equal(calls.length, 0);
+});
+
 test('getRun and stop follow the run lifecycle', async () => {
   const got = await new MonidHttpAdapter(transportFor('get-run-completed').transport).getRun(RUN_ID);
   assert.equal(got.kind, 'completed');

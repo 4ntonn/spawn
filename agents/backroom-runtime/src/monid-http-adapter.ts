@@ -842,6 +842,15 @@ export class MonidHttpAdapter {
     if (route.revocationReason !== undefined) {
       throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is revoked.');
     }
+    // Qualification is time-boxed: isRouteExecutableForRoom refuses a route
+    // outside validFrom..validUntil, but run() is the spending boundary and
+    // must not rely on every caller having checked first. Written as
+    // !(from <= now <= until) so an unparseable bound (NaN) fails closed
+    // instead of comparing false and never expiring.
+    const nowMs = Date.now();
+    if (!(Date.parse(route.validFrom) <= nowMs && nowMs <= Date.parse(route.validUntil))) {
+      throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is outside its validity window.');
+    }
     // A run with a route always carries a bound: `run()` defaults maxCost
     // from the route's price bound, so an undefined bound here is a bug,
     // never a free pass to spend unbounded.
