@@ -136,6 +136,28 @@ test("rejects zero-width characters in name and description", () => {
   }
 });
 
+test("rejects a name or description of only lone combining marks", () => {
+  // A combining mark with no base character renders as nothing, so a name
+  // of only marks passes the non-empty check yet displays blank in the
+  // catalogue. Marks on a base letter stay allowed.
+  for (const [field, value] of [
+    ["name", "\u0301"],
+    ["name", "\u0301\u0302"],
+    ["description", " \u20d0 "],
+  ]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(`.${field}:`) && e.includes("must contain visible text")),
+      `expected a visible-text error for ${field} ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const m = structuredClone(validStyle);
+  m.name = "Cafe\u0301 Karaoke";
+  assert.deepEqual(checkManifest(m), []);
+});
+
 test("rejects invisible mathematical operators in the name, not in prose", () => {
   // U+2061-U+2064 render invisibly, so "Neon\u2061Karaoke" displays as a
   // different catalogue name than the one validated; backrooms/check.mjs

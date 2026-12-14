@@ -70,7 +70,11 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // from a validation copy only, so joiners inside visible text (Persian
   // and Arabic shaping, emoji sequences) keep working. Same rule as
   // protocol's knowledge-release label guard.
-  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
+  // A combining mark (\p{M}) with no base character renders as nothing
+  // either, so a name of only lone marks displays blank; stripping marks
+  // from the validation copy leaves the base letters of real text (and
+  // scripts whose vowel signs are marks) standing.
+  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\p{M}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
     errors.push(`${at}: must contain visible text`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
