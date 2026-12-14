@@ -124,11 +124,11 @@ class EditManifestTest(unittest.TestCase):
         self.assertIn(green + "STRASSE", document)
         self.assertIn(green + "ΟΔΟΣ", document)
 
-    def test_overlapping_sentence_fallback_remains_untimed(self):
+    def test_adjacent_sentence_fallback_remains_untimed(self):
         plan = read_edit_manifest(fixture())
         del plan["caption_words"]
-        plan["captions"] = [{"from_ms": 0, "to_ms": 2000, "text": "First voice"},
-                            {"from_ms": 1000, "to_ms": 3000, "text": "Second voice"}]
+        plan["captions"] = [{"from_ms": 0, "to_ms": 1500, "text": "First voice"},
+                            {"from_ms": 1500, "to_ms": 3000, "text": "Second voice"}]
         parsed = read_edit_manifest(envelope(plan))
         self.assertEqual(parsed["captions"], plan["captions"])
         self.assertNotIn("caption_words", parsed)

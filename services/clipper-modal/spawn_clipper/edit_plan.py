@@ -154,6 +154,16 @@ def _cues(values: object, duration: int, words: bool = False) -> None:
         except UnicodeError as error:
             raise PolicyError("RENDER_EDIT_MANIFEST_INVALID") from error
         previous = end
+    if not words:
+        # Captions are one burned-in track, and the manifest path skips
+        # policy.validate_captions, so the overlap refusal the Creator
+        # schema and legacy admission apply must happen here too. Words
+        # are already sequential above. Adjacent cues and out-of-order
+        # non-overlapping listings stay allowed.
+        intervals = sorted((cue["from_ms"], cue["to_ms"]) for cue in values)
+        if any(next_start < previous_end
+               for (_, previous_end), (next_start, _) in zip(intervals, intervals[1:])):
+            _invalid()
 
 
 def read_edit_manifest(envelope: object, *, source_sha256: str | None = None,

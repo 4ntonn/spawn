@@ -907,6 +907,15 @@ def validate_captions(captions: object, duration_ms: int) -> None:
         # ASS generator would otherwise silently clamp or drop them.
         if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end or end > duration_ms:
             raise PolicyError("REQUEST_INVALID")
+    # Captions are one burned-in track: two rows covering the same moment
+    # cannot both render, so which text shows would be left to the ASS
+    # generator. The Creator schema refuses overlapping captions; admission
+    # here must too. Adjacent rows and out-of-order non-overlapping
+    # listings stay allowed, matching that schema.
+    intervals = sorted((caption["from_ms"], caption["to_ms"]) for caption in captions)
+    if any(next_start < previous_end
+           for (_, previous_end), (next_start, _) in zip(intervals, intervals[1:])):
+        raise PolicyError("REQUEST_INVALID")
 
 
 def validate_caption_style(style: object) -> dict:

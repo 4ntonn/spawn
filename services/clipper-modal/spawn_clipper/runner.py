@@ -486,7 +486,55 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                 )
         if len(captions) >= 32:
             break
-    return captions
+    return _non_overlapping_captions(captions)
+
+
+def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
+    """Serialize overlapping voices onto the single caption track.
+
+    Render admission refuses overlapping captions (one burned-in track),
+    so a suggestion built from simultaneous voices must not carry rows
+    its own render request would reject. Each connected group of
+    overlapping rows becomes one row spanning the group's union with
+    every voice's text joined in start order, so neither voice nor any
+    transcript text is dropped. When the joined text would exceed the
+    admission cap, the union interval is instead partitioned between
+    the voices in start order, keeping each text whole and untruncated.
+    Non-overlapping rows keep their exact intervals and text.
+    """
+    ordered = sorted(
+        captions, key=lambda caption: (caption["start_ms"], caption["end_ms"])
+    )
+    groups: list[list[dict]] = []
+    for caption in ordered:
+        if groups and caption["start_ms"] < max(
+            row["end_ms"] for row in groups[-1]
+        ):
+            groups[-1].append(caption)
+        else:
+            groups.append([caption])
+    result = []
+    for group in groups:
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        start = min(row["start_ms"] for row in group)
+        end = max(row["end_ms"] for row in group)
+        joined = " ".join(row["text"] for row in group if row["text"])
+        if truncate_caption_text(joined) == joined or end - start < len(group):
+            result.append(
+                {"start_ms": start, "end_ms": end, "text": truncate_caption_text(joined)}
+            )
+            continue
+        for index, row in enumerate(group):
+            result.append(
+                {
+                    "start_ms": start + (end - start) * index // len(group),
+                    "end_ms": start + (end - start) * (index + 1) // len(group),
+                    "text": row["text"],
+                }
+            )
+    return result
 
 
 def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sample_aspect: float = 1.0) -> None:
@@ -810,8 +858,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     # Adjacent sentence captions can overlap after centisecond
     # rounding/clamping just like karaoke intervals, so resolve
     # non-overlapping captions together. Captions that overlap in ms
-    # (validate_captions allows them) keep their independent intervals,
-    # as do more captions than centiseconds in the clip. Dense captions
+    # (admission refuses them, but a direct caller may still pass them)
+    # keep their independent intervals, as do more captions than
+    # centiseconds in the clip. Dense captions
     # are not coalesced either (coalesce=False), since merging sentence
     # captions would drop caption text.
     order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])
