@@ -57,7 +57,7 @@ export type GatewayErrorDiagnostic = z.infer<typeof gatewayErrorSchema>;
 // The stored value is unchanged, so visible script shaping (a ZWNJ
 // inside a name) still passes.
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\u1160\u3164\uFFA0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const settlementIdentity = z
   .string()
   .min(1)
