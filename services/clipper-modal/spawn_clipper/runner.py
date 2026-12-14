@@ -338,11 +338,17 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     for segment in segment_list[:16_384]:
         if not isinstance(segment, dict):
             continue
-        start = _seconds_to_ms(segment.get("start", 0))
-        end = _seconds_to_ms(segment.get("end", 0))
+        if (
+            "start" not in segment
+            or "end" not in segment
+            or not isinstance(segment.get("text"), str)
+        ):
+            continue
+        start = _seconds_to_ms(segment.get("start"))
+        end = _seconds_to_ms(segment.get("end"))
         if start is None or end is None:
             continue
-        text = str(segment.get("text") or "").strip()[:500]
+        text = segment["text"].strip()[:500]
         # Visibility is tested on the 500 characters actually retained:
         # visible text past the cut cannot rescue a blank stored caption.
         if text and has_visible_text(text) and not _refused_transcript_text(text) and 0 <= start < end <= duration_ms:
