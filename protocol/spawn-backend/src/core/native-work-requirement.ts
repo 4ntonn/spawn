@@ -14,12 +14,12 @@ export type RoomRoutingCapability = z.infer<typeof roomRoutingCapability>;
 /** The capabilities a work decision may name: exactly what its prompt and
  * strict response schema offer the model, so the validator neither rejects a
  * conforming answer nor accepts a value the model was never given. */
-export const workDecisionCapabilities = [
+export const workDecisionCapabilities = Object.freeze([
   "research.cited_findings",
   "coding.diff_review",
   "art.image_generate",
   "video.render",
-] as const;
+] as const);
 export type WorkDecisionCapability = (typeof workDecisionCapabilities)[number];
 
 // trim().min(1) alone accepts text made only of blank-rendering fillers
@@ -66,9 +66,9 @@ export type NativeWorkRequirementAnalysis = z.infer<
  * room binding (see agents/backroom-runtime/src/monid-contracts.ts). */
 export const monidExternalToolPortVersion =
   "spawn.monid-external-tool-port.v1" as const;
-export const monidExternalToolPortVersions = [
+export const monidExternalToolPortVersions = Object.freeze([
   monidExternalToolPortVersion,
-] as const;
+] as const);
 
 const externalToolPortDigest = z
   .string()
