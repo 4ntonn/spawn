@@ -259,6 +259,16 @@ export function noSecrets(s: string): boolean {
       s,
     ) &&
     !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s) &&
+    // A bare JWT is the same session credential the Bearer clause above
+    // refuses, minus the label: pasted on its own into a plan, prompt or
+    // conversation it would otherwise be stored and forwarded verbatim.
+    // The header segment of a JSON JOSE header always opens "eyJ" ({"), so
+    // three long base64url segments are a credential shape, not prose;
+    // short or two-segment dotted strings still pass. A five-segment JWE
+    // matches on its first three segments and is refused too.
+    !/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}={0,2}(?![A-Za-z0-9_-])/.test(
+      s,
+    ) &&
     // A connection string carries its credential as URL userinfo, with no
     // secret label or token shape for the clauses above to catch; refuse a
     // password of 8+ chars there too, while exact placeholders, passwordless

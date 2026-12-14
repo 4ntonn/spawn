@@ -144,6 +144,19 @@ describe("common.ts guards", () => {
     expect(noSecrets(`postgres://${user}:${pass}@db.example.com/app`)).toBe(false);
   });
 
+  it("noSecrets refuses a bare JWT, the same credential it refuses after Bearer", () => {
+    const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+    expect(noSecrets(`session ${jwt} here`)).toBe(false);
+    expect(noSecrets(`"${jwt}"`)).toBe(false);
+    expect(noSecrets(`${jwt}.`)).toBe(false);
+    // A five-segment JWE matches on its first three segments.
+    expect(noSecrets(`${jwt}.${"d4".repeat(10)}.${"e5".repeat(10)}`)).toBe(false);
+    // Short or two-segment dotted strings are not a credential shape.
+    expect(noSecrets("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0")).toBe(true);
+    expect(noSecrets("eyJshort.short.short")).toBe(true);
+    expect(noSecrets("ordinary dotted.text.here and eyJ alone")).toBe(true);
+  });
+
   it("remoteDomainError enforces non-retryable BETA_TOKEN_REQUIRED without details and trims padded codes", () => {
     const withoutDetails = remoteDomainError(
       402,
