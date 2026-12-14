@@ -360,7 +360,16 @@ export const historicalReportSchema = z.object({
     // or hide a complete cell's equities.
     const chargeKeys = summary.aggregate_charges.map(
       charge => `${charge.kind}:${charge.asset_id}`);
-    return summary.filled + summary.no_fills + summary.refused +
+    // summarizeCell coverage counts only comparable filled/held attempts
+    // over the planned decisions (planned >= attempts), so coverage can
+    // never outrun the filled+held share of the attempts themselves: a
+    // summary with a no_fill/refused/failed attempt claiming full
+    // coverage would otherwise earn family_complete in the report refine.
+    const held = summary.attempts - summary.filled - summary.no_fills -
+      summary.refused - summary.failed;
+    return summary.coverage_bps * Math.max(summary.attempts, 1) <=
+        (summary.filled + Math.max(held, 0)) * 10000 &&
+      summary.filled + summary.no_fills + summary.refused +
         summary.failed <= summary.attempts &&
       (summary.state !== "complete" || (summary.reason === null &&
         summary.initial_equity !== null && summary.net_equity !== null &&
