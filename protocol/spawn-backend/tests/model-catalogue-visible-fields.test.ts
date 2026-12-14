@@ -79,4 +79,39 @@ describe("catalogue model visible fields", () => {
       ).toBe(false);
     }
   });
+
+  it("refuses a name whose projected display name renders as nothing", () => {
+    const base = catalogue();
+    const model = base.models[0]!;
+    for (const name of ["\u200b", "OpenAI: \u200b", "OpenAI: \u2800"]) {
+      const projected = name.replace(/^[^:]+:\s*/, "");
+      expect(
+        catalogueSchema.safeParse(
+          catalogue({
+            name,
+            display: { ...model.display, name: projected },
+          }),
+        ).success,
+      ).toBe(false);
+    }
+  });
+
+  it("refuses duplicate input modalities and supported parameters", () => {
+    expect(
+      catalogueSchema.safeParse(
+        catalogue({
+          architecture: {
+            input_modalities: ["text", "text"],
+            output_modalities: ["text"],
+            tokenizer: "o200k_base",
+          },
+        }),
+      ).success,
+    ).toBe(false);
+    expect(
+      catalogueSchema.safeParse(
+        catalogue({ supported_parameters: ["temperature", "temperature"] }),
+      ).success,
+    ).toBe(false);
+  });
 });
