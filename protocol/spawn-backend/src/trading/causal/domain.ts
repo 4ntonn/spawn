@@ -3,7 +3,7 @@ import { hash, canonical } from "../../common";
 export { canonical };
 
 export const VERSION = "causal-research.v1";
-export const LIMITS = {
+export const LIMITS = Object.freeze({
   bytes: 16 * 1024 * 1024,
   records: 4096,
   lineage: 32,
@@ -13,7 +13,7 @@ export const LIMITS = {
   ratioDigits: 30,
   ratioBits: 2048,
   derivationWork: 20000000,
-} as const;
+} as const);
 const time = z.number().int().nonnegative().max(8e15);
 // Identifiers and evidence text must contain visible characters: a value
 // of only blank rendering (zero-width, Braille blank, NEL, control, format
