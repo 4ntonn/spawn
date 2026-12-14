@@ -206,6 +206,20 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  if(!reason&&!normalizedPolicy.allowed_actions.includes(proposalSnapshot.action))reason='ACTION_NOT_PERMITTED';
  if(!reason&&proposalSnapshot.action==='report'&&requested!==0n)reason='REPORT_CANNOT_REQUEST_SPEND';
  if(!reason&&requested>lamports(normalizedPolicy.max_proposal_lamports))reason='PROPOSAL_BUDGET_EXCEEDED';
+ // The reserved sum below excludes this proposal_id so an identical
+ // re-evaluation is not double-counted. A changed proposal under a recorded
+ // id is not that case: recordEconomyProposal would refuse it with
+ // PROPOSAL_CONFLICT, so block it here instead of returning an eligible
+ // verdict whose reserved total silently drops the recorded reservation.
+ // A stored proposal that cannot be canonicalized is not identical either.
+ if(!reason){
+  const previous=auditSnapshot.find(item=>item.proposal.proposal_id===proposalSnapshot.proposal_id);
+  if(previous){
+   let identical=false;
+   try{identical=canonicalJson(previous.proposal)===canonicalJson(proposalSnapshot);}catch{identical=false;}
+   if(!identical)reason='PROPOSAL_CONFLICT';
+  }
+ }
  const reserved=auditSnapshot.filter(item=>item.status==='eligible_human_review'&&item.proposal.economy_id===bindingSnapshot.economy_id&&item.proposal.policy_version===normalizedPolicy.version&&item.proposal.proposal_id!==proposalSnapshot.proposal_id).reduce((sum,item)=>sum+lamports(item.proposal.requested_lamports),0n);
  if(!reason&&reserved+requested>lamports(normalizedPolicy.max_reserved_lamports))reason='RESERVED_BUDGET_EXCEEDED';
  return frozen({proposal:proposalSnapshot,status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
