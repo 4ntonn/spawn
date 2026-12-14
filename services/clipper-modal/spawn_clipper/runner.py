@@ -424,6 +424,7 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
     if max_clips <= 0:
         return []
     scan_limit = min(MAX_SHORTS_SCAN, max_clips * 8)
+    suggested: set[tuple[int, int]] = set()
     for short in shorts[:scan_limit]:
         if len(clips) >= max_clips:
             break
@@ -440,6 +441,14 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
         # be rendered and only consumes a max_clips slot.
         if start < 0 or end - start < 1000:
             continue
+        # The upstream picker can return the same moment twice, and two
+        # different raw ranges can also clamp to the same clip above
+        # (e.g. ends past the 60s cap or the source tail). A repeat is
+        # the same suggestion, not a second moment: it would only burn
+        # a max_clips slot and push a distinct clip out of the list.
+        if (start, end) in suggested:
+            continue
+        suggested.add((start, end))
         # The upstream title/hook are display text, not arbitrary values:
         # a non-string title was stringified ("True", "{'x': 1}") and a
         # whitespace- or blank-rendering-only title blocked the hook
