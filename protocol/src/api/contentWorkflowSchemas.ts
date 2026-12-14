@@ -22,7 +22,7 @@ const refuseBlankSummary = (
   }
 };
 
-export const CONTENT_WORKFLOW_LIMITS = {
+export const CONTENT_WORKFLOW_LIMITS = Object.freeze({
   workflowsPerRoom: 100,
   evaluationsPerRoom: 500,
   evaluationsPerWorkflow: 20,
@@ -33,7 +33,7 @@ export const CONTENT_WORKFLOW_LIMITS = {
   graphNodes: 500,
   graphLinks: 2_000,
   graphIssues: 100,
-} as const;
+} as const);
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const revision = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
@@ -47,50 +47,50 @@ export const contentWorkflowScores = z
     reusability: score,
   })
   .strict();
-export const CONTENT_WORKFLOW_RUBRIC = {
+export const CONTENT_WORKFLOW_RUBRIC = Object.freeze({
   version: "content-quality-v1",
-  dimensions: [
-    {
+  dimensions: Object.freeze([
+    Object.freeze({
       key: "brief_adherence",
       label: "Brief adherence",
       description:
         "Does the result meet the actual brief and required changes?",
-    },
-    {
+    } as const),
+    Object.freeze({
       key: "visual_quality",
       label: "Visual quality",
       description:
         "Check artifacts, composition, lighting and intentional style.",
-    },
-    {
+    } as const),
+    Object.freeze({
       key: "continuity",
       label: "Continuity",
       description:
         "Check subject, scene, timing and audio continuity where applicable.",
-    },
-    {
+    } as const),
+    Object.freeze({
       key: "technical_delivery",
       label: "Technical delivery",
       description:
         "Check playback, dimensions, duration, crop, captions and audio.",
-    },
-    {
+    } as const),
+    Object.freeze({
       key: "reusability",
       label: "Reusability",
       description:
         "Can another run reproduce the intended result with these instructions?",
-    },
-  ],
-  anchors: [
+    } as const),
+  ] as const),
+  anchors: Object.freeze([
     "Unusable",
     "Major revision",
     "Some revision",
     "Meets brief",
     "Exceeds brief",
-  ],
+  ] as const),
   pass_rule:
     "Every dimension must score at least 3. This is an owner's manual assessment, not provider qualification or mastery.",
-} as const;
+} as const);
 
 export const contentWorkflowOutput = z.discriminatedUnion("kind", [
   z
