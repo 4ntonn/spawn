@@ -33,7 +33,7 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
   // one of only U+200B, never makes its whole ledger unreadable.
   const zeroWidthOk = typeof value === 'string' && (
     zeroWidth === 'stored' ? true
-      : zeroWidth === 'visible' ? value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0
+      : zeroWidth === 'visible' ? value.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0
     : !/[\u200b\u2060\ufeff]/u.test(value));
   // U+2028/U+2029 are line/paragraph separators (Zl/Zp), not controls or
   // format characters, so the regex below let them through: a new token
