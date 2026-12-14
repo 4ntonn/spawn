@@ -43,7 +43,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:e4d9975d99203b6805480fc8c51b1e748667e5d1f43a585d939c34078254b7e5' as const;
+  'sha256:94481f76b93232bd425674c9ebc5798539dbe785f235d8bd9f7fd04f0d407942' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -633,7 +633,7 @@ export class MonidHttpAdapter {
       }
     }
     const observedAt = new Date().toISOString();
-    const { json } = await this.callApi('POST', '/v1/discover/endpoints', {
+    const { json, status } = await this.callApi('POST', '/v1/discover/endpoints', {
       q,
       limit,
       ...(query.category !== undefined ? { category: query.category } : {}),
@@ -645,6 +645,7 @@ export class MonidHttpAdapter {
       ...(query.excludeTags !== undefined ? { excludeTags: query.excludeTags } : {}),
       ...(query.flatten !== undefined ? { flatten: query.flatten } : {}),
     });
+    this.assertMetadataStatus(status, json, 'discover');
     requirePlainObject(json, 'MONID_MALFORMED_RESPONSE');
     if (!Array.isArray(json['items']) || typeof json['total'] !== 'number' || !Number.isInteger(json['total']) || json['total'] < 0) {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid discover response has no items/total.');
@@ -677,6 +678,7 @@ export class MonidHttpAdapter {
     if (status === 410) {
       throw this.errorFromBody('MONID_ENDPOINT_RETIRED', 'Monid endpoint is retired.', 410, json, this.deprecationFrom(json));
     }
+    this.assertMetadataStatus(status, json, 'inspect');
     return this.normalizeInspect(json, `inspect ${provider}${endpoint}`, provider, endpoint);
   }
 
@@ -761,6 +763,26 @@ export class MonidHttpAdapter {
       throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid stop response status is invalid.');
     }
     return { runId, status: runStatus, accepted: true, raw: json };
+  }
+
+  /**
+   * Metadata calls succeed only on HTTP 200. A valid-shaped body served
+   * under an error status (401/403/500 from a proxy, an expired key, a
+   * partial outage) is not discovery/inspection metadata: normalizing it
+   * would mint cards, digests and inspected-at pins from a response the
+   * provider itself marked as failed. Mirrors the status mapping in
+   * normalizeRunResponse; 429 is already handled in callApi.
+   */
+  private assertMetadataStatus(status: number, json: unknown, source: string): void {
+    if (status === 200) return;
+    if (status === 400) throw this.errorFromBody('MONID_VALIDATION_FAILED', `Monid ${source} request failed validation.`, 400, json);
+    if (status === 401) throw this.errorFromBody('MONID_UNAUTHORIZED', 'Monid API key is missing, invalid, expired or revoked.', 401, json);
+    if (status === 402) throw this.errorFromBody('MONID_PAYMENT_REQUIRED', 'Monid workspace wallet balance is too low.', 402, json);
+    if (status === 403) throw this.errorFromBody('MONID_FORBIDDEN', 'Monid API key lacks the scope for this operation.', 403, json);
+    if (status === 404) throw this.errorFromBody('MONID_NOT_FOUND', `Monid ${source} target not found.`, 404, json);
+    if (status === 410) throw this.errorFromBody('MONID_ENDPOINT_RETIRED', 'Monid endpoint is retired.', 410, json, this.deprecationFrom(json));
+    if (status === 500) throw this.errorFromBody('MONID_TRANSPORT_ERROR', 'Monid internal server error.', 500, json);
+    throw this.errorFromBody('MONID_TRANSPORT_ERROR', `Monid ${source} returned HTTP ${status}.`, status, json);
   }
 
   // -- validation helpers (fail closed) -------------------------------------
