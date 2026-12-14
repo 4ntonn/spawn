@@ -165,6 +165,12 @@ export const historicalAttemptSchema = z.object({
   if (attempt.comparable !== (attempt.costs_complete &&
     attempt.valuation_complete && attempt.period_return !== null)) return false;
   if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // advanceCell only computes a period return after costs complete
+  // and the after-equity valuation succeeds, so a recorded return
+  // with incomplete costs or valuation is a shape it never emits
+  // (and comparability alone does not refuse it).
+  if (attempt.period_return !== null &&
+    !(attempt.costs_complete && attempt.valuation_complete)) return false;
   // period_return is after-equity over a positive reference minus one,
   // with after-equity itself positive, so it is always above -100%: a
   // return of -1 or below would mean the equity reached zero or less.
@@ -227,8 +233,10 @@ export const historicalAttemptSchema = z.object({
     : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
   if (attempt.net_equity !== null &&
     BigInt(attempt.net_equity.numerator) <= 0n) return false;
+  // score_at_ms is the decision plus the registration label
+  // horizon, which every registration sets to at least 2000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
-    attempt.decision_at_ms < attempt.score_at_ms &&
+    attempt.score_at_ms >= attempt.decision_at_ms + 2000 &&
     (attempt.donor_at_ms === null ||
       attempt.donor_at_ms < attempt.decision_at_ms) &&
     (attempt.fill_at_ms === null ||
@@ -254,15 +262,55 @@ export const historicalCellSchema = z.object({
   if (!cell.attempts.every((attempt, index) => attempt.index === index))
     return false;
   // advanceCell consumes the split decisions in schedule order (each
-  // strictly after the previous plus the label horizon), so a cell
-  // whose attempts run backwards or share a decision time is forged.
+  // strictly after the previous plus the label horizon, itself at
+  // least 2000ms in every registration), so a cell whose attempts
+  // run backwards, share a decision time, or sit inside the minimum
+  // label horizon of the previous decision is forged.
   if (!cell.attempts.every((attempt, index) => index === 0 ||
-    attempt.decision_at_ms > cell.attempts[index - 1].decision_at_ms))
+    attempt.decision_at_ms > cell.attempts[index - 1].decision_at_ms + 2000))
     return false;
   if (cell.attempts.length &&
     JSON.stringify(cell.balances) !==
       JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
     return false;
+  // advanceCell sets a comparable attempt's period_return to its net
+  // equity over the previous net equity (the initial equity for the
+  // first attempt) minus one, and pairing reads that return directly:
+  // a forged return that disagrees with the cell's own equity chain
+  // must not parse. Cross-multiplied, so no division is introduced.
+  for (const [index, attempt] of cell.attempts.entries()) {
+    if (!attempt.comparable) continue;
+    const previous = index ? cell.attempts[index - 1].net_equity
+      : cell.initial_equity;
+    if (!previous || !attempt.net_equity || !attempt.period_return ||
+      !ratioLexical(previous) || !ratioLexical(attempt.net_equity) ||
+      !ratioLexical(attempt.period_return) ||
+      BigInt(previous.numerator) <= 0n ||
+      BigInt(attempt.period_return.numerator) *
+          BigInt(attempt.net_equity.denominator) *
+          BigInt(previous.numerator) !==
+        BigInt(attempt.period_return.denominator) *
+          (BigInt(attempt.net_equity.numerator) *
+            BigInt(previous.denominator) -
+            BigInt(attempt.net_equity.denominator) *
+              BigInt(previous.numerator)))
+      return false;
+  }
+  // advanceCell only sets a period return when the previous attempt
+  // was comparable (the chain of references breaks at the first
+  // incomparable attempt), so comparable attempts form a prefix: a
+  // comparable attempt after an incomparable one would re-enter
+  // coverage and pairing on a reference the kernel never had.
+  if (cell.attempts.some((attempt, index) => attempt.comparable &&
+    index > 0 && !cell.attempts[index - 1].comparable)) return false;
+  // advanceCell sets the cell's initial equity and the first
+  // attempt's day opening from the same opening valuation (both stay
+  // null when that valuation was unavailable), and assertCell checks
+  // the equality: a cell whose initial equity disagrees with its
+  // first day opening prices its first return off a different base.
+  if (cell.attempts.length &&
+    JSON.stringify(cell.initial_equity) !==
+      JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
