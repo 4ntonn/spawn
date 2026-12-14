@@ -495,6 +495,17 @@ export const characterRecipe = z
         message: "Image recipe must not use a video reference mode",
       });
     }
+    // An empty reference_types list is the prompt-only spelling (with
+    // max_references 0, above); beside a positive reference budget it
+    // advertises references of no type, so refuse that pairing only.
+    if (value.max_references > 0 && value.reference_types?.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["reference_types"],
+        message:
+          "Recipe with a reference budget must name a reference type",
+      });
+    }
     if (value.max_references === 0 && (value.reference_types?.length ?? 0) > 0) {
       ctx.addIssue({
         code: "custom",

@@ -133,7 +133,7 @@ def _download(url: str, dest: Path, expected_bytes: int, expected_sha: str) -> N
             request = client.build_request(
                 "GET",
                 target,
-                headers={"host": host},
+                headers={"host": host, "accept-encoding": "identity"},
                 extensions={"sni_hostname": host},
             )
             response = None
@@ -141,8 +141,16 @@ def _download(url: str, dest: Path, expected_bytes: int, expected_sha: str) -> N
                 response = client.send(request, stream=True)
                 if response.status_code != 200:
                     raise PolicyError("SOURCE_FETCH_FAILED")
+                # As in importer._fetch_direct: httpx decodes
+                # Content-Encoding before the byte cap below can run,
+                # materializing a raw chunk's whole expansion first.
+                # The signed source object is stored unencoded, so
+                # refuse an encoded body unread.
+                encoding = response.headers.get("content-encoding")
+                if isinstance(encoding, str) and encoding.strip().lower() not in ("", "identity"):
+                    raise PolicyError("SOURCE_FETCH_FAILED")
                 with dest.open("wb") as handle:
-                    for chunk in response.iter_bytes():
+                    for chunk in response.iter_bytes(65_536):
                         count += len(chunk)
                         if count > expected_bytes:
                             raise PolicyError("SOURCE_TOO_LARGE")
@@ -172,10 +180,17 @@ def _put(url: str, body: bytes, content_type: str) -> None:
                 headers={"content-type": content_type, "host": host},
                 extensions={"sni_hostname": host},
             )
-            response = client.send(request)
+            # Only the status is read: without stream=True httpx reads
+            # the whole response body into memory to report it, however
+            # large the upload endpoint's reply is.
+            response = client.send(request, stream=True)
+            try:
+                status = response.status_code
+            finally:
+                response.close()
     except httpx.HTTPError as error:
         raise PolicyError("SUGGESTION_UPLOAD_FAILED") from error
-    if response.status_code not in (200, 201, 204):
+    if status not in (200, 201, 204):
         raise PolicyError("SUGGESTION_UPLOAD_FAILED")
 
 
@@ -281,7 +296,13 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # transcriber is not guaranteed chronological, and window/caption
     # planning downstream assumes it is.
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
+    # The retained label is checked, not the raw value: a mark-only (or
+    # otherwise blank-rendering) label displays as nothing in the v1
+    # suggestion document, so it takes the same "unknown" fallback as
+    # an empty label, matching the v2 language guard in transcript.py.
     language = str(payload.get("language") or "unknown")[:32]
+    if not has_visible_text(language):
+        language = "unknown"
     return {"language": language, "segments": segments[:512]}
 
 
@@ -339,7 +360,7 @@ def _sample_aspect_ratio(source: Path) -> float:
                 "-show_entries", "stream=sample_aspect_ratio:stream_side_data_list", "-of", "json",
                 "-protocol_whitelist", "file,pipe", str(source),
             ],
-            capture_output=True, text=True, check=False, timeout=30,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=30,
         )
     except subprocess.TimeoutExpired:
         return 1.0
@@ -471,7 +492,55 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                 )
         if len(captions) >= 32:
             break
-    return captions
+    return _non_overlapping_captions(captions)
+
+
+def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
+    """Serialize overlapping voices onto the single caption track.
+
+    Render admission refuses overlapping captions (one burned-in track),
+    so a suggestion built from simultaneous voices must not carry rows
+    its own render request would reject. Each connected group of
+    overlapping rows becomes one row spanning the group's union with
+    every voice's text joined in start order, so neither voice nor any
+    transcript text is dropped. When the joined text would exceed the
+    admission cap, the union interval is instead partitioned between
+    the voices in start order, keeping each text whole and untruncated.
+    Non-overlapping rows keep their exact intervals and text.
+    """
+    ordered = sorted(
+        captions, key=lambda caption: (caption["start_ms"], caption["end_ms"])
+    )
+    groups: list[list[dict]] = []
+    for caption in ordered:
+        if groups and caption["start_ms"] < max(
+            row["end_ms"] for row in groups[-1]
+        ):
+            groups[-1].append(caption)
+        else:
+            groups.append([caption])
+    result = []
+    for group in groups:
+        if len(group) == 1:
+            result.append(group[0])
+            continue
+        start = min(row["start_ms"] for row in group)
+        end = max(row["end_ms"] for row in group)
+        joined = " ".join(row["text"] for row in group if row["text"])
+        if truncate_caption_text(joined) == joined or end - start < len(group):
+            result.append(
+                {"start_ms": start, "end_ms": end, "text": truncate_caption_text(joined)}
+            )
+            continue
+        for index, row in enumerate(group):
+            result.append(
+                {
+                    "start_ms": start + (end - start) * index // len(group),
+                    "end_ms": start + (end - start) * (index + 1) // len(group),
+                    "text": row["text"],
+                }
+            )
+    return result
 
 
 def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sample_aspect: float = 1.0) -> None:
@@ -664,7 +733,7 @@ def _probe_size(source: Path) -> tuple[int, int]:
                 "-show_entries", "stream=width,height:stream_side_data_list",
                 "-of", "json", "-protocol_whitelist", "file,pipe", str(source),
             ],
-            capture_output=True, text=True, check=False, timeout=30,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False, timeout=30,
         )
     except subprocess.TimeoutExpired as error:
         raise PolicyError("RENDER_FAILED") from error
@@ -795,8 +864,9 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     # Adjacent sentence captions can overlap after centisecond
     # rounding/clamping just like karaoke intervals, so resolve
     # non-overlapping captions together. Captions that overlap in ms
-    # (validate_captions allows them) keep their independent intervals,
-    # as do more captions than centiseconds in the clip. Dense captions
+    # (admission refuses them, but a direct caller may still pass them)
+    # keep their independent intervals, as do more captions than
+    # centiseconds in the clip. Dense captions
     # are not coalesced either (coalesce=False), since merging sentence
     # captions would drop caption text.
     order = sorted(range(len(sentence_captions)), key=lambda index: sentence_captions[index][1])

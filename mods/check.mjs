@@ -70,7 +70,11 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // from a validation copy only, so joiners inside visible text (Persian
   // and Arabic shaping, emoji sequences) keep working. Same rule as
   // protocol's knowledge-release label guard.
-  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
+  // A combining mark (\p{M}) with no base character renders as nothing
+  // either, so a name of only lone marks displays blank; stripping marks
+  // from the validation copy leaves the base letters of real text (and
+  // scripts whose vowel signs are marks) standing.
+  if (!value.replace(/[\p{Default_Ignorable_Code_Point}\p{M}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim())
     errors.push(`${at}: must contain visible text`);
   // A lone surrogate (JSON "\ud800") is not a Unicode scalar value: UTF-8
   // encoding writes it as U+FFFD, so the catalogue would display a different
@@ -187,16 +191,19 @@ const PNG_CRC_TABLE = Uint32Array.from({ length: 256 }, (_, initial) => {
     value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
   return value >>> 0;
 });
-function pngCrc32(bytes) {
-  let crc = 0xffffffff;
+function pngCrc32(bytes, state = 0xffffffff) {
+  let crc = state;
   for (const byte of bytes) crc = PNG_CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
+  return crc;
 }
+const pngCrc32Final = (state) => (state ^ 0xffffffff) >>> 0;
 
 // The chunk type alone is not image data: a VP8L chunk must start with
 // the 0x2f lossless signature byte, and a VP8 chunk must start with a
-// keyframe header (frame-type bit clear, the 9d 01 2a start code, and
-// non-zero 14-bit width/height). Anything else is a payload no WebP
+// keyframe header (frame-type bit clear, show_frame set, a defined
+// version, a first-partition size inside the chunk, the 9d 01 2a start
+// code, and non-zero 14-bit width/height -- the frame-tag fields the
+// social media validator already requires). Anything else is a payload no WebP
 // decoder can render, however well-formed the RIFF framing around it is.
 function webpImageChunkOk(type, data, length) {
   // The VP8L header is 5 bytes: the 0x2f signature, 14-bit width-1 and
@@ -207,7 +214,15 @@ function webpImageChunkOk(type, data, length) {
   if (type === "VP8L")
     return length >= 5 && data.length >= 5 && data[0] === 0x2f && (data[4] & 0xe0) === 0;
   if (type !== "VP8 " || length < 10 || data.length < 10) return false;
-  return (data[0] & 1) === 0 &&
+  // Frame tag (RFC 6386 section 9.1): 1 bit frame type, 3 bits
+  // version (0-3 defined), 1 bit show_frame, 19 bits first-partition
+  // size. A hidden frame, a reserved version or a partition running
+  // past the chunk is a bitstream libwebp refuses to decode.
+  const tag = data[0] | (data[1] << 8) | (data[2] << 16);
+  return (tag & 1) === 0 &&
+    (tag & 0x10) !== 0 &&
+    ((tag >>> 1) & 7) <= 3 &&
+    tag >>> 5 <= length - 10 &&
     data[3] === 0x9d && data[4] === 0x01 && data[5] === 0x2a &&
     (data.readUInt16LE(6) & 0x3fff) > 0 &&
     (data.readUInt16LE(8) & 0x3fff) > 0;
@@ -319,9 +334,11 @@ async function main() {
       let pngTimeCount = 0;
       let pngTimeOk = true;
       let hasPngBadProfileChunk = false;
+      let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
       let hasWebpImageChunk = false;
+      let hasBadWebpFrame = false;
       let tail = Buffer.alloc(0);
       let size = 0;
       try {
@@ -387,6 +404,22 @@ async function main() {
               // the image, so it cannot supply the image data required
               // above, however the file ends.
               if (chunkType === "IEND") { if (offset !== size - 12) hasPngEarlyIend = true; break; }
+              // PLTE and IDAT are critical chunks like IHDR: a stored CRC
+              // that disagrees with the type+data is one a decoder must
+              // refuse, so verify it (in window-sized slices, never loading
+              // a large IDAT whole) instead of publishing a corrupt preview.
+              // Ancillary chunk CRCs stay unverified, as before.
+              if (chunkType === "PLTE" || chunkType === "IDAT") {
+                let crc = pngCrc32(chunk.subarray(4, 8));
+                for (let done = 0; done < chunkLength; done += 65_536) {
+                  const slice = await readAt(offset + 8 + done, Math.min(65_536, chunkLength - done));
+                  if (slice.length === 0) { hasPngBadCriticalCrc = true; break; }
+                  crc = pngCrc32(slice, crc);
+                }
+                const stored = await readAt(offset + 8 + chunkLength, 4);
+                if (stored.length < 4 || pngCrc32Final(crc) !== stored.readUInt32BE(0))
+                  hasPngBadCriticalCrc = true;
+              }
               // Indexed color (type 3) is meaningless without its palette:
               // PLTE must precede IDAT, hold whole RGB triples, and name at
               // most 256 entries.
@@ -534,31 +567,40 @@ async function main() {
               const chunkType = chunk.toString("ascii", 0, 4);
               if (["VP8 ", "VP8L"].includes(chunkType)) {
                 const head = await readAt(offset + 8, Math.min(10, chunkLength));
-                if (webpImageChunkOk(chunkType, head, chunkLength)) {
+                if (webpImageChunkOk(chunkType, head, chunkLength))
                   hasWebpImageChunk = true;
-                  break;
-                }
               }
               if (chunkType === "ANIM" && chunkLength === 6) sawAnim = true;
-              if (chunkType === "ANMF" && chunkLength >= 16 && animationFlag && sawAnim) {
-                const frameEnd = offset + 8 + chunkLength;
-                let subOffset = offset + 8 + 16;
-                while (subOffset + 8 <= frameEnd) {
-                  const subChunk = await readAt(subOffset, 8);
-                  if (subChunk.length < 8) break;
-                  const subLength = subChunk.readUInt32LE(4);
-                  if (subOffset + 8 + subLength > frameEnd) break;
-                  const subType = subChunk.toString("ascii", 0, 4);
-                  if (["VP8 ", "VP8L"].includes(subType)) {
-                    const head = await readAt(subOffset + 8, Math.min(10, subLength));
-                    if (webpImageChunkOk(subType, head, subLength)) {
-                      hasWebpImageChunk = true;
-                      break;
+              // Finish the frame walk: every ANMF frame in an animation
+              // must carry a valid image subchunk, so a lossy frame
+              // after an accepted VP8L/VP8 frame still gets its VP8
+              // frame-tag check. Per-frame validity stays separate
+              // from the file-wide image flag -- one good frame does
+              // not excuse a later frame no decoder can render.
+              if (chunkType === "ANMF" && animationFlag && sawAnim) {
+                let frameOk = false;
+                if (chunkLength >= 16) {
+                  const frameEnd = offset + 8 + chunkLength;
+                  let subOffset = offset + 8 + 16;
+                  while (subOffset + 8 <= frameEnd) {
+                    const subChunk = await readAt(subOffset, 8);
+                    if (subChunk.length < 8) break;
+                    const subLength = subChunk.readUInt32LE(4);
+                    if (subOffset + 8 + subLength > frameEnd) break;
+                    const subType = subChunk.toString("ascii", 0, 4);
+                    if (["VP8 ", "VP8L"].includes(subType)) {
+                      const head = await readAt(subOffset + 8, Math.min(10, subLength));
+                      if (webpImageChunkOk(subType, head, subLength)) frameOk = true;
+                      else {
+                        frameOk = false;
+                        hasBadWebpFrame = true;
+                      }
                     }
+                    subOffset += 8 + subLength + (subLength % 2);
                   }
-                  subOffset += 8 + subLength + (subLength % 2);
                 }
-                if (hasWebpImageChunk) break;
+                if (frameOk) hasWebpImageChunk = true;
+                else hasBadWebpFrame = true;
               }
               offset += 8 + chunkLength + (chunkLength % 2);
             }
@@ -577,14 +619,15 @@ async function main() {
       // (bytes 29-32, over the type and data at bytes 12-28) is checked
       // for the same reason: a CRC error in the critical IHDR chunk is
       // one a PNG decoder must refuse, so a preview whose stored CRC
-      // disagrees with its type+data would publish broken. Ancillary
-      // chunk CRCs stay unverified, as before.
+      // disagrees with its type+data would publish broken. The other
+      // critical chunks (PLTE, IDAT) get the same check in the walk
+      // above; ancillary chunk CRCs stay unverified, as before.
       const pngBitDepths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
       const isPng = preview.name === "preview.png" && header.length >= 33 &&
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
-        pngCrc32(header.subarray(12, 29)) === header.readUInt32BE(29) &&
-        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngEarlyIend &&
+        pngCrc32Final(pngCrc32(header.subarray(12, 29))) === header.readUInt32BE(29) &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
         pngPhysCount <= 1 &&
         pngPhysOk &&
         pngTimeCount <= 1 &&
@@ -632,7 +675,7 @@ async function main() {
           // (flags, reserved, canvas width-1 and height-1): a shorter chunk
           // carries no canvas size and a longer one is not a VP8X header a
           // decoder accepts, however valid the image chunk after it is.
-          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk));
+          (header.toString("ascii", 12, 16) === "VP8X" && header.readUInt32LE(16) === 10 && hasWebpImageChunk && !hasBadWebpFrame));
       if (!isPng && !isWebp)
         errors.push(`${relative(here, join(dir, preview.name))}: preview image must be a ${preview.name.endsWith(".png") ? "PNG" : "WebP"} file`);
     }

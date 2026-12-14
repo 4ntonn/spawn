@@ -5,7 +5,7 @@ import { assert, bytes, hash } from "../common";
 import { identifier } from "../compute-credit-contracts";
 import {
   acceptanceSchema,
-  artifactManifestSchema,
+  artifactManifestBaseSchema,
   quoteSchema,
   retainedServiceCardSchema,
   retainedTermsSchema,
@@ -300,7 +300,7 @@ export function validateCandidateManifest(
   terms: CommissionTerms,
 ): CommissionManifest {
   const checkedTerms = parse(retainedTermsSchema, terms);
-  const manifest = parse(artifactManifestSchema, value);
+  const manifest = parse(artifactManifestBaseSchema, value);
   assert(
     manifest.order_id === checkedTerms.order_id &&
       manifest.terms_hash === hash(checkedTerms),

@@ -8,7 +8,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/contracts.ts",
-      "git_blob_sha1": "4bfaf7d387c7269ac7a13c2b1bd8cb26384fe4f3"
+      "git_blob_sha1": "a7060b8fba060a9a34d62db05fb65975f6e7d9ce"
     },
     {
       "path": "protocol/spawn-backend/src/stock-assets/xstocks.ts",
@@ -16,7 +16,7 @@
     },
     {
       "path": "protocol/spawn-backend/src/trading/autonomous-contracts.ts",
-      "git_blob_sha1": "41aa2c02e2a05be4b9ac07417995b77c76521916"
+      "git_blob_sha1": "54a0564e511fe2815c0d38fa2e8b4d7b98d60f61"
     },
     {
       "path": "protocol/spawn-backend/src/trading/causal/controls-domain.ts",

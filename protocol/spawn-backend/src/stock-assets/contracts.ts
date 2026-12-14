@@ -429,13 +429,23 @@ const instrumentEligibilityScopeBase = z
   })
   .strict();
 export const instrumentEligibilityScopeSchema =
-  instrumentEligibilityScopeBase.refine(
-    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
-    {
-      path: ["beneficiary"],
-      message: "Fee-recipient eligibility requires the exact beneficiary",
-    },
-  );
+  instrumentEligibilityScopeBase.superRefine((value, ctx) => {
+    // The beneficiary is the fee recipient being judged: a scope for
+    // any other action naming one would scope the decision to a
+    // party the action does not pay.
+    if (value.action === "fee_recipient" && value.beneficiary === null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["beneficiary"],
+        message: "Fee-recipient eligibility requires the exact beneficiary",
+      });
+    if (value.action !== "fee_recipient" && value.beneficiary !== null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["beneficiary"],
+        message: "Beneficiary must be null for non-fee-recipient eligibility",
+      });
+  });
 export type InstrumentEligibilityScope = z.infer<
   typeof instrumentEligibilityScopeSchema
 >;
@@ -457,8 +467,11 @@ export const instrumentEligibilitySchema = instrumentEligibilityScopeBase
     "Eligibility decisions require an explicit reason",
   )
   .refine(
-    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
-    "Fee-recipient eligibility requires the exact beneficiary",
+    (value) =>
+      value.action === "fee_recipient"
+        ? value.beneficiary !== null
+        : value.beneficiary === null,
+    "Beneficiary is required for fee-recipient eligibility and must be null otherwise",
   );
 export type InstrumentEligibility = z.infer<typeof instrumentEligibilitySchema>;
 

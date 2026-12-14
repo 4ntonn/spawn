@@ -125,6 +125,15 @@ export const autonomousMandateSchema = z
   })
   .strict()
   .refine(
+    // A fixture-consensus decision is a consensus of model calls: a
+    // mandate allowing none can never reach one.
+    (v) => v.decision_mode !== "fixture_consensus" || v.max_model_calls > 0,
+    {
+      path: ["max_model_calls"],
+      message: "fixture_consensus mandate must allow model calls",
+    },
+  )
+  .refine(
     (v) =>
       v.target_weight_bps <= v.max_position_bps &&
       v.max_order_bps <= v.max_position_bps &&

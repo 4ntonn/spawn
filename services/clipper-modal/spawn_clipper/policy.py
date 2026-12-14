@@ -819,6 +819,14 @@ def parse_render_request(raw: bytes) -> dict:
             validate_captions(clip["captions"], end - start)
         if "caption_words" in clip:
             validate_caption_words(clip["caption_words"], end - start)
+            # Karaoke renders only words whose text matches the sentence
+            # captions, and edited sentence text falls back to those
+            # captions. With captions missing, null, or empty neither path
+            # emits anything, so the reviewed words would be silently
+            # dropped from the render; refuse instead, like the other
+            # caption rows admission rejects rather than truncating.
+            if not clip.get("captions"):
+                raise PolicyError("REQUEST_INVALID")
         if "caption_style" in clip:
             clip["caption_style"] = validate_caption_style(clip["caption_style"])
     return payload
@@ -863,13 +871,16 @@ def has_visible_text(text: str) -> bool:
     selectors, or the blank fillers outside Cf (U+2800 Braille blank,
     U+115F/U+1160/U+3164/U+FFA0 Hangul fillers, U+17B4/U+17B5, U+034F,
     U+180B-U+180D/U+180F), so text made only of those passes a non-empty
-    check yet displays as nothing. They stay allowed inside visible text
-    (word-break hints, joiners in real scripts); only a value with no
-    visible character at all is refused.
+    check yet displays as nothing. Mn/Me combining marks are the same:
+    a lone mark has no base character to render on, so text of only
+    combining marks is blank even though the marks are not Cf. They stay
+    allowed inside visible text (word-break hints, joiners in real
+    scripts, marks on a base); only a value with no visible character
+    at all is refused.
     """
     return any(
         not char.isspace()
-        and unicodedata.category(char) != "Cf"
+        and unicodedata.category(char) not in ("Cf", "Mn", "Me")
         and char not in "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"
         and not 0xFE00 <= ord(char) <= 0xFE0F
         and not 0xE0100 <= ord(char) <= 0xE01EF
@@ -907,6 +918,15 @@ def validate_captions(captions: object, duration_ms: int) -> None:
         # ASS generator would otherwise silently clamp or drop them.
         if type(start) is not int or type(end) is not int or start < 0 or end < 0 or start >= end or end > duration_ms:
             raise PolicyError("REQUEST_INVALID")
+    # Captions are one burned-in track: two rows covering the same moment
+    # cannot both render, so which text shows would be left to the ASS
+    # generator. The Creator schema refuses overlapping captions; admission
+    # here must too. Adjacent rows and out-of-order non-overlapping
+    # listings stay allowed, matching that schema.
+    intervals = sorted((caption["from_ms"], caption["to_ms"]) for caption in captions)
+    if any(next_start < previous_end
+           for (_, previous_end), (next_start, _) in zip(intervals, intervals[1:])):
+        raise PolicyError("REQUEST_INVALID")
 
 
 def validate_caption_style(style: object) -> dict:

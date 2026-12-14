@@ -11,7 +11,12 @@ import {
 // goal gate in the same file already refuses such text; the model-output
 // schemas must too, including for the review evidence.
 const BLANKS = ["\u2800", "\u200B", "\u0085", "\u0007", "\uFFF9", "\u{13430}"];
-const contract = () => coordinatorPlanningContract("research", "1000", "100");
+// The lone-researcher fixture below is the one-step shape: only the
+// one-step budget admits a researcher with no synthesis step, so the
+// contract must be the one-step budget (300/100), not a multi-step
+// one (1000/100), under which the plan is refused for its shape
+// before its text is ever read.
+const contract = () => coordinatorPlanningContract("research", "300", "100");
 const plan = {
   summary: "Find cited facts, then synthesize.",
   specialists: [
