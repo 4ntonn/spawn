@@ -557,7 +557,12 @@ function researchSynthesisValid(
   const synthesisSteps = plan.steps.filter(
     (step) => roleByKey.get(step.specialist_key) === "synthesizer",
   );
-  if (synthesisSteps.length === 0) return true;
+  // A budget that affords the researcher-plus-synthesizer pair must fund
+  // both: a synthesis-less research plan executes without producing the
+  // cited synthesis. Only the one-step budget admits a lone researcher,
+  // which does both jobs in its single step.
+  if (contract.max_steps === 1)
+    return researchSteps.length === 1 && synthesisSteps.length === 0;
   const [synthesis] = synthesisSteps;
   return (
     synthesisSteps.length === 1 &&
