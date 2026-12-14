@@ -184,6 +184,21 @@ test('a registry response with duplicate object keys is refused', async () => {
 });
 
 
+test('the reviewed registry pins cannot be rewritten through their exports', () => {
+  for (const pin of [chainPins, chainPins.base, chainPins.base.excluded,
+    auxiliaryContracts, auxiliaryContracts.base, recipes,
+    recipes['pay-unknown-agent'], recipes['pay-unknown-agent'][1],
+    recipes['pay-on-condition'][1], recipes['dispute-window-x402'][1]]) {
+    assert.equal(Object.isFrozen(pin), true);
+  }
+  assert.throws(() => chainPins.base.excluded.push('arbiter_escrow'), TypeError);
+  assert.throws(() => { auxiliaryContracts.base[0] = '0x0000000000000000000000000000000000000001'; }, TypeError);
+  assert.throws(() => recipes['pay-unknown-agent'][1].push('near'), TypeError);
+  assert.throws(() => { chainPins.base.agreement = '0x0000000000000000000000000000000000000002'; }, TypeError);
+  assert.deepEqual(chainPins.base.excluded, []);
+  assert.deepEqual(recipes['pay-unknown-agent'][1], ['base', 'robinhood', 'arc', 'elysium', 'solana']);
+});
+
 test('direct and self-preloaded registry commands run once; inline imports remain imports', () => {
   const target = new URL('./registry-conformance.mjs', import.meta.url);
   // The CLI is exercised with a local throwing fetch. This test must never
