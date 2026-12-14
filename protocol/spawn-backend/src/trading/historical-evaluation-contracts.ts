@@ -561,6 +561,14 @@ export const historicalInferenceSchema = z.object({
   if (value.contrast_index !== value.results.length) return false;
   if (!value.results.every((result, index) => result.id === HISTORICAL_FAMILY[index]))
     return false;
+  // Every contrast pairs the same final-split decisions at the same
+  // block size, so results that read a pairing agree on the
+  // observation and block counts (unpaired results report zero).
+  const paired = value.results.filter(result => result.observations > 0);
+  const firstPaired = paired[0];
+  if (firstPaired && !paired.every(result =>
+    result.observations === firstPaired.observations &&
+    result.blocks === firstPaired.blocks)) return false;
   const terminal = value.state === "complete" || value.state === "unavailable";
   if (!value.results.every(result => resultConsistent(result, terminal))) return false;
   if (terminal && !holmConsistent(value.results)) return false;
