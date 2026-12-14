@@ -53,6 +53,14 @@ describe("commissioning raw-json guards", () => {
       "application/json; version=1; charset=utf-8",
       'application/json; note="a;charset=iso-8859-1"; charset=utf-8',
       'application/json; note="a b"; charset=utf-8',
+      // Empty parameter positions are valid: RFC 9110 section 5.6.6
+      // allows *( OWS ";" OWS [ parameter ] ), so a doubled, trailing,
+      // or whitespace-only slot is skipped, while every nonempty
+      // parameter below is still validated in full.
+      "application/json;; charset=utf-8",
+      "application/json; charset=utf-8;",
+      "application/json;",
+      "application/json; ; charset=utf-8",
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",
@@ -83,13 +91,9 @@ describe("commissioning raw-json guards", () => {
       "application/json; =iso-8859-1",
       "application/json; boundary",
       "application/json; charset=utf-8 junk",
-      // An empty parameter is not a parameter at all (RFC 9110 section
-      // 8.3.1); skipping one lets a malformed label through that stricter
-      // parsers in the path refuse.
-      "application/json;; charset=utf-8",
-      "application/json; charset=utf-8;",
-      "application/json;",
-      "application/json; ; charset=utf-8",
+      // An empty slot does not excuse a nonempty malformed parameter.
+      "application/json;; charset=iso-8859-1",
+      "application/json; boundary;",
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",

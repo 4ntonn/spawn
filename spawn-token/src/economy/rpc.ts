@@ -45,7 +45,9 @@ export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc
    const values=result.value;
    requireCondition(Array.isArray(values),'INVALID_SIGNATURE_STATUS');
    if(values.length===0)return null;
-   requireCondition(0 in values,'INVALID_SIGNATURE_STATUS');
+   // One signature was asked for; extra statuses are not evidence about it,
+   // as the launch receipt adapter already refuses.
+   requireCondition(values.length===1&&0 in values,'INVALID_SIGNATURE_STATUS');
    const value=values[0];
    if(value===null||value===undefined)return null;
    requireCondition(typeof value==='object'&&!Array.isArray(value)&&Object.hasOwn(value,'err'),'INVALID_SIGNATURE_STATUS');

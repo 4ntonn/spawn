@@ -125,6 +125,12 @@ async function loadCatalog(read: typeof fetch) {
       tokenTradeSchema.parse(value),
     ),
   ]);
+  const registryChainNames = new Set<string>();
+  for (const chain of registry.chains) {
+    if (registryChainNames.has(chain.name))
+      throw new Error("Duplicate registry chain name");
+    registryChainNames.add(chain.name);
+  }
   const supportedChainKeys = new Set<string>();
   for (const chain of registry.supportedChains) {
     if (supportedChainKeys.has(chain.key))

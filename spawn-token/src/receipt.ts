@@ -1,7 +1,7 @@
 import { Message,PublicKey,Transaction } from '@solana/web3.js';
 import { BorshInstructionCoder,type Idl } from '@coral-xyz/anchor';
-import { unpackMint,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
-import { pumpIdl,PUMP_SDK,bondingCurvePda,feeSharingConfigPda } from '@pump-fun/pump-sdk';
+import { unpackMint,NATIVE_MINT,TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
+import { pumpIdl,PUMP_SDK,bondingCurvePda,feeSharingConfigPda,normalizeQuoteMint } from '@pump-fun/pump-sdk';
 import bs58 from 'bs58';
 import { validateHistoricalPreparedLaunch,OFFICIAL_PUMP_PROGRAM,TOKEN_PROGRAM } from './launch.js';
 import { LaunchError,isRecord,requireCondition,canonicalJson,validatePublicHttps,validateStoredReceiptUri,validateText } from './metadata.js';
@@ -132,7 +132,11 @@ export async function verifyLaunchReceipt(launch:PreparedLaunch,signature:string
     // finalized creation must accept it; the create_v2 instruction creator checked above
     // remains the wallet recorded on the receipt.
     const curveCreator=curve.creator.toBase58();
-    requireCondition((curveCreator===launch.wallet_public_key || curveCreator===feeSharingConfigPda(new PublicKey(launch.mint_address)).toBase58()) && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && curve.quoteMint.equals(PublicKey.default),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
+    // The curve stores the native quote mint as either the zero key or the
+    // explicit wrapped-SOL mint; the economy state resolver accepts both via
+    // normalizeQuoteMint, so receipt verification must too or such a finalized
+    // creation is terminally rejected and can never link.
+    requireCondition((curveCreator===launch.wallet_public_key || curveCreator===feeSharingConfigPda(new PublicKey(launch.mint_address)).toBase58()) && !curve.isMayhemMode && !curve.isCashbackCoin && !curve.isHolderReward && normalizeQuoteMint(curve.quoteMint).equals(NATIVE_MINT),'BONDING_CURVE_CREATOR_OR_MODE_MISMATCH');
     requireCondition(isRecord(clock),'INVALID_VERIFICATION_CLOCK');
     // Like prepareLaunch's quoteTime: duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm.
     const nowFn=clock.now;
