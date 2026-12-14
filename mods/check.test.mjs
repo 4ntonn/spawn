@@ -1373,7 +1373,49 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
       assert.equal(result.status, 0, name + ": " + result.stderr);
     }
     rmSync(join(modDir, "preview.png"));
-    // The image chunk type alone is not image data: a VP8L chunk whose
+    // sCAL and pCAL are singletons that must precede IDAT, with a
+  // unit/equation byte and ASCII floating-point values in range.
+  const scalChunk = (unit = 1, width = "1.5", height = "2") =>
+    pngChunk("sCAL", [unit, ...Buffer.from(width), 0, ...Buffer.from(height)]);
+  const pcalChunk = (equation = 0, params = ["0", "1"], n = params.length, x1 = [0, 0, 0, 255]) =>
+    pngChunk("pCAL", [...Buffer.from("cal"), 0, 0, 0, 0, 0, ...x1, equation, n, ...Buffer.from("m"), 0, ...Buffer.from(params.join(String.fromCharCode(0)))]);
+  for (const [name, png] of [
+    ["two sCAL chunks", pngWithChunks(scalChunk(), scalChunk())],
+    ["sCAL after IDAT", pngWithLateChunks(scalChunk())],
+    ["sCAL unit 0", pngWithChunks(scalChunk(0))],
+    ["sCAL unit 3", pngWithChunks(scalChunk(3))],
+    ["sCAL zero width", pngWithChunks(scalChunk(1, "0"))],
+    ["sCAL negative height", pngWithChunks(scalChunk(1, "1", "-2"))],
+    ["sCAL no separator", pngWithChunks(pngChunk("sCAL", [1, ...Buffer.from("1.5")]))],
+    ["two pCAL chunks", pngWithChunks(pcalChunk(), pcalChunk())],
+    ["pCAL after IDAT", pngWithLateChunks(pcalChunk())],
+    ["pCAL equation 4", pngWithChunks(pcalChunk(4))],
+    ["pCAL n mismatch", pngWithChunks(pcalChunk(0, ["0", "1"], 3))],
+    ["pCAL non-numeric parameter", pngWithChunks(pcalChunk(0, ["x", "1"]))],
+    ["pCAL x0 equals x1", pngWithChunks(pcalChunk(0, ["0", "1"], 2, [0, 0, 0, 0]))],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+    assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+  }
+  for (const [name, png] of [
+    ["sCAL unit 1", pngWithChunks(scalChunk(1))],
+    ["sCAL unit 2", pngWithChunks(scalChunk(2, ".5", "1e2"))],
+    ["pCAL equation 0", pngWithChunks(pcalChunk(0))],
+    ["pCAL equation 3", pngWithChunks(pcalChunk(3, ["0", "1", "2", "3"]))],
+    ["sCAL and pCAL together", pngWithChunks(scalChunk(), pcalChunk())],
+  ]) {
+    writeFileSync(join(modDir, "preview.png"), png);
+    const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, name + ": " + result.stderr);
+  }
+  rmSync(join(modDir, "preview.png"));
+  // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
     // hint, version), a VP8L header whose version bits are nonzero, and
