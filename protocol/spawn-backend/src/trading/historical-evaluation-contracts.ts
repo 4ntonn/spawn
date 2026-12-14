@@ -201,6 +201,14 @@ export const historicalAttemptSchema = z.object({
     (attempt.cost_input_hash === null)) return false;
   if (attempt.fill_at_ms !== null && attempt.fill_input_hash === null)
     return false;
+  // Costs only complete after an execution record was accepted and
+  // charged (which also sets the delay and its cost input), and a
+  // valuation only completes off a scoring pair: completeness
+  // without that evidence is a claim advanceCell never makes.
+  if (attempt.costs_complete && attempt.actual_delay_ms === null)
+    return false;
+  if (attempt.valuation_complete && attempt.score_input_hash === null)
+    return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
@@ -233,6 +241,14 @@ export const historicalAttemptSchema = z.object({
     : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
   if (attempt.net_equity !== null &&
     BigInt(attempt.net_equity.numerator) <= 0n) return false;
+  // actual_delay_ms is the execution fill time minus the decision,
+  // and executionAt only accepts a fill strictly after the decision
+  // and no later than the score time: a zero, negative-span, or
+  // past-the-horizon delay is not an execution the kernel accepted.
+  if (attempt.actual_delay_ms !== null &&
+    (attempt.actual_delay_ms < 1 ||
+      attempt.actual_delay_ms >
+        attempt.score_at_ms - attempt.decision_at_ms)) return false;
   // score_at_ms is the decision plus the registration label
   // horizon, which every registration sets to at least 2000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
@@ -627,7 +643,8 @@ export const historicalReportSchema = z.object({
               BigInt(summary.initial_equity.denominator) -
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
-    return summary.coverage_bps * Math.max(summary.attempts, 1) <=
+    return summary.attempts >= 1 &&
+      summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
       summary.timing.every((row, index) =>
@@ -660,6 +677,15 @@ export const historicalReportSchema = z.object({
       !summary.turnover_value.numerator.startsWith("-") &&
       (summary.mean_base_weight_bps !== null ||
         summary.target_mismatch_bps === null) &&
+      // The mismatch is the mean weight minus a target weight in
+      // 0..10000 bps (the fixed 5000 or the frozen fit target), so
+      // it can neither exceed the mean nor fall more than 10000
+      // below it; the training-average arm was otherwise unbounded.
+      (summary.mean_base_weight_bps === null ||
+        summary.target_mismatch_bps === null ||
+        (summary.target_mismatch_bps <= summary.mean_base_weight_bps &&
+          summary.target_mismatch_bps >=
+            summary.mean_base_weight_bps - 10000)) &&
       (summary.arm === "training-average-exposure" ||
         summary.mean_base_weight_bps === null ||
         summary.target_mismatch_bps ===
