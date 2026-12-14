@@ -34,14 +34,16 @@ function check(ok: unknown, code: string): asserts ok {
   assert(ok, code, 409);
 }
 function ownObservedHash(seen: unknown): string {
-  check(seen !== null && typeof seen === "object" && !Array.isArray(seen), "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  check(seen !== null && typeof seen === "object", "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  let isArr = false;
   let desc: PropertyDescriptor | undefined;
   try {
-    desc = Object.getOwnPropertyDescriptor(seen, "hash");
+    isArr = Array.isArray(seen);
+    if (!isArr) desc = Object.getOwnPropertyDescriptor(seen, "hash");
   } catch {
     check(false, "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
   }
-  check(desc && desc.enumerable && "value" in desc && typeof desc.value === "string", "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+  check(!isArr && desc && desc.enumerable && "value" in desc && typeof desc.value === "string", "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
   return desc.value;
 }
 function decoded(row: Row): BullBaseSettlementRequest {
@@ -220,8 +222,21 @@ export class BullBaseSettlementWalletJournal {
     const { row } = this.must(id);
     if (!row.tx_hash) return { transaction_hash: null, observed: false };
     check(typeof rpc === "function", "BULL_BASE_CHAIN_REQUIRED");
-    check(await rpc("eth_chainId", []) === "0x2105", "BULL_BASE_CHAIN_REQUIRED");
-    const seen = await rpc("eth_getTransactionByHash", [row.tx_hash]);
+    let chainId: unknown;
+    try {
+      chainId = await rpc("eth_chainId", []);
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      check(false, "BULL_BASE_CHAIN_REQUIRED");
+    }
+    check(chainId === "0x2105", "BULL_BASE_CHAIN_REQUIRED");
+    let seen: unknown;
+    try {
+      seen = await rpc("eth_getTransactionByHash", [row.tx_hash]);
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      check(false, "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
+    }
     check(seen === null || ownObservedHash(seen) === row.tx_hash,
       "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED");
     return { transaction_hash: row.tx_hash, observed: seen !== null };

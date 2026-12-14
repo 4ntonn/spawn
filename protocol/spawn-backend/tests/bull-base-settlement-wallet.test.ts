@@ -223,5 +223,34 @@ describe("durable direct Base Bull settlement", () => {
       code: "BULL_BASE_CHAIN_REQUIRED",
       status: 409,
     });
+
+    const revoked = Proxy.revocable({ hash: signed }, {});
+    revoked.revoke();
+    const revokedProxyRpc: BullBaseRpc = async (method) => {
+      if (method === "eth_chainId") return "0x2105";
+      if (method === "eth_getTransactionByHash") return revoked.proxy;
+      throw Error("unexpected");
+    };
+    await expect(journal.observe(id, revokedProxyRpc)).rejects.toMatchObject({
+      code: "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      status: 409,
+    });
+
+    const throwingChainRpc: BullBaseRpc = async () => {
+      throw new Error("rpc offline");
+    };
+    await expect(journal.observe(id, throwingChainRpc)).rejects.toMatchObject({
+      code: "BULL_BASE_CHAIN_REQUIRED",
+      status: 409,
+    });
+
+    const throwingTxRpc: BullBaseRpc = async (method) => {
+      if (method === "eth_chainId") return "0x2105";
+      throw new Error("tx lookup offline");
+    };
+    await expect(journal.observe(id, throwingTxRpc)).rejects.toMatchObject({
+      code: "BULL_ORIGINAL_BROADCAST_HASH_REQUIRED",
+      status: 409,
+    });
   });
 });
