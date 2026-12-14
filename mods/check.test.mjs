@@ -1418,6 +1418,85 @@ test("CLI rejects a preview image whose bytes are not the named format", () => {
     assert.equal(result.status, 0, name + ": " + result.stderr);
   }
   rmSync(join(modDir, "preview.png"));
+  // APNG: one acTL before IDAT declares the frame count; every frame
+    // needs an fcTL and data (IDAT for a first frame declared before
+    // IDAT, fdAT afterwards), and fcTL/fdAT sequence numbers run
+    // 0, 1, 2, ... with no gaps or repeats.
+    const actlChunk = (frames = 1) => {
+      const data = Buffer.alloc(8);
+      data.writeUInt32BE(frames, 0);
+      return pngChunk("acTL", data);
+    };
+    const fctlChunk = (sequence = 0, width = 1) => {
+      const data = Buffer.alloc(26);
+      data.writeUInt32BE(sequence, 0);
+      data.writeUInt32BE(width, 4);
+      data.writeUInt32BE(1, 8);
+      data.writeUInt16BE(1, 20);
+      data.writeUInt16BE(30, 22);
+      return pngChunk("fcTL", data);
+    };
+    const fdatChunk = (sequence = 1) => {
+      const data = Buffer.alloc(4);
+      data.writeUInt32BE(sequence, 0);
+      return pngChunk(
+        "fdAT",
+        Buffer.concat([
+          data,
+          validPng.subarray(41, 41 + validPng.readUInt32BE(33)),
+        ]),
+      );
+    };
+    const apngWithSecondFrame = (fdatSequence = 2) =>
+      Buffer.concat([
+        validPng.subarray(0, 33),
+        actlChunk(2),
+        fctlChunk(0),
+        validPng.subarray(33, validPng.length - 12),
+        fctlChunk(1),
+        fdatChunk(fdatSequence),
+        validPng.subarray(validPng.length - 12),
+      ]);
+    for (const [name, png] of [
+      ["two acTL chunks", pngWithChunks(actlChunk(), actlChunk(), fctlChunk())],
+      ["acTL after IDAT", pngWithLateChunks(actlChunk())],
+      ["acTL with no frames", pngWithChunks(actlChunk(0))],
+      ["missing second fcTL", pngWithChunks(actlChunk(2), fctlChunk())],
+      ["fcTL without acTL", pngWithChunks(fctlChunk())],
+      ["fcTL sequence starts at 1", pngWithChunks(actlChunk(), fctlChunk(1))],
+      ["fcTL wider than image", pngWithChunks(actlChunk(), fctlChunk(0, 2))],
+      ["fdAT without fcTL", pngWithLateChunks(fdatChunk(0))],
+      ["fdAT sequence gap", apngWithSecondFrame(3)],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, name + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/);
+    }
+    for (const [name, png] of [
+      ["one-frame APNG", pngWithChunks(actlChunk(), fctlChunk())],
+      ["two-frame APNG", apngWithSecondFrame()],
+      [
+        "APNG after a still default image",
+        Buffer.concat([
+          validPng.subarray(0, 33),
+          actlChunk(),
+          validPng.subarray(33, validPng.length - 12),
+          fctlChunk(0),
+          fdatChunk(1),
+          validPng.subarray(validPng.length - 12),
+        ]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, name + ": " + result.stderr);
+    }
+    rmSync(join(modDir, "preview.png"));
   // The image chunk type alone is not image data: a VP8L chunk whose
     // first byte is not the 0x2f lossless signature, a VP8L payload too
     // short to carry its 5-byte header (signature, image size, alpha
