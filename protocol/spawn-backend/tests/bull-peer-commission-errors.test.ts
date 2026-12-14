@@ -284,4 +284,99 @@ describe("bull-peer-commission DomainError normalization", () => {
       sql.db.close();
     }
   });
+
+  it("fails closed on non-positive, non-integer, or throwing clocks in inputAccess", async () => {
+    const payload = new Uint8Array([1, 2, 3, 4]);
+    const payloadHash = "sha256:" + createHash("sha256").update(payload).digest("hex");
+    const req: PeerCommissionRequest = {
+      ...validRequest,
+      selected_input: {
+        ...validRequest.selected_input,
+        classification: "private",
+        content_hash: payloadHash,
+      },
+    };
+    const terms = {
+      order_id: "child-order-clock",
+      chain: "base",
+      currency: "usdc",
+      amount_micro: "1000000",
+      buyer_installation: req.buyer.installation_id,
+      seller_installation: req.provider.installation_id,
+      service_revision: req.service_revision,
+      peer_request_digest: hash(req),
+      expires_at_seconds: 1_800_000_010,
+    };
+    const recipient = {
+      owner_id: "seller-owner",
+      project_id: req.provider.project_id,
+      installation_id: req.provider.installation_id,
+      room_ids: [req.provider.room_id],
+      job_ids: [terms.order_id],
+      scopes: ["artifacts:read_selected"],
+      expires_at_ms: 1_800_000_010_000,
+    };
+    const childRunning = {
+      order_id: terms.order_id,
+      job_id: terms.order_id,
+      order_digest: hash(terms),
+      status: "funded" as const,
+      terms,
+      approvals: { seller: { owner_id: recipient.owner_id } },
+      result: null,
+      settlement: null,
+    };
+    const authority = {
+      canCommission: () => true,
+      reserveBudget: () => true,
+      canReleaseInput: () => true,
+      canReceive: () => true,
+      canReconcileRefund: () => true,
+      applyRefund: () => true,
+      apply: () => true,
+    };
+
+    const sql = new TestSql();
+    try {
+      let currentNow = 1_800_000_000_000;
+      const parent = new BullPeerCommissions(
+        sql,
+        (fn) => sql.transaction(fn),
+        authority as never,
+        () => currentNow,
+      );
+      parent.bind(req, terms as never);
+
+      for (const badNow of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+        currentNow = badNow;
+        await expect(
+          parent.releaseInput(
+            terms.order_id,
+            recipient as never,
+            async () => childRunning as never,
+            async () => payload,
+          ),
+        ).rejects.toMatchObject({ code: "BULL_PEER_INPUT_DENIED", status: 403 });
+      }
+
+      const throwingParent = new BullPeerCommissions(
+        sql,
+        (fn) => sql.transaction(fn),
+        authority as never,
+        () => {
+          throw new Error("clock unavailable");
+        },
+      );
+      await expect(
+        throwingParent.releaseInput(
+          terms.order_id,
+          recipient as never,
+          async () => childRunning as never,
+          async () => payload,
+        ),
+      ).rejects.toMatchObject({ code: "BULL_PEER_INPUT_DENIED", status: 403 });
+    } finally {
+      sql.db.close();
+    }
+  });
 });

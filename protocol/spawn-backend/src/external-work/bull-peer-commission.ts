@@ -383,6 +383,23 @@ export class BullPeerCommissions {
     };
   }
 
+  private nowMs(code: string, status: number): number {
+    let now: unknown;
+    try {
+      assert(typeof this.now === "function", code, status);
+      now = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError(code, status);
+    }
+    assert(
+      typeof now === "number" && Number.isSafeInteger(now) && now > 0,
+      code,
+      status,
+    );
+    return now;
+  }
+
   private inputAccess(
     childOrderId: string,
     recipient: ExternalPrincipal,
@@ -397,7 +414,7 @@ export class BullPeerCommissions {
           recipient.room_ids.includes(request.provider.room_id) &&
           (!recipient.job_ids.length ||
             recipient.job_ids.includes(childOrderId)) &&
-          recipient.expires_at_ms > this.now() &&
+          recipient.expires_at_ms > this.nowMs("BULL_PEER_INPUT_DENIED", 403) &&
           recipient.scopes.includes("artifacts:read_selected") &&
           this.parent.canReleaseInput(request, recipient) === true,
         "BULL_PEER_INPUT_DENIED",
@@ -416,7 +433,8 @@ export class BullPeerCommissions {
             order.status === "delivered" ||
             (order.status === "reviewed" &&
               order.review?.decision === "reject")) &&
-          order.terms.expires_at_seconds * 1000 > this.now() &&
+          order.terms.expires_at_seconds * 1000 >
+            this.nowMs("BULL_PEER_JOB_NOT_ACTIVE", 409) &&
           order.approvals.seller.owner_id === recipient.owner_id,
         "BULL_PEER_JOB_NOT_ACTIVE",
         409,
