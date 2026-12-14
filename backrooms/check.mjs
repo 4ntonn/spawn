@@ -192,8 +192,16 @@ function exactKeys(errors, where, value, required, optional = []) {
 // Default_Ignorable — the same lone-mark rule mods/check.mjs and the
 // work-preference visible-text check apply. Marks on a visible base keep
 // working, since the base letter remains in the validation copy.
+// U+FFF9-U+FFFB interlinear annotation anchors and U+13430-U+1343F
+// Egyptian hieroglyph format controls render as nothing too but sit
+// outside Default_Ignorable_Code_Point, so they need naming explicitly —
+// the placeholder check below and mods/check.mjs already strip them.
+// Identifier fields refuse them outright (checkInvisibleFormatCharacters);
+// prose fields only reach this check, so without them a description of
+// only anchors passed and displayed blank. Anchors around visible
+// annotation text keep working, since that text remains in the copy.
 function hasVisibleText(value) {
-  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\p{Mn}\p{Me}]/gu, "").trim().length > 0;
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, "").trim().length > 0;
 }
 // U+200B can separate words in sentence or instruction prose (e.g. Thai).
 // Names, headings and identifiers must reject it even within visible text.
