@@ -30,7 +30,26 @@ export const RESEARCH_EVIDENCE_CLASSES = [
 ] as const;
 
 const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
-const text = z.string().trim().min(1).max(2_000);
+// trim().min(1) alone accepts text made only of blank-rendering fillers
+// (zero-width space, braille blank, format controls): a preregistration
+// question, rationale, metric or reason that renders as nothing states
+// nothing the frozen record can be judged against, so it must contain
+// visible text. Same rule the affiliate/creator visible-text guards
+// apply; the stored value keeps its existing trim, so joiners inside
+// visible text still pass.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const visibleText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine(
+      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      "Must contain visible text",
+    );
+const text = visibleText(2_000);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const amount = z.string().regex(/^(0|[1-9][0-9]{0,59})$/);
@@ -38,7 +57,7 @@ const timestamp = z.iso.datetime();
 export const researchArtifactReference = z.object({
   ref: id,
   sha256: digest,
-  version: z.string().trim().min(1).max(200),
+  version: visibleText(200),
 }).strict();
 
 const revision = z.discriminatedUnion("status", [
@@ -47,8 +66,8 @@ const revision = z.discriminatedUnion("status", [
 ]);
 const component = z.object({
   id,
-  provider: z.string().trim().min(1).max(200),
-  name: z.string().trim().min(1).max(200),
+  provider: visibleText(200),
+  name: visibleText(200),
   revision,
   configuration_sha256: digest,
 }).strict();
@@ -64,7 +83,7 @@ const endpoint = z.object({
   claim: z.enum(RESEARCH_CLAIMS),
   role: z.enum(["primary", "secondary"]),
   metric: text,
-  unit: z.string().trim().min(1).max(100),
+  unit: visibleText(100),
   direction: z.enum(["higher_is_better", "lower_is_better"]),
   control_condition_id: id,
   treatment_condition_id: id,
