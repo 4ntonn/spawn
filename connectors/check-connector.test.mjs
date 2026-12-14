@@ -125,6 +125,24 @@ test('rejects unknown scopes, wildcards, non-loopback HTTP, query/hash/userinfo,
       uri,
     );
   }
+  // Port 0 is reserved and unreachable: an https redirect or docs URL
+  // naming it can never be connected to, unlike a non-default public port.
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({
+      loopback_port_mode: 'none',
+      redirect_uris: ['https://agent.example.com:0/callback'],
+    }), ALLOWED_SCOPES),
+    /redirect_uri_https_port_invalid/,
+  );
+  assert.throws(
+    () => validateConnectorManifest(makeManifest({ docs_url: 'https://agent.example.com:0/docs' }), ALLOWED_SCOPES),
+    /docs_url_invalid/,
+  );
+  validateConnectorManifest(makeManifest({
+    loopback_port_mode: 'none',
+    redirect_uris: ['https://agent.example.com:8443/callback'],
+    docs_url: 'https://agent.example.com:8443/docs',
+  }), ALLOWED_SCOPES);
   assert.throws(
     () => validateConnectorManifest(makeManifest({ mcp_endpoint: 'https://evil.example/mcp' }), ALLOWED_SCOPES),
     /mcp_endpoint_invalid/,

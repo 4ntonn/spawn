@@ -142,6 +142,13 @@ function validateRedirectUri(raw, loopbackMode) {
     if (isReservedHttpsHost(url.hostname)) {
       throw new Error('redirect_uri_https_host_invalid');
     }
+    // Port 0 is reserved and can never be connected to (RFC 6335), so an
+    // https redirect naming it registers a callback no authorization
+    // response can ever reach. The loopback branch below already requires
+    // 1-65535; a non-default public port (e.g. 8443) stays valid.
+    if (url.port === '0') {
+      throw new Error('redirect_uri_https_port_invalid');
+    }
     if (url.href !== raw) throw new Error('redirect_uri_non_canonical');
     return null;
   }
@@ -778,6 +785,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     docsUrl.protocol !== 'https:' ||
     docsUrl.username ||
     docsUrl.password ||
+    docsUrl.port === '0' ||
     docsUrl.href !== docsUrlRaw ||
     isReservedHttpsHost(docsUrl.hostname)
   ) {
