@@ -175,7 +175,18 @@ export function checkManifest(m, at = "mod.json") {
   if (typeof m.name === "string" && /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343F}\u{e0001}\u{e0020}-\u{e007f}]/u.test(m.name))
     errors.push(`${at}.name: no invisible format characters`);
   text(errors, `${at}.description`, m.description, 200, { allowWordBreak: true });
-  if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
+    // The description is prose, so it keeps mathematical operators above,
+    // but the purely invisible format characters refused in the name have
+    // no shaping or bidi role in prose either: they would let two
+    // descriptions render identically while validating as different text.
+    if (
+      typeof m.description === "string" &&
+      /[\u00ad\u034f\u180e\u206a-\u206f\ufff9-\ufffb\u{13430}-\u{1343f}\u{e0001}\u{e0020}-\u{e007f}]/u.test(
+        m.description,
+      )
+    )
+      errors.push(`${at}.description: no invisible format characters`);
+    if (typeof m.author !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(m.author)) errors.push(`${at}.author: your GitHub handle`);
   if (!LICENSES.includes(m.license)) errors.push(`${at}.license: one of ${LICENSES.join(", ")}`);
   if (m.kind === "caption-style") captionStyle(errors, `${at}.content`, m.content);
   if (m.kind === "clip-recipe") clipRecipe(errors, `${at}.content`, m.content);
