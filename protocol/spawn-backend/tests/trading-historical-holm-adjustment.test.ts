@@ -34,7 +34,7 @@ const terminal = (state: string, results: unknown[]) => ({
   replicate: 0, rng_state: 1,
   block: { lower: [], upper: [], exceedances: 0 },
   cluster: { lower: [], upper: [], exceedances: 0 },
-  results, reason: state === "unavailable" ? "HISTORICAL_X" : null,
+  results, reason: state === "unavailable" ? "HISTORICAL_COMPLETE_FAMILY_UNAVAILABLE" : null,
   qualification: "synthetic_descriptive_only" as const,
   inference_qualification: "unavailable" as const,
   economic_claim: "unavailable" as const, live_execution_available: false as const,
