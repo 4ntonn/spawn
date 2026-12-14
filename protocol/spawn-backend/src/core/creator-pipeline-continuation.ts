@@ -206,10 +206,28 @@ export function recordCreatorContinuationFailure(
     );
     return;
   }
-  if (
-    hash(stored.continuation_session ?? null) !== hash(original.session) ||
-    (stored.run.progression !== "automatic" &&
-      !stored.run.cancellation_pending) ||
+    if (hash(stored.continuation_session ?? null) !== hash(original.session))
+      return;
+    // A manual run is never retried by this handler (only a pending
+    // cancellation is outstanding work), so a schedule row naming one must
+    // not survive the failure: returning without removing it would leave
+    // the row due at the same time forever and redeliver the same
+    // continuation on every alarm, ahead of automatic work ordered behind
+    // it. Switching the run back to automatic schedules a fresh attempt
+    // through put(). The stored body is preserved, as for a settled run.
+    if (
+      stored.run.progression !== "automatic" &&
+      !stored.run.cancellation_pending
+    ) {
+      sql.exec(
+        "DELETE FROM creator_run_continuations WHERE run_id=? AND owner=? AND project=?",
+        original.run_id,
+        scope.owner_id,
+        scope.project_id,
+      );
+      return;
+    }
+    if (
     (stored.run.state !== "running" &&
       !stored.run.cancellation_pending &&
       !stored.run.nodes.some(
