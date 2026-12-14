@@ -827,6 +827,46 @@ test('rejects AWS access key IDs and api-key assignments like the sibling checke
   );
 });
 
+test('rejects a connection-string password in manifest text, like noSecrets', () => {
+  // protocol common.ts noSecrets() refuses a password carried as URL
+  // userinfo (#2155): it has no secret label or token shape, so the
+  // Bearer/api-key patterns above never see it. The connector manifest is
+  // a public committed file, so its secret scan must not be the one gap.
+  for (const setup_command of [
+    'example-agent mcp add spawn --db postgres://app:s3cret-pass@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:p@ssw0rd-long@db.example.com/app',
+    'example-agent mcp add spawn --db //app:s3cret-pass@db.example.com/app',
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+      setup_command,
+    );
+  }
+  assert.throws(
+    () =>
+      validateConnectorManifest(
+        makeManifest({ display_name: 'postgres://app:s3cret-pass@db.example.com' }),
+        ALLOWED_SCOPES,
+      ),
+    /display_name_contains_secret/,
+  );
+  // Controls: exact placeholders, a short password, passwordless userinfo,
+  // a host:port authority and a query shape still pass.
+  for (const setup_command of [
+    'example-agent mcp add spawn --db postgres://app:redacted@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:placeholder@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app:short@db.example.com/app',
+    'example-agent mcp add spawn --db postgres://app@db.example.com:5432/app',
+    'example-agent mcp add spawn --next https://spawnbackrooms.com/api/v1/external-work/mcp',
+  ]) {
+    assert.doesNotThrow(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      setup_command,
+    );
+  }
+});
+
 test('rejects bidi controls, C1 controls and lone surrogates in display_name but keeps plain RTL text', () => {
   // A display name is rendered in the connector listing, so the same
   // spoof backrooms/check.mjs rejects in template text applies here:

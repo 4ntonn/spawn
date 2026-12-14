@@ -37,6 +37,14 @@ const FORBIDDEN_SECRET_PATTERNS = [
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
   /client_secret/i,
+  // A connection string carries its credential as URL userinfo, with no
+  // secret label or token shape for the patterns above to catch — the same
+  // shape protocol common.ts noSecrets() already refuses. Exact
+  // placeholders, passwordless userinfo and host:port still pass; URL
+  // parsers treat the last @ as the userinfo delimiter, so allow @ inside
+  // the password (and protocol-relative //user:pass@host), still excluding
+  // / and ? so query shapes like ?next=/a:b@c pass.
+  /(?:\b[a-z][a-z0-9+.-]*:)?\/\/[^\s\/:?]*:(?!(?:redacted|placeholder|changeme|example)@)[^\s\/?]{8,}@/i,
 ];
 
 function isPlainObject(v) {
