@@ -12,6 +12,8 @@ import { bullHireChains } from "./bull-hire";
 const abi = new Interface(["function claim(address)"]);
 const base = bullHireChains.base;
 const txHash = /^0x[0-9a-f]{64}$/;
+const REQUEST_FIELDS = new Set(["additional_fee_bound_wei", "aggregate_gas_bound_wei", "agreement_id", "amount_micro", "claim_gas_bound_wei", "credit_digest", "destination", "funding_transaction_hash", "max_gas_cost_wei", "order_digest", "order_id", "prior_gas_bound_wei", "request_id", "schema", "sender", "settlement_transaction_hash", "token", "unsigned_transaction"]);
+
 function check(ok: unknown, code: string): asserts ok {
   assert(ok, code, 409);
 }
@@ -99,6 +101,9 @@ type Row = { order_id: string; sender: string; nonce: number; body: string; sign
 function decode(row: Row): BullBaseCreditRequest {
   try {
     const request = JSON.parse(row.body) as BullBaseCreditRequest;
+    if ((Object.keys(request).length !== REQUEST_FIELDS.size ||
+      Object.keys(request).some((key) => !REQUEST_FIELDS.has(key))))
+      throw Error("bad row");
     const { request_id, ...rest } = request;
     const tx = Transaction.from(request.unsigned_transaction);
     if (request.schema !== "spawn.bull-base-credit-wallet-request.v1" ||

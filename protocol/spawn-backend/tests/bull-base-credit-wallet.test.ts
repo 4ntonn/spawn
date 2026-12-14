@@ -151,6 +151,11 @@ describe("deferred-credit sign-only wallet journal", () => {
     const req = credit.prepare(id, {...claimGas, nonce: claimGas.nonce+1}, "0", mandate);
     sql.exec("UPDATE bull_credit_wallet_requests SET body=? WHERE order_id=?", JSON.stringify({...req, amount_micro:"1"}),id);
     expect(() => credit.read(id)).toThrow("BULL_CREDIT_WALLET_REQUEST_CORRUPT");
+    const { request_id: _requestId, ...creditBody } = req;
+    const extraBody = { ...creditBody, signed_bytes: "0xdeadbeef" };
+    sql.exec("UPDATE bull_credit_wallet_requests SET body=? WHERE order_id=?",
+      JSON.stringify({ ...extraBody, request_id: hash(extraBody) }), id);
+    expect(() => credit.read(id)).toThrow("BULL_CREDIT_WALLET_REQUEST_CORRUPT");
   });
   it("prevents a buyer request from reusing a retained credit nonce", () => {
     sql.exec("INSERT INTO bull_credit_wallet_requests(order_id,sender,nonce,body) VALUES(?,?,?,?)",

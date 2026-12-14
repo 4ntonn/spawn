@@ -62,7 +62,7 @@ it("recovers the exact signed attestation and reserves its cost before releasing
   const request = await x.attest.prepare(x.id, gas, "100", allow, x.rpc);
   expect(request.prior_gas_bound_wei).toBe("160200");
   expect(() => x.settle.prepare(x.id, "release", txGas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
-  const { attest, settle } = x.reopen();
+  const { sql, attest, settle } = x.reopen();
   expect(await attest.prepare(x.id, gas, "100", allow, async () => { throw Error("original anchor was lost"); })).toEqual(request);
   await expect(attest.prepare(x.id, txGas, "100", allow, x.rpc)).rejects.toThrow("BULL_ORIGINAL_ATTESTATION_REQUIRED");
   const wrong = await payer.signTransaction(Transaction.from(request.unsigned_transaction));
@@ -76,6 +76,16 @@ it("recovers the exact signed attestation and reserves its cost before releasing
   expect(await attest.confirm(x.id, async () => { throw Error("finalized receipt was lost"); })).toEqual(receipt);
   expect(() => settle.prepare(x.id, "release", gas, "0", terminal)).toThrow("BULL_FINALIZED_ORIGINAL_ATTESTATION_REQUIRED");
   const release = settle.prepare(x.id, "release", txGas, "200", terminal);
+  expect(settle.read(x.id)?.request).toEqual(release);
+  for (const field of ["attestation_request_id", "attestation_transaction_hash"]) {
+    const body = { ...release } as Record<string, unknown>;
+    delete body[field]; delete body.request_id;
+    sql.exec("UPDATE bull_settlement_wallet_requests SET body=? WHERE order_id=?",
+      JSON.stringify({ ...body, request_id: hash(body) }), x.id);
+    expect(() => settle.read(x.id)).toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
+  }
+  sql.exec("UPDATE bull_settlement_wallet_requests SET body=? WHERE order_id=?", JSON.stringify(release), x.id);
+
   expect(release).toMatchObject({ attestation_request_id:request.request_id, attestation_transaction_hash:txHash,
     prior_gas_bound_wei:"240300", aggregate_gas_bound_wei:"320500" });
 });
@@ -91,7 +101,11 @@ it("rejects conflicting nonces and preserves unconfirmed exposure through expiry
   const refundGas = { ...gas, nonce: 4 };
   const feesWithoutAttest = (BigInt(x.terms.max_gas_cost_wei) - 160200n - 80000n).toString();
   expect(() => x.settle.prepare(x.id, "refund", refundGas, feesWithoutAttest, terminal)).toThrow("BULL_AGGREGATE_GAS_LIMIT");
-  expect(x.settle.prepare(x.id, "refund", refundGas, "0", terminal).prior_gas_bound_wei).toBe("240201");
+  const refund = x.settle.prepare(x.id, "refund", refundGas, "0", terminal);
+  expect(refund.prior_gas_bound_wei).toBe("240201");
+  expect(refund.attestation_request_id).toBeDefined();
+  expect(refund.attestation_transaction_hash).toBeUndefined();
+  expect(x.settle.read(x.id)?.request).toEqual(refund);
 });
 
 it("cannot acquire fee coverage via a later hold on a restored legacy order", async () => {

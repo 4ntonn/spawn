@@ -139,6 +139,26 @@ describe("durable direct Base Bull settlement", () => {
     const signOnly = vi.fn(mandate.signOnly);
     await expect(journal.sign(id, {...mandate, signOnly})).rejects.toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
     expect(signOnly).not.toHaveBeenCalled();
+    for (const field of Object.keys(req).filter(key => key !== "request_id")) {
+      const body = { ...req } as Record<string, unknown>;
+      delete body[field];
+      delete body.request_id;
+      sql.exec("UPDATE bull_settlement_wallet_requests SET body=? WHERE order_id=?",
+        JSON.stringify({ ...body, request_id: hash(body) }), id);
+      expect(() => journal.read(id), field).toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
+    }
+    // A refund never carries an attestation transaction, even if its hash
+    // and all the common fields are internally consistent.
+    const withTransaction = { ...req, attestation_transaction_hash: "0x" + "a".repeat(64) } as Record<string, unknown>;
+    delete withTransaction.request_id;
+    sql.exec("UPDATE bull_settlement_wallet_requests SET body=? WHERE order_id=?",
+      JSON.stringify({ ...withTransaction, request_id: hash(withTransaction) }), id);
+    expect(() => journal.read(id)).toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
+    const { request_id: _requestId, ...settlementBody } = req;
+    const extraBody = { ...settlementBody, signed_bytes: "0xdeadbeef" };
+    sql.exec("UPDATE bull_settlement_wallet_requests SET body=? WHERE order_id=?",
+      JSON.stringify({ ...extraBody, request_id: hash(extraBody) }), id);
+    expect(() => journal.read(id)).toThrow("BULL_SETTLEMENT_WALLET_REQUEST_CORRUPT");
   });
   it("mounts a current exact buyer refund grant without supplying submission authority", async () => {
     await fund();

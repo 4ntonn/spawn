@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { auditLiveRegistry, checkRegistry, chainPins, bridgePins, bridgeDescriptor, auxiliaryContracts, templates, recipes, projectBlocks } from './registry-conformance.mjs';
 
 // Synthetic registry shaped from the reviewed public pin; not a live receipt.
@@ -179,4 +181,23 @@ test('a registry response with duplicate object keys is refused', async () => {
     auditLiveRegistry(async () => new Response('{"chains":[],"chains":[]}')),
     /duplicate key "chains"/,
   );
+});
+
+
+test('direct and self-preloaded registry commands run once; inline imports remain imports', () => {
+  const target = new URL('./registry-conformance.mjs', import.meta.url);
+  // The CLI is exercised with a local throwing fetch. This test must never
+  // depend on a live registry or send an external request.
+  const stub = 'data:text/javascript,' + encodeURIComponent('globalThis.fetch = async () => { throw Error("LOCAL_FETCH_STUB"); };');
+  for (const preload of [[], ['--import', target.href]]) {
+    const result = spawnSync(process.execPath, ['--import', stub, ...preload, fileURLToPath(target)], { encoding: 'utf8' });
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr.match(/LOCAL_FETCH_STUB/g)?.length, 1, result.stderr);
+  }
+  const imported = spawnSync(process.execPath, ['--import', stub, '--input-type=module', '-e',
+    `const m = await import(${JSON.stringify(target.href)}); process.stdout.write(typeof m.checkRegistry);`, fileURLToPath(target)], { encoding: 'utf8' });
+  assert.equal(imported.status, 0, imported.stderr);
+  assert.equal(imported.stdout, 'function');
+  assert.equal(imported.stderr, '');
 });

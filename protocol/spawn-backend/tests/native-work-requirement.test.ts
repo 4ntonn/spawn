@@ -36,7 +36,7 @@ describe("Monid external-tool port (M01)", () => {
       externalToolPort.parse(port({ version: "spawn.monid-external-tool-port.v2" })),
     ).toThrow();
     expect(() => externalToolPort.parse(port({ request_digest: "not-a-digest" }))).toThrow();
-    expect(() => externalToolPort.parse(port({ supported_versions: [] }))).toThrow();
+    expect(() => externalToolPort.parse(port({ supported_versions: [] }))).toThrow(); expect(isExternalToolPort(port())).toBe(true); expect(isExternalToolPort(port({ requested_version: "spawn.monid-external-tool-port.v2" }))).toBe(false); expect(isExternalToolPort(port({ supported_versions: ["other.v9"] }))).toBe(false); expect(isExternalToolPort(port({ supported_versions: [monidExternalToolPortVersion, monidExternalToolPortVersion] }))).toBe(false);
   });
 
   it("negotiates only a version both sides support", () => {

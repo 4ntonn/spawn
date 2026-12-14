@@ -663,3 +663,42 @@ describe("issuer evidence agreement", () => {
     expect(result.reason).toBe("RESEARCH_ISSUER_UNAVAILABLE");
   });
 });
+
+describe("byte-exhausted attempted fills", () => {
+  it("retains fill evidence when a real kernel attempt exhausts its byte slot", () => {
+    const fixture = pureFixture(part => {
+      const seed = part.records.find(record => record.id.endsWith("-semantic-2"))!;
+      for (let i = 0; i < 2; i++) {
+        const extra = clone(seed);
+        extra.id = `${part.partition}-extra-semantic-${i}`;
+        extra.lineage = extra.id;
+        extra.source_event_id = extra.id;
+        if (extra.payload.kind === "semantic") {
+          extra.payload.cluster_id = extra.id;
+          extra.payload.origin_id = extra.id;
+          extra.payload.independence_group = extra.id;
+        }
+        part.records.push(extra);
+      }
+      for (const record of part.records) {
+        if (record.payload.kind === "semantic")
+          record.payload.cluster_id = record.payload.cluster_id.padEnd(160, "x");
+        if (record.payload.kind === "execution")
+          record.payload.native_asset_id = "native".padEnd(160, "x");
+      }
+    });
+    let cell = createCells(fixture.registration, fixture.dataset).find(cell =>
+      cell.partition === "train" && cell.arm === "sentiment-flow" &&
+      cell.stress_id === "fee1-min-delay500")!;
+    for (let i = 0; i < 3; i++)
+      cell = advanceCell(fixture.registration, fixture.dataset,
+        fixture.records.get("train")!, cell, null).cell;
+    expect(cell.state).toBe("failed");
+    expect(cell.attempts[2]).toMatchObject({
+      outcome: "failed", reason: "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED",
+      action: "refuse", actual_delay_ms: 2000,
+    });
+    expect(cell.attempts[2].fill_input_hash).not.toBeNull();
+    expect(cell.attempts[2].cost_input_hash).not.toBeNull();
+  });
+});

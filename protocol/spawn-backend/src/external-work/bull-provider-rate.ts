@@ -49,12 +49,74 @@ export function bullRetryAt(header: string | null, now: number): number {
     const seconds = Number(trimmed);
     return add(now, seconds * 1000);
   }
-  // Only accept the standard HTTP-date form, not arbitrary Date.parse input.
-  if (trimmed !== null && /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(trimmed)) {
-    const parsed = Date.parse(trimmed);
-    if (Number.isFinite(parsed) && new Date(parsed).toUTCString() === trimmed) return Math.max(now, parsed);
+  // Accept the three HTTP-date forms (RFC 9110 section 5.6.7: recipients
+  // must parse IMF-fixdate, RFC 850 and asctime), not arbitrary Date.parse
+  // input. An obsolete-form date from a proxy otherwise fell through to the
+  // one-hour fallback even when it named a time minutes away.
+  if (trimmed !== null) {
+    const parsed = parseHttpDate(trimmed, now);
+    if (parsed !== null) return Math.max(now, parsed);
   }
   return add(now, hourMs);
+}
+
+const HTTP_MONTHS: Record<string, number> = {
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5,
+  Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+};
+const HTTP_WEEKDAYS: Record<string, number> = {
+  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  Sunday: 0, Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6,
+};
+
+/** Strict HTTP-date (IMF-fixdate / RFC 850 / asctime) to epoch ms, or null. */
+function parseHttpDate(value: string, now: number): number | null {
+  const imf = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+  const rfc850 = /^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(value);
+  const asctime = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(value);
+  let weekday: string, day: number, monthName: string, year: number;
+  let hour: number, minute: number, second: number;
+  if (imf) {
+    weekday = imf[1]!; day = Number(imf[2]); monthName = imf[3]!;
+    year = Number(imf[4]); hour = Number(imf[5]); minute = Number(imf[6]); second = Number(imf[7]);
+  } else if (rfc850) {
+    // RFC 9110: a two-digit year more than 50 years in the future is the
+    // most recent past year with the same last two digits.
+    const nowYear = new Date(now).getUTCFullYear();
+    year = Math.floor((nowYear + 50) / 100) * 100 + Number(rfc850[4]);
+    weekday = rfc850[1]!; day = Number(rfc850[2]); monthName = rfc850[3]!;
+    hour = Number(rfc850[5]); minute = Number(rfc850[6]); second = Number(rfc850[7]);
+  } else if (asctime) {
+    weekday = asctime[1]!; monthName = asctime[2]!; day = Number(asctime[3]);
+    hour = Number(asctime[4]); minute = Number(asctime[5]); second = Number(asctime[6]); year = Number(asctime[7]);
+  } else {
+    return null;
+  }
+  const month = HTTP_MONTHS[monthName];
+  const weekdayIndex = HTTP_WEEKDAYS[weekday];
+  if (month === undefined || weekdayIndex === undefined) return null;
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, day);
+  date.setUTCHours(hour, minute, second, 0);
+  if (rfc850) {
+    const futureLimit = new Date(now);
+    futureLimit.setUTCFullYear(futureLimit.getUTCFullYear() + 50);
+    if (date.getTime() > futureLimit.getTime()) {
+      year -= 100;
+      date.setUTCFullYear(year, month, day);
+      date.setUTCHours(hour, minute, second, 0);
+    }
+  }
+  const parsed = date.getTime();
+  // Reject rollovers (31 Feb, 24:00, leap second) and a weekday that does
+  // not match the date, exactly as the IMF-fixdate round-trip did.
+  if (
+    date.getUTCFullYear() !== year || date.getUTCMonth() !== month ||
+    date.getUTCDate() !== day || date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute || date.getUTCSeconds() !== second ||
+    date.getUTCDay() !== weekdayIndex
+  ) return null;
+  return parsed;
 }
 
 export class BullProviderRateLimited extends Error {

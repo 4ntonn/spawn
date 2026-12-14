@@ -407,6 +407,15 @@ function validateManifest(raw) {
     try { rawIsArr = Array.isArray(raw); } catch { fail(); }
     if (raw === null || typeof raw !== 'object' || rawIsArr) fail();
   }
+  // An unknown field is a typo'd manifest, not a default: { sample: 5 }
+  // would otherwise run the full default workload and report a manifest
+  // the caller never asked for. Every sibling checker refuses unknown
+  // fields instead of silently carrying them.
+  if (raw !== undefined) {
+    let keys;
+    try { keys = Reflect.ownKeys(raw); } catch { fail(); }
+    if (keys.some(key => !['samples', 'capacity', 'histories', 'researchRows', 'competing'].includes(key))) fail();
+  }
   const read = (obj, key) => { try { return obj[key]; } catch { fail(); } };
   const field = key => {
     if (raw === undefined) return DEFAULT_MANIFEST[key];
@@ -452,6 +461,9 @@ function validateManifest(raw) {
   let cIsArr;
   try { cIsArr = Array.isArray(c); } catch { fail(); }
   if (!c || typeof c !== 'object' || cIsArr) fail();
+  let competingKeys;
+  try { competingKeys = Reflect.ownKeys(c); } catch { fail(); }
+  if (competingKeys.some(key => !['a', 'b', 'c'].includes(key))) fail();
   const a = read(c, 'a'), b = read(c, 'b'), cc = read(c, 'c');
   if (!int(a, 1, MAX_CAPACITY) || !int(b, 1, MAX_CAPACITY - 1) || !int(cc, 1, MAX_CAPACITY) || a <= b || cc > a) fail();
   return { samples, capacity, histories, researchRows, competing: { a, b, c: cc } };

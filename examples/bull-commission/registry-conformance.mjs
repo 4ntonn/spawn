@@ -4,8 +4,7 @@
 // Raw-response digests still require this command on a network-enabled host.
 import { parseManifestJson } from '../../connectors/check-catalog.mjs';
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { isCliEntry } from './cli-entry.mjs';
 
 const origin = 'https://www.bull.family';
 export const templates = Object.freeze([
@@ -264,12 +263,7 @@ export async function auditLiveRegistry(read = fetch) {
     response_sha256: Object.fromEntries(entries.map(([path, r]) => [path, r.sha256])) };
 }
 
-function isCli() {
-  if (!process.argv[1]) return false;
-  try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); }
-  catch { return false; }
-}
-if (isCli()) {
+if (isCliEntry(import.meta)) {
   try { console.log(JSON.stringify(await auditLiveRegistry(), null, 2)); }
   catch (err) { console.error(err.message); process.exitCode = 1; }
 }

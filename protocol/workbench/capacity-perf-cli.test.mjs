@@ -47,6 +47,9 @@ test('capacity-perf CLI rejects a repeated flag instead of silently overriding i
     ['--samples', '1', '--samples', '2'],
     ['--json', '--json'],
     ['--histories', '0', '--histories', '1'],
+    ['--capacity', '2', '--capacity', '3'],
+    ['--research-rows', '0', '--research-rows', '1'],
+    ['--competing', '2,1,1', '--competing', '3,1,1'],
   ]) {
     assert.throws(
       () => runCli(args),

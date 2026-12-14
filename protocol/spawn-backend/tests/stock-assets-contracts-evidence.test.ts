@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  stockControlProfileProblem,
   stockCandidateSchema,
   stockPumpEvidenceSchema,
   stockUnderlyingReferencePriceSchema,
@@ -167,5 +168,42 @@ describe("stock visible text contract", () => {
       stockCandidateSchema.safeParse(candidate({ name: "Acme\u200cCorp" })).success,
     ).toBe(true);
     expect(stockCandidateSchema.safeParse(candidate()).success).toBe(true);
+  });
+});
+
+describe("stock control profile permanent delegate", () => {
+  const profile = {
+    extensions: [] as string[],
+    mint_authority: null,
+    freeze_authority: null,
+    metadata_pointer_authority: null,
+    metadata_address: null,
+    token_metadata_update_authority: null,
+    permanent_delegate: null,
+    scaled_ui_amount_authority: null,
+    pausable_authority: null,
+    transfer_hook_authority: null,
+    transfer_hook_program: null,
+    confidential_transfer_authority: null,
+    confidential_transfer_auto_approve_new_accounts: null,
+    confidential_transfer_auditor_elgamal_pubkey: null,
+    default_account_state: null,
+  };
+
+  it("refuses a PermanentDelegate extension that names no delegate", () => {
+    expect(
+      stockControlProfileProblem({
+        ...profile,
+        extensions: ["PermanentDelegate"],
+      }),
+    ).toBe("STOCK_PERMANENT_DELEGATE_UNAVAILABLE");
+    expect(
+      stockControlProfileProblem({
+        ...profile,
+        extensions: ["PermanentDelegate"],
+        permanent_delegate: KEY,
+      }),
+    ).toBeNull();
+    expect(stockControlProfileProblem(profile)).toBeNull();
   });
 });

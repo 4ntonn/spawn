@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { runInNewContext } from "node:vm";
 import { canonical, hash, noSecrets, publicErrorFields, remoteDomainError } from "../src/common";
 
 describe("common.ts guards", () => {
@@ -219,6 +220,7 @@ describe("common.ts guards", () => {
     expect(canonical(new Boolean(true))).toBe("true");
     expect(canonical(new Boolean(false))).toBe("false");
     expect(canonical(new String("hi"))).toBe('"hi"');
+    expect(() => canonical(Object(1n))).toThrow(TypeError);
     expect(hash({ n: new Number(42) })).toBe(hash({ n: 42 }));
 
     const cyclicToJson: Record<string, unknown> = {};
@@ -236,4 +238,30 @@ describe("common.ts guards", () => {
     expect(noSecrets("passwd: short")).toBe(true);
     expect(noSecrets("passwd is required in the config")).toBe(true);
   });
+
+  it("noSecrets refuses an unlabeled Slack token, which has no secret label", () => {
+    expect(noSecrets(`use xoxb-${"1".repeat(12)}-${"a1".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use xoxp-${"2".repeat(12)}-${"b2".repeat(12)} here`)).toBe(false);
+    expect(noSecrets(`use xapp-1-${"A1".repeat(6)}-${"3".repeat(12)}-${"c3".repeat(16)} here`)).toBe(false);
+    expect(noSecrets(`use xoxe.xoxb-1-${"d4".repeat(16)} here`)).toBe(false);
+    expect(noSecrets(`use xoxe-1-${"e5".repeat(16)} here`)).toBe(false);
+    // Short suffixes and prose mentioning a prefix are not a credential shape.
+    expect(noSecrets("xoxb-short and xapp-1 ids")).toBe(true);
+    expect(noSecrets("ordinary text about Slack bot tokens")).toBe(true);
+  });
+});
+
+
+it("canonical rejects native BigInt wrappers across realms without trusting valueOf", () => {
+  const overridden = Object(1n);
+  overridden.valueOf = () => 1;
+  for (const value of [Object(1n), overridden, runInNewContext("Object(1n)")]) {
+    expect(() => JSON.stringify(value)).toThrow(TypeError);
+    expect(() => canonical(value)).toThrow(TypeError);
+    expect(() => canonical({ nested: value })).toThrow(TypeError);
+  }
+  const impostor = Object.create(BigInt.prototype);
+  expect(canonical(impostor)).toBe(JSON.stringify(impostor));
+  const serializable = Object.assign(Object(1n), { toJSON: () => "1" });
+  expect(canonical(serializable)).toBe(JSON.stringify(serializable));
 });

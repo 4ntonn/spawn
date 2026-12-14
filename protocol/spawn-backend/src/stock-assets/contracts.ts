@@ -210,6 +210,11 @@ export function stockControlProfileProblem(
     profile.confidential_transfer_auto_approve_new_accounts === null
   )
     return "STOCK_CONFIDENTIAL_CONTROL_UNAVAILABLE";
+  if (
+    profile.extensions.includes("PermanentDelegate") &&
+    profile.permanent_delegate === null
+  )
+    return "STOCK_PERMANENT_DELEGATE_UNAVAILABLE";
   return null;
 }
 export const stockMintControlProfileSchema =
