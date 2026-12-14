@@ -209,6 +209,14 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // chargeCosts skips the failed-attempt kind for held/filled
+  // attempts and charges the native kind only on a fill, where
+  // fill() also adds the venue charge.
+  if (attempt.charges.some(charge =>
+    (charge.kind === "failed_attempt" &&
+      attempt.outcome !== "no_fill" && attempt.outcome !== "refused") ||
+    ((charge.kind === "native" || charge.kind === "venue") &&
+      attempt.outcome !== "filled"))) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
