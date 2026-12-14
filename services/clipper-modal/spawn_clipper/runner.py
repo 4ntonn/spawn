@@ -600,37 +600,44 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
         width = frame["width"]
         height = frame["height"]
         for clip in clips:
-            midpoint = (clip["in_ms"] + clip["out_ms"]) / 2000
-            capture.set(cv2.CAP_PROP_POS_FRAMES, int(midpoint * fps))
-            ok, image = capture.read()
-            if not ok:
+            try:
+                midpoint = (clip["in_ms"] + clip["out_ms"]) / 2000
+                capture.set(cv2.CAP_PROP_POS_FRAMES, int(midpoint * fps))
+                ok, image = capture.read()
+                if not ok:
+                    continue
+                candidates = main.detect_face_candidates(image) or []
+                if not candidates:
+                    continue
+                box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
+                x, y, w, h = box
+                # Clamp the box as an interval, not origin and size separately:
+                # a face half out of the left edge (x=-0.1, w=0.2) clamped
+                # per-field became x=0, width=0.2, shifting its centre from the
+                # edge to 0.1 and dragging the crop with it. The visible part
+                # is x=0, width=0.1, centred where the face actually is.
+                left = max(0, min(width, x))
+                right = max(left, min(width, x + w))
+                top = max(0, min(height, y))
+                bottom = max(top, min(height, y + h))
+                if right <= left or bottom <= top:
+                    continue
+                track = {
+                    "t_ms": int((clip["in_ms"] + clip["out_ms"]) / 2),
+                    "x": left / width,
+                    "y": top / height,
+                    "width": (right - left) / width,
+                    "height": (bottom - top) / height,
+                }
+                clip["face_track"] = [track]
+                if clip["aspect"] == "9:16":
+                    clip["crop"] = _crop_around(track, width * sample_aspect / height)
+            except Exception:
+                # Best-effort is per clip: one clip's failed sample (a
+                # detector error, a malformed candidate box, a seek/read
+                # failure) keeps its fallback crop and must not strip
+                # face tracks from every later clip in the suggestion.
                 continue
-            candidates = main.detect_face_candidates(image) or []
-            if not candidates:
-                continue
-            box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
-            x, y, w, h = box
-            # Clamp the box as an interval, not origin and size separately:
-            # a face half out of the left edge (x=-0.1, w=0.2) clamped
-            # per-field became x=0, width=0.2, shifting its centre from the
-            # edge to 0.1 and dragging the crop with it. The visible part
-            # is x=0, width=0.1, centred where the face actually is.
-            left = max(0, min(width, x))
-            right = max(left, min(width, x + w))
-            top = max(0, min(height, y))
-            bottom = max(top, min(height, y + h))
-            if right <= left or bottom <= top:
-                continue
-            track = {
-                "t_ms": int((clip["in_ms"] + clip["out_ms"]) / 2),
-                "x": left / width,
-                "y": top / height,
-                "width": (right - left) / width,
-                "height": (bottom - top) / height,
-            }
-            clip["face_track"] = [track]
-            if clip["aspect"] == "9:16":
-                clip["crop"] = _crop_around(track, width * sample_aspect / height)
     except Exception:
         return
     finally:
