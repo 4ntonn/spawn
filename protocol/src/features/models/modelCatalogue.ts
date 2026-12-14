@@ -25,15 +25,26 @@ const modelSchema = z
     context_length: z.number().int().nonnegative().nullable(),
     expiration_date: z.union([z.iso.date(), z.iso.datetime()]).nullable().optional(),
     architecture: z.object({
-      input_modalities: z.array(visibleCatalogueString),
+      input_modalities: z
+        .array(visibleCatalogueString)
+        .refine(
+          (modalities) => new Set(modalities).size === modalities.length,
+          "Duplicate input modality",
+        ),
       output_modalities: z.array(z.string()),
       tokenizer: visibleCatalogueString.optional(),
     }),
     pricing: z.record(z.string(), z.unknown()),
-    supported_parameters: z.array(visibleCatalogueString),
+    supported_parameters: z
+      .array(visibleCatalogueString)
+      .refine(
+        (parameters) => new Set(parameters).size === parameters.length,
+        "Duplicate supported parameter",
+      ),
   })
   .superRefine((model, context) => {
     if (
+      !hasVisibleLabel(projectedOfficialName(model.name)) ||
       model.display.name !== projectedOfficialName(model.name) ||
       model.display.model_selection_id !== model.id ||
       JSON.stringify([...model.display.output_modalities].sort()) !==
