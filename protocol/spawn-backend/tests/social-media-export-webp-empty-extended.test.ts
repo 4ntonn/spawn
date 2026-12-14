@@ -60,6 +60,20 @@ describe("WebP empty extended chunks", () => {
       });
   });
 
+  it("accepts ALPH headers naming a defined alpha encoding", () => {
+    for (const alph of [[0, 0], [0x0c, 0], [0x10, 0], [0x01, 0x2f, 0]])
+      expect(
+        inspectGeneratedMediaBytes(webp(vp8x(ALPHA), chunk("ALPH", alph), vp8())),
+      ).toMatchObject({ mime_type: "image/webp", width: 1, height: 1 });
+  });
+
+  it("rejects an ALPH header or raw plane no decoder can read", () => {
+    for (const alph of [[0x40, 0], [0x02, 0], [0x20, 0], [0], [0, 0, 0], [1]])
+      expect(() =>
+        inspectGeneratedMediaBytes(webp(vp8x(ALPHA), chunk("ALPH", alph), vp8())),
+      ).toThrow(SocialMediaError);
+  });
+
   it("rejects a flag backed only by a zero-length chunk", () => {
     for (const bytes of [
       // Alpha declared, but the ALPH chunk holds not even its header byte.
