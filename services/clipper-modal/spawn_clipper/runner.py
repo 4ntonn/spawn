@@ -270,6 +270,22 @@ def _refused_transcript_text(text: str) -> bool:
     )
 
 
+def _refused_language_label(language: str) -> bool:
+    """The v2 language guard (transcript.py), mirrored for the legacy
+    fallback. The language is an identifier-like label: beyond the
+    caption refused set, the line/paragraph separators split it like a
+    newline, the blank fillers and the combining grapheme joiner render
+    blank, and every Cf character except ZWNJ/ZWJ (which real scripts
+    need) makes distinct labels render as the same label.
+    """
+    return _refused_transcript_text(language) or any(
+        ord(char) < 0x20
+        or char in "\u2028\u2029\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u034f"
+        or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
+        for char in language
+    )
+
+
 def _transcript(raw: object, duration_ms: int) -> dict:
     payload = raw if isinstance(raw, dict) else {}
     raw_segments = payload.get("segments")
@@ -296,9 +312,7 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # planning downstream assumes it is.
     segments.sort(key=lambda segment: (segment["start_ms"], segment["end_ms"]))
     language = str(payload.get("language") or "unknown").strip()[:32]
-    if not language or not has_visible_text(language) or _refused_transcript_text(language) or any(
-        ord(char) < 0x20 for char in language
-    ):
+    if not language or not has_visible_text(language) or _refused_language_label(language):
         language = "unknown"
     return {"language": language, "segments": segments[:512]}
 

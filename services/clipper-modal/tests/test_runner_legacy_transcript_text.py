@@ -50,6 +50,37 @@ class LegacyTranscriptTextTest(unittest.TestCase):
                 result = _transcript({"language": language, "segments": []}, 30_000)
                 self.assertEqual(result["language"], "unknown")
 
+    def test_v2_language_guard_spellings_fall_back_to_unknown(self):
+        # The v2 language guard (transcript.py) also refuses the
+        # line/paragraph separators, the blank fillers, the combining
+        # grapheme joiner, and every Cf character except ZWNJ/ZWJ:
+        # embedded, they make distinct labels render as the same label.
+        for language in (
+            "en\u2028x",
+            "en\u2029x",
+            "e\u200bn",
+            "en\ufeff",
+            "e\u2800n",
+            "e\u115fn",
+            "e\u1160n",
+            "e\u17b4n",
+            "e\u17b5n",
+            "e\u3164n",
+            "e\uffa0n",
+            "e\u034fn",
+        ):
+            with self.subTest(language=language):
+                result = _transcript({"language": language, "segments": []}, 30_000)
+                self.assertEqual(result["language"], "unknown")
+
+    def test_zwnj_zwj_language_label_is_retained(self):
+        # ZWNJ/ZWJ stay allowed, exactly as in the v2 guard: real
+        # scripts need them inside a visible label.
+        for language in ("fa\u200c", "fa\u200d"):
+            with self.subTest(language=language):
+                result = _transcript({"language": language, "segments": []}, 30_000)
+                self.assertEqual(result["language"], language)
+
     def test_clean_transcript_is_unchanged(self):
         raw = {
             "language": "en",
