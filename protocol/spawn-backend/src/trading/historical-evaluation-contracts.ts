@@ -254,10 +254,12 @@ export const historicalCellSchema = z.object({
   if (!cell.attempts.every((attempt, index) => attempt.index === index))
     return false;
   // advanceCell consumes the split decisions in schedule order (each
-  // strictly after the previous plus the label horizon), so a cell
-  // whose attempts run backwards or share a decision time is forged.
+  // strictly after the previous plus the label horizon, itself at
+  // least 2000ms in every registration), so a cell whose attempts
+  // run backwards, share a decision time, or sit inside the minimum
+  // label horizon of the previous decision is forged.
   if (!cell.attempts.every((attempt, index) => index === 0 ||
-    attempt.decision_at_ms > cell.attempts[index - 1].decision_at_ms))
+    attempt.decision_at_ms > cell.attempts[index - 1].decision_at_ms + 2000))
     return false;
   if (cell.attempts.length &&
     JSON.stringify(cell.balances) !==
