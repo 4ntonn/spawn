@@ -211,6 +211,30 @@ test("the pre-registered claude client is left to the host", async () => {
   assert.equal(calls.length, 0);
 });
 
+test("non-normalized spellings of the CIMD client_id are refused, not left to the host", async () => {
+  // Only the exact published URLs are allowed and URL variants are refused
+  // before any fetch (README). A spelling new URL() normalizes onto the
+  // hosted ID is not the pre-registered `claude` client, so returning null
+  // would hand a CIMD-shaped ID to the host path unchecked instead of the
+  // non-redirectable invalid_client checkClientIdUrl already raises.
+  const calls = [];
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({}, calls) });
+  for (const id of [
+    "HTTPS://claude.ai/oauth/mcp-oauth-client-metadata",
+    " https://claude.ai/oauth/mcp-oauth-client-metadata",
+    "https:\\\\claude.ai/oauth/mcp-oauth-client-metadata",
+    "http://claude.ai/oauth/mcp-oauth-client-metadata",
+  ]) {
+    const err = await oauth.validateAuthorizeRequest(authorizeParams({ client_id: id })).catch((e) => e);
+    assert.equal(err.code, "invalid_client", id);
+    assert.equal(err.redirectable, false, id);
+    await rejects(oauth.validateTokenClient({ client_id: id, grant_type: "authorization_code" }), "invalid_client");
+  }
+  assert.equal(calls.length, 0);
+  // The pre-registered client still goes to the host untouched.
+  assert.equal(await oauth.validateAuthorizeRequest(authorizeParams({ client_id: "claude" })), null);
+});
+
 test("missing scope defaults to the 15; markets, Bull and commission scopes are refused", async () => {
   const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
   const params = authorizeParams();

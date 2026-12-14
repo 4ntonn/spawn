@@ -489,7 +489,20 @@ export function createClaudeOAuth(config = {}) {
 
   /** True when client_id is a URL to resolve as a CIMD, not a registered ID like `claude`. */
   function isMetadataClientId(clientId) {
-    return typeof clientId === "string" && clientId.startsWith("https://");
+    if (typeof clientId !== "string") return false;
+    // Gate on the parsed URL, not a literal "https://" prefix: spellings
+    // the URL parser normalizes onto a CIMD URL (uppercase scheme,
+    // surrounding whitespace, backslashes, http) are URL variants the
+    // README refuses before any fetch, not the pre-registered `claude`
+    // client. Routing them into checkClientIdUrl raises the
+    // non-redirectable invalid_client there instead of returning null
+    // and handing a CIMD-shaped ID to the host path unchecked.
+    try {
+      const { protocol } = new URL(clientId);
+      return protocol === "https:" || protocol === "http:";
+    } catch {
+      return false;
+    }
   }
 
   function checkClientIdUrl(clientId) {
