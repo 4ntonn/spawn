@@ -271,6 +271,51 @@ export function parseCreationDraft(value: unknown): CreationDraft {
 export function exportCreationDraft(value: unknown): string {
   return canonical(parseCreationDraft(value));
 }
+
+function parseCreationJson(json: string): unknown {
+  const value: unknown = JSON.parse(json);
+  const stack: { object: boolean; keys: Set<string>; expectingKey: boolean }[] =
+    [];
+  let i = 0;
+  while (i < json.length) {
+    const ch = json[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < json.length) {
+        if (json.charCodeAt(j) === 92) {
+          j += 2;
+          continue;
+        }
+        if (json[j] === '"') break;
+        j++;
+      }
+      const top = stack.at(-1);
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(json.slice(i, j + 1)) as string;
+        if (top.keys.has(key)) {
+          throw new CreationValidationError("INVALID_CREATION_JSON");
+        }
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = j + 1;
+      continue;
+    }
+    if (ch === "{") {
+      stack.push({ object: true, keys: new Set(), expectingKey: true });
+    } else if (ch === "[") {
+      stack.push({ object: false, keys: new Set(), expectingKey: false });
+    } else if (ch === "}" || ch === "]") {
+      stack.pop();
+    } else if (ch === ",") {
+      const top = stack.at(-1);
+      if (top?.object) top.expectingKey = true;
+    }
+    i++;
+  }
+  return value;
+}
+
 export function importCreationDraft(json: string): CreationDraft {
   check(
     utf8Bytes(json) <= CREATION_PACKAGE_MAX_BYTES,
@@ -278,7 +323,7 @@ export function importCreationDraft(json: string): CreationDraft {
   );
   let value: unknown;
   try {
-    value = JSON.parse(json);
+    value = parseCreationJson(json);
   } catch {
     throw new CreationValidationError("INVALID_CREATION_JSON");
   }
