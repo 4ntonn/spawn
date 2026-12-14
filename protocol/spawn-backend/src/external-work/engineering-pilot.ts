@@ -63,11 +63,11 @@ export function matchesPilotSeat(
     samePilotOwner(seat, person)
   );
 }
-export const pilotExecutorScopes = [
+export const pilotExecutorScopes = Object.freeze([
   "rooms:read_selected",
   "jobs:read_assigned",
   "jobs:accept",
   "jobs:progress",
   "jobs:submit",
   "artifacts:write_job",
-];
+] as const);
