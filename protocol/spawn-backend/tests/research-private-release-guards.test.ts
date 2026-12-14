@@ -137,4 +137,66 @@ describe("research-private-release clock and offer guards", () => {
       db.close();
     }
   });
+
+  it("fails closed on zero or throwing clocks in PrivateResearchDestination and PrivateResearchSource", async () => {
+    const db = new DatabaseSync(":memory:");
+    const sql = { exec: (q: string, ...p: unknown[]) => db.prepare(q).all(...(p as never[])) };
+    try {
+      const { offer } = makeOffer(50_000);
+      const zeroDest = new PrivateResearchDestination(sql, hash, makePorts(), () => 0);
+      expect(() => zeroDest.accept(offer, "owner-b")).toThrow("PRIVATE_RELEASE_EXPIRED");
+      expect(() => zeroDest.purge(offer.recipient, "owner-b")).toThrow("PRIVATE_RELEASE_EXPIRED");
+
+      const throwingDest = new PrivateResearchDestination(sql, hash, makePorts(), () => {
+        throw new Error("clock unavailable");
+      });
+      expect(() => throwingDest.accept(offer, "owner-b")).toThrow("PRIVATE_RELEASE_EXPIRED");
+      expect(() => throwingDest.purge(offer.recipient, "owner-b")).toThrow("PRIVATE_RELEASE_EXPIRED");
+
+      const makeSource = (clock: () => number) =>
+        new PrivateResearchSource(
+          sql,
+          hash,
+          {
+            ...makePorts(),
+            selectionPhase: (_sub: unknown, _o: unknown, fn: (rec: unknown, text: string) => unknown) =>
+              fn(
+                {
+                  selection_id: offer.selection_id,
+                  approval_sha256: offer.approval_sha256,
+                  record_sha256: offer.record_sha256,
+                  source: { owner_id: "owner-a", project_id: "proj-a", room_id: "room-a" },
+                  approval: {
+                    recipient: offer.recipient,
+                    assignment: offer.assignment,
+                    purpose: offer.purpose,
+                    expires_at_ms: offer.expires_at_ms,
+                  },
+                  source_pin: {
+                    room_revision: 1,
+                    sha256: offer.source_sha256,
+                    size_bytes: offer.size_bytes,
+                  },
+                },
+                "selected private finding",
+              ),
+            remote: {
+              permit: async () => {
+                throw new Error("should not reach remote.permit on invalid clock");
+              },
+            },
+          },
+          clock,
+        );
+
+      await expect(makeSource(() => 0).send(offer, "owner-a")).rejects.toThrow("PRIVATE_RELEASE_EXPIRED");
+      await expect(
+        makeSource(() => {
+          throw new Error("clock unavailable");
+        }).send(offer, "owner-a"),
+      ).rejects.toThrow("PRIVATE_RELEASE_EXPIRED");
+    } finally {
+      db.close();
+    }
+  });
 });
