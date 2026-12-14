@@ -282,3 +282,49 @@ describe("researchGitConsent command and selection canonicalization guards", () 
     }
   });
 });
+
+describe("researchGitConsent revoke before any offer/accept", () => {
+  it("commits a tombstone so a later offer/accept cannot revive the selection", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      // Neither side has offered/accepted yet: the denial must still be
+      // committed (the cross-workspace caller bypasses the active/side
+      // checks for revoke and retries the same cleanup on repeat).
+      const revoked = researchGitConsent(ctx, { operation: "revoke", spec: validSpec });
+      expect(revoked.state).toBe("revoked");
+      expect(revoked.recipient).toEqual(validSpec.recipient);
+      expect(revoked.expires_at_ms).toBe(validSpec.expires_at_ms);
+
+      // Repeating the revoke is idempotent and returns the same ref.
+      const again = researchGitConsent(ctx, { operation: "revoke", spec: validSpec });
+      expect(again).toEqual(revoked);
+
+      // The tombstone blocks a later offer (author) and accept (recipient).
+      expect(() =>
+        researchGitConsent(ctx, { operation: "offer", spec: validSpec }),
+      ).toThrow("RESEARCH_GIT_REVOKED");
+      const recipientCtx = {
+        ...ctx,
+        principal: { owner_id: "owner-b", project_id: "proj-b" },
+      };
+      expect(() =>
+        researchGitConsent(recipientCtx, { operation: "accept", spec: validSpec }),
+      ).toThrow("RESEARCH_GIT_REVOKED");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("still rejects a revoke naming a different selection than the tombstone", () => {
+    const { db, ctx, validSpec } = makeContext();
+    try {
+      researchGitConsent(ctx, { operation: "revoke", spec: validSpec });
+      const otherSpec = { ...validSpec, candidate_sha256: sha256Hex("cand-2") };
+      expect(() =>
+        researchGitConsent(ctx, { operation: "revoke", spec: otherSpec }),
+      ).toThrow("RESEARCH_GIT_SELECTION");
+    } finally {
+      db.close();
+    }
+  });
+});
