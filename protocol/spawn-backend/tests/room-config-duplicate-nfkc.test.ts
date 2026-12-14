@@ -109,6 +109,66 @@ describe("room config duplicate keys fold compatibility spellings", () => {
         }).success,
       ).toBe(true);
     }
+    // Superscript modifier letters keep their position, circled zero
+    // is a whole digit in a mixed number, and an ignored joiner
+    // between the whole digit and the fraction does not move the
+    // boundary — in questions, shot ids and the retained-room reader.
+    const scriptQuestions = [
+      "What is A\u1d40?",
+      "What is AT?",
+      "What is x\u1d4f?",
+      "What is xk?",
+      "After 1\u24ea\u00BD hours?",
+      "After 101/2 hours?",
+      "After 1\u034f\u00BD hours?",
+      "After 11/2 hours?",
+    ];
+    expect(
+      config.safeParse({
+        kind: "research",
+        questions: scriptQuestions,
+        citation_policy: "provided_sources_only",
+      }).success,
+    ).toBe(true);
+    expect(
+      config.safeParse({
+        kind: "research",
+        questions: ["After 1\u24ea\u00BD hours?", "After 10\u00BD hours?"],
+        citation_policy: "provided_sources_only",
+      }).success,
+    ).toBe(false);
+    expect(
+      config.safeParse({
+        kind: "research",
+        questions: ["After 1\u034f\u00BD hours?", "After 1\u00BD hours?"],
+        citation_policy: "provided_sources_only",
+      }).success,
+    ).toBe(false);
+    expect(
+      room.safeParse({
+        room_id: "room-1",
+        project_id: "proj-1",
+        revision: 3,
+        kind: "research",
+        name: "Retained room",
+        description: "",
+        visibility: "private",
+        brief: "",
+        config: {
+          kind: "research",
+          questions: scriptQuestions,
+          citation_policy: "provided_sources_only",
+        },
+        roles: [],
+        context: [],
+        linked_tasks: [],
+        artifacts: [],
+        capabilities: [],
+        session: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      }).success,
+    ).toBe(true);
     for (const questions of [
       ["Part 1\u22152?", "Part 1/2?"],
       ["Includes methodology?", "Incl\ufeffudes methodology?"],

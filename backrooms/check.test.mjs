@@ -562,6 +562,49 @@ test("duplicate keys respelled with compatibility characters are one key", () =>
       [],
     );
   }
+  // Superscript modifier letters keep their position (A\u1d40 transpose
+  // is not AT, x\u1d4f is not xk), circled zero is a whole digit in a
+  // mixed number (1\u24ea\u00BD is 10\u00BD, not 101/2), and an ignored
+  // joiner between the whole digit and the fraction does not move the
+  // boundary.
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["What is A\u1d40?", "What is AT?", "What is x\u1d4f?", "What is xk?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  assert.ok(
+    checkTemplate(
+      researchTemplate(["After 1\u24ea\u00BD hours?", "After 10\u00BD hours?"]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes("without duplicates")),
+  );
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["After 1\u24ea\u00BD hours?", "After 101/2 hours?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  assert.ok(
+    checkTemplate(
+      researchTemplate(["After 1\u034f\u00BD hours?", "After 1\u00BD hours?"]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes("without duplicates")),
+  );
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["After 1\u034f\u00BD hours?", "After 11/2 hours?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
   // The division slash U+2215 reads as the plain slash, and a
   // word-internal U+FEFF/U+034F renders as nothing.
   for (const pair of [
