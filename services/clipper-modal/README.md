@@ -71,7 +71,7 @@ Headers: `x-spawn-timestamp` (unix seconds) and `x-spawn-signature`. Skew is fiv
 
 - `POST /v1/jobs` — body below, response `202`
 - `GET /v1/jobs/{job_id}` — `queued`, `running`, `succeeded`, `failed`, or `not_found`
-- `POST /v1/jobs/{job_id}/cancel` — marks the row failed. It does not enqueue another input.
+- `POST /v1/jobs/{job_id}/cancel` — marks the row failed and cancels the Modal call. It does not enqueue another input.
 - `POST /v1/imports` — `{job_id: "srcimport_…", source_url, put_url, max_bytes, max_duration_ms}`, response `202`. A repeated `job_id` never fetches the link again.
 - `GET /v1/imports/{job_id}` — `queued`, `running`, `succeeded` (with `sha256`, `bytes`, `duration_ms`, `mime_type`), `failed` (with an `IMPORT_*` code), or `not_found`
 - `POST /v1/imports/{job_id}/cancel` — marks the row failed and cancels the Modal call

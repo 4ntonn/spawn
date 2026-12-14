@@ -311,7 +311,7 @@ def _cancel_import(job_id: str) -> tuple[dict, bool]:
     return _import_view(job_id), won
 
 
-def _request_import_stop(call_id: str) -> None:
+def _request_call_stop(call_id: str) -> None:
     # This may also run from the create route if cancel won before the
     # call ID was published. Both requests stop the same invocation;
     # an already stopped/finished call needs no successful response.
@@ -451,6 +451,24 @@ def _cancel_job(job_id: str) -> dict | None:
     return _view(job_id)
 
 
+def _publish_job_call(job_id: str, call_id: str) -> dict:
+    """Record the spawned GPU call beside its row and return the view.
+
+    Kept beside the row, as imports keep theirs, so a fast worker's state
+    write is never overwritten here and the cancel route can stop the
+    invocation instead of only marking the row while the GPU worker runs
+    on to its timeout. Publishing before reading the view closes the
+    race with a concurrent cancel: if the cancellation already landed,
+    this route stops the call it just spawned; if it lands afterwards,
+    the cancel route finds the published call id and stops it there.
+    """
+    jobs[f"call:{job_id}"] = call_id
+    view = _view(job_id)
+    if view["state"] == "failed" and view["error"] == "CANCELLED":
+        _request_call_stop(call_id)
+    return view
+
+
 @app.function(
     image=web_image,
     timeout=30,
@@ -496,7 +514,7 @@ def api():
             # Same SPAWN job id is already queued or finished. Do not start another GPU run.
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
         try:
-            process.spawn(payload)
+            call = process.spawn(payload)
         except Exception:
             if not _cancelled(jobs, payload["job_id"]):
                 latest = jobs.get(payload["job_id"]) or {}
@@ -508,7 +526,7 @@ def api():
                         "error": "CLIP_SPAWN_FAILED",
                     }
             raise
-        return JSONResponse(_view(payload["job_id"]), status_code=202)
+        return JSONResponse(_publish_job_call(payload["job_id"], call.object_id), status_code=202)
 
     @web.post("/v1/renders")
     async def render(request: Request):
@@ -529,7 +547,7 @@ def api():
         if not claimed:
             return JSONResponse({**_view(payload["job_id"]), "duplicate": True}, status_code=202)
         try:
-            process_render.spawn(payload)
+            call = process_render.spawn(payload)
         except Exception:
             if not _cancelled(jobs, payload["job_id"]):
                 latest = jobs.get(payload["job_id"]) or {}
@@ -542,7 +560,7 @@ def api():
                         "error": "CLIP_SPAWN_FAILED",
                     }
             raise
-        return JSONResponse(_view(payload["job_id"]), status_code=202)
+        return JSONResponse(_publish_job_call(payload["job_id"], call.object_id), status_code=202)
 
     @web.post("/v1/imports")
     async def create_import(request: Request):
@@ -569,7 +587,7 @@ def api():
         imports[f"call:{payload['job_id']}"] = call.object_id
         view = _import_view(payload["job_id"])
         if view["state"] == "failed" and view["error"] == "CANCELLED":
-            _request_import_stop(call.object_id)
+            _request_call_stop(call.object_id)
         return JSONResponse(view, status_code=202)
 
     @web.get("/v1/imports/{job_id}")
@@ -594,7 +612,7 @@ def api():
         if won:
             call_id = imports.get(f"call:{job_id}")
             if call_id:
-                _request_import_stop(call_id)
+                _request_call_stop(call_id)
         if view["state"] == "not_found":
             return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
         return JSONResponse(view, status_code=200)
@@ -620,6 +638,15 @@ def api():
         view = _cancel_job(job_id)
         if view is None:
             return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
+        if view["state"] == "failed" and view["error"] == "CANCELLED":
+            # Stop the GPU invocation too, as the import cancel does: marking
+            # the row alone left the worker running to its timeout, holding
+            # the single-container queue and uploading a result nobody wants.
+            # A repeat cancel retries the best-effort stop; a finished job's
+            # view is not CANCELLED, so its call is never stopped here.
+            call_id = jobs.get(f"call:{job_id}")
+            if call_id:
+                _request_call_stop(call_id)
         return JSONResponse(view, status_code=200)
 
     return web
