@@ -328,6 +328,12 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
+  // Balances carry forward keyed by asset and rows are never
+  // dropped: each attempt keeps every asset the previous carried.
+  if (!cell.attempts.every((attempt, index) => index === 0 ||
+    cell.attempts[index - 1].balances.every(balance =>
+      attempt.balances.some(value => value.asset_id === balance.asset_id))))
+    return false;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
       cell.partition_input_hash === null && cell.initial_equity === null;
