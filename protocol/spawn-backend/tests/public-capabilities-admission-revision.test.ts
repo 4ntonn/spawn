@@ -17,14 +17,14 @@ const principal: ExternalPrincipal = {
   scopes: [], room_ids: [], job_ids: [], expires_at_ms: 4102444800000,
 };
 
-function mount(availability: string, admission_revision: number | null) {
+function mount(availability: string, admission_revision: number | null, extra: object = {}) {
   const page = {
     schema_version: "spawn.public-capabilities.v1",
     items: [{
       room_id: "room_owner", name: "Public room", manifest_sha256: null,
       campus_id: null, archetype: null, declared_capabilities: [], skills: [],
       services: [], verified_portfolio_count: 0, availability, admission_revision,
-      commission: "unavailable", authorizes_charge: false,
+      commission: "unavailable", authorizes_charge: false, ...extra,
     }],
     next_cursor: null,
   };
@@ -54,6 +54,27 @@ describe("public capability availability and admission revision", () => {
     });
     await expect(mount("unavailable", null)()).resolves.toMatchObject({
       structuredContent: { data: { items: [{ availability: "unavailable", admission_revision: null }] } },
+    });
+  });
+
+  it("refuses a quote-required room with no manifest or service behind the quote", async () => {
+    await expect(mount("unavailable", null, { commission: "quote_required" })()).rejects.toThrow();
+  });
+
+  it("keeps a quote-required room naming its manifest, capabilities, skills and services", async () => {
+    await expect(mount("unavailable", null, {
+      commission: "quote_required",
+      manifest_sha256: "a".repeat(64),
+      campus_id: "C01",
+      archetype: "research",
+      declared_capabilities: ["research.cited_findings"],
+      skills: [{ skill_id: "research", version: 1, service_id: "inquiry" }],
+      services: [{
+        service_id: "inquiry", title: "Inquiry", base_price_micro_usd: "100",
+        currency: "USDC", terms: "planning_defaults",
+      }],
+    })()).resolves.toMatchObject({
+      structuredContent: { data: { items: [{ commission: "quote_required" }] } },
     });
   });
 });
