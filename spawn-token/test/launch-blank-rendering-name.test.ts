@@ -7,6 +7,8 @@ import { input,rpc,clock } from './fixtures.js';
 // name or symbol made only of the other characters that render as nothing:
 // the U+200C/U+200D joiners, U+00AD, U+034F, U+FE0F, the Braille blank
 // U+2800 and the Hangul fillers. The token would launch with a blank name.
+// Lone Mn/Me combining marks (U+0301, U+20D0) are the same: with no base
+// character to render on, a name or symbol of only marks displays blank.
 const blank:[string,string][]=[
  ['Hangul filler U+3164','ㅤ'],
  ['Hangul filler U+115F','ᅟ'],
@@ -15,6 +17,9 @@ const blank:[string,string][]=[
  ['joiners U+200C U+200D','\u200c\u200d'],
  ['soft hyphen and grapheme joiner','­͏'],
  ['variation selector U+FE0F','️'],
+ ['lone combining acute U+0301','\u0301'],
+ ['lone combining mark U+20D0','\u20d0'],
+ ['lone combining marks U+0301 U+20D0','\u0301\u20d0'],
 ];
 const metadata={name:'SPAWN Archivist',symbol:'SPWN',description:'Fictional archivist',image:'https://assets.example.org/image.png',showName:true,createdOn:'https://spawn.example.org'};
 
@@ -41,6 +46,8 @@ describe('a new launch needs a visible token name and symbol',()=>{
   const launch=await prepareLaunch({...input,name,symbol},rpc(),clock);
   await expect(validatePreparedLaunch(launch)).resolves.toBeUndefined();
   expect(validatePublicMetadata({...metadata,name,symbol}).name).toBe(name);
+  // A combining mark on a visible base is real text, not a blank name.
+  expect(validatePublicMetadata({...metadata,name:'Cafe\u0301',symbol:'E\u20d0'}).name).toBe('Cafe\u0301');
  });
 
  it('validatePreparedLaunch still reads a launch prepared before the rule',async()=>{

@@ -48,7 +48,13 @@ export function validateText(value: unknown, maxBytes: number, code: string, { z
 // so they survived this strip set: a description made only of them passed
 // requireVisibleText yet displays blank. Same gap mods/check.mjs and
 // backrooms/check.mjs closed for their visible-text rules.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
+// Mn/Me combining marks are the same: a lone mark (U+0301, U+20D0) has no
+// base character to render on, so a name, symbol or description made only
+// of marks passed requireVisibleText yet displays blank. Stripping marks
+// from the validation copy leaves the base letters of real text standing,
+// the lone-mark rule backrooms/check.mjs and the clipper caption guard
+// apply.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu;
 export function requireVisibleText(value: string, code: string): void {
   requireCondition(value.replace(BLANK_RENDERING, '').trim().length > 0, code);
 }
