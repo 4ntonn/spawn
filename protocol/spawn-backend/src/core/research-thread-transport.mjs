@@ -92,13 +92,16 @@ export class ResearchThreadTransport {
     return this.#packet(raw);
   }
   #receipt(p) { return {delivery_id:p.delivery_id,envelope_sha256:p.envelope_sha256}; }
+  #threadBody(text) {
+    let t;
+    try { t=JSON.parse(text); } catch { throw new Error('RESEARCH_THREAD_CORRUPT'); }
+    require(t!==null && typeof t==='object' && !Array.isArray(t),'RESEARCH_THREAD_CORRUPT');
+    return t;
+  }
   #getThread(id) {
     const r=this.#one('SELECT body FROM research_thread_v1 WHERE ns=? AND thread=?',this.#ns,id);
     if(!r) return null;
-    let t;
-    try { t=JSON.parse(r.body); } catch { throw new Error('RESEARCH_THREAD_CORRUPT'); }
-    require(t!==null && typeof t==='object' && !Array.isArray(t),'RESEARCH_THREAD_CORRUPT');
-    return t;
+    return this.#threadBody(r.body);
   }
   append(raw,subject) {
     const e=this.#envelope(raw), h=this.#hash(this.#wire.canonicalJson(e));
@@ -128,10 +131,12 @@ export class ResearchThreadTransport {
         // Initial additive transport has no budget reservation or provider call.
         require(e.payload.budget.mode==='external_self','RESEARCH_FUNDING_NOT_MOUNTED');
         if(t.parent!==null){
-          const children=Array.from(this.#sql.exec("SELECT thread,json_extract(body,'$.state') AS state FROM research_thread_v1 WHERE ns=? AND json_extract(body,'$.parent')=? AND json_extract(body,'$.assignment.assignment_id')=?",this.#ns,t.parent,e.assignment.assignment_id));
-          const active=child=>child.state==='requested' || (child.state==='accepted' && !this.#one(
-            "SELECT id FROM research_outbox_v1 WHERE ns=? AND thread=? AND target=? AND state='delivered' AND json_extract(packet,'$.envelope.payload.kind')='candidate' LIMIT 1",
-            this.#ns,child.thread,this.#ns));
+          const children=Array.from(this.#sql.exec('SELECT thread,body FROM research_thread_v1 WHERE ns=?',this.#ns))
+            .map(row=>({thread:row.thread,body:this.#threadBody(row.body)}))
+            .filter(child=>child.body.parent===t.parent && child.body.assignment?.assignment_id===e.assignment.assignment_id);
+          const active=child=>child.body.state==='requested' || (child.body.state==='accepted' && !Array.from(this.#sql.exec(
+            "SELECT packet FROM research_outbox_v1 WHERE ns=? AND thread=? AND target=? AND state='delivered'",
+            this.#ns,child.thread,this.#ns)).some(row=>this.#stored(row.packet).envelope.payload.kind==='candidate'));
           require(children.length<3 && !children.some(active),'RESEARCH_SPECIALIST_LIMIT');
         }
       } else {
@@ -151,16 +156,18 @@ export class ResearchThreadTransport {
         if(kind==='withdraw') require(reverse,'RESEARCH_DECISION');
         if(kind==='review_request'||kind==='review'){
           require(t.purpose==='review'&&t.state==='accepted'&&e.disclosure.purpose==='review','RESEARCH_REVIEW_STATE');
-          const selected=this.#one("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='review_request' ORDER BY seq LIMIT 1",this.#ns,e.thread_id);
+          const packets=Array.from(this.#sql.exec('SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? ORDER BY seq',this.#ns,e.thread_id))
+            .map(row=>({packet:this.#stored(row.packet),state:row.state}));
+          const selected=packets.find(row=>row.packet.envelope.payload.kind==='review_request') ?? null;
           if(kind==='review_request'){
             require(forward&&!selected,'RESEARCH_REVIEW_SELECTION');
             const root=this.#one('SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND seq=1',this.#ns,e.thread_id);
             require(root?.state==='delivered'&&this.#stored(root.packet).envelope.payload.input!==null,'RESEARCH_REVIEW_SELECTION');
           }else{
-            require(reverse&&selected?.state==='delivered'&&this.#stored(selected.packet).envelope.payload.candidate_sha256===e.payload.candidate_sha256,'RESEARCH_REVIEW_SELECTION');
-            const accepted=this.#one("SELECT packet,state FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='accept' LIMIT 1",this.#ns,e.thread_id);
-            require(accepted?.state==='delivered'&&this.#wire.canonicalJson(this.#stored(accepted.packet).envelope.actor)===this.#wire.canonicalJson(e.actor),'RESEARCH_REVIEW_SELECTION');
-            require(!this.#one("SELECT id FROM research_outbox_v1 WHERE ns=? AND thread=? AND json_extract(packet,'$.envelope.payload.kind')='review' LIMIT 1",this.#ns,e.thread_id),'RESEARCH_REVIEW_SELECTION');
+            require(reverse&&selected?.state==='delivered'&&selected.packet.envelope.payload.candidate_sha256===e.payload.candidate_sha256,'RESEARCH_REVIEW_SELECTION');
+            const accepted=packets.find(row=>row.packet.envelope.payload.kind==='accept') ?? null;
+            require(accepted?.state==='delivered'&&this.#wire.canonicalJson(accepted.packet.envelope.actor)===this.#wire.canonicalJson(e.actor),'RESEARCH_REVIEW_SELECTION');
+            require(!packets.some(row=>row.packet.envelope.payload.kind==='review'),'RESEARCH_REVIEW_SELECTION');
           }
         }
       }
@@ -262,7 +269,8 @@ export class ResearchThreadTransport {
       if(old){this.#gate('receive_replay',subject,p);require(JSON.stringify(this.#stored(old.packet))===JSON.stringify(p),'RESEARCH_INBOX_CONFLICT');return this.#receipt(p);}
       this.#wire.parseEnvelope(e);
       this.#gate('receive',subject,p);require(e.expires_at_ms>this.#clock(),'RESEARCH_EXPIRED');
-      const last=this.#one("SELECT id,seq,json_extract(packet,'$.envelope.payload.kind') AS kind FROM research_inbox_v1 WHERE ns=? AND coordinator=? AND thread=? ORDER BY seq DESC LIMIT 1",this.#ns,key(p.coordinator),e.thread_id);
+      const lastRow=this.#one('SELECT id,seq,packet FROM research_inbox_v1 WHERE ns=? AND coordinator=? AND thread=? ORDER BY seq DESC LIMIT 1',this.#ns,key(p.coordinator),e.thread_id);
+      const last=lastRow?{id:lastRow.id,seq:lastRow.seq,kind:this.#stored(lastRow.packet).envelope.payload.kind}:null;
       require((last?.id??null)===p.previous_delivery_id && (!last||last.seq<e.sequence),'RESEARCH_INBOX_ORDER');
       require(!stopsWork(last?.kind),'RESEARCH_THREAD_CLOSED');
       if(this.#capacity('inbox')>=MAX_MESSAGES){
