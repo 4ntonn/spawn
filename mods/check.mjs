@@ -81,6 +81,8 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // name than the manifest was validated with, and distinct lone surrogates
   // would collide on the same replacement character.
   if (!value.isWellFormed()) errors.push(`${at}: no lone surrogates`);
+  // Noncharacters render as nothing and are reserved for internal use; U+DFFE/U+DFFF are the low surrogates of the U+FFFE/U+FFFF ending each plane.
+  if (/[\uFDD0-\uFDEF\uFFFE\uFFFF\uDFFE\uDFFF]/.test(value)) errors.push(`${at}: no Unicode noncharacters`);
   if (SECRET.some((p) => p.test(value))) errors.push(`${at}: looks like it contains a secret`);
 }
 
