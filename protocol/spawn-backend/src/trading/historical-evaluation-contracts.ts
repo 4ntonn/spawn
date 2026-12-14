@@ -209,6 +209,12 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // Achieved weight is read off the decision valuation and
+  // cluster ids come from its resolution (and later features), so
+  // either one implies decision evidence.
+  if (attempt.decision_input_hash === null &&
+    (attempt.achieved_base_weight_bps !== null ||
+      attempt.cluster_ids.length > 0)) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
