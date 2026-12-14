@@ -21,7 +21,7 @@ const authoritySchema = z.strictObject({
     ...room,
     origin_goal_id: key,
     decision_hash: digest,
-    missing: z.array(roomRoutingCapability).min(1).max(5),
+    missing: z.array(roomRoutingCapability).min(1).max(5).refine(v => new Set(v).size === v.length),
   }),
   receiver: z.strictObject({
     ...room,
@@ -32,7 +32,7 @@ const authoritySchema = z.strictObject({
     .array(
       selection.extend({
         quote_required: z.literal(true),
-        capabilities: z.array(roomRoutingCapability).min(1).max(5),
+        capabilities: z.array(roomRoutingCapability).min(1).max(5).refine(v => new Set(v).size === v.length),
       }),
     )
     .max(256),
