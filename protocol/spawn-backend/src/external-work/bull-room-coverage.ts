@@ -386,7 +386,24 @@ export async function assessBullRoomCoverage(
       };
       stages: z.infer<typeof bullServiceQualification>["stages"];
     }[] = [];
+    const seenCandidates = new Set<string>();
     for (const { room_id, offer, enrollment_revision } of candidates) {
+      // A directory page may repeat one offer (overlapping pages, a
+      // re-publication mid-census). The repeat is the same candidate, not
+      // a second qualified offer: checking it again would burn the sample
+      // budget and list the same reference twice, as with the repeated
+      // bindings deduped above.
+      const candidateKey = JSON.stringify([
+        room_id,
+        offer.card.service_id,
+        offer.service_revision,
+        enrollment_revision ?? null,
+        hash(offer.card),
+        offer.reviewer_id,
+        offer.qualification_evidence_hash,
+      ]);
+      if (seenCandidates.has(candidateKey)) continue;
+      seenCandidates.add(candidateKey);
       if (!budget.take("maxSamples")) {
         complete = false;
         break;

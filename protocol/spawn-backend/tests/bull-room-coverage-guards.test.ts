@@ -131,3 +131,73 @@ it("rejects a corrupt availability instead of silently skipping the offer", asyn
     ).rejects.toThrow("Invalid Bull discovery response");
   }
 });
+
+it("counts a repeated offer once instead of listing it twice and burning sample budget", async () => {
+  const card = {
+    schema_version: "room_service.v1" as const,
+    service_id: "service.review",
+    room_id: "room-alpha",
+    version: 1,
+    name: "Engineering review",
+    description: "One accepted compatibility report",
+    contact_public_agent_id: "public-engineer",
+    offer_id: "offer",
+    offer_version: 1,
+    agent_version: 1,
+    capability: "review",
+    input_schema: "brief_v1" as const,
+    output_schemas: ["report_v1"],
+    max_request_bytes: 1024,
+    max_run_micro_usd: "1000",
+    cancellation_terms_hash: hash("cancellation"),
+    unavailable_reason: null as string | null,
+    availability: "available" as const,
+  };
+  const qualification = {
+    schema: "bull_service_qualification.v1" as const,
+    definition_hash: validCatalogue.rooms[0].definition_hash,
+    service_card_hash: hash(card),
+    reviewer_id: "reviewer-public",
+    input_hash: hash("input"),
+    artifact_hash: hash("artifact"),
+    review_hash: hash("review"),
+    stages: [
+      {
+        id: "draft",
+        contributor: "agent" as const,
+        evidence: "text" as const,
+        receipt_hash: hash("receipt"),
+      },
+    ],
+  };
+  const offer = {
+    card,
+    service_revision: hash("revision"),
+    price_micro_usdc: "25000000",
+    currency: "USDC",
+    chain: "base",
+    turnaround_ms: 3600000,
+    reviewer_id: "reviewer-public",
+    qualification_evidence_hash: hash(qualification),
+    available_slots: 1,
+  };
+  let sampleReads = 0;
+  const reader: BullCoverageReader = {
+    bindings: async () => ["room-alpha"],
+    // Overlapping directory pages repeat the same offer.
+    page: async (_room, after) =>
+      after === ""
+        ? { offers: [offer], next_cursor: "service.review" }
+        : { offers: [offer], next_cursor: null },
+    acceptedQualification: async () => {
+      sampleReads++;
+      return qualification;
+    },
+  };
+  const report = await assessBullRoomCoverage(validCatalogue, reader);
+  expect(report.rooms[0]?.status).toBe("qualified_offer");
+  expect(report.rooms[0]?.qualified).toHaveLength(1);
+  expect(report.rooms[0]?.stages[0]?.qualification_samples).toHaveLength(1);
+  expect(sampleReads).toBe(1);
+  expect(report.census?.used.maxSamples).toBe(1);
+});
