@@ -268,6 +268,44 @@ def _coerce_ms(value: object) -> int | None:
     return int(numeric)
 
 
+def _refused_transcript_text(text: str) -> bool:
+    """Text the v2 evidence path and render admission both refuse.
+
+    Bidi overrides/isolates and non-whitespace controls can make a
+    caption display differently from the reviewed transcript, and a
+    lone surrogate cannot be encoded into the suggestion document at
+    all. The legacy path below retained all three, so its suggestion
+    carried captions its own render request would reject.
+    """
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return any(
+        (ord(char) < 0x20 and char not in "\t\n\r")
+        or 0x7F <= ord(char) <= 0x9F
+        or 0x202A <= ord(char) <= 0x202E
+        or 0x2066 <= ord(char) <= 0x2069
+        for char in text
+    )
+
+
+def _refused_language_label(language: str) -> bool:
+    """The v2 language guard (transcript.py), mirrored for the legacy
+    fallback. The language is an identifier-like label: beyond the
+    caption refused set, the line/paragraph separators split it like a
+    newline, the blank fillers and the combining grapheme joiner render
+    blank, and every Cf character except ZWNJ/ZWJ (which real scripts
+    need) makes distinct labels render as the same label.
+    """
+    return _refused_transcript_text(language) or any(
+        ord(char) < 0x20
+        or char in "\u2028\u2029\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\u034f"
+        or (unicodedata.category(char) == "Cf" and char not in "\u200c\u200d")
+        for char in language
+    )
+
+
 def _transcript(raw: object, duration_ms: int) -> dict:
     payload = raw if isinstance(raw, dict) else {}
     raw_segments = payload.get("segments")
@@ -286,7 +324,7 @@ def _transcript(raw: object, duration_ms: int) -> dict:
         text = str(segment.get("text") or "").strip()[:500]
         # Visibility is tested on the 500 characters actually retained:
         # visible text past the cut cannot rescue a blank stored caption.
-        if text and has_visible_text(text) and 0 <= start < end <= duration_ms:
+        if text and has_visible_text(text) and not _refused_transcript_text(text) and 0 <= start < end <= duration_ms:
             normalized = {"start_ms": start, "end_ms": end, "text": text}
             words = _transcript_words(segment.get("words"), start, end)
             if words:
@@ -300,8 +338,8 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # otherwise blank-rendering) label displays as nothing in the v1
     # suggestion document, so it takes the same "unknown" fallback as
     # an empty label, matching the v2 language guard in transcript.py.
-    language = str(payload.get("language") or "unknown")[:32]
-    if not has_visible_text(language):
+    language = str(payload.get("language") or "unknown").strip()[:32]
+    if not language or not has_visible_text(language) or _refused_language_label(language):
         language = "unknown"
     return {"language": language, "segments": segments[:512]}
 
@@ -321,7 +359,7 @@ def _transcript_words(raw: object, start: int, end: int) -> list[dict]:
         if word_start is None or word_end is None:
             return []
         text = word["word"].strip()
-        if not text or not has_visible_text(text) or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
+        if not text or not has_visible_text(text) or _refused_transcript_text(text) or caption_word_text_units(text) > MAX_CAPTION_WORD_TEXT or not previous_end <= word_start < word_end <= end:
             return []
         words.append({"start_ms": word_start, "end_ms": word_end, "text": text})
         previous_end = word_end
@@ -490,9 +528,12 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                         ),
                     }
                 )
-        if len(captions) >= 32:
-            break
-    return _non_overlapping_captions(captions)
+    # The 32-row cap is on the serialized track admission validates, so
+    # count it after overlapping voices merge into one row: capping the
+    # raw rows first dropped a later segment even when the merge had
+    # freed a slot. Both transcript producers bound retained segments:
+    # 512 on the legacy path and MAX_SEGMENTS on the v2 path.
+    return _non_overlapping_captions(captions)[:32]
 
 
 def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
@@ -512,13 +553,14 @@ def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
         captions, key=lambda caption: (caption["start_ms"], caption["end_ms"])
     )
     groups: list[list[dict]] = []
+    group_end = 0
     for caption in ordered:
-        if groups and caption["start_ms"] < max(
-            row["end_ms"] for row in groups[-1]
-        ):
+        if groups and caption["start_ms"] < group_end:
             groups[-1].append(caption)
+            group_end = max(group_end, caption["end_ms"])
         else:
             groups.append([caption])
+            group_end = caption["end_ms"]
     result = []
     for group in groups:
         if len(group) == 1:
