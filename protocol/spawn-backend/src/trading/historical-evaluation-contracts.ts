@@ -157,6 +157,12 @@ export const historicalAttemptSchema = z.object({
   if (attempt.comparable !== (attempt.costs_complete &&
     attempt.valuation_complete && attempt.period_return !== null)) return false;
   if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // period_return is after-equity over a positive reference minus one,
+  // with after-equity itself positive, so it is always above -100%: a
+  // return of -1 or below would mean the equity reached zero or less.
+  if (attempt.period_return !== null &&
+    BigInt(attempt.period_return.numerator) <=
+      -BigInt(attempt.period_return.denominator)) return false;
   // Paired facts are set together: the day opening and its input hash, and
   // the execution delay and its cost input. A fill requires its input
   // hash, but the converse does not hold: advanceCell sets fillHash from
