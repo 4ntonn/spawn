@@ -46,5 +46,12 @@ describe("historical pending cell balances", () => {
     expect(historicalCellSchema.safeParse(pending({
       balances: [...balances, { asset_id: "native", raw: "1" }],
     })).success).toBe(false);
+    // Swapped seed: funded base with an empty quote.
+    expect(historicalCellSchema.safeParse(pending({
+      balances: [{ asset_id: "base", raw: "1000" }, { asset_id: "quote", raw: "0" }],
+    })).success).toBe(false);
+    expect(historicalCellSchema.safeParse(pending({
+      balances: [{ asset_id: "base", raw: "0" }, { asset_id: "base", raw: "1000" }],
+    })).success).toBe(false);
   });
 });

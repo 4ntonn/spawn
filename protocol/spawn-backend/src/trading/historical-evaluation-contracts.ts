@@ -334,9 +334,9 @@ export const historicalCellSchema = z.object({
     return cell.cursor === 0 && cell.reason === null &&
       cell.partition_input_hash === null && cell.initial_equity === null &&
       cell.balances.length === 2 &&
-      cell.balances.filter(balance => balance.raw === "0").length === 1 &&
-      cell.balances.every(balance =>
-        balance.raw === "0" || /^[1-9][0-9]*$/.test(balance.raw));
+      cell.balances[0].raw === "0" &&
+      /^[1-9][0-9]*$/.test(cell.balances[1].raw) &&
+      cell.balances[0].asset_id !== cell.balances[1].asset_id);
   if (cell.cursor === 0 || cell.partition_input_hash === null) return false;
   if (cell.state === "running") return cell.reason === null;
   if (cell.state === "complete")
