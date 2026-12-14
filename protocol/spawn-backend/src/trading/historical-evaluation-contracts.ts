@@ -195,6 +195,14 @@ export const historicalAttemptSchema = z.object({
     (attempt.cost_input_hash === null)) return false;
   if (attempt.fill_at_ms !== null && attempt.fill_input_hash === null)
     return false;
+  // Costs only complete after an execution record was accepted and
+  // charged (which also sets the delay and its cost input), and a
+  // valuation only completes off a scoring pair: completeness
+  // without that evidence is a claim advanceCell never makes.
+  if (attempt.costs_complete && attempt.actual_delay_ms === null)
+    return false;
+  if (attempt.valuation_complete && attempt.score_input_hash === null)
+    return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
