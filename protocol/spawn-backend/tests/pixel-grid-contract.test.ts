@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePixelGridResult, pixelGridResultContract } from "../src/external-work/pixel-grid-contract";
+import { parsePixelGridResult, pixelGridProductionBrief, pixelGridResultContract } from "../src/external-work/pixel-grid-contract";
 
 const original = () => ({
   schema_version: "spawn.pixel-grid.v1",
@@ -45,6 +45,13 @@ describe("bounded original pixel-grid results", () => {
     const size = new TextEncoder().encode(JSON.stringify(source)).length;
     expect(parsePixelGridResult(source, size).value.frames).toHaveLength(2);
     expect(() => parsePixelGridResult(source, size-1)).toThrowError("PIXEL_GRID_OUTPUT_TOO_LARGE");
+  });
+
+  it("refuses a brief of only blank-rendering characters", () => {
+    expect(() => pixelGridProductionBrief("\u2800\u200B", 65536))
+      .toThrowError("PIXEL_GRID_BRIEF_INVALID");
+    expect(pixelGridProductionBrief("a hero sprite", 65536))
+      .toContain("a hero sprite");
   });
 
   it("advertises a versioned contract without claiming a qualified service", () => {
