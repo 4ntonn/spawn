@@ -338,6 +338,8 @@ async function main() {
       let pngSterCount = 0;
       let pngSterOk = true;
       let hasPngBadProfileChunk = false;
+      let hasPngBadTextChunk = false;
+      const pngSuggestedPalettes = new Set();
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
@@ -544,6 +546,90 @@ async function main() {
                 )
                   hasPngBadProfileChunk = true;
               }
+              if (["tEXt", "zTXt", "iTXt", "sPLT"].includes(chunkType)) {
+                // Text chunks and sPLT (ISO/IEC 15948) open with a 1-79
+                // byte printable Latin-1 keyword (the palette name for
+                // sPLT): no leading, trailing or consecutive spaces, then
+                // a null separator -- the same rule the social media
+                // validator applies. The walk used to step over these
+                // chunks unchecked, so a keyword with no separator, an
+                // over-long keyword or a malformed body published as a
+                // valid preview. The keyword decision needs only the
+                // first 82 bytes; the iTXt fields after it are scanned
+                // in window-sized slices, never loading a large chunk.
+                const head = await readAt(offset + 8, Math.min(chunkLength, 82));
+                const separator = head.indexOf(0);
+                const keyword = separator === -1 ? head : head.subarray(0, separator);
+                let textOk =
+                  separator >= 1 &&
+                  separator <= 79 &&
+                  [...keyword].every((b) => (b >= 32 && b <= 126) || b >= 161) &&
+                  keyword[0] !== 32 &&
+                  keyword[keyword.length - 1] !== 32 &&
+                  ![...keyword].some((b, i) => b === 32 && keyword[i + 1] === 32);
+                const body = separator + 1;
+                if (textOk && chunkType === "zTXt") {
+                  // One compression-method byte (0 = deflate) and
+                  // compressed text.
+                  textOk = body + 1 < chunkLength && head[body] === 0;
+                } else if (textOk && chunkType === "sPLT") {
+                  // A suggested palette precedes IDAT, its name is unique
+                  // among sPLT chunks, and the entries after the 8/16
+                  // sample-depth byte are whole 6-byte (8-bit) or 10-byte
+                  // (16-bit) RGBA+frequency records.
+                  const name = keyword.toString("latin1");
+                  const entry = head[body] === 8 ? 6 : head[body] === 16 ? 10 : 0;
+                  textOk =
+                    !sawPngIdat &&
+                    !pngSuggestedPalettes.has(name) &&
+                    entry > 0 &&
+                    chunkLength - body - 1 >= entry &&
+                    (chunkLength - body - 1) % entry === 0;
+                  pngSuggestedPalettes.add(name);
+                } else if (textOk && chunkType === "iTXt") {
+                  // Compression flag (0/1), compression method (0), a
+                  // null-terminated language tag, a null-terminated
+                  // UTF-8 translated keyword, then UTF-8 text (only
+                  // uncompressed text can be UTF-8-validated directly).
+                  textOk = body + 1 < chunkLength && head[body] <= 1 && head[body + 1] === 0;
+                  if (textOk) {
+                    const scanNull = async (from) => {
+                      for (let at = from; at < chunkLength; at += 65_536) {
+                        const slice = await readAt(offset + 8 + at, Math.min(65_536, chunkLength - at));
+                        const nul = slice.indexOf(0);
+                        if (nul !== -1) return at + nul;
+                        if (slice.length === 0) break;
+                      }
+                      return -1;
+                    };
+                    const languageEnd = await scanNull(body + 2);
+                    const translatedEnd = languageEnd === -1 ? -1 : await scanNull(languageEnd + 1);
+                    textOk = translatedEnd !== -1;
+                    if (textOk) {
+                      const decoder = new TextDecoder("utf-8", { fatal: true });
+                      try {
+                        for (let at = languageEnd + 1; at < translatedEnd; at += 65_536)
+                          decoder.decode(
+                            await readAt(offset + 8 + at, Math.min(65_536, translatedEnd - at)),
+                            { stream: true },
+                          );
+                        decoder.decode();
+                        if (head[body] === 0) {
+                          for (let at = translatedEnd + 1; at < chunkLength; at += 65_536)
+                            decoder.decode(
+                              await readAt(offset + 8 + at, Math.min(65_536, chunkLength - at)),
+                              { stream: true },
+                            );
+                          decoder.decode();
+                        }
+                      } catch {
+                        textOk = false;
+                      }
+                    }
+                  }
+                }
+                if (!textOk) hasPngBadTextChunk = true;
+              }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
                 sawPngIdat = true;
@@ -647,7 +733,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         pngCrc32Final(pngCrc32(header.subarray(12, 29))) === header.readUInt32BE(29) &&
-        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadTextChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
         pngPhysCount <= 1 &&
         pngPhysOk &&
         pngTimeCount <= 1 &&

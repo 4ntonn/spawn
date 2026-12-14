@@ -1507,8 +1507,8 @@ test("CLI rejects a preview PNG whose chunks do not end at the closing IEND", ()
     );
     const beforeIend = validPng.subarray(0, validPng.length - 12);
     const iend = validPng.subarray(validPng.length - 12);
-    // Zero-length tEXt chunk (length, type, CRC).
-    const textChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Well-formed tEXt chunk ("a\0b"; ancillary CRC unverified).
+    const textChunk = Buffer.from([0, 0, 0, 3, 0x74, 0x45, 0x58, 0x74, 0x61, 0, 0x62, 0, 0, 0, 0]);
     // Each file keeps a real IDAT and a closing IEND, so only the bytes
     // the chunk walk cannot account for before that IEND can refuse it.
     for (const [name, png] of [
@@ -1567,9 +1567,9 @@ test("CLI walks a preview with many tiny chunks without a read per chunk", () =>
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
       "base64",
     );
-    // Zero-length tEXt chunk (length, type, CRC); the walk does not verify
-    // ancillary CRCs, it only steps over chunk headers to find the IDAT.
-    const tinyPngChunk = Buffer.from([0, 0, 0, 0, 0x74, 0x45, 0x58, 0x74, 0, 0, 0, 0]);
+    // Well-formed tiny tEXt chunk ("a\0"; ancillary CRC unverified); the
+    // walk steps over chunk headers to find the IDAT.
+    const tinyPngChunk = Buffer.from([0, 0, 0, 2, 0x74, 0x45, 0x58, 0x74, 0x61, 0, 0, 0, 0, 0]);
     writeFileSync(
       join(modDir, "preview.png"),
       Buffer.concat([
@@ -1728,6 +1728,75 @@ test("CLI default scan rejects stray root files instead of skipping them", () =>
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /cover\.png: only mod folders, README\.md and the checker belong in mods\//);
     assert.match(result.stderr, /notes\.txt: only mod folders, README\.md and the checker belong in mods\//);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI rejects a preview PNG with malformed text or suggested-palette chunks", () => {
+  const dir = mkdtempSync(join(tmpdir(), "mods-check-preview-text-chunks-"));
+  try {
+    const modDir = join(dir, validStyle.id);
+    mkdirSync(modDir);
+    writeFileSync(join(modDir, "mod.json"), JSON.stringify(validStyle));
+    const validPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    // Ancillary CRCs stay unverified, so a zero CRC is fine here; only the
+    // chunk bodies below decide. Text chunks and sPLT open with a 1-79 byte
+    // printable Latin-1 keyword (no leading, trailing or consecutive
+    // spaces) and a null separator, as the social media validator already
+    // requires; the mods walk used to step over them unchecked, so a
+    // keyword with no separator or a body no decoder can read published.
+    const chunk = (type, data) => {
+      const header = Buffer.alloc(8);
+      header.writeUInt32BE(data.length, 0);
+      header.write(type, 4, "ascii");
+      return Buffer.concat([header, data, Buffer.alloc(4)]);
+    };
+    const withChunk = (type, data) =>
+      Buffer.concat([validPng.subarray(0, 33), chunk(type, data), validPng.subarray(33)]);
+    for (const [label, png] of [
+      ["empty tEXt", withChunk("tEXt", Buffer.alloc(0))],
+      ["tEXt keyword without separator", withChunk("tEXt", Buffer.from("keywordonly"))],
+      ["tEXt keyword with consecutive spaces", withChunk("tEXt", Buffer.from("a  b\0x"))],
+      ["tEXt keyword over 79 bytes", withChunk("tEXt", Buffer.from(`${"k".repeat(80)}\0x`))],
+      ["zTXt with a nonzero compression method", withChunk("zTXt", Buffer.from("k\0\x01abc"))],
+      ["zTXt without compressed text", withChunk("zTXt", Buffer.from("k\0\x00"))],
+      ["iTXt with compression flag 2", withChunk("iTXt", Buffer.from("k\0\x02\x00en\0kw\0text"))],
+      ["iTXt with invalid UTF-8 text", withChunk("iTXt", Buffer.concat([Buffer.from("k\0\x00\x00en\0kw\0"), Buffer.from([0xff])]))],
+      ["sPLT with sample depth 7", withChunk("sPLT", Buffer.from("name\0\x07" + "123456"))],
+      ["sPLT with a partial entry", withChunk("sPLT", Buffer.from("name\0\x08" + "12345"))],
+      [
+        "duplicate sPLT palette name",
+        Buffer.concat([
+          validPng.subarray(0, 33),
+          chunk("sPLT", Buffer.from("name\0\x08" + "123456")),
+          chunk("sPLT", Buffer.from("name\0\x08" + "123456")),
+          validPng.subarray(33),
+        ]),
+      ],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 1, `${label}: ${result.stdout}${result.stderr}`);
+      assert.match(result.stderr, /preview[.]png: preview image must be a PNG file/, label);
+    }
+    for (const [label, png] of [
+      ["well-formed tEXt", withChunk("tEXt", Buffer.from("Title\0Hello"))],
+      ["well-formed zTXt", withChunk("zTXt", Buffer.from("k\0\x00abc"))],
+      ["well-formed iTXt", withChunk("iTXt", Buffer.from("k\0\x00\x00en\0kw\0text"))],
+      ["well-formed sPLT", withChunk("sPLT", Buffer.from("name\0\x08" + "123456"))],
+    ]) {
+      writeFileSync(join(modDir, "preview.png"), png);
+      const result = spawnSync(process.execPath, [join(here, "check.mjs"), join(modDir, "mod.json")], {
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
