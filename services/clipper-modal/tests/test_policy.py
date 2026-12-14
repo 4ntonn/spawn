@@ -592,6 +592,23 @@ class PolicyTest(unittest.TestCase):
                 source_get_url="https://account.r2.cloudflarestorage.com/bucket/Café;take01.mov?X-Amz-Signature=get",
                 suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/Caf%C3%A9;take01.mov?X-Amz-Signature=put",
             ))
+        # A trailing bare ";" is likewise part of the key: "file;" and
+        # "file" are distinct objects, while the encoded spelling of
+        # the semicolon still names the same object as the literal one.
+        parse_job_request(_job(
+            source_get_url="https://account.r2.cloudflarestorage.com/bucket/file;?X-Amz-Signature=get",
+            suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/file?X-Amz-Signature=put",
+        ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/a;b?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/a%3Bb?X-Amz-Signature=put",
+            ))
+        with self.assertRaises(PolicyError):
+            parse_job_request(_job(
+                source_get_url="https://account.r2.cloudflarestorage.com/bucket/file;?X-Amz-Signature=get",
+                suggestion_put_url="https://account.r2.cloudflarestorage.com/bucket/file%3B?X-Amz-Signature=put",
+            ))
 
     def test_direct_source_url_rejects_private_hosts_non_443_ports_and_platform_subdomains(self):
         for url in (

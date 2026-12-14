@@ -21,7 +21,7 @@ import os
 import re
 import unicodedata
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 PIN_PATH = Path(__file__).resolve().parents[1] / "OPENSHORTS_PIN"
 OPENSHORTS_COMMIT = PIN_PATH.read_text(encoding="utf-8").strip()
@@ -416,12 +416,13 @@ def _object_url_key(url: str) -> tuple[str, str, int | None, str]:
 
     segments: list[str] = []
     # urlparse() splits a ";params" suffix off the final segment into
-    # .params; that suffix is part of the object name ("Café;take01.mov"
-    # is not "Caf%C3%A9;take02.mov"), so rejoin it before canonicalizing
-    # or distinct takes fold onto one key and a valid render is refused.
-    full_path = parsed.path or "/"
-    if parsed.params:
-        full_path = f"{full_path};{parsed.params}"
+    # .params, dropping a trailing bare ";" entirely (params is "").
+    # That suffix is part of the object name ("Café;take01.mov" is not
+    # "Caf%C3%A9;take02.mov", and "file;" is not "file"), so take the
+    # path from urlsplit(), which retains the complete final segment,
+    # or distinct objects fold onto one key and a valid render is
+    # refused. Host/port/scheme validation above still uses _parse_url.
+    full_path = urlsplit(url).path or "/"
     raw_segments = full_path.split("/")
     last_was_dot_segment = False
     for segment in raw_segments:
