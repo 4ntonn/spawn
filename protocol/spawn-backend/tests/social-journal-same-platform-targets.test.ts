@@ -75,6 +75,10 @@ function observePost(
     targets: TARGETS.map((target, index) => ({
       ...target,
       status: targetStatuses[index],
+      // A published post is terminal only with visible remote_id
+      // evidence on every target (finished() in export-cleanup.ts);
+      // this test is about same-platform accounts, so carry it.
+      remote_id: `remote-${target.id}`,
     })),
   });
 }

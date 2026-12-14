@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js";
+import { hasVisibleContent } from "../../../src/features/models/providerDisplaySchema";
 import { hash, rows, type SqlLike } from "../common";
 import type { PublisherPost, SocialScope } from "./publisher-client";
 import { SocialExportLedger } from "./export-cleanup";
@@ -47,6 +48,12 @@ interface PostObservation {
   version: number | null;
   status: string | null;
   targets: PublisherPost["targets"] | null;
+  // Publication evidence is validated in observe() before the targets
+  // are projected (the projection drops remote_id); only this
+  // confirmation is retained for the read-only recheck, never raw IDs.
+  // Absent on observations written before it existed: a published post
+  // without it is unconfirmed and its export stays retained.
+  published_confirmed?: boolean;
   state: "active" | "terminal" | "unknown";
 }
 const label = (value: unknown): value is string =>
@@ -196,17 +203,24 @@ function qualifiedPost(review: SocialReview, value: PublisherPost): boolean {
 function terminalPost(
   status: string | null,
   targets: PublisherPost["targets"] | null,
+  publishedConfirmed: boolean | undefined,
 ): boolean {
   if (!targets?.length) return false;
   // A cancelled post is finished, as export cleanup already treats it:
-  // the publisher moves no target out of "cancelled". A failed target can
-  // still be retried, so "failed" and "partially_published" posts are not
-  // terminal either: the export they reference must stay retained, exactly
-  // as finished() in export-cleanup.ts already holds it.
+  // the publisher moves no target out of "cancelled", and cancellation
+  // needs no publication evidence. A failed target can still be
+  // retried, so "failed" and "partially_published" posts are not
+  // terminal either: the export they reference must stay retained,
+  // exactly as finished() in export-cleanup.ts already holds it.
+  // Published status alone is not confirmation either: finished()
+  // releases only when every published target carries a visible
+  // remote_id, so the journal requires the same evidence, validated
+  // in observe() before the stored targets are projected.
   if (status === "cancelled")
     return targets.every((target) => target.status === "cancelled");
   return (
     status === "published" &&
+    publishedConfirmed === true &&
     targets.every((target) => target.status === "published")
   );
 }
@@ -420,6 +434,7 @@ export class SocialJournal implements SocialJournalPort {
         version: prior?.version ?? null,
         status: prior?.status ?? null,
         targets: prior?.targets ?? null,
+        published_confirmed: prior?.published_confirmed,
         state: "unknown",
       });
       return revision;
@@ -453,6 +468,19 @@ export class SocialJournal implements SocialJournalPort {
         observation.post_id = post.id;
         observation.version = post.version;
         observation.status = post.status;
+        // Validate the publication evidence now, before the projection
+        // below drops remote_id: a published post is confirmed only
+        // when every target is published with a visible remote_id,
+        // the same evidence finished() in export-cleanup.ts requires.
+        // Only the confirmation is retained, not the raw IDs.
+        observation.published_confirmed =
+          post.status === "published" &&
+          post.targets.every(
+            (target) =>
+              target.status === "published" &&
+              typeof target.remote_id === "string" &&
+              hasVisibleContent(target.remote_id),
+          );
         observation.targets = post.targets.map(
           ({ id, account_id, platform, status }) => ({
             id,
@@ -461,7 +489,11 @@ export class SocialJournal implements SocialJournalPort {
             status,
           }),
         );
-        observation.state = terminalPost(post.status, observation.targets)
+        observation.state = terminalPost(
+          post.status,
+          observation.targets,
+          observation.published_confirmed,
+        )
           ? "terminal"
           : ["queued", "publishing"].includes(post.status) ||
               post.targets.some((target) =>
@@ -557,7 +589,11 @@ export class SocialJournal implements SocialJournalPort {
         if (observation.state === "active") state = "active";
         else if (
           observation.state !== "terminal" ||
-          !terminalPost(observation.status, observation.targets)
+          !terminalPost(
+            observation.status,
+            observation.targets,
+            observation.published_confirmed,
+          )
         ) {
           if (state !== "active") state = "unknown";
         }

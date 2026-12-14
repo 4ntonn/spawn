@@ -73,7 +73,14 @@ function observedState(): string {
     status: "published",
     version: 1,
     publish_at: new Date(0).toISOString(),
-    targets: targets.map((target) => ({ ...target, status: "published" })),
+    targets: targets.map((target) => ({
+      ...target,
+      status: "published",
+      // A published post is terminal only with visible remote_id
+      // evidence on every target (finished() in export-cleanup.ts);
+      // this test is about target identity order, so carry it.
+      remote_id: `remote-${target.id}`,
+    })),
   });
   for (const targets of [TARGETS, [...TARGETS].reverse()])
     journal.observe(

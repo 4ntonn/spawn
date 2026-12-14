@@ -42,6 +42,7 @@ const TARGETS = [
 function referenceState(
   status: string,
   targetStatuses: [string, string],
+  remoteIds: [string | undefined, string | undefined] = [undefined, undefined],
 ): string {
   const { sql, tx } = makeSqlite();
   // Past the export lease: only a finished post may release the export.
@@ -76,6 +77,9 @@ function referenceState(
     targets: TARGETS.map((target, index) => ({
       ...target,
       status: targetStatuses[index],
+      ...(remoteIds[index] === undefined
+        ? {}
+        : { remote_id: remoteIds[index] }),
     })),
   });
   return journal.referenceState({
@@ -105,11 +109,42 @@ describe("SocialJournal failed post export retention", () => {
   });
 
   it("still releases the export of a published or cancelled post", () => {
-    expect(referenceState("published", ["published", "published"])).toBe(
-      "inactive",
-    );
+    // finished() in export-cleanup.ts only releases a published post
+    // when every target carries a visible remote_id; the control must
+    // carry that evidence too, or it locks in a release cleanup refuses.
+    expect(
+      referenceState(
+        "published",
+        ["published", "published"],
+        ["remote-1", "remote-2"],
+      ),
+    ).toBe("inactive");
+    // A fully cancelled post needs no publication evidence.
     expect(referenceState("cancelled", ["cancelled", "cancelled"])).toBe(
       "inactive",
     );
+  });
+
+  it("retains the export of a published post without remote IDs", () => {
+    // Status alone does not confirm publication: until every published
+    // target shows a visible remote_id, the export stays retained,
+    // exactly as SocialExportCleanup already holds it.
+    expect(referenceState("published", ["published", "published"])).toBe(
+      "unknown",
+    );
+    expect(
+      referenceState(
+        "published",
+        ["published", "published"],
+        ["remote-1", undefined],
+      ),
+    ).toBe("unknown");
+    expect(
+      referenceState(
+        "published",
+        ["published", "published"],
+        ["remote-1", "  "],
+      ),
+    ).toBe("unknown");
   });
 });
