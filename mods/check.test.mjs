@@ -1732,3 +1732,12 @@ test("CLI default scan rejects stray root files instead of skipping them", () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("rejects Unicode noncharacters in name and description", () => {
+  for (const [field, value] of [["name", "Neon\uFDD0Karaoke"], ["name", "Neon\uFFFEKaraoke"], ["description", "Lyrics \u{1FFFF} first"]]) {
+    const m = structuredClone(validStyle);
+    m[field] = value;
+    const errors = checkManifest(m);
+    assert.ok(errors.some((e) => e.includes(`.${field}:`) && e.includes("no Unicode noncharacters")), `expected a noncharacter error for ${field}, got: ${JSON.stringify(errors)}`);
+  }
+});
