@@ -43,3 +43,27 @@ describe('validateText refuses zero-width format characters', () => {
     );
   });
 });
+
+describe('token text refuses Unicode noncharacters', () => {
+  it('refuses a name or description carrying a noncharacter', () => {
+    expect(() => validateText('Neon\uFDD0Karaoke', 32, 'INVALID_NAME')).toThrow(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_NAME' }),
+    );
+    const metadata = {
+      name: 'Neon Karaoke',
+      symbol: 'SPWN',
+      description: 'Fictional\uFFFE archivist',
+      image: 'https://assets.example.org/image.png',
+      showName: true,
+      createdOn: 'https://spawn.example.org',
+    };
+    expect(() => validatePublicMetadata(metadata)).toThrow(
+      expect.objectContaining({ name: 'LaunchError', code: 'INVALID_DESCRIPTION' }),
+    );
+  });
+
+  it('keeps stored re-reads and ordinary text working', () => {
+    expect(() => validateText('\uFDD0', 32, 'INVALID_NAME', { zeroWidth: 'stored' })).not.toThrow();
+    expect(() => validateText('Neon Karaoke', 32, 'INVALID_NAME')).not.toThrow();
+  });
+});
