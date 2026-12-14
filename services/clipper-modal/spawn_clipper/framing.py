@@ -84,7 +84,16 @@ def _face_safe_camera(base):
         def update_target(self, face_box):
             valid = _valid_face_box(face_box)
             super().update_target(valid)
-            if valid and abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
+            if valid is None:
+                # No usable detection this frame: the previous face is
+                # stale evidence, not this frame's. Keeping it recorded
+                # the old box in _spawn_faces and kept constraining the
+                # crop to where the face used to be, defeating
+                # camera_path's "missing-data runs stay missing" rule.
+                # (A valid but unconfirmed jump still holds the old
+                # face below; only missing/invalid detections clear it.)
+                self._safe_face = None
+            elif abs(self.target_center_x - (valid[0] + valid[2] / 2)) < 1:
                 self._safe_face = valid
 
         def get_crop_box(self, force_snap=False):
@@ -111,7 +120,29 @@ def _smooth_analysis(analyze):
     """Wrap the pinned engine's offline analysis, never its provider routing."""
     def analysis(input_video, boundaries, strategies, fps, width, height, camera, tracker):
         camera._spawn_faces = []
-        xs = analyze(input_video, boundaries, strategies, fps, width, height, camera, tracker)
+        # The pinned loop only calls update_target when tracking (or the
+        # person fallback) succeeds. Observe completed detector samples so
+        # a miss clears stale face evidence. Frames between detector samples
+        # still hold their last evidence; a successful person fallback later
+        # in the same iteration replaces the cleared value normally.
+        get_target = getattr(tracker, "get_target", None)
+        missing = object()
+        own_target = getattr(tracker, "__dict__", {}).get("get_target", missing)
+        if callable(get_target):
+            def observed_target(*args, **kwargs):
+                target = get_target(*args, **kwargs)
+                if not target:
+                    camera.update_target(None)
+                return target
+            tracker.get_target = observed_target
+        try:
+            xs = analyze(input_video, boundaries, strategies, fps, width, height, camera, tracker)
+        finally:
+            if callable(get_target):
+                if own_target is missing:
+                    tracker.__dict__.pop("get_target", None)
+                else:
+                    tracker.get_target = own_target
         expected_frames = max((end for _start, end in boundaries), default=0)
         if expected_frames <= 0 or len(xs) != expected_frames:
             raise RuntimeError("Camera trajectory does not cover the complete clip")

@@ -44,6 +44,7 @@ class RenderOutputSizeTest(unittest.TestCase):
                 lambda source, output, clip, width, height: _write_sparse(output, LIMIT + 1),
             ),
             mock.patch.object(runner, "_put") as put,
+            mock.patch.object(runner, "_assert_render_output") as probe,
             mock.patch.object(Path, "read_bytes", self._tracking_read_bytes(read_sizes)),
         ):
             with self.assertRaises(PolicyError) as caught:
@@ -53,6 +54,7 @@ class RenderOutputSizeTest(unittest.TestCase):
         # whole oversized render into memory to measure it.
         self.assertNotIn(LIMIT + 1, read_sizes)
         put.assert_not_called()
+        probe.assert_not_called()
 
     def test_render_chosen_still_uploads_an_output_at_the_limit_boundary(self):
         job = {
@@ -71,9 +73,13 @@ class RenderOutputSizeTest(unittest.TestCase):
                 lambda source, output, clip, width, height: output.write_bytes(body),
             ),
             mock.patch.object(runner, "_put") as put,
+            # This test isolates the byte-limit/upload contract. Real MP4
+            # probing and short-output refusal have separate encoded tests.
+            mock.patch.object(runner, "_assert_render_output") as probe,
         ):
             result = runner.render_chosen(job)
         put.assert_called_once_with("https://r2.example.com/clip.mp4", body, "video/mp4")
+        self.assertEqual(probe.call_args.args[1], 1000)
         self.assertEqual(result["renders"][0]["bytes"], len(body))
         self.assertEqual(result["renders"][0]["sha256"], hashlib.sha256(body).hexdigest())
 
