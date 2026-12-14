@@ -28,8 +28,13 @@ const units: Record<string, string> = {
 export const providerDisplaySchema = z
   .object({
     model_selection_id: nonBlank,
-    name: z.string().min(1),
-    output_modalities: z.array(z.string()),
+    name: nonBlank,
+    output_modalities: z
+      .array(nonBlank)
+      .refine(
+        (modalities) => new Set(modalities).size === modalities.length,
+        { message: "Duplicate output modality" },
+      ),
     input_usd_per_million_tokens: rate.nullable(),
     output_usd_per_million_tokens: rate.nullable(),
     token_price_status: z.enum(["known", "unavailable"]),
