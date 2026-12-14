@@ -263,6 +263,13 @@ export const historicalCellSchema = z.object({
     JSON.stringify(cell.balances) !==
       JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
     return false;
+  // advanceCell only sets a period return when the previous attempt
+  // was comparable (the chain of references breaks at the first
+  // incomparable attempt), so comparable attempts form a prefix: a
+  // comparable attempt after an incomparable one would re-enter
+  // coverage and pairing on a reference the kernel never had.
+  if (cell.attempts.some((attempt, index) => attempt.comparable &&
+    index > 0 && !cell.attempts[index - 1].comparable)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
