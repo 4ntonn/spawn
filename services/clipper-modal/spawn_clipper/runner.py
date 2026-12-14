@@ -490,9 +490,12 @@ def _captions_between(transcript: dict, start: int, end: int) -> list[dict]:
                         ),
                     }
                 )
-        if len(captions) >= 32:
-            break
-    return _non_overlapping_captions(captions)
+    # The 32-row cap is on the serialized track admission validates, so
+    # count it after overlapping voices merge into one row: capping the
+    # raw rows first dropped a later segment even when the merge had
+    # freed a slot. Retained transcript segments are bounded (512), so
+    # collecting them all here stays bounded too.
+    return _non_overlapping_captions(captions)[:32]
 
 
 def _non_overlapping_captions(captions: list[dict]) -> list[dict]:
