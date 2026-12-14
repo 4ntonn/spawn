@@ -639,6 +639,21 @@ test("rejects a bare JWT, the same credential it rejects after Bearer", () => {
   }
 });
 
+test("rejects a bare npm access token like the other unlabeled credential shapes", () => {
+  const token = `npm_${"A1".repeat(18)}`;
+  for (const description of [`Use ${token}`, `"${token}"`, `${token}.`]) {
+    const manifest = structuredClone(validStyle);
+    manifest.description = description;
+    assert.ok(
+      checkManifest(manifest).includes("mod.json.description: looks like it contains a secret"),
+      description,
+    );
+  }
+  const clean = structuredClone(validStyle);
+  clean.description = `npm_${"A1".repeat(17)} captions and npm_install notes`;
+  assert.deepEqual(checkManifest(clean), []);
+});
+
 test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenames", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-explicit-"));
   try {
