@@ -1203,7 +1203,11 @@ function extractRequiredFields(bodySchema: unknown): string[] {
   if (!isPlainObject(bodySchema)) return [];
   const required = bodySchema['required'];
   if (!Array.isArray(required)) return [];
-  return required.filter((name): name is string => typeof name === 'string' && name.length > 0).slice(0, 64);
+  // Do not truncate to the schema's 64-field cap here: silently dropping
+  // required names would present an incomplete input contract as complete.
+  // Returning every name lets the inspected-endpoint schema reject an
+  // over-cap response as malformed, like over-cap tags/categories.
+  return required.filter((name): name is string => typeof name === 'string' && name.length > 0);
 }
 
 function retryAfterFrom(headers: Record<string, string>): number | undefined {
