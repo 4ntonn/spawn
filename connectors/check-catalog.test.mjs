@@ -794,7 +794,7 @@ test('contract tool and scope lists are bounded like the capture side', () => {
 
 test('a blank-rendering identity or set entry does not bind a capture', () => {
   const { contract, capture } = fixture();
-  for (const blank of [' ', '\u200b', '\u2800', '\u3164']) {
+  for (const blank of [' ', '\u200b', '\u2800', '\u3164', '\u0301', '\u0301\u20dd']) {
     const blankOwner = structuredClone(capture);
     blankOwner.before.owner_id = blank;
     blankOwner.after = structuredClone(blankOwner.before);
@@ -832,6 +832,12 @@ test('a blank-rendering identity or set entry does not bind a capture', () => {
   joined.before.owner_id = 'fixture\u200downer';
   joined.after = structuredClone(joined.before);
   assert.equal(checkCatalog(joined, contract).overallMatch, true);
+  // A combining mark on a visible base still binds: only a name of lone
+  // marks (no base character to render on) is blank.
+  const marked = structuredClone(capture);
+  marked.before.owner_id = 'fixture\u0301owner';
+  marked.after = structuredClone(marked.before);
+  assert.equal(checkCatalog(marked, contract).overallMatch, true);
 });
 
 test('bounded read returns the identity of the same handle it read', async () => {
