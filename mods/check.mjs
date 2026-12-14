@@ -341,6 +341,8 @@ async function main() {
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
+      let hasPngBadTextChunk = false;
+      const pngSuggestedPalettes = new Set();
       let hasWebpImageChunk = false;
       let hasBadWebpFrame = false;
       let tail = Buffer.alloc(0);
@@ -391,6 +393,7 @@ async function main() {
               // before the closing IEND; a truncated IDAT is not image data.
               if (offset + 12 + chunkLength > size - 12) {
                 if (Object.hasOwn(pngProfileChunkCounts, chunkType)) hasPngBadProfileChunk = true;
+                if (["tEXt", "zTXt", "iTXt", "sPLT"].includes(chunkType)) hasPngBadTextChunk = true;
                 break;
               }
               // PNG chunk types are four ASCII letters, and the case of the
@@ -544,6 +547,88 @@ async function main() {
                 )
                   hasPngBadProfileChunk = true;
               }
+              if (["tEXt", "zTXt", "iTXt", "sPLT"].includes(chunkType)) {
+                // Text chunks and sPLT (ISO/IEC 15948) open with a 1-79
+                // byte printable Latin-1 keyword (the palette name for
+                // sPLT): no leading, trailing or consecutive spaces, then
+                // a null separator. The sibling PNG validator in
+                // protocol/spawn-backend/src/social/media-export.ts refuses
+                // malformed ones, so a preview whose zTXt names a
+                // compression method no decoder can inflate, or whose
+                // sPLT entries are ragged, must not publish as valid here
+                // either. Read the keyword from the first 80 bytes; a
+                // separator past that is an over-long keyword.
+                const head = await readAt(offset + 8, Math.min(chunkLength, 80));
+                const separator = head.indexOf(0);
+                const keyword = separator === -1 ? head : head.subarray(0, separator);
+                let textOk =
+                  separator >= 1 &&
+                  separator <= 79 &&
+                  [...keyword].every((byte) => (byte >= 32 && byte <= 126) || byte >= 161) &&
+                  keyword[0] !== 32 &&
+                  keyword[keyword.length - 1] !== 32 &&
+                  ![...keyword].some((byte, i) => byte === 32 && keyword[i + 1] === 32);
+                const body = offset + 8 + separator + 1;
+                const bodyLength = chunkLength - separator - 1;
+                if (textOk && chunkType === "zTXt") {
+                  // One compression-method byte (0 = deflate) and text.
+                  const method = bodyLength > 0 ? (await readAt(body, 1))[0] : undefined;
+                  textOk = bodyLength >= 2 && method === 0;
+                } else if (textOk && chunkType === "iTXt") {
+                  // Compression flag (0/1), compression method (0), a
+                  // null-terminated language tag, a null-terminated UTF-8
+                  // translated keyword, then UTF-8 text (compressed text
+                  // is DEFLATE data and cannot be UTF-8-checked directly).
+                  // Scan in slices so a large iTXt is never loaded whole.
+                  const decoder = new TextDecoder("utf-8", { fatal: true });
+                  let stage = 0;
+                  let flag = -1;
+                  textOk = bodyLength >= 2;
+                  for (let done = 0; textOk && done < bodyLength; done += 65_536) {
+                    const slice = await readAt(body + done, Math.min(65_536, bodyLength - done));
+                    if (slice.length === 0) { textOk = false; break; }
+                    let at = 0;
+                    if (stage === 0) {
+                      flag = slice[0];
+                      textOk = flag <= 1 && slice[1] === 0;
+                      stage = 1;
+                      at = 2;
+                      if (!textOk) break;
+                    }
+                    while (textOk && at < slice.length && stage < 3) {
+                      const nul = slice.indexOf(0, at);
+                      const end = nul === -1 ? slice.length : nul;
+                      if (stage === 2) {
+                        try { decoder.decode(slice.subarray(at, end), { stream: nul === -1 }); }
+                        catch { textOk = false; break; }
+                      }
+                      if (nul === -1) at = slice.length;
+                      else { stage += 1; at = nul + 1; }
+                    }
+                    if (textOk && stage === 3 && flag === 0 && at < slice.length) {
+                      try { decoder.decode(slice.subarray(at), { stream: done + slice.length < bodyLength }); }
+                      catch { textOk = false; }
+                    }
+                  }
+                  textOk = textOk && stage === 3;
+                } else if (textOk && chunkType === "sPLT") {
+                  // A suggested palette precedes IDAT, its name is unique
+                  // among sPLT chunks, and the entries after the 8/16
+                  // sample-depth byte are whole 6-byte (8-bit) or 10-byte
+                  // (16-bit) RGBA+frequency records.
+                  const depth = bodyLength > 0 ? (await readAt(body, 1))[0] : 0;
+                  const entry = depth === 8 ? 6 : depth === 16 ? 10 : 0;
+                  const name = keyword.toString("latin1");
+                  textOk =
+                    !sawPngIdat &&
+                    entry > 0 &&
+                    bodyLength - 1 >= entry &&
+                    (bodyLength - 1) % entry === 0 &&
+                    !pngSuggestedPalettes.has(name);
+                  if (textOk) pngSuggestedPalettes.add(name);
+                }
+                if (!textOk) hasPngBadTextChunk = true;
+              }
               if (chunkType === "IDAT") {
                 if (pngIdatEnded) hasPngSplitIdat = true;
                 sawPngIdat = true;
@@ -647,7 +732,7 @@ async function main() {
         header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) &&
         header.readUInt32BE(8) === 13 && header.toString("ascii", 12, 16) === "IHDR" &&
         pngCrc32Final(pngCrc32(header.subarray(12, 29))) === header.readUInt32BE(29) &&
-        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend &&
+        hasPngIdat && pngChunkWalkEnd === size - 12 && !hasPngDuplicateIhdr && !hasPngSplitIdat && !hasPngBadChunkType && !hasPngBadProfileChunk && !hasPngBadCriticalCrc && !hasPngEarlyIend && !hasPngBadTextChunk &&
         pngPhysCount <= 1 &&
         pngPhysOk &&
         pngTimeCount <= 1 &&
