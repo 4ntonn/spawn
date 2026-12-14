@@ -346,4 +346,58 @@ describe("AgentConversationStore idempotency and draft quota", () => {
       }),
     );
   });
+
+  it("treats a repeated agree() on the same transcript as a no-op", () => {
+    const store = makeStore();
+    const opened = store.open(
+      alice,
+      {
+        target: { kind: "installation", installation_id: bob.installation_id },
+        idempotency_key: "open-agree-retry",
+        message: "Let us agree on scope",
+      },
+      { participant: bobParticipant },
+    );
+    store.agree(alice, {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+    });
+    store.agree(bob, {
+      conversation_id: opened.conversation_id,
+      transcript_hash: opened.transcript_hash,
+    });
+    const before = store.read(alice, opened.conversation_id);
+
+    // agree() carries no idempotency key, so a retry after a lost response
+    // replays the same call; it must not move at_ms/updated_at_ms, reorder
+    // the agreements, or rewrite the thread.
+    for (let i = 0; i < 3; i += 1) {
+      const replayed = store.agree(alice, {
+        conversation_id: opened.conversation_id,
+        transcript_hash: opened.transcript_hash,
+      });
+      expect(replayed.agreements).toEqual(before.agreements);
+      expect(replayed.updated_at_ms).toBe(before.updated_at_ms);
+    }
+    expect(store.read(alice, opened.conversation_id).updated_at_ms).toBe(
+      before.updated_at_ms,
+    );
+
+    // A new message changes the transcript; agreeing to it records afresh.
+    const sent = store.send(bob, {
+      conversation_id: opened.conversation_id,
+      body: "One more term",
+      idempotency_key: "bob-extra",
+    });
+    const reagreed = store.agree(alice, {
+      conversation_id: opened.conversation_id,
+      transcript_hash: sent.transcript_hash,
+    });
+    expect(
+      reagreed.agreements.find(
+        (item) => item.installation_id === alice.installation_id,
+      )?.transcript_hash,
+    ).toBe(sent.transcript_hash);
+    expect(reagreed.updated_at_ms).toBeGreaterThan(before.updated_at_ms);
+  });
 });

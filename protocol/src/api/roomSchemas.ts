@@ -40,6 +40,30 @@ export const role = z.object({
   agent_version: pos,
   assigned_at: s,
 });
+// Duplicate key for research questions and shot ids, mirroring
+// duplicateTextKey in backrooms/check.mjs: trimming, NFKC folding of
+// compatibility respellings and internal-whitespace collapsing, with
+// case distinct. The fold is narrowed so different quantities stay
+// different entries: a vulgar fraction directly after a digit is a
+// mixed number (1\u00BD is one and a half, not 11/2), so the
+// whole-number boundary NFKC would erase is marked first, and a
+// superscript or subscript is not its baseline character (x\u00B2 is
+// not x\u2082 or x2), so its position is marked too. The private-use
+// marks are stripped from the input first so literal text cannot
+// forge them. A standalone fraction still folds to 1/2.
+const duplicateTextKey = (value: string) =>
+  value
+    .trim()
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/[\ufeff\u034f]/gu, "")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
+    .replace(/\s+/gu, " ");
+
 export const config = z.discriminatedUnion("kind", [
   z
     .object({
@@ -87,14 +111,12 @@ export const config = z.discriminatedUnion("kind", [
       .superRefine((shots, ctx) => {
         const seen = new Set<string>();
         for (let i = 0; i < shots.length; i++) {
-          // Ids compare after trimming, NFC normalization and internal-
+          // Ids compare after trimming, NFKC normalization and internal-
           // whitespace collapsing, like backrooms/check.mjs (#1572):
-          // "intro" and " intro " (or composed / decomposed spellings, or
-          // "my shot" and "my  shot") are one id.
-          const shotId = shots[i]!.shot_id
-            .trim()
-            .normalize("NFC")
-            .replace(/\s+/gu, " ");
+          // "intro" and " intro " (or composed / decomposed spellings, a
+          // fullwidth or circled respelling, or "my shot" and "my  shot")
+          // are one id; case stays distinct.
+          const shotId = duplicateTextKey(shots[i]!.shot_id);
           if (seen.has(shotId)) {
             ctx.addIssue({
               code: "custom",
@@ -128,14 +150,15 @@ export const config = z.discriminatedUnion("kind", [
       // (CONTRIBUTING.md, #19). New writes and backrooms/check.mjs
       // templates keep the 1-16 bound.
       .superRefine((questions, ctx) => {
-        // Questions compare after NFC normalization and internal-
-        // whitespace collapsing, like shot ids: composed/decomposed
-        // spellings of the same question are one question, and so is the
-        // same question asked with a double space or a tab.
-        // backrooms/check.mjs rejects both duplicates in templates too.
+        // Questions compare after trimming, NFKC normalization and
+        // internal-whitespace collapsing, like shot ids: composed/
+        // decomposed or compatibility spellings of the same question are
+        // one question, and so is the same question asked with a double
+        // space, a tab, or edge padding. backrooms/check.mjs rejects
+        // both duplicates in templates too.
         const seen = new Set<string>();
         for (let i = 0; i < questions.length; i++) {
-          const key = questions[i]!.normalize("NFC").replace(/\s+/gu, " ");
+          const key = duplicateTextKey(questions[i]!);
           if (seen.has(key)) {
             ctx.addIssue({
               code: "custom",
@@ -305,12 +328,24 @@ export const artifact = z.object({
   // nothing (the same rule workflow steps follow for run_id).
   if (
     value.provenance.run_id !== null &&
-    value.provenance.task_id === null
+    (value.provenance.task_id === null ||
+      !hasVisibleText(value.provenance.task_id))
   ) {
     ctx.addIssue({
       code: "custom",
       path: ["provenance", "run_id"],
       message: "Artifact provenance run_id requires task_id",
+    });
+  }
+  // Symmetrically, a blank-rendering run_id names no run at all.
+  if (
+    value.provenance.run_id !== null &&
+    !hasVisibleText(value.provenance.run_id)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["provenance", "run_id"],
+      message: "Artifact provenance run_id must contain visible text",
     });
   }
   const checkUniqueProvenanceIds = (

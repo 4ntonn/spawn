@@ -63,12 +63,18 @@ function checkCommercialTerms(commercial, now, deadline) {
   if (BigInt(now) + BigInt(expiryHours) * 3_600_000n <= BigInt(deadline)) {
     throw new Error('Escrow expiry must leave time to review after the SPAWN delivery deadline');
   }
+  // The agreement is hashed into the SPAWN commitment below, so one escrow
+  // must have one spelling: '25.500000' and '25.5' are the same atomic
+  // amount, and an EVM ref differs only by checksum case. Canonicalize both
+  // before they reach the request body or the commitment hash.
+  const fractionDigits = String(atomic % 1_000_000n).padStart(6, '0').replace(/0+$/, '');
+  const canonicalAmount = String(atomic / 1_000_000n) + (fractionDigits ? '.' + fractionDigits : '');
   return {
     chain: 'solana',
     template: 'arbiter_escrow',
     asset: 'usdc',
-    amount, payer, payee, arbiter, expiryHours,
-    ...(hasRef ? { ref } : {}),
+    amount: canonicalAmount, payer, payee, arbiter, expiryHours,
+    ...(hasRef ? { ref: ref.toLowerCase() } : {}),
   };
 }
 

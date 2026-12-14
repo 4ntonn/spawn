@@ -273,15 +273,16 @@ function transition(state: RecipientState, c: RecipientCommand): RecipientTransi
   // recipient. Post-acceptance the genesis guard is off and initialSources is never read
   // (active comes from the accepted sources), so no update is needed there.
   let initialSources = state.initialSources;
-  let known = state.known;
+  // A supersede's replacement must be known whether or not it amends the
+  // genesis: otherwise a later correction retracting it is refused as
+  // unrelated, the pin is never blocked, and a post-acceptance review with
+  // it can be accepted with a retracted pin.
+  const known = c.correction === "superseded" && c.replacement
+    ? union(state.known, [c.replacement])
+    : state.known;
   if (!state.accepted && intersects(state.initialSources,[c.target])) {
     if (c.correction === "superseded" && c.replacement) {
       initialSources = union(state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target)), [c.replacement]);
-      // The replacement is now part of the amended genesis, so it must also be
-      // known: otherwise a later correction retracting it is refused as
-      // unrelated, the pin is never blocked, and a review with it passes the
-      // genesis guard and can be accepted with a retracted pin.
-      known = union(state.known, [c.replacement]);
     } else {
       initialSources = state.initialSources.filter((pin) => pinKey(pin) !== pinKey(c.target));
     }

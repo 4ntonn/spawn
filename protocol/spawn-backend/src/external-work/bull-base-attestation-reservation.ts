@@ -21,10 +21,22 @@ function parseUint256(value: unknown): bigint {
   return n;
 }
 function hasMandate(mandate: unknown): mandate is Mandate {
-  return mandate !== null && typeof mandate === "object" && typeof (mandate as Mandate).allows === "function";
+  try {
+    return mandate !== null && typeof mandate === "object" && typeof (mandate as Mandate).allows === "function";
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    return false;
+  }
 }
 function requireMandate(mandate: Mandate, request: BullBaseAttestationRequest) {
-  check(hasMandate(mandate) && mandate.allows(Object.freeze({ ...request })) === true, "BULL_WALLET_MANDATE_REQUIRED");
+  let ok = false;
+  try {
+    ok = hasMandate(mandate) && mandate.allows(Object.freeze({ ...request })) === true;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
+  }
+  check(ok, "BULL_WALLET_MANDATE_REQUIRED");
 }
 
 function saved(sql: SqlLike, id: string) {
@@ -95,6 +107,17 @@ export class BullBaseAttestationWalletJournal {
     check(order, "BULL_ORDER_NOT_FOUND");
     return order;
   }
+  private nowSeconds(): number {
+    let ms: unknown;
+    try {
+      ms = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_WALLET_CLOCK_INVALID", 500);
+    }
+    assert(typeof ms === "number" && Number.isFinite(ms) && ms > 0, "BULL_WALLET_CLOCK_INVALID", 500);
+    return Math.floor(ms / 1000);
+  }
   async prepare(id: string, gas: BullBaseGas, additional: string, mandate: Mandate, rpc: BullBaseRpc) {
     check(hasMandate(mandate), "BULL_WALLET_MANDATE_REQUIRED");
     const safeGas = snapshotBaseBullAttestationGas(gas);
@@ -107,7 +130,7 @@ export class BullBaseAttestationWalletJournal {
       const latest = this.order(id);
       this.buyer.requireAttestationFeeCoverage(latest);
       const request = prepareBaseBullAttestationRequest(latest, current?.request ?? observed, safeGas,
-        additional, this.buyer, Math.floor(this.now() / 1000));
+        additional, this.buyer, this.nowSeconds());
       requireMandate(mandate, request);
       if (current) {
         check(request.request_id === current.request.request_id, "BULL_ORIGINAL_ATTESTATION_REQUIRED");
@@ -151,7 +174,7 @@ export class BullBaseAttestationWalletJournal {
       const expected = prepareBaseBullAttestationRequest(order, request, {
         nonce: signed.nonce, gas_limit: signed.gasLimit.toString(), max_fee_per_gas_wei: signed.maxFeePerGas!.toString(),
         max_priority_fee_per_gas_wei: signed.maxPriorityFeePerGas!.toString(),
-      }, request.additional_fee_bound_wei, this.buyer, Math.floor(this.now() / 1000));
+      }, request.additional_fee_bound_wei, this.buyer, this.nowSeconds());
       check(expected.request_id === request.request_id, "BULL_ORIGINAL_ATTESTATION_REQUIRED");
       this.sql.exec("UPDATE bull_attestation_wallet_requests SET signed=?,tx_hash=? WHERE order_id=?", signed.serialized, signed.hash, id);
       return signed.hash;

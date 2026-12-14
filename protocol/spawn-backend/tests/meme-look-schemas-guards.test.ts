@@ -188,6 +188,43 @@ describe("memeLook name and sample alt blank-rendering guards", () => {
       memeLookCatalogue.safeParse(catalogue("Deep fried", "Deep-fried"))
         .success,
     ).toBe(true);
+    // Different quantities stay two names: NFKC alone expands the
+    // mixed number 1\u00BD to 11\u20442 and folds x\u00B2 and
+    // x\u2082 both to x2.
+    for (const [first, second] of [
+      ["Look 1\u00BD", "Look 11/2"],
+      ["Look x\u00B2", "Look x\u2082"],
+      ["Look \u2460\u00BD", "Look 11/2"],
+      ["Look 1\ufe0f\u20e3\u00BD", "Look 11/2"],
+      ["Look A\u1d40", "Look AT"],
+      ["Look x\u1d4f", "Look xk"],
+    ])
+      expect(
+        memeLookCatalogue.safeParse(catalogue(first, second)).success,
+        `${JSON.stringify(first)} vs ${JSON.stringify(second)}`,
+      ).toBe(true);
+    // A circled or keycap whole digit is the same mixed number.
+    for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+      expect(
+        memeLookCatalogue.safeParse(
+          catalogue(`Look ${whole}\u00BD`, "Look 1\u00BD"),
+        ).success,
+      ).toBe(false);
+    // Circled zero U+24EA is outside circled 1-20: ①⓪½ is 10½.
+    expect(
+      memeLookCatalogue.safeParse(
+        catalogue("Look \u2460\u24ea\u00BD", "Look 10\u00BD"),
+      ).success,
+    ).toBe(false);
+    expect(
+      memeLookCatalogue.safeParse(
+        catalogue("Look \u2460\u24ea\u00BD", "Look 101/2"),
+      ).success,
+    ).toBe(true);
+    expect(
+      memeLookCatalogue.safeParse(catalogue("Look 1\u22152", "Look 1/2"))
+        .success,
+    ).toBe(false);
   });
   it("keeps retained catalogues with duplicate or legacy blank names readable", () => {
     const duplicate = {

@@ -134,6 +134,29 @@ function addOptionalBytes(total: number, value: unknown): number {
   return addNonNegativeBytes(total, value);
 }
 
+// A present clip output / analysis audio object names a stored media
+// object, and every real descriptor carries a positive byte count
+// (creatorLocalOutput.bytes is positive, as is the source descriptor
+// above). Counting a present container whose bytes is missing, null or
+// zero as 0 would let a damaged row undercount usage and admit uploads
+// past the storage cap, so it fails closed like the corrupt-container
+// guards. An absent or null container (no render/audio yet) still
+// counts 0.
+function addPresentContainerBytes(
+  total: number,
+  container: Record<string, unknown> | null,
+): number {
+  if (container === null) return total;
+  assert(
+    typeof container.bytes === "number" &&
+      Number.isSafeInteger(container.bytes) &&
+      container.bytes > 0,
+    "CREATOR_MEDIA_STORAGE_CORRUPT",
+    500,
+  );
+  return addNonNegativeBytes(total, container.bytes);
+}
+
 export function creatorMediaUsage(
   sql: SqlLike,
   owner: string,
@@ -207,7 +230,7 @@ export function creatorMediaUsage(
       const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
       const clip = optionalObject(record, "clip");
       const output = clip ? optionalObject(clip, "output") : null;
-      clip_bytes = addOptionalBytes(clip_bytes, output?.bytes);
+      clip_bytes = addPresentContainerBytes(clip_bytes, output);
     }
   }
   if (tables.has("creator_analyses")) {
@@ -220,9 +243,9 @@ export function creatorMediaUsage(
       const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
       const analysis = optionalObject(record, "analysis");
       const audio = analysis ? optionalObject(analysis, "audio") : null;
-      analysis_audio_bytes = addOptionalBytes(
+      analysis_audio_bytes = addPresentContainerBytes(
         analysis_audio_bytes,
-        audio?.bytes,
+        audio,
       );
     }
   }

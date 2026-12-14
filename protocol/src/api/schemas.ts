@@ -992,6 +992,41 @@ export const launch = z.object({
         "launch.signing.required_signer_public_keys must include launch.verified_mint_address",
     });
   }
+  // The verified receipt is the finalized on-chain proof: it cannot
+  // ride beside a launch that has not finalized. A submitted,
+  // confirming, finalized or linked launch names the transaction
+  // already sent. The verified mint stays optional on a finalized
+  // launch (the receipt/signing may carry the mint identity before
+  // it is known), as before.
+  if (
+    value.verified_receipt &&
+    value.state !== "finalized" &&
+    value.state !== "linked"
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["verified_receipt"],
+      message:
+        "launch.verified_receipt requires a finalized or linked launch",
+    });
+  }
+  if (
+    (value.state === "submitted" ||
+      value.state === "confirming" ||
+      value.state === "finalized" ||
+      value.state === "linked") &&
+    (value.transaction_signature === null ||
+      value.transaction_signature
+        .replace(BLANK_RENDERING_RUN_ID, "")
+        .trim().length === 0)
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["transaction_signature"],
+      message:
+        "A submitted launch must carry its transaction_signature",
+    });
+  }
 });
 export const session = z.object({
   authenticated: z.boolean(),
@@ -1022,4 +1057,14 @@ export const session = z.object({
       live_inference: z.boolean(),
     })
     .optional(),
-});
+}).refine(
+  // A signed-out session names no project: project_id is the
+  // authenticated principal's project, so carrying one while
+  // authenticated is false attributes the session to a project it
+  // never authenticated into.
+  (value) => value.authenticated || value.project_id === null,
+  {
+    path: ["project_id"],
+    message: "Unauthenticated session must not carry a project_id",
+  },
+);

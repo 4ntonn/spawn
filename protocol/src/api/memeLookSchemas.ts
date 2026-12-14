@@ -99,6 +99,21 @@ const memeLookCatalogueObject = z
 // and "Deep fried" cannot sit in one catalogue as three looks.
 const lookNameKey = (name: string): string =>
   name
+    // Narrow the fold so different quantities stay different entries:
+    // a vulgar fraction directly after a digit is a mixed number
+    // (1\u00BD is one and a half, not 11/2), so mark the whole-number
+    // boundary NFKC would erase, and a superscript or subscript is not
+    // its baseline character (x\u00B2 is not x\u2082 or x2), so mark
+    // its position. The private-use marks are stripped from the input
+    // first so literal text cannot forge them; a standalone fraction
+    // still folds to 1/2. The whole digit may itself be a spelling
+    // that folds to the plain digit (circled, keycap, enclosed,
+    // mathematical), so the boundary check covers those too.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/[\ufeff\u034f]/gu, "")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
     .normalize("NFKC")
     .toLowerCase()
     // Whitespace controls separate words, so they become a space before
@@ -130,7 +145,7 @@ const lookNameKey = (name: string): string =>
     .normalize("NFKC")
     // NFKC expands a vulgar fraction such as ½ to 1 + U+2044 + 2; the
     // fraction slash reads as the plain slash in "1/2".
-    .replaceAll("\u2044", "/")
+    .replace(/[\u2044\u2215]/gu, "/")
     .replace(/\s+/gu, " ")
     .trim();
 

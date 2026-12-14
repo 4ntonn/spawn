@@ -138,4 +138,35 @@ describe("stock visible text contract", () => {
     }
     expect(stockCandidateSchema.safeParse(candidate()).success).toBe(true);
   });
+
+  it("rejects embedded bidi, control and lone-surrogate characters", () => {
+    // The blank-rendering strip only proves some visible text remains, so
+    // spoofing characters inside visible text used to pass: a bidi
+    // override reorders the rendered symbol, a control/newline corrupts
+    // the single-line listing, and a lone surrogate is not blank-rendering
+    // at all, so it passed even alone and would encode as U+FFFD.
+    for (const spoofed of [
+      "SPY\u202Ex",
+      "Acme\u2066Corp\u2069",
+      "fixture\u0007-1",
+      "Acme\nCorp",
+      "Acme\u2028Corp",
+      "Acme\u2029Corp",
+      "SPY\uD800x",
+      "\uD800",
+      "\uDC00",
+    ]) {
+      expect(
+        stockPumpEvidenceSchema.safeParse(pumpEvidence({ evidence_ref: spoofed }))
+          .success,
+      ).toBe(false);
+      expect(stockCandidateSchema.safeParse(candidate({ symbol: spoofed })).success).toBe(false);
+      expect(stockCandidateSchema.safeParse(candidate({ name: spoofed })).success).toBe(false);
+    }
+    // Legitimate shaping inside visible text keeps working.
+    expect(
+      stockCandidateSchema.safeParse(candidate({ name: "Acme\u200cCorp" })).success,
+    ).toBe(true);
+    expect(stockCandidateSchema.safeParse(candidate()).success).toBe(true);
+  });
 });

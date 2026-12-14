@@ -91,6 +91,28 @@ class CaptionOverlapAdmissionTest(unittest.TestCase):
             {"from_ms": 1500, "to_ms": 3000, "text": "b" * 200},
         ])
 
+    def test_caption_cap_counts_rows_after_overlap_merge(self):
+        # The 32-row admission cap applies to the serialized track, so
+        # two overlapping voices that merge into one row must not spend
+        # two cap slots: 33 raw segments here serialize to exactly 32
+        # rows, and the last segment's text must survive.
+        segments = [
+            {"start_ms": 0, "end_ms": 1000, "text": "yes"},
+            {"start_ms": 500, "end_ms": 1500, "text": "right"},
+        ]
+        for index in range(31):
+            start = 1500 + index * 440
+            segments.append({"start_ms": start, "end_ms": start + 440,
+                             "text": f"line {index}"})
+        captions = _captions_between({"segments": segments}, 0, 15140)
+        rows = [{"from_ms": caption["start_ms"], "to_ms": caption["end_ms"],
+                 "text": caption["text"]} for caption in captions]
+        validate_captions(rows, 15140)
+        self.assertEqual(len(rows), 32)
+        self.assertEqual(rows[0], {"from_ms": 0, "to_ms": 1500,
+                                   "text": "yes right"})
+        self.assertEqual(rows[-1]["text"], "line 30")
+
 
 if __name__ == "__main__":
     unittest.main()

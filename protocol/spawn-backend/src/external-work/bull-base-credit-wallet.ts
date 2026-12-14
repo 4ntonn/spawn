@@ -23,13 +23,16 @@ const GAS_FIELDS = [
 ] as const;
 
 function snapshotCreditGas(gas: unknown): BullBaseGas {
-  check(gas !== null && typeof gas === "object" && !Array.isArray(gas), "BULL_CREDIT_WALLET_GAS_MISMATCH");
-  let ownKeys: (string | symbol)[];
+  check(gas !== null && typeof gas === "object", "BULL_CREDIT_WALLET_GAS_MISMATCH");
+  let isArr = false;
+  let ownKeys: (string | symbol)[] = [];
   try {
-    ownKeys = Reflect.ownKeys(gas);
+    isArr = Array.isArray(gas);
+    if (!isArr) ownKeys = Reflect.ownKeys(gas);
   } catch {
     check(false, "BULL_CREDIT_WALLET_GAS_MISMATCH");
   }
+  check(!isArr, "BULL_CREDIT_WALLET_GAS_MISMATCH");
   const allowed = new Set<string | symbol>(GAS_FIELDS);
   for (const key of ownKeys) {
     check(allowed.has(key), "BULL_CREDIT_WALLET_GAS_MISMATCH");
@@ -353,7 +356,8 @@ export class BullBaseCreditWalletJournal {
    * ambiguity checks, not signing or a pool snapshot, can mark the order paid.
    * No submission API is provided by this journal.
    */
-  confirm(id: string, rpc: BullBaseRpc) {
+  async confirm(id: string, rpc: BullBaseRpc) {
+    check(typeof rpc === "function", "BULL_BASE_RPC_REQUIRED");
     const { row, request } = this.must(id);
     check(row.tx_hash, "BULL_SIGNED_ORIGINAL_REQUIRED");
     return this.orders.confirmBaseCreditClaim(id, row.tx_hash, request.destination, rpc);

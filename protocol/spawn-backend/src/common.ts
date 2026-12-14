@@ -42,6 +42,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
+// Same blank-rendering set the publisher client falls back on: trim()
+// alone lets a code or message of only zero-width, Braille-blank, control
+// or format characters through as an invisible value, and an invisible
+// suffix on a real code ("BETA_TOKEN_REQUIRED\u200b") renders identically
+// while evading the exact-code rule below. A code is an identifier, so
+// those characters are stripped from it; a message keeps its visible
+// script shaping and is only refused when nothing visible remains.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: string) =>
+  value.replace(BLANK_RENDERING, "").trim().length > 0;
+// White_Space stays out of the code strip: an internal space is a visible
+// separator, not an invisible disguise, and trim() already handles padding.
+const INVISIBLE_IN_CODE =
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+
 /** Rebuild a remote error (internal hop) without losing its public envelope. */
 export function remoteDomainError(
   status: number,
@@ -50,10 +66,12 @@ export function remoteDomainError(
 ): DomainError {
   const details = isPlainObject(error?.details) ? error.details : undefined;
   const trimmedCode =
-    typeof error?.code === "string" ? error.code.trim() : "";
+    typeof error?.code === "string"
+      ? error.code.replace(INVISIBLE_IN_CODE, "").trim()
+      : "";
   const code = trimmedCode.length > 0 ? trimmedCode : fallbackCode;
   const message =
-    typeof error?.message === "string" && error.message.trim().length > 0
+    typeof error?.message === "string" && hasVisibleText(error.message)
       ? error.message
       : undefined;
   const retryable =
@@ -240,7 +258,8 @@ export function noSecrets(s: string): boolean {
   // AWS credential cannot pass here just because no "api_key=" label or
   // Bearer prefix precedes it. The labeled alternative also covers the other
   // canonical config labels (client_secret, auth/refresh token, private_key,
-  // a bare secret): a generic value under those labels has no recognizable
+  // a bare secret, passwd, and the AWS config labels secret_access_key /
+  // session_token): a generic value under those labels has no recognizable
   // shape either. The label may be quoted (pasted JSON/YAML) and `secret` may
   // carry a word prefix (webhook_secret, app_secret) or a _key suffix, since
   // \b cannot match after an underscore. A value that is exactly a redacted /
@@ -255,10 +274,20 @@ export function noSecrets(s: string): boolean {
   // matched case-sensitively, as in those checkers: under the i flag any
   // 20-letter word starting "asia" (asianamericanstudies.cornell.edu) matched.
   return (
-    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
+    !/(?:\bAuthorization["']?\s*:\s*["']?Basic\s+(?!(?:redacted|placeholder|changeme|example)(?:\s|$|[,}\]"']))[A-Za-z0-9+/=_-]{8,}|\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*|\bsk-[A-Za-z0-9_-]{12,}|\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:api[_ -]?key|access[_ -]?token|auth[_ -]?token|refresh[_ -]?token|(?:[A-Za-z0-9]+[_-])?session[_ -]?token|client[_ -]?secret|private[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret[_ -]?access[_ -]?key|(?:[A-Za-z0-9]+[_-])?secret(?:[_ -]?key)?|password|passwd)["']?\s*[:=]\s*(?:["](?!(?:redacted|placeholder|changeme|example)(?:["](?:\s|$|[,}\]])|$))(?:[^"\\]|\\.){8,}["]?|['](?!(?:redacted|placeholder|changeme|example)(?:['](?:\s|$|[,}\]])|$))(?:[^'\\]|\\.){8,}[']?|(?!(?:\[?redacted\]?|<redacted>|placeholder|changeme|example)(?:\s|$|[,}\]]))[^\s"']\S{7,}))/i.test(
       s,
     ) &&
     !/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/.test(s) &&
+    // A bare JWT is the same session credential the Bearer clause above
+    // refuses, minus the label: pasted on its own into a plan, prompt or
+    // conversation it would otherwise be stored and forwarded verbatim.
+    // The header segment of a JSON JOSE header always opens "eyJ" ({"), so
+    // three long base64url segments are a credential shape, not prose;
+    // short or two-segment dotted strings still pass. A five-segment JWE
+    // matches on its first three segments and is refused too.
+    !/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}={0,2}(?![A-Za-z0-9_-])/.test(
+      s,
+    ) &&
     // A connection string carries its credential as URL userinfo, with no
     // secret label or token shape for the clauses above to catch; refuse a
     // password of 8+ chars there too, while exact placeholders, passwordless

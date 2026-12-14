@@ -321,9 +321,11 @@ describe.skipIf(!enabled)("actual isolated Base v5 x402 contract replay (synthet
         },enqueue)).rejects.toThrow("BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
         expect(countJobs()).toBe(0);
         freshAllowed=true;
+        // Generic callback failures use the stable domain error. The
+        // transaction must still roll back the fixture's attempted insert.
         await expect(journal.admitWork(nonce,admissionAuthority,resolveFixtureProof,id=>{
           enqueue(id);throw Error("fixture enqueue interrupted");
-        })).rejects.toThrow("fixture enqueue interrupted");
+        })).rejects.toThrow("BULL_X402_ORIGINAL_JOB_REQUIRED");
         expect(countJobs()).toBe(0);
         expect(journal.read(nonce,authority)?.status).toBe("original_candidate_held");
         const admitted=await journal.admitWork(nonce,admissionAuthority,resolveFixtureProof,enqueue);

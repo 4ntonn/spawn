@@ -160,12 +160,29 @@ export class BullBaseBuyerWalletJournal {
     this.held(order);
     return { row, order, request };
   }
+  private nowSeconds(): number {
+    let ms: number;
+    try {
+      ms = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_WALLET_CLOCK_INVALID", 500);
+    }
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) {
+      throw new DomainError("BULL_WALLET_CLOCK_INVALID", 500);
+    }
+    const seconds = Math.floor(ms / 1000);
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) {
+      throw new DomainError("BULL_WALLET_CLOCK_INVALID", 500);
+    }
+    return seconds;
+  }
   private current(
     order: BullOrder,
     request: BullBuyerWalletRequest,
     txHash: string | null,
   ) {
-    const now = Math.floor(this.now() / 1000);
+    const now = this.nowSeconds();
     check(
       order.order_digest === request.order_digest &&
         now < order.terms.expires_at_seconds &&
@@ -213,13 +230,35 @@ export class BullBaseBuyerWalletJournal {
     mandate: BullBaseBuyerAuthority,
     request: BullBuyerWalletRequest,
   ) {
-    check(
-      mandate !== null &&
+    let ok = false;
+    try {
+      ok =
+        mandate !== null &&
         typeof mandate === "object" &&
         typeof mandate.allows === "function" &&
-        mandate.allows(Object.freeze({ ...request })) === true,
-      "BULL_WALLET_MANDATE_REQUIRED",
-    );
+        mandate.allows(Object.freeze({ ...request })) === true;
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
+    }
+    check(ok, "BULL_WALLET_MANDATE_REQUIRED");
+  }
+  private mandateMethod<
+    T extends BullBaseBuyerAuthority,
+    K extends keyof T,
+  >(mandate: T, key: K): T[K] {
+    let method: unknown;
+    try {
+      method =
+        mandate !== null && typeof mandate === "object"
+          ? mandate[key]
+          : undefined;
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError("BULL_WALLET_MANDATE_REQUIRED", 409);
+    }
+    check(typeof method === "function", "BULL_WALLET_MANDATE_REQUIRED");
+    return method as T[K];
   }
   prepare(
     orderId: string,
@@ -239,7 +278,7 @@ export class BullBaseBuyerWalletJournal {
         safeGas,
         quote,
         BULL_BASE_FEE_SIGNER,
-        Math.floor(this.now() / 1000),
+        this.nowSeconds(),
       );
       check(
         typeof additionalFeeBoundWei === "string" &&
@@ -342,7 +381,7 @@ export class BullBaseBuyerWalletJournal {
           order.terms,
           raw,
           BULL_BASE_FEE_SIGNER,
-          Math.floor(this.now() / 1000),
+          this.nowSeconds(),
         );
         this.orders.bindFundingTransaction(orderId, txHash);
       }
@@ -373,8 +412,8 @@ export class BullBaseBuyerWalletJournal {
     if (current.row.tx_hash) return current.row.tx_hash;
     this.current(current.order, current.request, null);
     check(current.request.request_id === request.request_id, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
-    check(typeof mandate.signOnly === "function", "BULL_WALLET_MANDATE_REQUIRED");
-    const raw = await mandate.signOnly(Object.freeze({ ...current.request }));
+    const signOnly = this.mandateMethod(mandate, "signOnly");
+    const raw = await signOnly.call(mandate, Object.freeze({ ...current.request }));
     return this.acceptSignature(orderId, step, raw, mandate, rpc);
   }
   async submit(
@@ -425,8 +464,9 @@ export class BullBaseBuyerWalletJournal {
     check(current.request.request_id === request.request_id && current.row.signed === row.signed &&
       current.row.tx_hash === row.tx_hash, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
     this.allowed(mandate, current.request);
-    check(typeof mandate.submitWithinFeeBound === "function", "BULL_WALLET_MANDATE_REQUIRED");
-    const result = await mandate.submitWithinFeeBound(
+    const submitWithinFeeBound = this.mandateMethod(mandate, "submitWithinFeeBound");
+    const result = await submitWithinFeeBound.call(
+      mandate,
       Object.freeze({ ...current.request }),
       row.signed,
     );

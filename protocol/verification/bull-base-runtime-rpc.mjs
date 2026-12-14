@@ -14,6 +14,39 @@ const quantity = value => typeof value === 'string' && /^0x(?:0|[1-9a-f][0-9a-f]
 const bytes = value => typeof value === 'string' && /^0x(?:[0-9a-fA-F]{2})+$/.test(value) && value.length <= MAX_BODY;
 const blockHash = value => typeof value === 'string' && /^0x[0-9a-fA-F]{64}$/.test(value);
 
+// Parse an RPC reply, rejecting duplicate object keys at any depth.
+// JSON.parse keeps only the last duplicate, so a reply naming the wrong
+// chain or anchor hash first and the expected value second would be
+// observed as a match while a reader that keeps the first value sees a
+// different observation. Same guard parseManifestJson applies to catalog
+// captures; kept local so this CLI stays a standalone file.
+function parseRpcJson(text) {
+  const value = JSON.parse(text);
+  const stack = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let end = i + 1;
+      while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      const top = stack[stack.length - 1];
+      if (top?.object && top.expectingKey) {
+        const key = JSON.parse(text.slice(i, end + 1));
+        if (top.keys.has(key)) throw new Error('RPC_DUPLICATE_KEY');
+        top.keys.add(key);
+        top.expectingKey = false;
+      }
+      i = end;
+    } else if (ch === '{') stack.push({ object: true, keys: new Set(), expectingKey: true });
+    else if (ch === '[') stack.push({ object: false });
+    else if (ch === '}' || ch === ']') stack.pop();
+    else if (ch === ',') {
+      const top = stack[stack.length - 1];
+      if (top?.object) top.expectingKey = true;
+    }
+  }
+  return value;
+}
+
 function endpoint(raw) {
   let url;
   try { url = new URL(raw); } catch { throw new Error('ENDPOINT_INVALID'); }
@@ -47,7 +80,7 @@ async function rpc(url, method, params, id, fetchImpl) {
         if (value.byteLength > 0) chunks.push(value);
       }
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
-    const body = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));
+    const body = parseRpcJson(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));
     check(body && body.jsonrpc === '2.0' && body.id === id && Object.hasOwn(body,'result') && !Object.hasOwn(body,'error'), 'RPC_ENVELOPE_INVALID');
     return body.result;
   } catch { throw new Error('RPC_OBSERVATION_FAILED'); }

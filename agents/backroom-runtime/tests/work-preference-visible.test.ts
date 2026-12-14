@@ -31,16 +31,34 @@ test('preferenceTaskMessage refuses a blank-rendering task', () => {
       JSON.stringify(task),
     );
   }
+  // Lone Mn/Me combining marks have no base character to render on and are
+  // not Default_Ignorable, so they survived the strip and a task of only
+  // combining marks was accepted as visible.
+  for (const task of ['\u0301', '\u20d0', ' \u0301 ', '\u0301\u093c']) {
+    assert.throws(
+      () => preferenceTaskMessage(task, text, pinFor(text)),
+      /NATIVE_PREFERENCE_TASK_INVALID/,
+      JSON.stringify(task),
+    );
+  }
 });
 
 test('preferenceTaskMessage refuses a blank-rendering preference text', () => {
-  for (const text of ['   ', '\u200b', '\u2060\ufeff', '\u2800', '\u200c', '\uFFF9', '\u{13430}']) {
+  for (const text of ['   ', '\u200b', '\u2060\ufeff', '\u2800', '\u200c', '\uFFF9', '\u{13430}', '\u0301', '\u20d0']) {
     assert.throws(
       () => preferenceTaskMessage('run checks', text, pinFor(text)),
       /NATIVE_PREFERENCE_CONTENT_CHANGED/,
       JSON.stringify(text),
     );
   }
+});
+
+test('preferenceTaskMessage still serializes combining marks on a visible base', () => {
+  const text = 'Prefer cafe\u0301 checklists.';
+  assert.deepEqual(JSON.parse(preferenceTaskMessage('run cafe\u0301 checks', text, pinFor(text))), {
+    task: 'run cafe\u0301 checks',
+    work_preference: { kind: 'preference', authority: 'context_only', text },
+  });
 });
 
 test('preferenceTaskMessage still serializes a visible task and preference', () => {

@@ -44,6 +44,43 @@ test("fraction-slash and keycap spellings of a room name share a key", () => {
   assert.notEqual(roomNameKey("Room 1"), roomNameKey("Room 2\ufe0f\u20e3"));
 });
 
+test("a mixed number or a script position is a different room name", () => {
+  // NFKC alone expands 1\u00BD to 11\u20442 and folds x\u00B2 and
+  // x\u2082 both to x2, so different quantities shared one catalogue
+  // key and the second room was refused as a duplicate name.
+  assert.notEqual(roomNameKey("Room 1\u00BD"), roomNameKey("Room 11/2"));
+  assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x\u2082"));
+  assert.notEqual(roomNameKey("Room x\u00B2"), roomNameKey("Room x2"));
+  // The whole digit may itself use a spelling that folds to the plain
+  // digit (circled, keycap, enclosed ten): it is still one and a half,
+  // not eleven halves.
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+    assert.equal(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 1\u00BD"));
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"])
+    assert.notEqual(roomNameKey(`Room ${whole}\u00BD`), roomNameKey("Room 11/2"));
+  assert.equal(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 10\u00BD"));
+  assert.notEqual(roomNameKey("Room \u2469\u00BD"), roomNameKey("Room 101/2"));
+  // Circled zero U+24EA sits outside the circled 1-20 range: two
+  // individually circled digits are still ten and a half.
+  assert.equal(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room 10\u00BD"));
+  assert.equal(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room \u2469\u00BD"));
+  assert.notEqual(roomNameKey("Room \u2460\u24ea\u00BD"), roomNameKey("Room 101/2"));
+  assert.equal(roomNameKey("Room \u24ea\u00BD"), roomNameKey("Room 0\u00BD"));
+  assert.notEqual(roomNameKey("Room \u24ea\u00BD"), roomNameKey("Room 01/2"));
+  // The division slash U+2215 reads as the plain slash, and a
+  // word-internal U+FEFF/U+034F renders as nothing.
+  assert.equal(roomNameKey("Room 1\u22152"), roomNameKey("Room 1/2"));
+  assert.equal(roomNameKey("Room incl\ufeffudes"), roomNameKey("Room includes"));
+  assert.equal(roomNameKey("Room incl\u034fudes"), roomNameKey("Room includes"));
+  // Superscript modifier letters keep their position, and an ignored
+  // joiner between the whole digit and the fraction does not move
+  // the mixed-number boundary.
+  assert.notEqual(roomNameKey("Room A\u1d40"), roomNameKey("Room AT"));
+  assert.notEqual(roomNameKey("Room x\u1d4f"), roomNameKey("Room xk"));
+  assert.equal(roomNameKey("Room 1\u034f\u00BD"), roomNameKey("Room 1\u00BD"));
+  assert.notEqual(roomNameKey("Room 1\u034f\u00BD"), roomNameKey("Room 11/2"));
+});
+
 test("distinct room names stay distinct", () => {
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("MOTH-07"));
   assert.notEqual(roomNameKey("VESPER-04"), roomNameKey("VESPER-05"));
@@ -485,6 +522,141 @@ test("duplicate keys that differ only in internal whitespace are one key", () =>
   assert.deepEqual(checkTemplate(videoTemplate([shot("intro 1"), shot("intro 2")]), "test", "proposed"), []);
 });
 
+test("duplicate keys respelled with compatibility characters are one key", () => {
+  // A fullwidth, circled, fraction or keycap respelling renders as the
+  // plain entry, like the room-name, workflow-tag and look-name keys:
+  // it must not let the same question, heading or shot in twice.
+  const questionErrors = checkTemplate(
+    researchTemplate(["What is X?", "Ｗｈａｔ ｉｓ Ｘ?"]),
+    "test",
+    "proposed",
+  );
+  assert.equal(
+    questionErrors.filter((error) => error.includes(".config.questions") && error.includes("without duplicates")).length,
+    1,
+    `expected duplicate question error: ${JSON.stringify(questionErrors)}`,
+  );
+  const sections = researchTemplate(["Only one question?"]);
+  sections.output_sections = ["Part 1/2", "Part ½", "Part 1", "Part 1️⃣"];
+  assert.equal(
+    checkTemplate(sections, "test", "proposed")
+      .filter((error) => error.includes("must not repeat a section heading")).length,
+    2,
+  );
+  const shot = (shot_id) => ({ shot_id, description: "Shot.", duration_seconds: null });
+  const shotErrors = checkTemplate(videoTemplate([shot("intro 1"), shot("ｉｎｔｒｏ ①")]), "test", "proposed");
+  assert.ok(
+    shotErrors.some((error) => error.includes(".config.shots[1].shot_id") && error.includes("unique")),
+    `expected duplicate shot_id error: ${JSON.stringify(shotErrors)}`,
+  );
+  // Case stays distinct: these keys are not case-folded.
+  assert.deepEqual(checkTemplate(researchTemplate(["What is X?", "what is x?"]), "test", "proposed"), []);
+  // A mixed number keeps its whole-number boundary and a superscript
+  // is not a subscript: NFKC alone would expand 1\u00BD to 11\u20442
+  // and fold x\u00B2 and x\u2082 both to x2, rejecting different
+  // quantities as duplicates.
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate([
+        "What happens after 1\u00BD hours?",
+        "What happens after 11/2 hours?",
+        "Is the area x\u00B2?",
+        "Is the area x\u2082?",
+      ]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  const mixedSections = researchTemplate(["Only one question?"]);
+  mixedSections.output_sections = ["After 1\u00BD hours", "After 11/2 hours", "Area x\u00B2", "Area x\u2082"];
+  assert.deepEqual(checkTemplate(mixedSections, "test", "proposed"), []);
+  assert.deepEqual(
+    checkTemplate(
+      videoTemplate([shot("part 1\u00BD"), shot("part 11/2"), shot("x\u00B2"), shot("x\u2082")]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  // The whole digit may itself be circled or keycap: still one and a
+  // half, matching the plain spelling, distinct from eleven halves.
+  for (const whole of ["\u2460", "1\ufe0f\u20e3"]) {
+    assert.ok(
+      checkTemplate(
+        researchTemplate([`After ${whole}\u00BD hours?`, "After 1\u00BD hours?"]),
+        "test",
+        "proposed",
+      ).some((error) => error.includes("without duplicates")),
+      `expected duplicate for ${JSON.stringify(whole)}`,
+    );
+    assert.deepEqual(
+      checkTemplate(
+        researchTemplate([`After ${whole}\u00BD hours?`, "After 11/2 hours?"]),
+        "test",
+        "proposed",
+      ),
+      [],
+    );
+  }
+  // Superscript modifier letters keep their position (A\u1d40 transpose
+  // is not AT, x\u1d4f is not xk), circled zero is a whole digit in a
+  // mixed number (1\u24ea\u00BD is 10\u00BD, not 101/2), and an ignored
+  // joiner between the whole digit and the fraction does not move the
+  // boundary.
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["What is A\u1d40?", "What is AT?", "What is x\u1d4f?", "What is xk?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  assert.ok(
+    checkTemplate(
+      researchTemplate(["After 1\u24ea\u00BD hours?", "After 10\u00BD hours?"]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes("without duplicates")),
+  );
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["After 1\u24ea\u00BD hours?", "After 101/2 hours?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  assert.ok(
+    checkTemplate(
+      researchTemplate(["After 1\u034f\u00BD hours?", "After 1\u00BD hours?"]),
+      "test",
+      "proposed",
+    ).some((error) => error.includes("without duplicates")),
+  );
+  assert.deepEqual(
+    checkTemplate(
+      researchTemplate(["After 1\u034f\u00BD hours?", "After 11/2 hours?"]),
+      "test",
+      "proposed",
+    ),
+    [],
+  );
+  // The division slash U+2215 reads as the plain slash, and a
+  // word-internal U+FEFF/U+034F renders as nothing.
+  for (const pair of [
+    ["Part 1\u22152?", "Part 1/2?"],
+    ["Includes methodology?", "Incl\ufeffudes methodology?"],
+    ["Includes methodology?", "Incl\u034fudes methodology?"],
+  ])
+    assert.ok(
+      checkTemplate(researchTemplate(pair), "test", "proposed").some((error) =>
+        error.includes("without duplicates"),
+      ),
+      `expected duplicate for ${JSON.stringify(pair)}`,
+    );
+});
+
 test("sparse template lists are reported, not skipped", () => {
   const questions = researchTemplate(["Only one question?", ,]);
   assert.ok(checkTemplate(questions, "test", "proposed").some((error) => error.includes(".config.questions[1]")), "sparse question");
@@ -521,7 +693,11 @@ test("a blank-rendering-only bracket is not a [placeholder]", () => {
   const template = researchTemplate(["Only one question?"]);
   // Each of these matches \S, so the old placeholder regex accepted a
   // bracket that renders as "[]" and names no fillable field.
-  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164"]) {
+  // U+FFF9-U+FFFB (interlinear annotation anchors) and U+13430-U+1343F
+  // (Egyptian hieroglyph format controls) render as nothing too, but sit
+  // outside Default_Ignorable_Code_Point, so they need naming explicitly,
+  // like mods/check.mjs does for mod display text.
+  for (const blank of ["\u200b", "\u2060", "\ufeff", "\u200d", "\u2800", "\u3164", "\uFFF9", "\uFFFB", "\u{13430}", "\u{1343F}"]) {
     template.input_brief = `Ask [${blank}].`;
     const errors = checkTemplate(template, "test", "proposed");
     assert.ok(errors.some((error) => error.includes(".input_brief") && error.includes("must contain at least one [placeholder]")), JSON.stringify(blank));

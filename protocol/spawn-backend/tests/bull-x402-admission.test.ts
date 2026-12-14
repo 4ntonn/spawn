@@ -105,7 +105,7 @@ describe("durable x402 admission boundary, host-qualified proof fixtures only",(
   });
   it("rolls back the original consumption and the actual queue write on failed enqueue",async()=>{
     const proof=qualified(bind());
-    await expect(admit(journal,nonce,auth,async()=>proof,id=>{enqueue()(id);throw Error("lost enqueue");})).rejects.toThrow("lost enqueue");
+    await expect(admit(journal,nonce,auth,async()=>proof,id=>{enqueue()(id);throw Error("lost enqueue");})).rejects.toMatchObject({code:"BULL_X402_ORIGINAL_JOB_REQUIRED",status:409});
     expect(count()).toBe(0);expect(journal.read(nonce,auth)?.status).toBe("original_candidate_held");
     const result=await admit(journal,nonce,auth,async()=>proof,enqueue());
     expect(result.replay).toBe(false);expect(count()).toBe(1);
