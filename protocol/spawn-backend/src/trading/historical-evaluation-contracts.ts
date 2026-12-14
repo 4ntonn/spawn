@@ -327,6 +327,12 @@ export const historicalCellSchema = z.object({
   if (cell.attempts.length &&
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
+  // fill() refuses an execution inside the stress minimum delay, so
+  // a filled attempt always clears its cell's stress floor.
+  if (cell.attempts.some(attempt => attempt.outcome === "filled" &&
+    (attempt.actual_delay_ms === null || attempt.actual_delay_ms <
+      (cell.stress_id === "fee2-min-delay2000" ? 2000 : 500))))
+    return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
