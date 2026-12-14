@@ -769,10 +769,32 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
                 if image is None:
                     continue
                 candidates = main.detect_face_candidates(image) or []
-                if not candidates:
+                # One malformed candidate must not cost the clip its face
+                # track: a non-dict row, a missing or non-finite box, or a
+                # non-finite score (NaN also wins max() comparisons, so a
+                # NaN-scored row shadowed every real detection) is skipped
+                # on its own, like a failed clip is skipped above. A missing
+                # score still counts as 0, as before.
+                usable = []
+                for item in candidates:
+                    if not isinstance(item, dict):
+                        continue
+                    score = item.get("score")
+                    if score is None:
+                        score = 0
+                    if isinstance(score, bool) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                        continue
+                    box = item.get("box")
+                    if not isinstance(box, (tuple, list)) or len(box) != 4:
+                        continue
+                    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in box):
+                        continue
+                    if box[2] <= 0 or box[3] <= 0:
+                        continue
+                    usable.append((score, box))
+                if not usable:
                     continue
-                box = max(candidates, key=lambda item: item.get("score") or 0)["box"]
-                x, y, w, h = box
+                x, y, w, h = max(usable, key=lambda item: item[0])[1]
                 # Clamp the box as an interval, not origin and size separately:
                 # a face half out of the left edge (x=-0.1, w=0.2) clamped
                 # per-field became x=0, width=0.2, shifting its centre from the
