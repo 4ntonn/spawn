@@ -171,8 +171,26 @@ interface FenceRow {
 
 /** Owned only by WorkspaceStore, using its exact SQL and transaction fence.
  * No callback, token, wallet proof or provider operation enters this component. */
+const observeExistingOnly = Symbol("observe-existing-workspace-fence");
+
 export class WorkspaceSessionFence {
-  constructor(private readonly sql: SqlLike) {
+  /** Read retained authority without running the normal constructor's schema
+   * initialization. A cold or un-enrolled actor stays completely untouched. */
+  static assertExistingWorkspaceSession(
+    sql: SqlLike,
+    binding: CoreSessionBinding,
+    scope: CoreSessionBinding["scope"],
+    now: number,
+  ): void {
+    assert(
+      rows(sql, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workspace_session_fences'").length,
+      "SESSION_FENCE_REQUIRED",
+      401,
+    );
+    new WorkspaceSessionFence(sql, observeExistingOnly).assertCurrent(binding, scope, now);
+  }
+  constructor(private readonly sql: SqlLike, mode?: typeof observeExistingOnly) {
+    if (mode === observeExistingOnly) return;
     sql.exec(
       "CREATE TABLE IF NOT EXISTS workspace_session_fences(session_ref TEXT PRIMARY KEY,body TEXT NOT NULL)",
     );

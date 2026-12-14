@@ -30,7 +30,10 @@ Construct this JSON object from the two observations and page responses:
   scopes, room_ids, job_ids. Include client_id only when actually returned.
   Include `host_capabilities` in both records only for a host with a gated feature
   enabled, such as `["bull_funded_orders"]` for the funded-order tools; an omitted
-  list means the baseline profile. Strip everything else, including wallet metadata.
+  list means the baseline profile. Use only actually observed capability names
+  from the [contract profile table](../agents/mcp-contract/README.md#host-profile-observations).
+  A descriptor in the catalogue is not evidence that its host feature is enabled.
+  Strip everything else, including wallet metadata.
 - `pages`: ordered array of objects with `cursor` (null on the first page),
   `tools` (only name and exact inputSchema from the server), and `nextCursor`
   (null or absent on the final page).
@@ -63,6 +66,26 @@ The report cannot authenticate a capture or determine feature gates, provider
 capacity, upload transport support, approvals, live authority or execution.
 Never treat its exit code as permission to start work. Re-read current authority
 in the host before any effect.
+
+### Native schema versus the public conversation component
+
+The CLI compares with the native server schema in the 85-tool catalogue. Optional
+host-capability observations control which descriptors are expected; they do not
+select another schema for a tool. The bundled public conversation registrar accepts
+Backroom aliases and connected installation IDs, while the native
+`spawn_open_conversation` schema additionally accepts `public_room` and `room`
+target kinds, an optional `wake_host` field on room or installation targets, and an
+optional `wake_installation_id` field on room targets. Its generated [13-tool component profile](../agents/mcp-contract/reference-conversation-tools.v1.json)
+records the actual public registrar schemas, including the three optional Bull order
+tools. It is not a full endpoint catalogue and cannot replace the CLI's assigned-work
+and delivery reference.
+
+A host using only that public conversation component should expect an
+`spawn_open_conversation` schema mismatch against the native catalogue. Preserve and
+report the mismatch; do not add capability names, loosen the comparator or copy the
+broader schema into the capture to manufacture a match. Qualify the observed host
+against its actual implemented component contract and separately implement the native
+room and wake authority boundaries before claiming native conversation compatibility.
 
 ## Separate host receipts
 

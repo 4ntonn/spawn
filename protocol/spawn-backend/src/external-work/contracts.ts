@@ -13,6 +13,21 @@ export interface ExternalPrincipal {
   grant_epoch: number;
   scopes: readonly string[];
   room_ids: string[];
+  room_access?: "selected" | "all_owned";
+  room_creation_allowed?: boolean;
+  home_room_id?: string | null;
+  room_policy_revision?: number;
+  engineering_assignment_only?: true;
   job_ids: string[];
   expires_at_ms: number;
 }
+
+/** Feature flags are host-supplied configuration, not grants from tool input. */
+export type EngineeringCoordinatorFlags = {
+  EXTERNAL_ENGINEERING_PILOT_JSON?: string;
+  EXTERNAL_ENGINEERING_COORDINATOR_ENABLED?: string;
+  EXTERNAL_WORK_ENABLED?: string;
+  EXTERNAL_OWNER_ASSIGNMENTS_ENABLED?: string;
+  EXTERNAL_CONNECTIONS_ENABLED?: string;
+  EXTERNAL_OAUTH_ENABLED?: string;
+};

@@ -20,7 +20,7 @@ import { SqliteWorkbenchStore } from "../src/core/offline-workbench.mjs";
 import type { Digest } from "../src/core/research-exchange.mjs";
 
 // The generated catalog, read from the checkout, never copied into the test.
-const CATALOG_PATH = new URL("../../../agents/mcp-contract/spawn-mcp-tools.v1.json", import.meta.url);
+const CATALOG_PATH = new URL("../../../agents/mcp-contract/reference-conversation-tools.v1.json", import.meta.url);
 const catalog = () => JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
 
 type Subject = Readonly<{ handle: string }>;

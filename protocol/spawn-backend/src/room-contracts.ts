@@ -1,3 +1,4 @@
+import type { RoomSkills } from "./core/room-skills";
 import type { ModRef } from "../../src/api/modRefSchemas";
 import type { AttemptState, Task, Visibility } from "./contracts";
 import type { MemeLookCatalogue } from "../../src/api/memeLookSchemas";
@@ -37,7 +38,7 @@ export interface RoomCapability {
 }
 export interface RoomRoleAssignment {
   role_id: string;
-  role: RoomRoleName;
+  role: RoomRoleName | "specialist";
   agent_id: string;
   agent_version: number;
   assigned_at: string;
@@ -169,7 +170,15 @@ export interface RoomTokenBinding {
   parameters_hash: string;
   transaction_signature: string;
 }
-export interface RoomWorkspace {
+export interface RoomWorkspace extends Partial<RoomSkills> {
+  owner_id?: string;
+  campus_id?: string;
+  cloned_from_room_id?: string;
+  cloned_from_manifest_sha256?: string;
+  skill_dependencies?: import("./core/room-fork-manifest").ForkDependencies;
+  discovery?: import("../../src/api/discoveryWorkspace").DiscoveryWorkspace;
+  privacy?: import("../../src/api/roomPrivacy").RoomPrivacy;
+  workspace_access_policy?: "owner_only";
   room_id: string;
   project_id: string;
   revision: number;

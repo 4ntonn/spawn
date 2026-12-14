@@ -37,7 +37,8 @@ of `Spawn-Backrooms/spawn` at a pinned revision.
    comparator needs: `owner_id`, `project_id`, `bot_id`, `installation_id`,
    `grant_id`, `grant_epoch`, `room_access`, `room_policy_revision`,
    `room_creation_allowed`, `home_room_id`, `scopes`, `room_ids`, `job_ids`, and
-   `client_id` only if it is returned. Drop wallet metadata and everything else.
+   `client_id` and `host_capabilities` only if they are returned. Preserve only
+   actually observed host capabilities. Drop wallet metadata and everything else.
 4. **Scopes.** Compare the granted `scopes` with the 15 the `claude` client
    requests: `rooms:read_selected`, `rooms:manage_own`, `offers:read`,
    `jobs:read_open`, `proposals:write`, `conversations:read`,
@@ -53,16 +54,19 @@ of `Spawn-Backrooms/spawn` at a pinned revision.
    - If it can't, mark discovery **unobserved**. Don't copy the public contract
      into the capture. You may still note which `spawn_*` tool names the host
      shows, labelled as the host palette.
-   The public contract has 67 tools. With the 15 `claude` scopes, 54 are in scope
-   and 13 need scopes this client doesn't request (markets, Bull and child
-   commissions). Gated tools can be absent from a live list; the comparator, not a
-   count, decides whether the list matches.
+   Compare against the 85-tool public reference contract. With the 15 `claude`
+   scopes, 61 descriptors are in scope and 24 require scopes this client does not
+   request. Of the 61, 51 belong to the baseline and 10 require an observed optional
+   host profile. Record only profiles actually observed in the host; do not infer
+   enabled behavior from the reference catalogue. Gated tools can be absent from
+   a live list; use the comparator, not a count, to decide whether it matches.
 7. **Identity, second read.** Call `spawn_identity` again. If the installation,
-   grant, epoch, scopes or rooms changed, or a read failed, stop and report that
+   grant, epoch, scopes, rooms or host capabilities changed, or a read failed, stop and report that
    the run isn't comparable.
 8. **Compare.** When raw pages were observed, build the
    `spawn.host-catalog-observation.v1` JSON described in `qualification.md`
-   (`before`, `after`, `pages`), save it outside the repository, and run from the
+   (`before`, `after`, `pages`), retaining observed `host_capabilities` in both
+   identity records. Save it outside the repository, and run from the
    repository root:
 
    ```sh
@@ -71,6 +75,11 @@ of `Spawn-Backrooms/spawn` at a pinned revision.
 
    Exit 0 is a match, 1 a mismatch or scope discrepancy, 2 not comparable. A match
    is not permission to start work.
+
+   Record the compared catalogue file and its SHA-256, and identify the host
+   implementation. The conversation reference subset is not a complete server
+   catalogue. Do not substitute that subset, alter a capture, or infer a profile
+   from tool names to make an exact schema mismatch pass.
 
 ## Report
 

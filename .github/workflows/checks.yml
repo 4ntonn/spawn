@@ -75,6 +75,7 @@ jobs:
       - run: npm test
       - run: npm run check:types
       - run: npm run test:workerd
+      - run: npm run test:private-agent:workerd
       - run: npm run build
 
   protocol:

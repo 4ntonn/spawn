@@ -15,7 +15,7 @@ import { conversationDraftSchema } from "../src/external-work/agent-conversation
 // its draft schema to one currency, and the local state machine must agree.
 type Subject = Readonly<{ handle: string }>;
 const catalog = () =>
-  JSON.parse(readFileSync(new URL("../../../agents/mcp-contract/spawn-mcp-tools.v1.json", import.meta.url), "utf8"));
+  JSON.parse(readFileSync(new URL("../../../agents/mcp-contract/reference-conversation-tools.v1.json", import.meta.url), "utf8"));
 const A: Principal = { project_ref: "project-a", installation_ref: "inst-a" };
 const B: Principal = { project_ref: "project-b", installation_ref: "inst-b" };
 const subjects = new Map<Subject, Principal>();
