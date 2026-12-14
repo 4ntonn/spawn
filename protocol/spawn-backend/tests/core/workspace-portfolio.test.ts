@@ -3,7 +3,7 @@ import catalogue from "../../../catalogue/backroom-manifests.v1.json";
 import { assert, rows } from "../../src/common";
 import { WorkspaceSessionFence, type CoreSessionBinding } from "../../src/session-fence";
 import { parseBackroomCatalogue } from "../../src/core/platform-room-seed-manifest";
-import { readVerifiedPortfolio } from "../../src/core/portfolio-ledger";
+import { PortfolioLedger, readVerifiedPortfolio } from "../../src/core/portfolio-ledger";
 import { workspacePortfolio } from "../../src/core/workspace-portfolio";
 import { TestSql } from "../sql";
 
@@ -93,6 +93,17 @@ describe("portable Workspace portfolio authority", () => {
     expect(f.sourceCalls()).toBe(1);
     await expect(workspacePortfolio({ action: "record", seller: { ...f.seller, project_id: "other" },
       job_id: "fixture_job" }, f.host)).rejects.toThrow("NOT_FOUND");
+  });
+
+  it("refuses a failed verification without occupying the acceptance receipt", () => {
+    const f = fixture();
+    const ledger = new PortfolioLedger(f.sql, f.seller);
+    expect(() => ledger.record({
+      ...f.facts,
+      verification_predicate_passed: false,
+    })).toThrowError("PORTFOLIO_PROOF_INVALID");
+    const entry = ledger.record(f.facts);
+    expect(ledger.record(f.facts)).toBe(entry);
   });
 
   it("rechecks seller session revocation and current public visibility at grant time", async () => {
