@@ -93,6 +93,7 @@ const SECRET = [
   // three long base64url segments are a credential shape, not prose.
   // Short or two-segment dotted strings still pass.
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}={0,2}(?![A-Za-z0-9_-])/,
+  /\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9])/,
 ];
 const TEMPLATE_KEYS = [
   "seed_id", "template_version", "name", "description", "mapping_status", "kind", "purpose",
