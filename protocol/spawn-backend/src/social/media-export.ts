@@ -1182,6 +1182,18 @@ class Mp4Inspection {
       }
     }
     requireValue(countedSamples === samples && ticks === mdhdTicks);
+    const syncTables = stbl.filter((box) => box.type === "stss");
+    requireValue(syncTables.length <= 1);
+    if (syncTables.length === 1) {
+      const entries = this.table(syncTables[0], 4);
+      requireValue(entries > 0);
+      let previous = 0;
+      for (let i = 0; i < entries; i++) {
+        const sampleNumber = this.u32(syncTables[0].data + 8 + i * 4);
+        requireValue(sampleNumber > previous && sampleNumber <= samples);
+        previous = sampleNumber;
+      }
+    }
     if (editStart !== undefined && !stbl.some((box) => box.type === "ctts")) {
       // ffmpeg writes a unit-rate edit list for video even without a B-frame
       // delay (`-bf 0`, baseline, zerolatency, ultrafast, mpeg4): its media time
