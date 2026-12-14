@@ -209,6 +209,13 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // fill_input_hash is set only in the target/reduce branch after
+  // the execution record was accepted, so hold/refuse attempts
+  // never carry one and a carried hash implies execution evidence.
+  if (attempt.fill_input_hash !== null &&
+    !((attempt.action === "target" || attempt.action === "reduce") &&
+      attempt.actual_delay_ms !== null &&
+      attempt.cost_input_hash !== null)) return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
