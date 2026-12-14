@@ -55,6 +55,11 @@ export class NativeRuntimeBridge {
   async send(bindingRef: string): Promise<NativeDispatchReceipt> {
     assertIdentifier(bindingRef, 'NATIVE_BINDING_REF_INVALID');
     const binding = parseBinding(await this.native.resolveWork(bindingRef, 'dispatch'), bindingRef);
+    // The provider refuses an expired deadline, so dispatching one would
+    // record an admission and return a success receipt for work that must
+    // fail. Refuse before any authority or conversation side-effect, with
+    // the provider's own boundary and code.
+    requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_MODEL_DEADLINE_EXCEEDED');
     const intent = await bindingIdentity(binding);
     const pin = binding.work_preference;
     // Validate the conversation handle before any authority side-effect: a

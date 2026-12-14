@@ -55,6 +55,11 @@ export class NativeResearchBridge {
   }
   async send(selector: NativeResearchSelector) {
     const binding = await this.resolveBinding(selector, 'dispatch');
+    // The research provider refuses an expired deadline, so dispatching one
+    // would record an admission and return a success receipt for work that
+    // must fail. Refuse before any authority or conversation side-effect,
+    // with the provider's own boundary and code.
+    requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
     const intent = { selector: { ...binding.selector }, binding_ref: binding.binding_ref,
       binding_hash: binding.binding_hash, conversation_id: binding.conversation_id,
       delivery_key: binding.delivery_key };
