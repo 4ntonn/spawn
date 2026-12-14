@@ -70,6 +70,17 @@ test("Retry-After handles seconds, HTTP date, missing/invalid and enormous value
   assert.equal(bullRetryAt("9".repeat(400), now), Number.MAX_SAFE_INTEGER);
 });
 
+test("Retry-After accepts the obsolete RFC 850 and asctime HTTP-date forms", () => {
+  const now = Date.parse("Fri, 04 Dec 2026 10:00:00 GMT");
+  // RFC 9110 section 5.6.7: recipients must parse all three HTTP-date forms.
+  assert.equal(bullRetryAt("Friday, 04-Dec-26 10:05:00 GMT", now), now + 300000);
+  assert.equal(bullRetryAt("Fri Dec  4 10:05:00 2026", now), now + 300000);
+  assert.equal(bullRetryAt("Friday, 04-Dec-26 09:00:00 GMT", now), now);
+  // A weekday that does not match the date, and a rolled-over day, stay invalid.
+  assert.equal(bullRetryAt("Saturday, 04-Dec-26 10:05:00 GMT", now), now + 3600000);
+  assert.equal(bullRetryAt("Fri Dec 32 10:05:00 2026", now), now + 3600000);
+});
+
 test("late 429 never shortens an existing cooldown; no arbitrary or signed-operation requests", () => fixture(async open => {
   let now = 0, calls = 0;
   const { gate } = open();
