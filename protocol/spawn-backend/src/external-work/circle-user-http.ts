@@ -1,5 +1,6 @@
 import { DomainError } from "../common";
 import { parseCommissioningJson } from "../commissioning/raw-json";
+import { isJsonMediaType } from "./request-body";
 const ORIGIN="https://api.circle.com", DEADLINE_MS=15_000, MAX_RESPONSE_BYTES=32_768;
 export const credential=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=8192&&/^[\x21-\x7e]+$/.test(v);
 export type ObjectValue=Record<string,unknown>;
@@ -41,6 +42,14 @@ export async function circleUserJson(host: CircleUserHttpHost, credentials: {api
     if (controller.signal.aborted || response.redirected || (response.url && response.url !== url)) throw Error();
     if (allowNotFound && method==="GET" && response.status===404) { void response.body?.cancel().catch(()=>{}); return null; }
     if ((response.status !== 200 && !(method === "POST" && response.status === 201)) || !response.body) throw Error();
+    // The request asks for application/json and the body is decoded as
+    // strict UTF-8 JSON below, so a reply that does not declare itself
+    // JSON (or declares a non-UTF-8 charset, or a malformed/repeated
+    // parameter) is not the provider reply that was asked for: an
+    // intermediary or error page answering 200 text/html with a
+    // JSON-shaped body must not be trusted as wallet/challenge data.
+    // Same check the CIMD metadata fetch applies to its reply.
+    if (!isJsonMediaType(response.headers.get("content-type"))) { void response.body.cancel().catch(()=>{}); throw Error(); }
     const length = response.headers.get("content-length");
     if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_RESPONSE_BYTES)) throw Error();
     const reader = response.body.getReader();

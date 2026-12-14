@@ -40,9 +40,10 @@ export const MONID_API_ORIGIN = 'https://api.monid.ai' as const;
 export const MONID_API_OBSERVED_DATE = '2026-12-11' as const;
 export const MONID_OPENAPI_VERSION = '0.1.0' as const;
 export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
-/** Revision of this adapter + its pinned API snapshot. Bump on any change. */
+/** Revision of this adapter + its pinned API snapshot. Bump on any change.
+ * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:45e282b2cece896bf73e2fab27b07a6d87034b857bc55419d3e7e533c6b866c6' as const;
+  'sha256:a68019630418beac4130a5aebabd447ff5e193a085c3501150e2c34843dd441f' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -842,6 +843,15 @@ export class MonidHttpAdapter {
     if (route.revocationReason !== undefined) {
       throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is revoked.');
     }
+    // Qualification is time-boxed: isRouteExecutableForRoom refuses a route
+    // outside validFrom..validUntil, but run() is the spending boundary and
+    // must not rely on every caller having checked first. Written as
+    // !(from <= now <= until) so an unparseable bound (NaN) fails closed
+    // instead of comparing false and never expiring.
+    const nowMs = Date.now();
+    if (!(Date.parse(route.validFrom) <= nowMs && nowMs <= Date.parse(route.validUntil))) {
+      throw new MonidAdapterError('MONID_ROUTE_NOT_QUALIFIED', 'Monid route is outside its validity window.');
+    }
     // A run with a route always carries a bound: `run()` defaults maxCost
     // from the route's price bound, so an undefined bound here is a bug,
     // never a free pass to spend unbounded.
@@ -1211,12 +1221,28 @@ function isMonidRunStatus(value: string): value is MonidRunStatus {
   );
 }
 
-/** `required` names of a JSON Schema body object, if the inspect response carries one. */
+/**
+ * `required` names of a JSON Schema body object, if the inspect response
+ * carries one. An absent body / absent `required` keeps the
+ * no-required-fields reading; a present-but-malformed body, `required`, or
+ * entry is unknown, not empty, and fails closed — otherwise an endpoint
+ * whose required fields are unknown qualifies as if it required none.
+ */
 function extractRequiredFields(bodySchema: unknown): string[] {
-  if (!isPlainObject(bodySchema)) return [];
+  if (bodySchema === undefined) return [];
+  if (!isPlainObject(bodySchema)) {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid inspect input.body is not an object.');
+  }
   const required = bodySchema['required'];
-  if (!Array.isArray(required)) return [];
-  return required.filter((name): name is string => typeof name === 'string' && name.length > 0).slice(0, 64);
+  if (required === undefined) return [];
+  if (
+    !Array.isArray(required) ||
+    required.length > 64 ||
+    required.some((name) => typeof name !== 'string' || name.length === 0)
+  ) {
+    throw new MonidAdapterError('MONID_MALFORMED_RESPONSE', 'Monid inspect input.body.required is malformed.');
+  }
+  return required as string[];
 }
 
 function retryAfterFrom(headers: Record<string, string>): number | undefined {

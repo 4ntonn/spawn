@@ -54,7 +54,11 @@ function splitMediaTypeParams(header: string): string[] | null {
 // RFC 9110 section 5.6.2: a parameter is name "=" (token / quoted-string),
 // and parameter names are case-insensitive. A malformed or repeated parameter
 // is ambiguous — another parser in the path may read a different charset than
-// this one — so it fails closed instead of being silently skipped.
+// this one — so it fails closed instead of being silently skipped. An empty
+// parameter position is not malformed, though: section 5.6.6 defines
+// parameters = *( OWS ";" OWS [ parameter ] ), so the parameter after each
+// semicolon is optional and empty/trailing slots are skipped, while every
+// nonempty parameter is still validated below.
 const PARAM_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const PARAM_QUOTED = /^"(?:[\t !#-\[\]-~\u0080-\u00ff]|\\[\t !-~\u0080-\u00ff])*"$/;
 
@@ -67,7 +71,7 @@ export function isJsonMediaType(header: string | null): boolean {
   const seenParams = new Set<string>();
   for (const param of params) {
     const trimmed = param.trim();
-    if (!trimmed) return false;
+    if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
     if (eq === -1) return false;
     const key = trimmed.slice(0, eq).trim().toLowerCase();
@@ -116,7 +120,17 @@ export async function boundedBytes(
   let size = 0;
   try {
     for (;;) {
-      const item = await reader.read();
+      let item: ReadableStreamReadResult<Uint8Array>;
+      try {
+        item = await reader.read();
+      } catch {
+        // A stream that errors mid-body (a client disconnect, an aborted
+        // upstream reply) is a malformed body like every other refusal
+        // here: fail closed with the DomainError instead of leaking the
+        // raw stream error to the route.
+        cancelReader(reader);
+        throw new DomainError("INVALID_EXTERNAL_BODY", 422);
+      }
       if (!item || typeof item !== "object") {
         cancelReader(reader);
         throw new DomainError("INVALID_EXTERNAL_BODY", 422);

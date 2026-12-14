@@ -346,5 +346,22 @@ describe("human Circle original user and wallet provisioning",()=>{
       expect(f.orders.read(id)?.funding_tx).toBeNull();
       expect(f.buyer.read(id,"fund")?.transaction_hash).toBeNull();
     });
+    it("rejects non-callable or throwing RPC in accept() with typed DomainError without leaking raw errors",async()=>{
+      const f=await compose("fund"),id=terms.order_id;
+      await f.flow.create(subject,id,"fund","grant-1");
+      const raw=await payer.signTransaction(Transaction.from(f.request.unsigned_transaction));
+      await f.flow.retainResult(subject,id,"fund","grant-1",signChallenge,raw);
+
+      const callsBefore=calls.length;
+      await expect(
+        f.flow.accept(subject,id,"fund","grant-1",null as unknown as (m:string,p:readonly unknown[])=>Promise<unknown>),
+      ).rejects.toMatchObject({code:"BULL_CIRCLE_UNEXPECTED_RPC",status:409});
+      expect(calls).toHaveLength(callsBefore);
+
+      await expect(
+        f.flow.accept(subject,id,"fund","grant-1",async()=>{throw new Error("rpc offline");}),
+      ).rejects.toMatchObject({code:"BULL_CIRCLE_UNEXPECTED_RPC",status:409});
+      expect(f.buyer.read(id,"fund")?.transaction_hash).toBeNull();
+    });
   });
 });

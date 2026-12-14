@@ -110,7 +110,23 @@ export function roomNameKey(name) {
   // a key: "FFI-04" and "ﬃ-04" are one name. This is deliberately not
   // complete Unicode case folding (for example Armenian և is not folded
   // to եւ); it covers the Latin/Greek equivalences above only.
-  return String(name).trim().normalize("NFKC").toLowerCase()
+  return String(name).trim()
+    // Narrow the fold so different quantities stay different entries:
+    // a vulgar fraction directly after a digit is a mixed number
+    // (1\u00BD is one and a half, not 11/2), so mark the whole-number
+    // boundary NFKC would erase, and a superscript or subscript is not
+    // its baseline character (x\u00B2 is not x\u2082 or x2), so mark
+    // its position. The private-use marks are stripped from the input
+    // first so literal text cannot forge them; a standalone fraction
+    // still folds to 1/2. The whole digit may itself be a spelling
+    // that folds to the plain digit (circled, keycap, enclosed,
+    // mathematical), so the boundary check covers those too.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/[\ufeff\u034f]/gu, "")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC").toLowerCase()
     .replaceAll("ß", "ss").replaceAll("ς", "σ").replaceAll("ſ", "s")
     .replaceAll("ﬀ", "ff").replaceAll("ﬁ", "fi").replaceAll("ﬂ", "fl")
     .replaceAll("ﬃ", "ffi").replaceAll("ﬄ", "ffl")
@@ -119,17 +135,38 @@ export function roomNameKey(name) {
     // the keycap mark U+20E3 (with its U+FE0E/U+FE0F presentation selectors) behind;
     // both still read as the plain spelling, like the workflow-tag and
     // look-name keys, so fold them onto it.
-    .replaceAll("\u2044", "/")
-    .replace(/[\ufe0e\ufe0f\u20e3]/gu, "")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
     .replace(/\s+/gu, " ");
 }
 
 /** Duplicate key for entries that identify a slot, section or shot
  * (research questions, output section headings, shot ids): they render
  * with whitespace collapsed, so internal whitespace runs — a double
- * space, a tab, a non-breaking space — are one key, like room names. */
+ * space, a tab, a non-breaking space — are one key, like room names.
+ * A compatibility respelling (fullwidth letters, a circled digit, a
+ * vulgar fraction, a keycap) renders as the plain entry too, like the
+ * room-name, workflow-tag and look-name keys, so NFKC folds it onto
+ * the plain spelling; case stays distinct. */
 function duplicateTextKey(value) {
-  return value.trim().normalize("NFC").replace(/\s+/gu, " ");
+  return value.trim()
+    // Narrow the NFKC fold so different quantities stay different
+    // entries: a vulgar fraction directly after a digit is a mixed
+    // number (1\u00BD is one and a half, not 11/2), so mark the
+    // whole-number boundary NFKC would erase; a superscript or
+    // subscript is not its baseline character (x\u00B2 is not x\u2082
+    // or x2), so mark which position it came from. The private-use
+    // marks are stripped from the input first so literal text cannot
+    // forge them. A standalone fraction still folds to 1/2.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/[\ufeff\u034f]/gu, "")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
+    .normalize("NFKC")
+    .replace(/[\u2044\u2215]/gu, "/")
+    .replace(/[\ufe0e\ufe0f\u20e3\ufeff\u034f]/gu, "")
+    .replace(/\s+/gu, " ");
 }
 
 function check(errors, where, condition, message) {
@@ -215,7 +252,7 @@ function checkConfig(errors, where, kind, config) {
       if (!exactKeys(errors, where, config, ["kind", "questions", "citation_policy"])) return;
       if (check(errors, where + ".questions", Array.isArray(config.questions) && config.questions.length >= 1 && config.questions.length <= 16, "must be a list of 1-16 questions")) {
         // Questions identify research slots, so duplicates after trimming,
-        // NFC normalization and internal-whitespace collapsing (like shot
+        // NFKC normalization and internal-whitespace collapsing (like shot
         // ids) would ask the same
         // question twice and waste a slot.
         const questionKeys = config.questions.map((question) =>
@@ -259,7 +296,7 @@ function checkConfig(errors, where, kind, config) {
           check(errors, at + ".shot_id", shot.shot_id.isWellFormed(), "must not contain lone surrogates");
           check(errors, at + ".shot_id", !SECRET.some((pattern) => pattern.test(shot.shot_id)), "looks like it contains a secret");
         }
-        // Ids compare after trimming, NFC normalization and internal-
+        // Ids compare after trimming, NFKC normalization and internal-
         // whitespace collapsing, like room names:
         // "intro" and " intro " (or composed/decomposed spellings) are one id,
         // so two shots under them would be ambiguous to anything that trims.
@@ -307,14 +344,16 @@ export function checkTemplate(template, where, status) {
     // \S is not enough: a bracket holding only blank-rendering characters
     // ("[\u200b]", "[\u2800]") matches \S yet names no field a customer can
     // see or fill in, the same reason a whitespace-only bracket is refused.
-    // Default-ignorable format characters and the blank fillers outside
-    // that property (U+2800, U+115F/U+3164/U+FFA0) are stripped from a
-    // validation copy of each bracket's contents; a placeholder counts
-    // only when visible text remains, so such characters inside a visible
-    // name stay allowed.
+    // Default-ignorable format characters and the blank-rendering
+    // characters outside that property (U+2800, U+115F/U+3164/U+FFA0,
+    // U+FFF9-U+FFFB interlinear annotation anchors and U+13430-U+1343F
+    // Egyptian hieroglyph format controls, as in mods/check.mjs) are
+    // stripped from a validation copy of each bracket's contents; a
+    // placeholder counts only when visible text remains, so such
+    // characters inside a visible name stay allowed.
     check(errors, where + ".input_brief",
       [...template.input_brief.matchAll(/\[([^\[\]\n]*)\]/g)].some((match) =>
-        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, "").trim().length > 0),
+        match[1].replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0),
       "must contain at least one [placeholder]");
   text(errors, where + ".deliverable_brief", template.deliverable_brief, 16384, { allowWordBreak: true });
   checkConfig(errors, where + ".config", template.kind, template.config);
@@ -334,7 +373,7 @@ export function checkTemplate(template, where, status) {
   }
   if (check(errors, where + ".output_sections", Array.isArray(template.output_sections) && template.output_sections.length >= 1 && template.output_sections.length <= 12, "must list 1-12 sections")) {
     // Headings identify deliverable sections, so duplicates after trimming,
-    // NFC normalization and internal-whitespace collapsing (like shot ids)
+    // NFKC normalization and internal-whitespace collapsing (like shot ids)
     // would be ambiguous.
     const seenSections = new Set();
     for (let i = 0; i < template.output_sections.length; i++) {

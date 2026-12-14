@@ -32,6 +32,13 @@ export const HISTORICAL_FIXED_SUCCESS = {
 export const HISTORICAL_FAMILY = HISTORICAL_STRESSES.flatMap(stress =>
   HISTORICAL_ARMS.slice(1).map(control => `${stress.id}:sentiment-flow-minus-${control}`));
 
+// Refinements are continuable: a component the regex already refused
+// (decimal-form text, a zero denominator) still reaches the arithmetic
+// below, so every BigInt conversion is gated on the lexical shape first
+// and an invalid ratio is a validation failure, never a thrown error.
+const ratioLexical = (value: { numerator: string; denominator: string }) =>
+  /^(0|-?[1-9][0-9]{0,617})$/.test(value.numerator) &&
+  /^[1-9][0-9]{0,617}$/.test(value.denominator);
 export const historicalRatioSchema = z.object({
   numerator: z.string().regex(/^(0|-?[1-9][0-9]{0,617})$/),
   denominator: z.string().regex(/^[1-9][0-9]{0,617}$/),
@@ -40,6 +47,7 @@ export const historicalRatioSchema = z.object({
   // and these ratios are hashed into attempt/cell/report identities: a
   // non-reduced spelling of the same value would hash as a different
   // attempt while comparing equal everywhere else.
+  if (!ratioLexical(v)) return false;
   const numerator = BigInt(v.numerator), denominator = BigInt(v.denominator);
   let a = numerator < 0n ? -numerator : numerator, b = denominator;
   while (b) { const rest = a % b; a = b; b = rest; }
@@ -157,12 +165,36 @@ export const historicalAttemptSchema = z.object({
   if (attempt.comparable !== (attempt.costs_complete &&
     attempt.valuation_complete && attempt.period_return !== null)) return false;
   if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // advanceCell only computes a period return after costs complete
+  // and the after-equity valuation succeeds, so a recorded return
+  // with incomplete costs or valuation is a shape it never emits
+  // (and comparability alone does not refuse it).
+  if (attempt.period_return !== null &&
+    !(attempt.costs_complete && attempt.valuation_complete)) return false;
+  // period_return is after-equity over a positive reference minus one,
+  // with after-equity itself positive, so it is always above -100%: a
+  // return of -1 or below would mean the equity reached zero or less.
+  if (attempt.period_return !== null &&
+    (!ratioLexical(attempt.period_return) ||
+      BigInt(attempt.period_return.numerator) <=
+        -BigInt(attempt.period_return.denominator))) return false;
   // Paired facts are set together: the day opening and its input hash, and
   // the execution delay and its cost input. A fill requires its input
   // hash, but the converse does not hold: advanceCell sets fillHash from
   // the fill valuation pair before fill() runs, so a no_fill attempt
   // legitimately carries the hash of the fill that was attempted and
   // refused, with fill_at_ms still null.
+  // advanceCell builds balances from a Map keyed by asset, charges one
+  // row per kind (venue/native plus the four cost kinds), and cluster
+  // ids from a sorted Set. A duplicated balance row would be counted by
+  // equity() but collapsed by quantities() on the next advance, and a
+  // duplicated charge kind or cluster id double-counts cost/membership.
+  if (new Set(attempt.balances.map(balance => balance.asset_id)).size !==
+    attempt.balances.length) return false;
+  if (new Set(attempt.charges.map(charge => charge.kind)).size !==
+    attempt.charges.length) return false;
+  if (!attempt.cluster_ids.every((id, index) =>
+    index === 0 || attempt.cluster_ids[index - 1] < id)) return false;
   if ((attempt.day_opening_equity === null) !==
     (attempt.day_opening_input_hash === null)) return false;
   if ((attempt.actual_delay_ms === null) !==
@@ -186,8 +218,25 @@ export const historicalAttemptSchema = z.object({
   if (attempt.outcome === "no_fill" &&
     !((attempt.action === "target" || attempt.action === "reduce") &&
       attempt.fill_at_ms === null)) return false;
+  // Turnover is set only by a successful fill, to |delta| at the
+  // fill price with delta nonzero, so it is positive exactly for a
+  // filled attempt and zero otherwise; summary turnover sums it.
+  // A net equity is likewise only recorded once valuation produced
+  // a positive equity. (Achieved weight has no such pairing: a
+  // retained synthetic failed attempt carries achieved 0 with
+  // incomplete costs, so it is deliberately not constrained here.)
+  if (!ratioLexical(attempt.turnover_value) ||
+    (attempt.net_equity !== null && !ratioLexical(attempt.net_equity)))
+    return false;
+  if (attempt.outcome === "filled"
+    ? BigInt(attempt.turnover_value.numerator) <= 0n
+    : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
+  if (attempt.net_equity !== null &&
+    BigInt(attempt.net_equity.numerator) <= 0n) return false;
+  // score_at_ms is the decision plus the registration label
+  // horizon, which every registration sets to at least 2000ms.
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
-    attempt.decision_at_ms < attempt.score_at_ms &&
+    attempt.score_at_ms >= attempt.decision_at_ms + 2000 &&
     (attempt.donor_at_ms === null ||
       attempt.donor_at_ms < attempt.decision_at_ms) &&
     (attempt.fill_at_ms === null ||
@@ -212,10 +261,56 @@ export const historicalCellSchema = z.object({
   if (cell.cursor !== cell.attempts.length) return false;
   if (!cell.attempts.every((attempt, index) => attempt.index === index))
     return false;
+  // advanceCell consumes the split decisions in schedule order (each
+  // strictly after the previous plus the label horizon, itself at
+  // least 2000ms in every registration), so a cell whose attempts
+  // run backwards, share a decision time, or sit inside the minimum
+  // label horizon of the previous decision is forged.
+  if (!cell.attempts.every((attempt, index) => index === 0 ||
+    attempt.decision_at_ms > cell.attempts[index - 1].decision_at_ms + 2000))
+    return false;
   if (cell.attempts.length &&
     JSON.stringify(cell.balances) !==
       JSON.stringify(cell.attempts[cell.attempts.length - 1].balances))
     return false;
+  // advanceCell sets a comparable attempt's period_return to its net
+  // equity over the previous net equity (the initial equity for the
+  // first attempt) minus one, and pairing reads that return directly:
+  // a forged return that disagrees with the cell's own equity chain
+  // must not parse. Cross-multiplied, so no division is introduced.
+  for (const [index, attempt] of cell.attempts.entries()) {
+    if (!attempt.comparable) continue;
+    const previous = index ? cell.attempts[index - 1].net_equity
+      : cell.initial_equity;
+    if (!previous || !attempt.net_equity || !attempt.period_return ||
+      !ratioLexical(previous) || !ratioLexical(attempt.net_equity) ||
+      !ratioLexical(attempt.period_return) ||
+      BigInt(previous.numerator) <= 0n ||
+      BigInt(attempt.period_return.numerator) *
+          BigInt(attempt.net_equity.denominator) *
+          BigInt(previous.numerator) !==
+        BigInt(attempt.period_return.denominator) *
+          (BigInt(attempt.net_equity.numerator) *
+            BigInt(previous.denominator) -
+            BigInt(attempt.net_equity.denominator) *
+              BigInt(previous.numerator)))
+      return false;
+  }
+  // advanceCell only sets a period return when the previous attempt
+  // was comparable (the chain of references breaks at the first
+  // incomparable attempt), so comparable attempts form a prefix: a
+  // comparable attempt after an incomparable one would re-enter
+  // coverage and pairing on a reference the kernel never had.
+  if (cell.attempts.some((attempt, index) => attempt.comparable &&
+    index > 0 && !cell.attempts[index - 1].comparable)) return false;
+  // advanceCell sets the cell's initial equity and the first
+  // attempt's day opening from the same opening valuation (both stay
+  // null when that valuation was unavailable), and assertCell checks
+  // the equality: a cell whose initial equity disagrees with its
+  // first day opening prices its first return off a different base.
+  if (cell.attempts.length &&
+    JSON.stringify(cell.initial_equity) !==
+      JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
@@ -224,7 +319,7 @@ export const historicalCellSchema = z.object({
   if (cell.state === "running") return cell.reason === null;
   if (cell.state === "complete")
     return cell.reason === null && comparable === cell.attempts.length &&
-      cell.initial_equity !== null &&
+      cell.initial_equity !== null && ratioLexical(cell.initial_equity) &&
       BigInt(cell.initial_equity.numerator) > 0n;
   if (cell.state === "partial")
     return cell.reason !== null && comparable > 0 &&
@@ -245,7 +340,14 @@ export const historicalFitSchema = z.object({
   samples: z.array(fitSample).min(1).max(HISTORICAL_LIMITS.decisions),
   target_weight_bps: z.number().int().min(0).max(10000).nullable(),
   scope: z.literal("static-training-average-not-dynamic-matching"), fit_hash: researchHash,
-}).strict().refine(fit => fit.status === "frozen"
+}).strict().refine(fit =>
+  // freezeFit maps the canonical training cell's attempts in decision
+  // order, and registration decisions strictly increase, so sample
+  // times never go backwards; a reordered sample list is not the fit
+  // the training cell produced (its mean would still match).
+  fit.samples.every((sample, index) =>
+    index === 0 || sample.at_ms > fit.samples[index - 1].at_ms) &&
+  (fit.status === "frozen"
   // freezeFit only freezes when every training sample has an achieved
   // weight, and the target is the floor of their mean; assertFit checks
   // only the unkeyed fit_hash, so a forged frozen fit could otherwise
@@ -254,15 +356,16 @@ export const historicalFitSchema = z.object({
     fit.samples.every(sample => sample.achieved_base_weight_bps !== null) &&
     fit.target_weight_bps === Math.floor(fit.samples.reduce(
       (total, sample) => total + sample.achieved_base_weight_bps!, 0) / fit.samples.length)
-  : fit.target_weight_bps === null && fit.reason !== null);
+: fit.target_weight_bps === null && fit.reason !== null));
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
 const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
-  .refine(v => BigInt(v.low.numerator) * BigInt(v.high.denominator) <=
+  .refine(v => ratioLexical(v.low) && ratioLexical(v.high) &&
+    BigInt(v.low.numerator) * BigInt(v.high.denominator) <=
     BigInt(v.high.numerator) * BigInt(v.low.denominator));
 // A p-value is a probability: the kernel only ever emits
 // (exceedances + 1) / (replicates + 1) and Holm adjustments capped at one.
-const probability = historicalRatioSchema.refine(v =>
+const probability = historicalRatioSchema.refine(v => ratioLexical(v) &&
   BigInt(v.numerator) >= 0n && BigInt(v.numerator) <= BigInt(v.denominator));
 const contrastResult = z.object({ id: researchId, status: z.enum(["descriptive", "unavailable"]), reason: reason.nullable(),
   pair_hash: researchHash, observations: z.number().int().min(0).max(64), blocks: z.number().int().min(0).max(64),
@@ -278,26 +381,153 @@ const tails = z.object({ lower: z.array(historicalRatioSchema).max(52), upper: z
 type HistoricalTails = z.infer<typeof tails>;
 const ratioAtMost = (a: { numerator: string; denominator: string },
   b: { numerator: string; denominator: string }) =>
+  ratioLexical(a) && ratioLexical(b) &&
   BigInt(a.numerator) * BigInt(b.denominator) <= BigInt(b.numerator) * BigInt(a.denominator);
 // retainReplicate inserts every replicate into both tails (capped at the
 // tail size, kept sorted) and counts at most one exceedance per replicate.
+const sharedRanksConsistent = (tail: HistoricalTails, replicate: number) => {
+  const shared = 2 * Math.min(replicate, HISTORICAL_LIMITS.tail_size) -
+    replicate;
+  if (shared > 0 &&
+    JSON.stringify(tail.lower.slice(tail.lower.length - shared)) !==
+      JSON.stringify(tail.upper.slice(0, shared))) return false;
+  return replicate < 2 * HISTORICAL_LIMITS.tail_size ||
+    ratioAtMost(tail.lower[tail.lower.length - 1], tail.upper[0]);
+};
 const tailConsistent = (tail: HistoricalTails, replicate: number) =>
   tail.lower.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
   tail.upper.length === Math.min(replicate, HISTORICAL_LIMITS.tail_size) &&
   tail.exceedances <= replicate &&
   tail.lower.every((value, index) => index === 0 || ratioAtMost(tail.lower[index - 1], value)) &&
-  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value));
+  tail.upper.every((value, index) => index === 0 || ratioAtMost(tail.upper[index - 1], value)) &&
+  // retainReplicate inserts every replicate into both tails, so the
+  // smallest and largest retained replicates are two windows over one
+  // sorted sample: they share their overlapping ranks exactly (all of
+  // them until the cap bites, then a shrinking middle overlap), and
+  // once twice the cap have been retained the windows can at most
+  // touch. A serialized inference whose tails disagree on the shared
+  // ranks is not a resampling state the kernel reached, and
+  // finishContrast would read order statistics off it. (Exceedances
+  // count sampled >= 2 * observed, but the current contrast's
+  // observed mean is not in this schema, so no exceedance bound
+  // beyond the replicate count is checkable here.)
+  sharedRanksConsistent(tail, replicate);
 // finishContrast fills every interval and p-value; unavailableContrast
 // nulls them all. Holm adjustment is applied only at the terminal state.
+type Ratio = { numerator: string; denominator: string };
+// The ratio refinements are continuable, so this refinement can run on
+// operands the ratio schema already refused (a zero or negative
+// denominator, say): guard the arithmetic so an invalid ratio is a
+// validation failure, never a thrown RangeError from safeParse.
+const validRatio = ratioLexical;
+// intervals() reflects the percentile interval around the observed
+// mean for the basic interval: basic = [2*observed - percentile.high,
+// 2*observed - percentile.low], exactly, in rational arithmetic.
+const basicReflects = (percentile: { low: Ratio; high: Ratio },
+  basic: { low: Ratio; high: Ratio }, observed: Ratio) => {
+  if (![percentile.low, percentile.high, basic.low, basic.high, observed]
+    .every(validRatio)) return false;
+  const sumsToTwiceObserved = (a: Ratio, b: Ratio) =>
+    (BigInt(a.numerator) * BigInt(b.denominator) +
+      BigInt(b.numerator) * BigInt(a.denominator)) *
+        BigInt(observed.denominator) ===
+      2n * BigInt(observed.numerator) * BigInt(a.denominator) *
+        BigInt(b.denominator);
+  return sumsToTwiceObserved(basic.low, percentile.high) &&
+    sumsToTwiceObserved(basic.high, percentile.low);
+};
+// intervals() emits p = (exceedances + 1) / (replicates + 1), the
+// conservative p is the max of two such values, and Holm adjustment
+// only multiplies such a p by an integer and caps at one: every
+// emitted p is a positive multiple of 1/2000.
+const onPGrid = (p: Ratio) => validRatio(p) &&
+  BigInt(p.numerator) > 0n &&
+  (BigInt(p.numerator) * BigInt(HISTORICAL_LIMITS.replicates + 1)) %
+    BigInt(p.denominator) === 0n;
+const ratioEqual = (a: { numerator: string; denominator: string },
+  b: { numerator: string; denominator: string }) =>
+  ratioAtMost(a, b) && ratioAtMost(b, a);
+// holm() sorts the conservative p-values (unavailable counting as
+// one), multiplies the i-th smallest by the remaining family size,
+// caps at one and takes the running maximum; descriptive results
+// carry exactly that adjusted value and unavailable results none.
+// summarize trusts a terminal inference's holm_adjusted_p against the
+// mechanical-success threshold, so a forged adjustment below the
+// conservative p it adjusts must not parse.
+const holmConsistent = (results: HistoricalContrastResult[]) => {
+  const pOf = (result: HistoricalContrastResult): Ratio =>
+    result.conservative_p ?? { numerator: "1", denominator: "1" };
+  if (!results.every(result => validRatio(pOf(result)) &&
+    (result.holm_adjusted_p === null || validRatio(result.holm_adjusted_p))))
+    return false;
+  const sorted = results.map((result, index) => ({ index, p: pOf(result) }))
+    .sort((a, b) => {
+      const left = BigInt(a.p.numerator) * BigInt(b.p.denominator);
+      const right = BigInt(b.p.numerator) * BigInt(a.p.denominator);
+      return left < right ? -1 : left > right ? 1 : a.index - b.index;
+    });
+  let running: Ratio = { numerator: "0", denominator: "1" };
+  const adjusted = new Map<number, Ratio>();
+  sorted.forEach((entry, rank) => {
+    const scaled: Ratio = {
+      numerator: (BigInt(entry.p.numerator) *
+        BigInt(HISTORICAL_FAMILY.length - rank)).toString(),
+      denominator: entry.p.denominator,
+    };
+    const capped = ratioAtMost(scaled, { numerator: "1", denominator: "1" })
+      ? scaled : { numerator: "1", denominator: "1" };
+    running = ratioAtMost(running, capped) ? capped : running;
+    adjusted.set(entry.index, running);
+  });
+  return results.every((result, index) => result.status !== "descriptive" ||
+    (result.holm_adjusted_p !== null &&
+      ratioAtMost(result.holm_adjusted_p, adjusted.get(index)!) &&
+      ratioAtMost(adjusted.get(index)!, result.holm_adjusted_p)));
+};
 const resultConsistent = (result: HistoricalContrastResult, terminal: boolean) => {
   const statistics = [result.block_percentile, result.block_basic, result.cluster_percentile,
     result.cluster_basic, result.conservative_union, result.block_p, result.cluster_p,
     result.conservative_p];
-  return result.status === "descriptive"
-    ? result.reason === null && statistics.every(value => value !== null) &&
-      (terminal ? result.holm_adjusted_p !== null : result.holm_adjusted_p === null)
-    : result.reason !== null && statistics.every(value => value === null) &&
+  // finishContrast/unavailableContrast read counts and observed_mean off
+  // the same pairing: no pairing means zero counts and a null mean, a
+  // pairing means positive counts bounded by the observations. A
+  // descriptive result additionally ran only with at least the frozen
+  // 20 blocks and 20 clusters, and its conservative p/union are the
+  // max/min-max of the block and cluster statistics.
+  const countsConsistent =
+    result.blocks <= result.observations &&
+    result.clusters <= result.observations &&
+    (result.observations === 0) === (result.observed_mean === null) &&
+    (result.observations === 0) === (result.blocks === 0) &&
+    (result.observations === 0) === (result.clusters === 0);
+  if (!countsConsistent) return false;
+  if (result.status !== "descriptive")
+    return result.reason !== null && statistics.every(value => value === null) &&
       result.holm_adjusted_p === null;
+  if (result.reason !== null || statistics.some(value => value === null) ||
+    result.observed_mean === null || result.blocks < 20 ||
+    result.clusters < 20 ||
+    (terminal ? result.holm_adjusted_p === null
+      : result.holm_adjusted_p !== null)) return false;
+  if (!basicReflects(result.block_percentile!, result.block_basic!,
+      result.observed_mean) ||
+    !basicReflects(result.cluster_percentile!, result.cluster_basic!,
+      result.observed_mean) ||
+    !onPGrid(result.block_p!) || !onPGrid(result.cluster_p!) ||
+    !onPGrid(result.conservative_p!) ||
+    (terminal && !onPGrid(result.holm_adjusted_p!))) return false;
+  const intervals = [result.block_percentile!, result.block_basic!,
+    result.cluster_percentile!, result.cluster_basic!];
+  const conservativeP = ratioAtMost(result.block_p!, result.cluster_p!)
+    ? result.cluster_p! : result.block_p!;
+  return ratioEqual(result.conservative_p!, conservativeP) &&
+    intervals.every(interval =>
+      ratioAtMost(result.conservative_union!.low, interval.low) &&
+      ratioAtMost(interval.high, result.conservative_union!.high)) &&
+    intervals.some(interval =>
+      ratioEqual(result.conservative_union!.low, interval.low)) &&
+    intervals.some(interval =>
+      ratioEqual(result.conservative_union!.high, interval.high));
 };
 export const historicalInferenceSchema = z.object({
   version: z.literal("spawn.historical-inference.v1"), registration_hash: researchHash,
@@ -317,6 +547,7 @@ export const historicalInferenceSchema = z.object({
     return false;
   const terminal = value.state === "complete" || value.state === "unavailable";
   if (!value.results.every(result => resultConsistent(result, terminal))) return false;
+  if (terminal && !holmConsistent(value.results)) return false;
   if (!tailConsistent(value.block, value.replicate) ||
     !tailConsistent(value.cluster, value.replicate)) return false;
   if (value.state === "pending")
@@ -360,19 +591,73 @@ export const historicalReportSchema = z.object({
     // or hide a complete cell's equities.
     const chargeKeys = summary.aggregate_charges.map(
       charge => `${charge.kind}:${charge.asset_id}`);
-    return summary.filled + summary.no_fills + summary.refused +
+    // summarizeCell asserts a terminal cell before summarizing, so a
+    // pending/running summary is a shape no report cell can carry.
+    if (summary.state === "pending" || summary.state === "running")
+      return false;
+    // summarizeCell coverage counts only comparable filled/held attempts
+    // over the planned decisions (planned >= attempts), so coverage can
+    // never outrun the filled+held share of the attempts themselves: a
+    // summary with a no_fill/refused/failed attempt claiming full
+    // coverage would otherwise earn family_complete in the report refine.
+    const held = summary.attempts - summary.filled - summary.no_fills -
+      summary.refused - summary.failed;
+    // summarizeCell maps timing from the attempts themselves (one row
+    // per attempt, in decision order, outcome counts read off them),
+    // and only a complete cell carries net equity/return/drawdown,
+    // with net_return exactly net_equity / initial_equity - 1.
+    const timingCounts = (outcome: string) =>
+      summary.timing.filter(row => row.outcome === outcome).length;
+    // A complete cell's equities are positive (summarizeCell only
+    // completes on positive initial equity, and the last attempt's net
+    // equity is positive); without that the cross-multiplied identity
+    // is vacuous at zero initial equity and pins no return at all.
+    const netReturnExact = summary.state !== "complete" ||
+      (summary.net_return !== null && summary.net_equity !== null &&
+        summary.initial_equity !== null &&
+        ratioLexical(summary.initial_equity) &&
+        ratioLexical(summary.net_equity) && ratioLexical(summary.net_return) &&
+        BigInt(summary.initial_equity.numerator) > 0n &&
+        BigInt(summary.net_equity.numerator) > 0n &&
+        BigInt(summary.net_return.numerator) *
+            BigInt(summary.net_equity.denominator) *
+            BigInt(summary.initial_equity.numerator) ===
+          BigInt(summary.net_return.denominator) *
+            (BigInt(summary.net_equity.numerator) *
+              BigInt(summary.initial_equity.denominator) -
+              BigInt(summary.net_equity.denominator) *
+                BigInt(summary.initial_equity.numerator)));
+    return summary.coverage_bps * Math.max(summary.attempts, 1) <=
+        (summary.filled + Math.max(held, 0)) * 10000 &&
+      summary.timing.length === summary.attempts &&
+      summary.timing.every((row, index) =>
+        index === 0 || row.decision_at_ms >
+          summary.timing[index - 1].decision_at_ms) &&
+      summary.filled === timingCounts("filled") &&
+      summary.no_fills === timingCounts("no_fill") &&
+      summary.refused === timingCounts("refused") &&
+      summary.failed === timingCounts("failed") &&
+      netReturnExact &&
+      (summary.state === "complete" ||
+        (summary.net_equity === null && summary.net_return === null &&
+          summary.maximum_drawdown === null && summary.reason !== null)) &&
+      summary.filled + summary.no_fills + summary.refused +
         summary.failed <= summary.attempts &&
       (summary.state !== "complete" || (summary.reason === null &&
         summary.initial_equity !== null && summary.net_equity !== null &&
         summary.maximum_drawdown !== null)) &&
       (summary.maximum_drawdown === null ||
-        (BigInt(summary.maximum_drawdown.numerator) >= 0n &&
+        (ratioLexical(summary.maximum_drawdown) &&
+          BigInt(summary.maximum_drawdown.numerator) >= 0n &&
           BigInt(summary.maximum_drawdown.numerator) <=
             BigInt(summary.maximum_drawdown.denominator))) &&
       new Set(summary.final_exposures.map(balance => balance.asset_id)).size ===
         summary.final_exposures.length &&
       chargeKeys.every((key, index) =>
         index === 0 || chargeKeys[index - 1] < key) &&
+      // Turnover is the sum of attempt turnovers, each the value of a
+      // fill or zero: a negative total is a summary no cell produced.
+      !summary.turnover_value.numerator.startsWith("-") &&
       (summary.mean_base_weight_bps !== null ||
         summary.target_mismatch_bps === null) &&
       (summary.arm === "training-average-exposure" ||
@@ -397,12 +682,9 @@ export const historicalReportSchema = z.object({
     report.cells.every(cell => cell.state === "complete" &&
       cell.coverage_bps >= 10000);
   if (report.family_complete !== familyComplete) return false;
-  const atMost = (a: { numerator: string; denominator: string },
-    b: { numerator: string; denominator: string }) =>
-    BigInt(a.numerator) * BigInt(b.denominator) <=
-      BigInt(b.numerator) * BigInt(a.denominator);
-  const greater = (a: { numerator: string; denominator: string },
-    b: { numerator: string; denominator: string }) => !atMost(a, b);
+  const atMost = ratioAtMost;
+  const greater = (a: Ratio, b: Ratio) =>
+    ratioLexical(a) && ratioLexical(b) && !atMost(a, b);
   const contrastIds = new Set(report.inference.results.map(result => result.id));
   const statisticsPass =
     report.inference.results.length === HISTORICAL_FAMILY.length &&

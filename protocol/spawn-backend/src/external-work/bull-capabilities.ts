@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DomainError, parseCommissioningJson } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
-import { boundedBytes } from "./request-body";
+import { boundedBytes, isJsonMediaType } from "./request-body";
 
 const origin = "https://www.bull.family";
 const key = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
@@ -98,6 +98,14 @@ async function loadCatalog(read: typeof fetch) {
       void response.body?.cancel().catch(() => {});
       throw new Error("Bull registry unavailable");
     }
+    // The body is decoded as UTF-8 JSON below, so a reply not declared
+    // JSON (an HTML error page, a non-UTF-8 charset, a malformed or
+    // repeated parameter) must refuse rather than be qualified as the
+    // registry, like the Circle and CIMD provider readers.
+    if (!isJsonMediaType(response.headers.get("content-type"))) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Bull registry unavailable");
+    }
     const bytes = await boundedBytes(new Response(response.body), 128 * 1024);
     // Duplicate keys must refuse, not collapse last-wins: a registry
     // carrying two supportedChains (or agreement contracts) would be
@@ -117,6 +125,12 @@ async function loadCatalog(read: typeof fetch) {
       tokenTradeSchema.parse(value),
     ),
   ]);
+  const registryChainNames = new Set<string>();
+  for (const chain of registry.chains) {
+    if (registryChainNames.has(chain.name))
+      throw new Error("Duplicate registry chain name");
+    registryChainNames.add(chain.name);
+  }
   const supportedChainKeys = new Set<string>();
   for (const chain of registry.supportedChains) {
     if (supportedChainKeys.has(chain.key))

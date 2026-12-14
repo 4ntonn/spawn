@@ -48,7 +48,15 @@ function fakeSql(writes: unknown[][]): SqlLike {
       if (query.startsWith("SELECT body,body_hash FROM creator_records"))
         return [row] as never;
       if (query.startsWith("SELECT r.body,r.body_hash,c.due_at"))
-        return [{ ...row, due_at: 1_000 }] as never;
+        return [
+          {
+            ...row,
+            due_at: 1_000,
+            attempts: 0,
+            schedule_run_id: "run_a",
+            record_room: "room_a",
+          },
+        ] as never;
       if (query.startsWith("SELECT attempts FROM creator_run_continuations"))
         return [{ attempts: 0 }] as never;
       if (query.startsWith("UPDATE") || query.startsWith("DELETE"))

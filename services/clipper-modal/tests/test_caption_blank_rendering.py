@@ -22,6 +22,26 @@ class CaptionBlankRenderingTest(unittest.TestCase):
         with self.assertRaises(PolicyError):
             validate_caption_words([{"from_ms": 0, "to_ms": 1000, "text": BLANK}], 1000)
 
+    def test_lone_combining_mark_caption_and_word_are_refused(self):
+        # Mn/Me marks have no base character to render on: a caption or
+        # word of only combining marks burns an empty subtitle line, but
+        # the marks are not whitespace/Cf/blank fillers, so they passed
+        # has_visible_text. Marks on a visible base stay accepted below.
+        for text in ("\u0301", "\u20d0", " \u0301 ", "\u0301\u093c"):
+            with self.subTest(text=text):
+                with self.assertRaises(PolicyError):
+                    validate_captions(
+                        [{"from_ms": 0, "to_ms": 1000, "text": text}], 1000)
+                with self.assertRaises(PolicyError):
+                    validate_caption_words(
+                        [{"from_ms": 0, "to_ms": 1000, "text": text}], 1000)
+
+    def test_combining_marks_on_a_visible_base_still_pass(self):
+        text = "cafe\u0301"
+        validate_captions([{"from_ms": 0, "to_ms": 1000, "text": text}], 1000)
+        validate_caption_words(
+            [{"from_ms": 0, "to_ms": 1000, "text": text}], 1000)
+
     def test_visible_text_with_joiner_still_passes(self):
         # ZWNJ inside Persian text is part of visible words, not blank.
         text = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"

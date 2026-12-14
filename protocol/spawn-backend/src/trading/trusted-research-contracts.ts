@@ -170,7 +170,13 @@ export const trustedResearchRecordSchema = z.object({
   revision: z.number().int().min(1).max(128), previous_hash: researchHash.nullable(),
   source_event_id: researchId, source_id: researchId, clocks: researchClocksSchema,
   payload: researchPayloadSchema, payload_hash: researchHash, record_hash: researchHash,
-}).strict();
+}).strict().refine(v =>
+  // The resolver walks each lineage revision by revision: revision 1
+  // has no predecessor, and every later revision names the previous
+  // record's hash. A first revision carrying a previous_hash, or a
+  // later revision without one, breaks that chain in serialized form.
+  (v.revision === 1) === (v.previous_hash === null),
+  "A first revision has no previous hash; later revisions must name one");
 export type TrustedResearchRecord = z.infer<typeof trustedResearchRecordSchema>;
 export const researchDatasetSchema = z.object({
   version: z.literal("spawn.trusted-research-dataset.v1"), id: researchId, scope,

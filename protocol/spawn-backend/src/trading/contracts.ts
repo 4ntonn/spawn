@@ -173,6 +173,22 @@ export const paperSnapshot = makePaperSnapshotSchema(
     path: ["closes_at_ms"],
     message: "session closes_at_ms must not precede opens_at_ms",
   }),
+).refine(
+  // The fixture producer spells availability one way: a price carries a
+  // mark and no reason, no price carries no mark and the reason. A fresh
+  // snapshot carrying both declares its data unavailable while decide()
+  // trades on the mark, and a blank reason names no unavailability at
+  // all. Historical re-reads keep the old rule (see below), so a retained
+  // attempt still settles. No mark with no reason stays accepted.
+  (s) =>
+    s.unavailable_reason === null ||
+    (s.mark === null &&
+      s.unavailable_reason.replace(BLANK_RENDERING, "").trim().length > 0),
+  {
+    path: ["unavailable_reason"],
+    message:
+      "unavailable_reason must be null when a mark is present and must contain visible text otherwise",
+  },
 );
 const historicalPaperSnapshot = makePaperSnapshotSchema(paperSessionBase);
 export type PaperSnapshot = z.infer<typeof paperSnapshot>;

@@ -7,6 +7,28 @@ const id = z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/);
 // nothing, and trim() alone lets it through (same set as trading contracts).
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+// The blank check alone lets spoofing characters through when they are
+// embedded in visible text: "SPY\u202Ex" renders reordered, a control or
+// newline corrupts the single-line listing these fields are shown in, and
+// a lone surrogate (not blank-rendering, so it survives the strip even on
+// its own) is written as U+FFFD by UTF-8 encoding, colliding distinct
+// values. U+2028/U+2029 are Zl/Zp rather than Cc, but break the
+// single-line listing exactly as a newline does, so they are refused too.
+// Refuse them anywhere, like mods/check.mjs and spawn-token's
+// validateText do for display text. ZWNJ/ZWJ shaping and bidi marks stay
+// allowed inside visible text.
+const SPOOFING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true;
+  }
+  return false;
+}
 const visibleText = (max: number) =>
   z
     .string()
@@ -15,6 +37,10 @@ const visibleText = (max: number) =>
     .refine(
       (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
       "Must contain visible text",
+    )
+    .refine(
+      (value) => !SPOOFING.test(value) && !hasLoneSurrogate(value),
+      "Must not contain control, bidi or lone-surrogate characters",
     );
 const reference = visibleText(256);
 const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
@@ -403,13 +429,23 @@ const instrumentEligibilityScopeBase = z
   })
   .strict();
 export const instrumentEligibilityScopeSchema =
-  instrumentEligibilityScopeBase.refine(
-    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
-    {
-      path: ["beneficiary"],
-      message: "Fee-recipient eligibility requires the exact beneficiary",
-    },
-  );
+  instrumentEligibilityScopeBase.superRefine((value, ctx) => {
+    // The beneficiary is the fee recipient being judged: a scope for
+    // any other action naming one would scope the decision to a
+    // party the action does not pay.
+    if (value.action === "fee_recipient" && value.beneficiary === null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["beneficiary"],
+        message: "Fee-recipient eligibility requires the exact beneficiary",
+      });
+    if (value.action !== "fee_recipient" && value.beneficiary !== null)
+      ctx.addIssue({
+        code: "custom",
+        path: ["beneficiary"],
+        message: "Beneficiary must be null for non-fee-recipient eligibility",
+      });
+  });
 export type InstrumentEligibilityScope = z.infer<
   typeof instrumentEligibilityScopeSchema
 >;
@@ -431,8 +467,11 @@ export const instrumentEligibilitySchema = instrumentEligibilityScopeBase
     "Eligibility decisions require an explicit reason",
   )
   .refine(
-    (value) => value.action !== "fee_recipient" || value.beneficiary !== null,
-    "Fee-recipient eligibility requires the exact beneficiary",
+    (value) =>
+      value.action === "fee_recipient"
+        ? value.beneficiary !== null
+        : value.beneficiary === null,
+    "Beneficiary is required for fee-recipient eligibility and must be null otherwise",
   );
 export type InstrumentEligibility = z.infer<typeof instrumentEligibilitySchema>;
 

@@ -95,6 +95,49 @@ function cases(register,schema,validate){
   qualification(x);
   x.profiles[0].implementation_owner = x.profiles[0].reviewer;
  }, false);
+ // Identity fields are compared exactly (owner against reviewer, both and
+ // role bindings against the "unassigned" sentinel), so a spelling that
+ // renders as the same identity must not count as a different one: an
+ // invisible suffix, padding, or a blank-rendering value is not an
+ // independent reviewer, an assigned owner, or a bound role.
+ test("an invisible suffix cannot make the owner their own reviewer", x => {
+  ready(x);
+  x.profiles[0].reviewer = "implementer\u200b";
+  for (const e of x.evidence) e.reviewer = "implementer\u200b";
+ }, false);
+ test("a padded reviewer is not a distinct identity", x => {
+  ready(x);
+  x.profiles[0].reviewer = " reviewer ";
+  for (const e of x.evidence) e.reviewer = " reviewer ";
+ }, false);
+ test("an invisible suffix cannot disguise the unassigned reviewer", x => {
+  qualification(x);
+  x.profiles[0].reviewer = "unassigned\u200b";
+  x.evidence.find(e => e.class === "native_qualification").reviewer = "unassigned\u200b";
+ }, false);
+ test("a blank-rendering owner is not an assigned owner", x => {
+  ready(x);
+  x.profiles[0].implementation_owner = "\u200b\u2800";
+ }, false);
+ test("a lone combining mark is not an assigned owner", x => {
+  ready(x);
+  x.profiles[0].implementation_owner = "\u0301";
+ }, false);
+ test("an enclosing mark alone is not a reviewer", x => {
+  ready(x);
+  x.profiles[0].reviewer = "\u20d0";
+  for (const e of x.evidence) e.reviewer = "\u20d0";
+ }, false);
+ test("an invisible suffix cannot disguise an unassigned role binding", x => {
+  ready(x);
+  x.profiles[0].roles[0].binding = "unassigned\u00ad";
+ }, false);
+ test("a lone surrogate in register text is refused", x => {
+  x.profiles[0].objective = "ship \ud800 it";
+ }, false);
+ test("a bidi override in register text is refused", x => {
+  x.profiles[0].next_blocker = "blocked \u202euntil review";
+ }, false);
  return result;
 }
 const result=cases(register,schema,validate);

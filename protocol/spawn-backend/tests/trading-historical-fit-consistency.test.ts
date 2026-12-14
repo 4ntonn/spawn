@@ -2,15 +2,15 @@ import { describe, expect, it } from "vitest";
 import { historicalFitSchema } from "../src/trading/historical-evaluation-contracts";
 
 const HASH = `sha256:${"a".repeat(64)}`;
-const sample = (achieved: number | null) => ({
-  at_ms: 1, attempt_hash: HASH, achieved_base_weight_bps: achieved,
+const sample = (achieved: number | null, atMs = 1) => ({
+  at_ms: atMs, attempt_hash: HASH, achieved_base_weight_bps: achieved,
   outcome: "held" as const, reason: "HISTORICAL_NEUTRAL_HOLD",
 });
 const fit = (overrides: Record<string, unknown> = {}) => ({
   version: "spawn.historical-fit.v1" as const, registration_hash: HASH,
   rule: "training-post-attempt-mean-base-weight.v1" as const,
   status: "frozen" as const, reason: null, training_input_hash: HASH,
-  canonical_cell_id: HASH, samples: [sample(1000), sample(2001)],
+  canonical_cell_id: HASH, samples: [sample(1000), sample(2001, 2)],
   target_weight_bps: 1500,
   scope: "static-training-average-not-dynamic-matching" as const,
   fit_hash: HASH, ...overrides,
@@ -29,7 +29,7 @@ describe("historical fit status consistency", () => {
     expect(historicalFitSchema.safeParse(fit({ target_weight_bps: 10000 })).success).toBe(false);
     expect(historicalFitSchema.safeParse(fit({ target_weight_bps: null })).success).toBe(false);
     expect(historicalFitSchema.safeParse(fit({
-      samples: [sample(1000), sample(null)], target_weight_bps: 1000,
+      samples: [sample(1000), sample(null, 2)], target_weight_bps: 1000,
     })).success).toBe(false);
     expect(historicalFitSchema.safeParse(fit({ reason: "HISTORICAL_X" })).success).toBe(false);
   });

@@ -131,4 +131,30 @@ describe("remoteDomainError field normalization", () => {
     expect(nonStringCode.message).toBe("FALLBACK_CODE");
     expect(nonStringCode.retryable).toBe(false);
   });
+
+  it("falls back when code or message renders as nothing, and an invisible suffix cannot evade the beta shortfall rule", () => {
+    for (const blankOnly of ["\u200b", "\u2800\u0085", "\u0007", "\uFFF9", "\u{13430}"]) {
+      const err = remoteDomainError(
+        502,
+        { code: blankOnly, message: blankOnly },
+        "FALLBACK_CODE",
+      );
+      expect(err.code).toBe("FALLBACK_CODE");
+      expect(err.message).toBe("FALLBACK_CODE");
+    }
+    const disguised = remoteDomainError(
+      402,
+      { code: "BETA_TOKEN_REQUIRED\u200b", retryable: true },
+      "FALLBACK_CODE",
+    );
+    expect(disguised.code).toBe("BETA_TOKEN_REQUIRED");
+    expect(disguised.retryable).toBe(false);
+    expect(disguised.envelope).toEqual({ retryable: true });
+    const shaped = remoteDomainError(
+      502,
+      { code: "UPSTREAM_ERROR", message: "گزارش پژوهش‌گران" },
+      "FALLBACK_CODE",
+    );
+    expect(shaped.message).toBe("گزارش پژوهش‌گران");
+  });
 });

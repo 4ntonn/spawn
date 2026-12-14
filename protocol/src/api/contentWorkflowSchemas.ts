@@ -192,8 +192,23 @@ const visibleText = (max: number) =>
 // one list (the shot-id and question rules in roomSchemas compare
 // after NFC for the same reason). Stored entries keep the previous
 // rule below, so a retained entry is not stranded by this write rule.
-const workflowTagKey = (tag: string): string =>
+export const workflowTagKey = (tag: string): string =>
   tag
+    // Narrow the fold so different quantities stay different entries:
+    // a vulgar fraction directly after a digit is a mixed number
+    // (1\u00BD is one and a half, not 11/2), so mark the whole-number
+    // boundary NFKC would erase, and a superscript or subscript is not
+    // its baseline character (x\u00B2 is not x\u2082 or x2), so mark
+    // its position. The private-use marks are stripped from the input
+    // first so literal text cannot forge them; a standalone fraction
+    // still folds to 1/2. The whole digit may itself be a spelling
+    // that folds to the plain digit (circled, keycap, enclosed,
+    // mathematical), so the boundary check covers those too.
+    .replace(/[\ue000-\ue002]/gu, "")
+    .replace(/[\ufeff\u034f]/gu, "")
+    .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+    .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+    .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
     .normalize("NFKC")
     // Whitespace controls separate words, so they become a space before
     // the strip below: stripping them first would key "deep\tfried" as
@@ -213,7 +228,7 @@ const workflowTagKey = (tag: string): string =>
     .replace(/\s+/gu, " ")
     .trim()
     .normalize("NFKC")
-    .replaceAll("\u2044", "/");
+    .replace(/[\u2044\u2215]/gu, "/");
 const workflowTags = z
   .array(visibleText(32))
   .max(8)
@@ -474,9 +489,18 @@ export const comfyGraphInspection = z
       .array(visibleText(500))
       .min(1)
       .max(10)
-      .refine((items) => new Set(items).size === items.length, {
-        message: "Duplicate limitation entry in comfyGraphInspection",
-      }),
+      // Limitations are display text like tags, so uniqueness compares
+      // the same rendering fold (workflowTagKey): an internal
+      // whitespace run, a tab, a decomposed accent, an embedded
+      // invisible format character, or a compatibility spelling must
+      // not let the same limitation sit twice in the list.
+      .refine(
+        (items) =>
+          new Set(items.map(workflowTagKey)).size === items.length,
+        {
+          message: "Duplicate limitation entry in comfyGraphInspection",
+        },
+      ),
   })
   .strict()
   .superRefine((inspection, ctx) => {
@@ -692,6 +716,14 @@ export const contentWorkflowCatalog = z
     // are one entry, not two.
     const catalogueKey = (value: string): string =>
       value
+        // Same narrowing as workflowTagKey above: a mixed number or a
+        // script position is a different catalogue entry, not a
+        // respelling of the plain quantity.
+        .replace(/[\ue000-\ue002]/gu, "")
+        .replace(/[\ufeff\u034f]/gu, "")
+        .replace(/([\p{Nd}\u24ea\u2460-\u2473\u3251-\u325f\u32b1-\u32bf\u00b9\u00b2\u00b3\u2070\u2074-\u2079\u2080-\u2089](?:\ufe0e|\ufe0f)?\u20e3?)(?=[\u00bc-\u00be\u2150-\u215e\u2189])/gu, "$1\ue000")
+        .replace(/[\u00b9\u00b2\u00b3\u02b0-\u02b8\u02e0-\u02e4\u1d2c-\u1d61\u1d9b-\u1dbf\u2070\u2071\u2074-\u207f]/gu, "\ue001$&")
+        .replace(/[\u1d62-\u1d6a\u2080-\u208e\u2090-\u209c]/gu, "\ue002$&")
         .normalize("NFKC")
         .replace(/[\t\n\v\f\r\u0085]/gu, " ")
         .replace(
@@ -701,7 +733,7 @@ export const contentWorkflowCatalog = z
         .replace(/\s+/gu, " ")
         .trim()
         .normalize("NFKC")
-        .replaceAll("\u2044", "/");
+        .replace(/[\u2044\u2215]/gu, "/");
     if (
       new Set(catalog.native_presets.map(catalogueKey)).size !==
       catalog.native_presets.length

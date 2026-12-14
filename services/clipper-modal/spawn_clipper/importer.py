@@ -168,7 +168,7 @@ def _fetch_direct(url: str, dest: Path) -> Path:
             request = client.build_request(
                 "GET",
                 target,
-                headers={"host": host, "user-agent": "spawn-source-import/1", "accept": "video/*,*/*;q=0.5"},
+                headers={"host": host, "user-agent": "spawn-source-import/1", "accept": "video/*,*/*;q=0.5", "accept-encoding": "identity"},
                 extensions={"sni_hostname": host},
             )
             response = None
@@ -185,6 +185,16 @@ def _fetch_direct(url: str, dest: Path) -> Path:
                     continue
                 if response.status_code != 200:
                     raise PolicyError("IMPORT_FETCH_FAILED")
+                # httpx decodes Content-Encoding before yielding chunks,
+                # and its decoder materializes a whole raw chunk's
+                # expansion before the byte cap below can run: a small
+                # gzip body from this owner-supplied URL could expand
+                # far past MAX_IMPORT_DOWNLOAD_BYTES in memory first.
+                # Video is stored unencoded, so ask for identity above
+                # and refuse an encoded body unread.
+                encoding = response.headers.get("content-encoding")
+                if isinstance(encoding, str) and encoding.strip().lower() not in ("", "identity"):
+                    raise PolicyError("IMPORT_FETCH_FAILED")
                 declared = response.headers.get("content-length")
                 if declared and declared.isascii() and declared.isdigit():
                     stripped = declared.lstrip("0") or "0"
@@ -192,7 +202,7 @@ def _fetch_direct(url: str, dest: Path) -> Path:
                         raise PolicyError("IMPORT_TOO_LARGE")
                 count = 0
                 with dest.open("wb") as handle:
-                    for chunk in response.iter_bytes():
+                    for chunk in response.iter_bytes(65_536):
                         count += len(chunk)
                         if count > MAX_IMPORT_DOWNLOAD_BYTES:
                             raise PolicyError("IMPORT_TOO_LARGE")
@@ -393,10 +403,20 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
 
 def _probe(path: Path) -> dict:
     try:
+        # Ask only for the fields _duration_ms/_streams/_fit read. The full
+        # -show_format/-show_streams dump carries every metadata tag -- a
+        # comment tag can approach the 1 GiB download cap -- and every
+        # stream field, all buffered by the capture and duplicated by
+        # json.loads. Discard stderr like the ffmpeg encodes do: it is
+        # never read, so a source that makes ffprobe emit errors for the
+        # whole probe must not buffer them in the worker.
         completed = subprocess.run(
-            ["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-protocol_whitelist", "file,pipe", str(path)],
+            ["ffprobe", "-v", "error", "-print_format", "json",
+             "-show_entries", "format=duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+             "-protocol_whitelist", "file,pipe", str(path)],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             timeout=120,
         )
         return json.loads(completed.stdout.decode("utf-8"))
@@ -606,10 +626,17 @@ def _put_file(url: str, path: Path, size: int) -> None:
                 headers={"content-type": "video/mp4", "content-length": str(size), "host": host},
                 extensions={"sni_hostname": host},
             )
-            response = client.send(request)
+            # Only the status is read: without stream=True httpx reads
+            # the whole response body into memory to report it, however
+            # large the upload endpoint's reply is.
+            response = client.send(request, stream=True)
+            try:
+                status = response.status_code
+            finally:
+                response.close()
     except httpx.HTTPError as error:
         raise PolicyError("IMPORT_UPLOAD_FAILED") from error
-    if response.status_code not in (200, 201, 204):
+    if status not in (200, 201, 204):
         raise PolicyError("IMPORT_UPLOAD_FAILED")
 
 

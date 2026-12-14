@@ -99,6 +99,14 @@ function uncertainRequest() {
   );
 }
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const TOKEN_LIFETIME_SECONDS = 120;
+// A guarded dispatch must still hold this much token lifetime when sent.
+// This leaves a minimum dispatch margin; network or publisher delays can
+// still consume it before the publisher's own expiry check.
+const TOKEN_FRESHNESS_MARGIN_SECONDS = 10;
+// Bounds the mint/guard retries below: a guard that keeps outlasting the
+// token fails the request closed instead of looping without bound.
+const MAX_GUARDED_TOKEN_ATTEMPTS = 3;
 export async function boundedJSON(
   response: Response,
   signal?: AbortSignal,
@@ -185,6 +193,11 @@ export class PublisherClient {
     this.now = config.now ?? Date.now;
   }
   async token(scope: SocialScope): Promise<string> {
+    return (await this.mintToken(scope)).token;
+  }
+  private async mintToken(
+    scope: SocialScope,
+  ): Promise<{ token: string; expiresAtSeconds: number }> {
     if (scope === null || typeof scope !== "object" || Array.isArray(scope))
       throw new PublisherFailure("SOCIAL_SCOPE_INVALID", 403);
     const { owner_id, project_id } = scope;
@@ -220,7 +233,7 @@ export class PublisherClient {
         sub: owner_id,
         iat: issued,
         nbf: issued,
-        exp: issued + 120,
+        exp: issued + TOKEN_LIFETIME_SECONDS,
       });
     const key = await crypto.subtle.importKey(
       "raw",
@@ -234,7 +247,10 @@ export class PublisherClient {
       key,
       new TextEncoder().encode(value),
     );
-    return value + "." + base64url(new Uint8Array(signature));
+    return {
+      token: value + "." + base64url(new Uint8Array(signature)),
+      expiresAtSeconds: issued + TOKEN_LIFETIME_SECONDS,
+    };
   }
   async request<T>(
     scope: SocialScope,
@@ -284,13 +300,38 @@ export class PublisherClient {
     }
     if (target.pathname !== path.split("?", 1)[0])
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    // Keep the final guard in this async frame: returning a token from an
+    // awaited helper would yield once more after the authority check and
+    // let queued revocation work run before dispatch. A slow guard can
+    // outlast a token, so retry minting and guarding together, with a cap.
+    let requestToken: string;
+    if (input.guard) {
+      let freshToken: string | undefined;
+      for (let attempt = 0; attempt < MAX_GUARDED_TOKEN_ATTEMPTS; attempt += 1) {
+        const minted = await this.mintToken(scope);
+        await input.guard();
+        const remainingSeconds =
+          minted.expiresAtSeconds - Math.floor(this.now() / 1000);
+        if (remainingSeconds > TOKEN_FRESHNESS_MARGIN_SECONDS) {
+          freshToken = minted.token;
+          break;
+        }
+      }
+      if (freshToken === undefined)
+        throw new PublisherFailure(
+          "SOCIAL_TOKEN_STALE",
+          503,
+          "The dispatch guard outlasted the publisher token's lifetime. Retry the request.",
+        );
+      requestToken = freshToken;
+    } else requestToken = await this.token(scope);
+    // All work between the final successful guard and fetch is synchronous.
     const headers = new Headers({
-      Authorization: "Bearer " + (await this.token(scope)),
+      Authorization: "Bearer " + requestToken,
     });
     if (input.body !== undefined)
       headers.set("Content-Type", "application/json");
     if (input.key) headers.set("Idempotency-Key", input.key);
-    if (input.guard) await input.guard();
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<never>((_, reject) => {

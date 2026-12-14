@@ -90,9 +90,16 @@ export function creatorContinuations(
     "CREATOR_CONTINUATION_LIMIT",
     500,
   );
-  return rows<{ body: string; body_hash: string; due_at: number; attempts: number }>(
+  return rows<{
+    body: string;
+    body_hash: string;
+    due_at: number;
+    attempts: number;
+    schedule_run_id: string;
+    record_room: string;
+  }>(
     sql,
-    "SELECT r.body,r.body_hash,c.due_at,c.attempts FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
+    "SELECT r.body,r.body_hash,c.due_at,c.attempts,c.run_id AS schedule_run_id,r.room AS record_room FROM creator_run_continuations c JOIN creator_records r ON r.kind='run' AND r.id=c.run_id AND r.owner=c.owner AND r.project=c.project WHERE c.owner=? AND c.project=? AND c.due_at<=? AND c.lease_until<=? ORDER BY c.due_at,c.run_id LIMIT ?",
     scope.owner_id,
     scope.project_id,
     now,
@@ -100,6 +107,22 @@ export function creatorContinuations(
     limit,
   ).map((row) => {
     const stored = parseStoredRunRecord(row.body, row.body_hash);
+    // The schedule and record rows are keyed by the storage id/room, while
+    // the continuation reports the body's ids. A retained body naming a
+    // different run or room (written before put() refused that mismatch)
+    // would make failure recording look up the body id, find nothing, and
+    // leave this schedule row due forever. Fail closed as corruption.
+    // Both identity columns are projected by the query above for every
+    // row, legacy records included, so a continuation is returned only
+    // after both matches are established: a missing, null or different
+    // schedule run id or record room is incomplete row identity and is
+    // reported as corruption rather than delivered unchecked.
+    assert(
+      stored.run.run_id === row.schedule_run_id &&
+        stored.run.room_id === row.record_room,
+      "CREATOR_RECORD_CORRUPT",
+      500,
+    );
     // A stored continuation session that no longer parses is storage corruption,
     // not caller input (matching WorkspaceSessionFence.storedValue).
     let session: CoreSessionBinding;
@@ -146,6 +169,14 @@ export function recordCreatorContinuationFailure(
   )[0];
   if (!row) return;
   const stored = parseStoredRunRecord(row.body, row.body_hash);
+  // Same identity binding as the reader: never write back or reschedule a
+  // stored body whose run/room ids differ from the row it was read from.
+  assert(
+    stored.run.run_id === original.run_id &&
+      stored.run.room_id === original.room_id,
+    "CREATOR_RECORD_CORRUPT",
+    500,
+  );
   // A terminal run never gets a next attempt: the schema gives a finished
   // run no next_attempt_at, so a failure recorded after the run settled
   // must not resurrect it — even when a node is still marked created or

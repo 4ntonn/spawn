@@ -7,11 +7,15 @@ import { canonicalJson, requireCondition, type AcceptedWorkPreference } from './
 // white space, C0/C1 controls, the braille blank U+2800, and the invisible
 // format controls outside Default_Ignorable (interlinear annotation
 // anchors U+FFF9-U+FFFB, Egyptian format controls U+13430-U+1343F) are
-// removed -- the same set sibling #1507 guards. Visible text containing such
-// characters (ZWJ emoji, newlines) still passes; only an all-invisible
+// removed -- the same set sibling #1507 guards. Mn/Me combining marks are
+// stripped too: a lone mark has no base character to render on, so a value
+// of only combining marks is blank even though they are not
+// Default_Ignorable -- the same lone-mark rule the conversation-negotiation
+// visible-text check applies. Visible text containing such characters (ZWJ
+// emoji, newlines, marks on a base) still passes; only an all-invisible
 // string is refused.
 const visibleText = (value: string) =>
-  value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '').length > 0;
+  value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, '').length > 0;
 
 /** Validate the known task before any authority side-effect records intent. */
 export function assertPreferenceTask(task: string): void {

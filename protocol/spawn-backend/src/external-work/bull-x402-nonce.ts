@@ -1,4 +1,4 @@
-import { hash, rows, type SqlLike } from "../common";
+import { DomainError, hash, rows, type SqlLike } from "../common";
 import {indexBaseBullX402Capacity, requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage, requireBaseBullCrossRailMount} from "./bull-cross-rail-lock";
 import { activeBullSharedSlots } from "./bull-provider-capacity";
 import {
@@ -13,6 +13,18 @@ import {
 export type { BullX402Offer, BullX402Candidate, BullX402AdmissionAuthority, BullX402QualifiedAdmissionProof,
   BullX402DispositionAuthority, BullX402DispositionClaimPin, BullX402DispositionProof, BullX402DispositionQualification } from "./bull-x402-retained";
 import type { BullX402AdmissionAuthority } from "./bull-x402-retained";
+
+function readAuthorityMethod(auth: unknown, key: string, code: string): (...args: unknown[]) => unknown {
+  check(auth !== null && typeof auth === "object", code);
+  let fn: unknown;
+  try {
+    fn = (auth as Record<string, unknown>)[key];
+  } catch {
+    check(false, code);
+  }
+  check(typeof fn === "function", code);
+  return fn as (...args: unknown[]) => unknown;
+}
 
 /**
  * Use a single durable host-wide SQLite authority, not a per-worker nonce map.
@@ -55,7 +67,16 @@ export class BullX402NonceJournal {
       indexBaseBullX402Capacity(sql);
     });
   }
-  private time() { return parse(seconds, Math.floor(this.now()/1000)); }
+  private time() {
+    let ms: unknown;
+    try {
+      ms = this.now();
+    } catch {
+      check(false, "BULL_X402_INVALID_INPUT");
+    }
+    check(typeof ms === "number" && Number.isFinite(ms), "BULL_X402_INVALID_INPUT");
+    return parse(seconds, Math.floor(ms / 1000));
+  }
   private saved(n: string): Stored | null {
     const row=rows<Row>(this.sql,"SELECT * FROM bull_x402_nonce_journal WHERE nonce=?",n)[0];
     return row?decodeBullX402Original(row,n):null;
@@ -207,14 +228,21 @@ export class BullX402NonceJournal {
     verify:(original:ReturnType<typeof originalView>)=>Promise<unknown>,
     enqueue:(jobId:string,original:ReturnType<typeof originalView>,proof:Readonly<QualifiedAdmission>)=>string,
   ) {
-    check(auth !== null && typeof auth === "object" && typeof auth.admits === "function",
-      "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+    readAuthorityMethod(auth, "admits", "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+    check(typeof verify === "function", "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
+    check(typeof enqueue === "function", "BULL_X402_ORIGINAL_JOB_REQUIRED");
     const n=parse(nonce,value);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.admission)return output(first,true);
     check(!first.disposition,"BULL_X402_ORIGINAL_DISPOSED");
     check(this.time()<first.offer.expires_at_seconds,"BULL_X402_ADMISSION_EXPIRED");
-    const raw=await verify(originalView(first));
+    let raw: unknown;
+    try {
+      raw = await verify(originalView(first));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      check(false, "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
+    }
     return this.tx(()=>{
       const original=this.admissionOriginal(n,auth);
       check(original.offer_digest===first.offer_digest &&
@@ -230,8 +258,15 @@ export class BullX402NonceJournal {
       checkAdmissionProof(original,proof,at);
       const view=originalView(original);
       const immutable=Object.freeze({...proof});
-      check(auth.admits(view.offer,view.candidate,immutable)===true,
-        "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+      const admitsFn = readAuthorityMethod(auth, "admits", "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+      let admitted: unknown;
+      try {
+        admitted = admitsFn.call(auth, view.offer, view.candidate, immutable);
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        check(false, "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+      }
+      check(admitted===true, "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
       const body={schema:"spawn.bull-x402-consumption.v1" as const,
         job_id:originalJobId(original),consumed_at_seconds:at,proof};
       const admission={...body,admission_digest:hash(body)};
@@ -243,7 +278,14 @@ export class BullX402NonceJournal {
       const pinned=this.admissionOriginal(n,auth);
       check(pinned.admission?.admission_digest===admission.admission_digest,
         "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
-      check(enqueue(body.job_id,view,immutable)===body.job_id,"BULL_X402_ORIGINAL_JOB_REQUIRED");
+      let enqueuedId: unknown;
+      try {
+        enqueuedId = enqueue(body.job_id, view, immutable);
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        check(false, "BULL_X402_ORIGINAL_JOB_REQUIRED");
+      }
+      check(enqueuedId === body.job_id, "BULL_X402_ORIGINAL_JOB_REQUIRED");
       const committed=this.admissionOriginal(n,auth);
       check(!committed.disposition&&committed.admission?.admission_digest===admission.admission_digest,
         "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
@@ -261,8 +303,8 @@ export class BullX402NonceJournal {
     verify:(original:ReturnType<typeof dispositionOriginalView>)=>Promise<unknown>,
     claim:BullX402DispositionClaimPin|null=null,
   ){
-    check(auth !== null && typeof auth === "object" && typeof auth.qualifyDisposition === "function",
-      "BULL_X402_HOST_AUTHORITY_REQUIRED");
+    readAuthorityMethod(auth, "qualifyDisposition", "BULL_X402_HOST_AUTHORITY_REQUIRED");
+    check(typeof verify === "function", "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
     const n=parse(nonce,value),requested=claim===null?null:parse(dispositionClaimPinSchema,claim);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.disposition){
@@ -270,7 +312,13 @@ export class BullX402NonceJournal {
       return output(first,true);
     }
     const originalDigest=hash(dispositionOriginalView(first));
-    const raw=await verify(dispositionOriginalView(first));
+    let raw: unknown;
+    try {
+      raw = await verify(dispositionOriginalView(first));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      check(false, "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
+    }
     return this.tx(()=>{
       const original=this.admissionOriginal(n,auth);
       check(hash(dispositionOriginalView(original))===originalDigest,"BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
@@ -280,7 +328,14 @@ export class BullX402NonceJournal {
       }
       if(raw===null)return null;
       const proof=parse(dispositionProofSchema,raw);
-      const qualification=auth.qualifyDisposition(dispositionOriginalView(original),freezeEvidence(proof));
+      const qualifyFn = readAuthorityMethod(auth, "qualifyDisposition", "BULL_X402_HOST_AUTHORITY_REQUIRED");
+      let qualification: unknown;
+      try {
+        qualification = qualifyFn.call(auth, dispositionOriginalView(original), freezeEvidence(proof));
+      } catch (err) {
+        if (err instanceof DomainError) throw err;
+        check(false, "BULL_X402_HOST_AUTHORITY_REQUIRED");
+      }
       if(qualification===null)return null;
       const qualified=parse(dispositionQualificationSchema,qualification);
       const current=this.admissionOriginal(n,auth);

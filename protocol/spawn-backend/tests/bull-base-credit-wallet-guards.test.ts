@@ -73,3 +73,21 @@ it("fails closed with BULL_CREDIT_POOL_NOT_EXCLUSIVE when pool verifier is a rev
     (e: unknown) => e instanceof DomainError && e.code === "BULL_CREDIT_POOL_NOT_EXCLUSIVE" && e.status === 409,
   );
 });
+
+it("fails closed with typed DomainError on revoked-Proxy gas in prepare() and non-callable rpc in confirm()", async () => {
+  const journal = openJournal();
+  const mandate: BullBaseCreditMandate = { allows: () => true, signOnly: async () => "0x02" };
+  const revokedGas = Proxy.revocable(
+    { nonce: 1, gas_limit: "100000", max_fee_per_gas_wei: "1", max_priority_fee_per_gas_wei: "0" },
+    {},
+  );
+  revokedGas.revoke();
+
+  expect(() => journal.prepare("order-1", revokedGas.proxy, "0", mandate)).toThrow(
+    expect.objectContaining({ code: "BULL_CREDIT_WALLET_GAS_MISMATCH", status: 409 }),
+  );
+
+  await expect(journal.confirm("order-1", "not-a-function" as never)).rejects.toSatisfy(
+    (e: unknown) => e instanceof DomainError && e.code === "BULL_BASE_RPC_REQUIRED" && e.status === 409,
+  );
+});

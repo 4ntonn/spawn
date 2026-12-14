@@ -93,7 +93,18 @@ export function createFrontendWalletBridge(options:FrontendWalletOptions):Fronte
         throw error;
       }
       requireCondition(await confirmReview.call(options,structuredClone(launch.review))===true,'EXPLICIT_USER_APPROVAL_REQUIRED');
-      const mint_signer=await resolveMintSigner.call(options,structuredClone(launch));
+      let mint_signer:ClientMintSigner;
+      try {
+        mint_signer=await resolveMintSigner.call(options,structuredClone(launch));
+      } catch (error) {
+        // Signer resolution is infrastructure before any signing: a
+        // transient failure (for example the ephemeral signer store being
+        // unavailable) signed and submitted nothing, so it must not use up
+        // the intent. A declined review above still does, and the retry
+        // shows the review again for a fresh explicit approval.
+        attempts.delete(envelope.intent_id);
+        throw error;
+      }
       const result=await bridge.executeReviewedLaunch({launch,approval:{intent_id:launch.intent_id,message_hash:launch.message_hash,user_approved:true},mint_signer,
         recordSigned:submission=>recordSigned.call(options,launch.intent_id,{transaction_signature:submission.signature,message_hash:submission.message_hash}),submitSigned:submission=>submitSigned.call(options,submission)});
       return {transaction_signature:result.submission.signature,outcome:result.status};

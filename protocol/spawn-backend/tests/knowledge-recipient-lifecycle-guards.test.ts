@@ -291,3 +291,44 @@ test("a candidate fenced by a second pre-acceptance supersede stays refused", as
     applyRecipientCommand(port, SCOPE, reviewCmd("review-c", HEX_C, 2, [PIN_C])),
   ).resolves.toEqual({ state: "reviewed", candidate: HEX_C });
 });
+
+test("a post-acceptance supersede followed by a retraction of the replacement blocks the replacement pin", async () => {
+  const { port, read } = memoryPort(initialRecipientState(HEX_A, [PIN_A]));
+  await applyRecipientCommand(port, SCOPE, reviewCmd("review-1", HEX_A, 0, [PIN_A]));
+  await expect(
+    applyRecipientCommand(port, SCOPE, acceptCmd("accept-1", HEX_A, 0, HEX_D)),
+  ).resolves.toEqual({ state: "accepted", revision: HEX_D });
+  expect(recipientLocalReuse(read())).toBe(HEX_D);
+
+  await expect(
+    applyRecipientCommand(port, SCOPE, correctionCmd("notice-1", PIN_A, "superseded", PIN_B)),
+  ).resolves.toEqual({ state: "correction_recorded", quarantined: true });
+  expect(read().epoch).toBe(1);
+  // The replacement does not amend the genesis post-acceptance, but it must
+  // still be known: otherwise a correction targeting it is refused as
+  // unrelated and the pin can never be blocked.
+  expect(read().known).toEqual([PIN_A, PIN_B]);
+
+  // Retracting the replacement before any new review must succeed and block it.
+  await expect(
+    applyRecipientCommand(port, SCOPE, correctionCmd("notice-2", PIN_B, "retracted", null)),
+  ).resolves.toEqual({ state: "correction_recorded", quarantined: true });
+  expect(read().blocked).toEqual([PIN_A, PIN_B]);
+
+  // A review built on the retracted replacement is quarantined, not reviewed.
+  await expect(
+    applyRecipientCommand(port, SCOPE, {
+      kind: "review",
+      id: "review-2",
+      review: {
+        candidate: HEX_C,
+        predecessor: HEX_D,
+        epoch: 1,
+        sources: [PIN_B],
+        reviewReceipt: HEX_C,
+        verdict: "supports",
+      },
+    }),
+  ).resolves.toEqual({ state: "refused", reason: "quarantined" });
+  expect(recipientLocalReuse(read())).toBeNull();
+});

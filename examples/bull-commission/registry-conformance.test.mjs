@@ -65,6 +65,26 @@ test('junk or duplicated registered-token entries do not inflate the count', () 
   assert.equal(checkRegistry(f).registered_project_tokens, 2);
 });
 
+test('the same EVM token address in checksum and lowercase form is one token, not two', () => {
+  const checksummed = '0x' + 'Ab'.repeat(20);
+  const f = fixture();
+  f.project.tokens = [
+    { symbol: 'FIXTURE', address: checksummed },
+    { symbol: 'FIXTURE', address: checksummed.toLowerCase() },
+  ];
+  assert.throws(() => checkRegistry(f), /registered token duplicate/);
+  // The same address on two chains is two tokens, and a Solana mint is
+  // base58, so its case is significant and must not be folded.
+  const g = fixture();
+  g.project.tokens = [
+    { chain: 'base', address: checksummed },
+    { chain: 'arc', address: checksummed.toLowerCase() },
+    { mint: 'AbC' },
+    { mint: 'aBc' },
+  ];
+  assert.equal(checkRegistry(g).registered_project_tokens, 4);
+});
+
 for (const [label, mutate] of [
   ['changed agreement contract', f => { f.registry.supportedChains[0].contracts.agreement = '0x' + '11'.repeat(20); }],
   ['Arc pay/gas substitution', f => { f.registry.supportedChains.find(c => c.key === 'arc').stable = 'USDG'; }],
