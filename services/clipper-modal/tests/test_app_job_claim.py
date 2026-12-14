@@ -340,6 +340,24 @@ class RepeatedJobIdTest(unittest.TestCase):
         self.assertEqual(response.content["error"], "CANCELLED")
         self.assertEqual(stopped, ["fc-race"])
 
+    def test_repeat_import_cancel_retries_the_call_stop(self):
+        # The stop is best-effort and swallows failures, so a repeat
+        # cancel must retry it, as the job cancel does. Gating the stop
+        # on winning the terminal record meant the second cancel -- the
+        # only retry a caller has -- never stopped a still-running
+        # import, which then ran to its timeout uploading an unwanted
+        # result.
+        stopped = self._record_stops()
+        asyncio.run(self.routes[("POST", "/v1/imports")](_Request("/v1/imports", _import_body())))
+        cancel = self.routes[("POST", "/v1/imports/{job_id}/cancel")]
+        for _ in range(2):
+            response = asyncio.run(
+                cancel("srcimport_abc", _Request("/v1/imports/srcimport_abc/cancel", b""))
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.content["error"], "CANCELLED")
+        self.assertEqual(stopped, ["fc-1", "fc-1"])
+
     def test_cancelling_a_finished_job_does_not_stop_its_call(self):
         stopped = self._record_stops()
         asyncio.run(self.routes[("POST", "/v1/jobs")](_Request("/v1/jobs", _job_body())))
@@ -349,6 +367,47 @@ class RepeatedJobIdTest(unittest.TestCase):
         response = self._cancel()
         self.assertEqual(response.content["state"], "succeeded")
         self.assertEqual(stopped, [])
+
+    def test_repeat_import_cancel_recovers_after_a_provider_stop_failure(self):
+        asyncio.run(self.routes[("POST", "/v1/imports")](_Request("/v1/imports", _import_body())))
+        stop = mock.Mock(side_effect=[RuntimeError("temporary stop failure"), None])
+        call = types.SimpleNamespace(cancel=stop)
+        with mock.patch.object(self.app.modal.FunctionCall, "from_id", return_value=call) as lookup:
+            for _ in range(2):
+                response = asyncio.run(self.routes[("POST", "/v1/imports/{job_id}/cancel")](
+                    "srcimport_abc", _Request("/v1/imports/srcimport_abc/cancel", b"")))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content["error"], "CANCELLED")
+        self.assertEqual(stop.call_count, 2)
+        self.assertEqual(lookup.call_args_list, [mock.call("fc-1"), mock.call("fc-1")])
+        self.assertEqual(self.app.imports["terminal:srcimport_abc"], {"state": "failed", "error": "CANCELLED"})
+
+    def test_repeat_import_cancel_preserves_finished_imports(self):
+        for state, error in [("succeeded", None), ("failed", "IMPORT_FAILED")]:
+            for retained_progress_row in [False, True]:
+                with self.subTest(state=state, retained_progress_row=retained_progress_row):
+                    self.app.imports.clear()
+                    terminal = {"state": state, "error": error}
+                    self.app.imports["srcimport_abc"] = terminal if retained_progress_row else {"state": "running", "error": None}
+                    if not retained_progress_row:
+                        self.app.imports["terminal:srcimport_abc"] = terminal
+                    self.app.imports["call:srcimport_abc"] = "fc-finished"
+                    with mock.patch.object(self.app.modal.FunctionCall, "from_id") as lookup:
+                        for _ in range(2):
+                            response = asyncio.run(self.routes[("POST", "/v1/imports/{job_id}/cancel")](
+                                "srcimport_abc", _Request("/v1/imports/srcimport_abc/cancel", b"")))
+                            self.assertEqual(response.status_code, 200)
+                            self.assertEqual(response.content["state"], state)
+                            self.assertEqual(response.content["error"], error)
+                        lookup.assert_not_called()
+
+    def test_cancelling_an_absent_import_does_not_stop_an_orphaned_call(self):
+        self.app.imports["call:srcimport_absent"] = "fc-orphaned"
+        with mock.patch.object(self.app.modal.FunctionCall, "from_id") as lookup:
+            response = asyncio.run(self.routes[("POST", "/v1/imports/{job_id}/cancel")](
+                "srcimport_absent", _Request("/v1/imports/srcimport_absent/cancel", b"")))
+            self.assertEqual(response.status_code, 404)
+            lookup.assert_not_called()
 
 
 if __name__ == "__main__":
