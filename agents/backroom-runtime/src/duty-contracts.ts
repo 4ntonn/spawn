@@ -66,7 +66,8 @@ export const backroomServiceOfferSchema = v.strictObject({
     additionalProperties: v.literal(false),
   }),
   permitted_outputs_and_rights: v.strictObject({
-    outputs: v.pipe(v.array(nonEmptyText), v.minLength(1)),
+    outputs: v.pipe(v.array(nonEmptyText), v.minLength(1),
+      v.check(values => new Set(values).size === values.length)),
     rights_scope: v.literal('private_review_only'),
   }),
   expected_turnaround_sec: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -105,12 +106,14 @@ export const backroomManifestSchema = v.strictObject({
   custodian: v.strictObject({
     name: nonEmptyText,
     persona: nonEmptyText,
-    duties: v.pipe(v.array(nonEmptyText), v.minLength(1)),
+    duties: v.pipe(v.array(nonEmptyText), v.minLength(1),
+      v.check(values => new Set(values).size === values.length)),
   }),
   services: v.pipe(v.array(backroomServiceOfferSchema), v.minLength(1)),
   skills: v.pipe(v.array(backroomSkillSchema), v.minLength(1)),
   native_stages: v.array(dutyStageSchema),
-  declared_capabilities: v.pipe(v.array(capabilitySchema), v.minLength(1)),
+  declared_capabilities: v.pipe(v.array(capabilitySchema), v.minLength(1),
+    v.check(values => new Set(values).size === values.length)),
   manifest_sha256: sha256Hex,
   source_manifest_sha256: sha256Hex,
 });
