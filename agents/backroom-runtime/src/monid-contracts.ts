@@ -29,9 +29,9 @@ export const MONID_ORIGINAL_VERSION = 'spawn.monid-tool-original.v1' as const;
 export const MONID_RESULT_VERSION = 'spawn.monid-tool-result.v1' as const;
 export const MONID_RECEIPT_VERSION = 'spawn.monid-tool-receipt.v1' as const;
 
-export const MONID_KNOWN_PROFILE_VERSIONS = [MONID_PROFILE_VERSION] as const;
-export const MONID_KNOWN_ROUTE_VERSIONS = [MONID_ROUTE_VERSION] as const;
-export const MONID_KNOWN_REQUIREMENT_VERSIONS = [MONID_REQUIREMENT_VERSION] as const;
+export const MONID_KNOWN_PROFILE_VERSIONS = Object.freeze([MONID_PROFILE_VERSION] as const);
+export const MONID_KNOWN_ROUTE_VERSIONS = Object.freeze([MONID_ROUTE_VERSION] as const);
+export const MONID_KNOWN_REQUIREMENT_VERSIONS = Object.freeze([MONID_REQUIREMENT_VERSION] as const);
 
 /** Effect classes: what an operation is allowed to do to the world. */
 export const monidEffectClassSchema = v.picklist([
@@ -42,7 +42,7 @@ export const monidEffectClassSchema = v.picklist([
   'persistent', // persistent-resource creation / renewal
 ]);
 export type MonidEffectClass = v.InferOutput<typeof monidEffectClassSchema>;
-export const MONID_EFFECT_CLASSES = ['read', 'artifact', 'external', 'financial', 'persistent'] as const;
+export const MONID_EFFECT_CLASSES = Object.freeze(['read', 'artifact', 'external', 'financial', 'persistent'] as const);
 
 /** Route qualification lifecycle. Qualification alone never enables a route. */
 export const monidRouteLifecycleSchema = v.picklist([
