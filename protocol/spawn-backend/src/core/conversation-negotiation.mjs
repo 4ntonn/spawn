@@ -83,6 +83,7 @@ function visibleText(x, singleLine = false) {
   check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
   return x;
 }
+function targetLabel(x) { try { text(x, 100); visibleText(x, true); return true; } catch { return false; } }
 function parseRow(raw) { if (typeof raw !== 'string') fail('CONVERSATION_CORRUPT'); try { return JSON.parse(raw); } catch { fail('CONVERSATION_CORRUPT'); } }
 const shortId = (prefix, value) => prefix + '_' + hash(value).slice(7, 47);
 
@@ -250,7 +251,7 @@ export class ConversationNegotiation {
     const row = one(this.sql, 'SELECT body FROM conversation_targets_v1 WHERE target_ref=?', ref);
     if (!row) return null;
     const t = parseRow(row.body);
-    check(plain(t) && t.target_ref === ref && principal(t.principal) && ['public', 'private'].includes(t.visibility), 'CONVERSATION_CORRUPT');
+    check(plain(t) && t.target_ref === ref && principal(t.principal) && ['public', 'private'].includes(t.visibility) && targetLabel(t.label), 'CONVERSATION_CORRUPT');
     return t.visibility === 'public' || t.principal.project_ref === who.project_ref ? t : null;
   }
   /** Public targets only, as `spawn_list_conversation_targets` describes. */
@@ -262,7 +263,7 @@ export class ConversationNegotiation {
       const out = [];
       for (const row of rows) {
         const t = parseRow(row.body);
-        check(plain(t) && t.target_ref === row.target_ref && principal(t.principal), 'CONVERSATION_CORRUPT');
+        check(plain(t) && t.target_ref === row.target_ref && principal(t.principal) && ['public', 'private'].includes(t.visibility) && targetLabel(t.label), 'CONVERSATION_CORRUPT');
         if (t.visibility !== 'public') continue;
         if (out.length === limit) return {targets: out, next: out[out.length - 1].target_ref};
         out.push({target_ref: t.target_ref, label: t.label});
