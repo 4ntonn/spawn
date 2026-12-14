@@ -25,10 +25,13 @@ export async function existingAdmission(read: () => Promise<unknown>, missingCod
 }
 
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
+const researchConversation = v.pipe(v.string(), v.regex(
+  /^spawn-research-v2~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}~[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/,
+));
 const lookupSchema = v.strictObject({
   binding_ref: identifier,
   binding_hash: v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/)),
-  conversation_id: identifier,
+  conversation_id: v.union([identifier, researchConversation]),
   delivery_key: identifier,
 });
 
