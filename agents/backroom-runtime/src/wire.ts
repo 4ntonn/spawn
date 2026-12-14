@@ -476,8 +476,17 @@ export function assistantFromResponse(rawText: string, model: Model<Api>, httpSt
   requireCondition(choice && typeof choice === 'object' && !Array.isArray(choice), 'NATIVE_RESPONSE_INVALID');
   const value = choice.message;
   requireCondition(value && typeof value === 'object' && !Array.isArray(value) && value.role === 'assistant' &&
-    (value.content === null || typeof value.content === 'string'), 'NATIVE_RESPONSE_INVALID');
-  const content: AssistantMessage['content'] = value.content ? [{ type: 'text', text: value.content }] : [];
+    (value.content === null || typeof value.content === 'string') &&
+    (value.refusal === undefined || value.refusal === null || typeof value.refusal === 'string'),
+  'NATIVE_RESPONSE_INVALID');
+  // A model that refuses answers with content null and the refusal in its
+  // own field (the chat-completions shape this wire targets). Reading only
+  // content turned that recorded, paid-for reply into an empty assistant
+  // turn with stopReason stop, so the caller saw the model say nothing.
+  // The refusal is the assistant's text; keep it, after any content.
+  const texts = [value.content, value.refusal].filter(
+    (text): text is string => typeof text === 'string' && text.length > 0);
+  const content: AssistantMessage['content'] = texts.length ? [{ type: 'text', text: texts.join('\n') }] : [];
   if (value.tool_calls !== undefined) {
     requireCondition(Array.isArray(value.tool_calls) && value.tool_calls.length <= 8, 'NATIVE_TOOL_CALLS_INVALID');
     const ids = new Set<string>();
