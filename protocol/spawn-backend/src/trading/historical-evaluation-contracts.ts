@@ -327,6 +327,12 @@ export const historicalCellSchema = z.object({
   if (cell.attempts.length &&
     JSON.stringify(cell.initial_equity) !==
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
+  // The initial equity values the starting balances (zero base,
+  // positive initial quote) at positive prices, so a recorded one is
+  // positive; it stays null only when that valuation was unavailable.
+  if (cell.initial_equity !== null &&
+    (!ratioLexical(cell.initial_equity) ||
+      BigInt(cell.initial_equity.numerator) <= 0n)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
     return cell.cursor === 0 && cell.reason === null &&
@@ -644,6 +650,9 @@ export const historicalReportSchema = z.object({
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
     return summary.attempts >= 1 &&
+      (summary.initial_equity === null ||
+        (ratioLexical(summary.initial_equity) &&
+          BigInt(summary.initial_equity.numerator) > 0n)) &&
       summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
