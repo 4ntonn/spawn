@@ -68,7 +68,13 @@ export class PrivateEngineeringCoordination {
     return r;
   }
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
-  #clock(){const t=this.now();need(nat(t),'PRIVATE_ENGINEERING_CLOCK');return t}
+  #clock(){
+    need(typeof this.now==='function','PRIVATE_ENGINEERING_CLOCK');
+    let t;
+    try{t=this.now()}catch{need(false,'PRIVATE_ENGINEERING_CLOCK')}
+    need(nat(t)&&t>0,'PRIVATE_ENGINEERING_CLOCK');
+    return t;
+  }
   #terms(raw){
     let t;
     try{t=this.#copy(raw)}catch{need(false,'PRIVATE_ENGINEERING_TERMS')}

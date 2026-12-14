@@ -204,3 +204,36 @@ test("request rejects invalid non-integer clock without corrupting durable grant
     f.close();
   }
 });
+
+test("clock fails closed on zero, non-callable, or throwing clocks with PRIVATE_ENGINEERING_CLOCK", () => {
+  const zero = createFixture({ clock: () => 0 });
+  try {
+    expect(() => zero.store.offer("eng-session", baseTerms)).toThrow(
+      "PRIVATE_ENGINEERING_CLOCK",
+    );
+  } finally {
+    zero.close();
+  }
+
+  const throwing = createFixture({
+    clock: () => {
+      throw new Error("clock unavailable");
+    },
+  });
+  try {
+    expect(() => throwing.store.offer("eng-session", baseTerms)).toThrow(
+      "PRIVATE_ENGINEERING_CLOCK",
+    );
+  } finally {
+    throwing.close();
+  }
+
+  const nonCallable = createFixture({ clock: "not-a-function" as unknown as () => unknown });
+  try {
+    expect(() => nonCallable.store.offer("eng-session", baseTerms)).toThrow(
+      "PRIVATE_ENGINEERING_CLOCK",
+    );
+  } finally {
+    nonCallable.close();
+  }
+});
