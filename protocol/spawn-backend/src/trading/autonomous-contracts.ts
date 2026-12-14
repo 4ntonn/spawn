@@ -90,11 +90,11 @@ export function marketClassification(m: AutonomousMarket) {
       : ("token" as const);
 }
 
-export const AUTONOMOUS_STRATEGIES = [
+export const AUTONOMOUS_STRATEGIES = Object.freeze([
   "sentiment-flow.v1",
   "liquidity-recovery.v1",
   "quote-residual.v1",
-] as const;
+] as const);
 export const autonomousStrategyId = z.enum(AUTONOMOUS_STRATEGIES);
 export type AutonomousStrategyId = z.infer<typeof autonomousStrategyId>;
 export const autonomousMandateSchema = z
