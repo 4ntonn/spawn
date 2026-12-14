@@ -272,6 +272,23 @@ export class BullFundedOrderStore {
       PRIMARY KEY(order_id,revision,kind))`);
   }
 
+  private nowMs(code = "BULL_ORDER_EXPIRED"): number {
+    let now: unknown;
+    try {
+      assert(typeof this.now === "function", code, 409);
+      now = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError(code, 409);
+    }
+    assert(
+      typeof now === "number" && Number.isSafeInteger(now) && now > 0,
+      code,
+      409,
+    );
+    return now;
+  }
+
   /** A dependent evidence journal may only commit with this same SQL authority. */
   assertSqlAuthority(sql: SqlLike): void {
     assert(sql === this.sql, "BULL_ORDER_SQL_AUTHORITY_MISMATCH", 500);
@@ -398,10 +415,11 @@ export class BullFundedOrderStore {
         );
         return existing;
       }
+      const now = this.nowMs();
       assert(
-        terms.expires_at_seconds * 1000 > this.now() &&
+        terms.expires_at_seconds * 1000 > now &&
           (!terms.fee_quote ||
-            terms.fee_quote.expires_at_seconds * 1000 > this.now()),
+            terms.fee_quote.expires_at_seconds * 1000 > now),
         "BULL_ORDER_EXPIRED",
         409,
       );
@@ -441,7 +459,7 @@ export class BullFundedOrderStore {
         409,
       );
       assert(
-        order.terms.expires_at_seconds * 1000 > this.now(),
+        order.terms.expires_at_seconds * 1000 > this.nowMs(),
         "BULL_ORDER_EXPIRED",
         409,
       );
@@ -456,7 +474,7 @@ export class BullFundedOrderStore {
         terms,
         txHash,
         rpc,
-        this.now() >= terms.expires_at_seconds * 1000
+        this.nowMs() >= terms.expires_at_seconds * 1000
           ? "recover_expired_open"
           : "admit",
       ),
@@ -492,7 +510,7 @@ export class BullFundedOrderStore {
       );
       order.lock = receipt;
       order.status =
-        this.now() >= order.terms.expires_at_seconds * 1000
+        this.nowMs() >= order.terms.expires_at_seconds * 1000
           ? "funded_expired"
           : "funded";
     });
@@ -538,7 +556,7 @@ export class BullFundedOrderStore {
         409,
       );
       assert(
-        order.terms.expires_at_seconds * 1000 > this.now(),
+        order.terms.expires_at_seconds * 1000 > this.nowMs(),
         "BULL_ORDER_EXPIRED",
         409,
       );
@@ -566,7 +584,7 @@ export class BullFundedOrderStore {
         409,
       );
       assert(
-        order.terms.expires_at_seconds * 1000 > this.now(),
+        order.terms.expires_at_seconds * 1000 > this.nowMs(),
         "BULL_ORDER_EXPIRED",
         409,
       );
@@ -646,7 +664,7 @@ export class BullFundedOrderStore {
       original.terminal
     )
       return original;
-    const recordedAt = this.now();
+    const recordedAt = this.nowMs();
     const checkpoint = await baseBullReviewCheckpoint(rpc);
     assert(
       original.lock && checkpoint.block_number >= original.lock.block_number,
@@ -769,7 +787,7 @@ export class BullFundedOrderStore {
         "BULL_LOCK_REQUIRED",
         409,
       );
-      const expired = order.terms.expires_at_seconds * 1000 <= this.now();
+      const expired = order.terms.expires_at_seconds * 1000 <= this.nowMs();
       if (kind === "release") {
         assert(
           !expired &&

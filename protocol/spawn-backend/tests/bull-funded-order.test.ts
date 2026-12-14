@@ -878,4 +878,25 @@ describe("funded Bull order through the scoped conversation router", () => {
     expect(journal.read(id)?.settlement_check).toBe("evidence_mismatch");
   });
 
+  it("fails closed on non-positive, non-integer, or throwing clocks across order lifecycle checks", async () => {
+    const order = await reserve(),
+      id = order.terms.order_id;
+    for (const badNow of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+      now = badNow;
+      expect(() => journal.bindFundingTransaction(id, fundingTx)).toThrow(
+        expect.objectContaining({ code: "BULL_ORDER_EXPIRED", status: 409 }),
+      );
+    }
+    const throwingJournal = new BullFundedOrderStore(
+      sql,
+      (fn) => sql.transaction(fn),
+      () => {
+        throw new Error("clock unavailable");
+      },
+    );
+    expect(() => throwingJournal.bindFundingTransaction(id, fundingTx)).toThrow(
+      expect.objectContaining({ code: "BULL_ORDER_EXPIRED", status: 409 }),
+    );
+  });
+
 });
