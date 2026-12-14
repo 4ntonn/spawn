@@ -41,7 +41,7 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // A limit in characters counts code points, like backrooms/check.mjs and the
   // zod schemas SPAWN validates with: an emoji is one character, not two.
   if (Array.from(value).length > max) errors.push(`${at}: at most ${max} characters`);
-  if (/[<>]/.test(value)) errors.push(`${at}: no markup`);
+  if (/[<>]/.test(value)) errors.push(`${at}: no markup`); /* Private-use code points (U+E000-U+F8FF and supplementary planes) have no standard glyph, so distinct names can display identically. */ if (/\p{Co}/u.test(value)) errors.push(`${at}: no private-use characters`);
   // Name and description are catalogue display text, not prose: a control
   // character (NUL, BEL, a newline) has no place in them and can corrupt
   // or spoof the listing they are rendered into. The bidi embedding,
