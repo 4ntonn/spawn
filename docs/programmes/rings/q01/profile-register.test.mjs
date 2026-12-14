@@ -144,6 +144,18 @@ function cases(register,schema,validate){
  test("a bidi override in register text is refused", x => {
   x.profiles[0].next_blocker = "blocked \u202euntil review";
  }, false);
+ test("a decomposed spelling cannot make the owner their own reviewer", x => {
+  ready(x);
+  x.profiles[0].implementation_owner = "cafe\u0301-owner";
+  x.profiles[0].reviewer = "caf\u00e9-owner";
+  for (const e of x.evidence) e.reviewer = "caf\u00e9-owner";
+ }, false);
+ test("distinct composed accented owner and reviewer stay valid", x => {
+  ready(x);
+  x.profiles[0].implementation_owner = "caf\u00e9-owner";
+  x.profiles[0].reviewer = "caf\u00e9-reviewer";
+  for (const e of x.evidence) e.reviewer = "caf\u00e9-reviewer";
+ }, true);
  return result;
 }
 const result=cases(register,schema,validate);
