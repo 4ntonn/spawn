@@ -694,8 +694,21 @@ export function createClaudeOAuth(config = {}) {
     // exact freshness left, so the minimum TTL must not floor it back up
     // past that lifetime; the bounds still apply when no Age was sent.
     const ageHeader = response.headers.get("age");
-    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
-    const ttl = remaining <= 0 ? 0 : ageHeader === null ? Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS) : Math.min(remaining, CIMD_TTL_MAX_MS);
+    const expiresHeader = maxAge === null ? response.headers.get("expires") : null;
+    let remaining;
+    let exactLifetime = ageHeader !== null;
+    if (expiresHeader !== null) {
+      exactLifetime = true;
+      const expiresValue = expiresHeader.trim();
+      const expiresAt = Date.parse(expiresValue);
+      remaining =
+        Number.isFinite(expiresAt) && new Date(expiresAt).toUTCString() === expiresValue
+          ? expiresAt - now() - parseAgeMs(ageHeader)
+          : 0;
+    } else {
+      remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
+    }
+    const ttl = remaining <= 0 ? 0 : exactLifetime ? Math.min(remaining, CIMD_TTL_MAX_MS) : Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 
