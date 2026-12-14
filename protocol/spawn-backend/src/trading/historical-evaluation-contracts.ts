@@ -209,6 +209,16 @@ export const historicalAttemptSchema = z.object({
     return false;
   if (attempt.valuation_complete && attempt.score_input_hash === null)
     return false;
+  // causal_input_hash is the feature input when features were computed
+  // and the decision valuation otherwise, and features (and any donor)
+  // are only computed after that valuation succeeds.
+  if (attempt.feature_hash !== null && attempt.decision_input_hash === null)
+    return false;
+  if (attempt.donor_at_ms !== null && attempt.feature_hash === null)
+    return false;
+  if ((attempt.decision_input_hash !== null ||
+    attempt.feature_hash !== null) && attempt.causal_input_hash === null)
+    return false;
   // policy only targets a positive weight, reduces to zero, and holds or
   // refuses with no target.
   const targetConsistent = attempt.action === "target"
