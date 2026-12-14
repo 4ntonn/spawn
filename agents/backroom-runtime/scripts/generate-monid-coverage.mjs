@@ -54,6 +54,20 @@ export function coverageSummary(atlas) {
     else evidence.other += 1;
   }
   const exchanges = rooms.flatMap((room) => room.exchanges ?? []);
+  const knownTargets = new Set([
+    ...rooms.map((room) => room.id),
+    ...(atlas.native_targets ?? []).map((target) => target.id),
+  ]);
+  for (const room of rooms) {
+    for (const exchange of room.exchanges ?? []) {
+      if (exchange.target === room.id) {
+        throw new Error(`room ${room.id} exchanges with itself, not a peer`);
+      }
+      if (!knownTargets.has(exchange.target)) {
+        throw new Error(`unknown exchange target: ${exchange.target}`);
+      }
+    }
+  }
   return {
     version: atlas.version ?? 1,
     rooms: rooms.length,
