@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { DomainError, hash } from "../src/common";
+import { BullFundedOrderStore } from "../src/external-work/bull-funded-order";
 import {
   BullX402NonceJournal,
   type BullX402AdmissionAuthority,
@@ -240,6 +241,7 @@ describe("Bull Base x402 durable nonce fence (no funding proof)",()=>{
         expect.objectContaining({ code: "BULL_X402_INVALID_INPUT", status: 409 }),
       );
 
+      new BullFundedOrderStore(sql, fn => sql.transaction(fn));
       const okJournal = new BullX402NonceJournal(sql, fn => sql.transaction(fn), () => initial * 1000);
       const issued = okJournal.issue(offer(), auth);
       okJournal.reserve(reservation(issued.offer_digest), auth);
@@ -262,6 +264,39 @@ describe("Bull Base x402 durable nonce fence (no funding proof)",()=>{
       ).rejects.toSatisfy(
         (e: unknown) =>
           e instanceof DomainError && e.code === "BULL_X402_HOST_AUTHORITY_REQUIRED" && e.status === 409,
+      );
+
+      const goodAdmission: BullX402AdmissionAuthority = { allows: () => true, admits: () => true };
+      const goodDisposition: BullX402DispositionAuthority = { allows: () => true, qualifyDisposition: () => null };
+      await expect(
+        okJournal.admitWork(n, goodAdmission, null as unknown as typeof verify, enqueue),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ORIGINAL_ADMISSION_REQUIRED" && e.status === 409,
+      );
+      await expect(
+        okJournal.admitWork(n, goodAdmission, verify, null as unknown as typeof enqueue),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ORIGINAL_JOB_REQUIRED" && e.status === 409,
+      );
+      await expect(
+        okJournal.admitWork(n, goodAdmission, async () => { throw new Error("verify boom"); }, enqueue),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ORIGINAL_ADMISSION_REQUIRED" && e.status === 409,
+      );
+      await expect(
+        okJournal.retainDisposition(n, goodDisposition, null as unknown as typeof verify),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED" && e.status === 409,
+      );
+      await expect(
+        okJournal.retainDisposition(n, goodDisposition, async () => { throw new Error("verify boom"); }),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          e instanceof DomainError && e.code === "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED" && e.status === 409,
       );
       expect(verify).not.toHaveBeenCalled();
     } finally {

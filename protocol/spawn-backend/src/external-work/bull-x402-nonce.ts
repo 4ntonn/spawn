@@ -1,4 +1,4 @@
-import { hash, rows, type SqlLike } from "../common";
+import { DomainError, hash, rows, type SqlLike } from "../common";
 import {indexBaseBullX402Capacity, requireBaseBullCrossRailExclusive, requireBaseBullCrossRailSharedStorage, requireBaseBullCrossRailMount} from "./bull-cross-rail-lock";
 import { activeBullSharedSlots } from "./bull-provider-capacity";
 import {
@@ -229,12 +229,20 @@ export class BullX402NonceJournal {
     enqueue:(jobId:string,original:ReturnType<typeof originalView>,proof:Readonly<QualifiedAdmission>)=>string,
   ) {
     readAuthorityMethod(auth, "admits", "BULL_X402_ADMISSION_AUTHORITY_REQUIRED");
+    check(typeof verify === "function", "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
+    check(typeof enqueue === "function", "BULL_X402_ORIGINAL_JOB_REQUIRED");
     const n=parse(nonce,value);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.admission)return output(first,true);
     check(!first.disposition,"BULL_X402_ORIGINAL_DISPOSED");
     check(this.time()<first.offer.expires_at_seconds,"BULL_X402_ADMISSION_EXPIRED");
-    const raw=await verify(originalView(first));
+    let raw: unknown;
+    try {
+      raw = await verify(originalView(first));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      check(false, "BULL_X402_ORIGINAL_ADMISSION_REQUIRED");
+    }
     return this.tx(()=>{
       const original=this.admissionOriginal(n,auth);
       check(original.offer_digest===first.offer_digest &&
@@ -288,6 +296,7 @@ export class BullX402NonceJournal {
     claim:BullX402DispositionClaimPin|null=null,
   ){
     readAuthorityMethod(auth, "qualifyDisposition", "BULL_X402_HOST_AUTHORITY_REQUIRED");
+    check(typeof verify === "function", "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
     const n=parse(nonce,value),requested=claim===null?null:parse(dispositionClaimPinSchema,claim);
     const first=this.tx(()=>this.admissionOriginal(n,auth));
     if(first.disposition){
@@ -295,7 +304,13 @@ export class BullX402NonceJournal {
       return output(first,true);
     }
     const originalDigest=hash(dispositionOriginalView(first));
-    const raw=await verify(dispositionOriginalView(first));
+    let raw: unknown;
+    try {
+      raw = await verify(dispositionOriginalView(first));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      check(false, "BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
+    }
     return this.tx(()=>{
       const original=this.admissionOriginal(n,auth);
       check(hash(dispositionOriginalView(original))===originalDigest,"BULL_X402_ORIGINAL_DISPOSITION_REQUIRED");
