@@ -10,7 +10,15 @@ import type { RoomLifecycleWorkspacePort } from "./room-lifecycle-ports";
 /** The native RoomStore name bound, including UTF-8 and secret checks. */
 export const roomCreateNameSchema = z.string()
   .refine((value) => bytes(value) <= 400).refine(noSecrets)
-  .trim().min(1).refine((value) => Array.from(value).length <= 100);
+  .trim().min(1).refine((value) => Array.from(value).length <= 100)
+  .refine(
+    (value) =>
+      value.replace(
+        /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu,
+        "",
+      ).length > 0,
+    "Room name must contain visible text",
+  );
 
 /** Same-SQL room storage adapter. create() must create a fresh private room;
  * stored() returns its undecorated row. enrollPrivate() may retain private setup
