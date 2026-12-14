@@ -126,11 +126,21 @@ export function assertCreatorVideoHeader(
     422,
   );
   let docTypeSeen = false;
+  const singletonElements = new Set([0x4286, 0x42f7, 0x42f3, 0x4287, 0x4285]);
+  const seenSingletonElements = new Set<number>();
   for (let at = 4 + header.width; at < end;) {
     const element = vint(at, true);
     const size = vint(at + element.width);
     const start = at + element.width + size.width;
     assert(start + size.value <= end, "CREATOR_CLIP_CONTAINER_INVALID", 422);
+    if (singletonElements.has(element.value)) {
+      assert(
+        !seenSingletonElements.has(element.value),
+        "CREATOR_CLIP_CONTAINER_INVALID",
+        422,
+      );
+      seenSingletonElements.add(element.value);
+    }
     if (element.value === 0x4282) {
       assert(
         !docTypeSeen && size.value === 4 && text(bytes, start, "webm"),
