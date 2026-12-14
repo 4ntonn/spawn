@@ -182,9 +182,21 @@ export class CircleHumanBullOrderConsent<Subject> {
       orderDigest: saved.pin.approval.order_digest, role: saved.pin.input.role, receipt: saved.receipt,
       spendingAuthorized: false as const };
   }
+  private nowMs(): number {
+    let now: unknown;
+    try {
+      check(typeof this.now === "function", "EXPIRED");
+      now = this.now();
+    } catch (error) {
+      if (error instanceof DomainError) throw error;
+      throw new DomainError(prefix + "EXPIRED", 409);
+    }
+    check(typeof now === "number" && Number.isSafeInteger(now) && now > 0, "EXPIRED");
+    return now;
+  }
   private unexpired(value: CircleBullNativeChallenge) {
     const t = value.approval.terms;
-    check(Math.floor(this.now() / 1000) < Math.min(t.expires_at_seconds, t.fee_quote?.expires_at_seconds ?? t.expires_at_seconds), "EXPIRED");
+    check(Math.floor(this.nowMs() / 1000) < Math.min(t.expires_at_seconds, t.fee_quote?.expires_at_seconds ?? t.expires_at_seconds), "EXPIRED");
   }
   /** Bound native reads/writes too. The once-claimed apply remains unknown on
    * timeout; a late authenticated receipt may still be recorded by its task. */
