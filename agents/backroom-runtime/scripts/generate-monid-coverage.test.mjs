@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { contributionForStage, effectsForEvidence, loadAtlas, renderCoverageMarkdown } from './generate-monid-coverage.mjs';
+import { contributionForStage, coverageSummary, effectsForEvidence, loadAtlas, renderCoverageMarkdown } from './generate-monid-coverage.mjs';
 
 const script = fileURLToPath(new URL('./generate-monid-coverage.mjs', import.meta.url));
 const atlas = fileURLToPath(new URL('../../../backrooms/catalogue/bull-atlas.v1.json', import.meta.url));
@@ -78,4 +78,20 @@ test('importing the generator from an inline caller does not regenerate the cove
   assert.equal(imported.stdout, '');
   assert.equal(imported.stderr, '');
   assert.equal(readFileSync(doc, 'utf8'), before);
+});
+
+test('a self or unknown exchange target is not a directed peer exchange', () => {
+  const self = loadAtlas(atlas);
+  self.rooms[1].exchanges.push({ target: self.rooms[1].id, request: 'fixture' });
+  assert.throws(() => renderCoverageMarkdown(self), /exchanges with itself, not a peer/);
+
+  const unknown = loadAtlas(atlas);
+  unknown.rooms[1].exchanges.push({ target: 'NOPE-99', request: 'fixture' });
+  assert.throws(() => renderCoverageMarkdown(unknown), /unknown exchange target: NOPE-99/);
+
+  const native = loadAtlas(atlas);
+  const before = coverageSummary(native).exchanges;
+  native.rooms[1].exchanges.push({ target: native.native_targets[0].id, request: 'fixture' });
+  assert.equal(coverageSummary(native).exchanges, before + 1);
+  assert.match(renderCoverageMarkdown(native), /Directed peer exchanges/);
 });
