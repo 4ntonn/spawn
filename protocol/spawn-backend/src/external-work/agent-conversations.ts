@@ -89,14 +89,17 @@ function assertVisibleText(value: string) {
     422,
   );
 }
-// One criterion listed twice is one criterion, however respelled:
-// fold NFKC, blank-width fillers and whitespace runs before comparing,
-// while the stored criteria stay verbatim. Case stays distinct.
+// One criterion listed twice is one criterion, however respelled with
+// blank-width fillers, whitespace runs, or fullwidth ASCII lookalikes,
+// while the stored criteria stay verbatim. Case stays distinct, and
+// there is no compatibility folding beyond fullwidth ASCII: notation
+// like x\u00b2 vs x2 or H\u2082O vs H2O, and meaningful internal
+// joiners (U+200C/U+200D), remain distinct criteria.
 function foldCriterion(criterion: string) {
   return criterion
-    .normalize("NFKC")
+    .replace(/[\uFF01-\uFF5E]/gu, (char) =>
+      String.fromCharCode(char.charCodeAt(0) - 0xfee0))
     .replace(/[\u2800\u115f\u1160\u3164\uffa0\u200b]/gu, " ")
-    .replace(/[\p{Default_Ignorable_Code_Point}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "")
     .replace(/[\p{White_Space}\p{Cc}]+/gu, " ")
     .trim();
 }

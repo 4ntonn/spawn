@@ -85,6 +85,26 @@ describe("conversation draft acceptance criteria", () => {
     expect(created.draft?.draft_id).toBeTruthy();
   });
 
+  it("keeps notation-bearing and joiner-distinct criteria distinct", () => {
+    // No compatibility folding beyond fullwidth ASCII: superscripts,
+    // subscripts, and internal joiners carry meaning in prose.
+    for (const criteria of [
+      ["Render x\u00b2", "Render x2"],
+      ["Render H\u2082O", "Render H2O"],
+      ["Render a\u200db", "Render ab"],
+      ["Render a\u200cb", "Render ab"],
+    ]) {
+      const { store, agreed } = makeAgreed();
+      const created = store.draft(alice, {
+        conversation_id: agreed.conversation_id,
+        transcript_hash: agreed.transcript_hash,
+        proposal: proposal(criteria),
+        idempotency_key: "draft-1",
+      });
+      expect(created.draft?.draft_id).toBeTruthy();
+    }
+  });
+
   it("keeps the schema compatible with retained requests", () => {
     // Parsing must let a retained duplicate-criteria draft through to
     // the replay check; creation-time refusal lives in draft().
