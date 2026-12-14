@@ -49,8 +49,10 @@ const path = v => {
   retainedPath(v);
   // ext4/NTFS cap one component at 255 bytes; a total under 512 can still
   // carry a component no receiving filesystem can materialize.
+  // Windows also reserves the superscript spellings COM¹-³/LPT¹-³ and the
+  // console devices CONIN$/CONOUT$; all name devices, not files.
   check(!/["<>|?*]/.test(v) && v.split("/").every(s => utf8Length(s) <= 255 &&
-    !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split(".")[0])));
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(s.split(".")[0])));
 };
 // Fresh admission is portable: case-colliding spellings are one file on
 // case-insensitive filesystems, and canonically equivalent spellings

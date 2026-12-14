@@ -163,6 +163,23 @@ test('inspect rejects a non-USD price and non-https docUrl', async () => {
   await assert.rejects(() => adapter2.inspect('exa', '/search'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE');
 });
 
+test('inspect rejects more than 64 required body fields instead of truncating them', async () => {
+  const base = fixture('inspect-exa-search').response.body as Record<string, unknown>;
+  const required = Array.from({ length: 65 }, (_, index) => 'field' + index);
+  const { transport } = transportFor('inspect-exa-search', {
+    body: {
+      ...base,
+      input: { body: { type: 'object', required }, bodyType: 'json' },
+    },
+  });
+  const adapter = new MonidHttpAdapter(transport);
+  await assert.rejects(
+    () => adapter.inspect('exa', '/search'),
+    (error: unknown) =>
+      error instanceof MonidAdapterError && error.code === 'MONID_MALFORMED_RESPONSE',
+  );
+});
+
 test('inspect maps 404 and 410; 410 keeps the deprecation', async () => {
   const notFound = transportFor('inspect-not-found');
   await assert.rejects(() => new MonidHttpAdapter(notFound.transport).inspect('exa', '/nope'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_NOT_FOUND');

@@ -90,6 +90,25 @@ class RunnerInputValidationTest(unittest.TestCase):
         )
         self.assertEqual([clip["title"] for clip in clips], ["exactly one second"])
 
+    def test_from_shorts_skips_duplicate_suggestions(self):
+        job = {"duration_ms": 120_000, "max_clips": 3, "aspect": "9:16"}
+        transcript = {"language": "en", "segments": []}
+        frame = {"width": 1920, "height": 1080}
+        clips = runner._from_shorts(
+            [
+                {"start": 2.0, "end": 8.0, "title": "first"},
+                {"start": 2.0, "end": 8.0, "title": "exact repeat"},
+                # A different raw end that clamps to the same 60s clip.
+                {"start": 10.0, "end": 90.0, "title": "long"},
+                {"start": 10.0, "end": 75.0, "title": "clamped repeat"},
+                {"start": 80.0, "end": 86.0, "title": "distinct"},
+            ],
+            transcript,
+            job,
+            frame,
+        )
+        self.assertEqual([clip["title"] for clip in clips], ["first", "long", "distinct"])
+
     def test_from_shorts_title_falls_back_to_hook_when_not_visible_text(self):
         job = {"duration_ms": 30_000, "max_clips": 5, "aspect": "9:16"}
         transcript = {"language": "en", "segments": []}
