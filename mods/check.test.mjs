@@ -215,6 +215,22 @@ test("rejects Egyptian hieroglyph format controls embedded in the name", () => {
     }
 });
 
+test("rejects Specials characters embedded in the name", () => {
+  // U+FFF0-U+FFF8 are unassigned, U+FFFC/U+FFFD are replacement
+  // characters and U+FFFE/U+FFFF are noncharacters: none has a glyph of
+  // its own, so names differing only by one display as the same name.
+  // U+FFF9-U+FFFB are already refused as invisible format characters.
+  for (const special of ["\ufff0", "\ufff8", "\ufffc", "\ufffd", "\ufffe", "\uffff"]) {
+    const m = structuredClone(validStyle);
+    m.name = `Neon${special}Karaoke`;
+    const errors = checkManifest(m);
+    assert.ok(
+      errors.some((e) => e.includes(".name:") && e.includes("no Specials characters")),
+      `expected a Specials error for ${JSON.stringify(special)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
