@@ -50,3 +50,23 @@ it("keeps the byte-exhausted rewrite's fill evidence but requires its actual exe
   expect(historicalAttemptSchema.safeParse({ ...exhausted, reason: "OTHER_FAILURE" }).success).toBe(false);
   expect(historicalAttemptSchema.safeParse({ ...exhausted, actual_delay_ms: null, cost_input_hash: null }).success).toBe(false);
 });
+
+it("refuses a fill hash without decision valuation evidence", () => {
+  // fill_input_hash is set only after requireFact(before), so a carried
+  // hash implies the decision valuation succeeded.
+  expect(historicalAttemptSchema.safeParse(attempt({
+    outcome: "no_fill", action: "target", target_weight_bps: 5000,
+    fill_input_hash: HASH, decision_input_hash: null,
+    feature_hash: null, causal_input_hash: null,
+    achieved_base_weight_bps: null,
+  })).success).toBe(false);
+  expect(historicalAttemptSchema.safeParse(attempt({
+    outcome: "failed", action: "refuse",
+    reason: "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED",
+    fill_input_hash: HASH, decision_input_hash: null,
+    feature_hash: null, causal_input_hash: null,
+    achieved_base_weight_bps: null, comparable: false,
+    costs_complete: false, valuation_complete: false,
+    net_equity: null, period_return: null,
+  })).success).toBe(false);
+});

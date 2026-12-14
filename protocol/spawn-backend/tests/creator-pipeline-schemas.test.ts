@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  creatorDefinition,
+  creatorNodeState,
   creatorDefinitionRequiresV2,
+  creatorPlanCommand,
   creatorProposal,
   creatorReview,
   creatorRun,
@@ -189,4 +192,78 @@ describe("creatorPipelineSchemas guards", () => {
     };
     expect(creatorDefinitionRequiresV2(withText)).toBe(true);
   });
+
+  it("rejects blank-rendering-only definition names, caption text, proposal instructions, and plan prompts", () => {
+    const blank = "\u2800";
+    const clipNode = (text: string) => ({
+      node_id: "clip_1",
+      kind: "render_clip" as const,
+      source: { kind: "node" as const, node_id: "gen_1" },
+      in_ms: 0,
+      out_ms: 4000,
+      aspect: "16:9" as const,
+      crop: { x: 0, y: 0, width: 1, height: 1 },
+      captions: [{ from_ms: 0, to_ms: 1000, text }],
+      audio: "muted" as const,
+    });
+    const blankCaptionDef: CreatorDefinition = {
+      ...baseDefinition,
+      nodes: [baseGenerationNode, clipNode(blank)],
+    };
+    const legitCaptionDef: CreatorDefinition = {
+      ...baseDefinition,
+      name: "Launch \u2800flow",
+      nodes: [baseGenerationNode, clipNode("Hello \u2800world")],
+    };
+    expect(creatorDefinition.safeParse({ ...baseDefinition, name: blank }).success).toBe(false);
+    expect(creatorDefinition.safeParse(blankCaptionDef).success).toBe(false);
+    expect(creatorDefinition.safeParse(legitCaptionDef).success).toBe(true);
+    const proposal = {
+      proposal_id: "prop_1",
+      instruction: blank,
+      pipeline_id: "pipe_1",
+      room_id: "room_1",
+      source_revision: 1,
+      source_hash: digest,
+      capability_hash: digest,
+      coordinator_revision: 1,
+      phase: "ready",
+      quote_hash: digest,
+      quote: {
+        max_budget_micro_usd: "1000",
+        per_call_maximum_micro_usd: "1000",
+        expires_at: 1_700_000_000_000,
+        model_route_id: "route_1",
+        pricing_revision: null,
+      },
+      definition: null,
+      error: null,
+    };
+    expect(creatorProposal.safeParse(proposal).success).toBe(false);
+    expect(
+      creatorProposal.safeParse({ ...proposal, instruction: "Generate a teaser clip" }).success,
+    ).toBe(true);
+    expect(
+      creatorPlanCommand.safeParse({ expected_revision: 1, prompt: blank }).success,
+    ).toBe(false);
+    expect(
+      creatorPlanCommand.safeParse({ expected_revision: 1, prompt: "Plan the teaser" }).success,
+    ).toBe(true);
+  });
+  it("rejects a failed creator node with a blank-rendering error", () => {
+    for (const error of ["", " ", "\u200b", "\u2800"]) {
+      expect(
+        creatorNodeState.safeParse({ node_id: "gen_1", state: "failed", error })
+          .success,
+      ).toBe(false);
+    }
+    expect(
+      creatorNodeState.safeParse({
+        node_id: "gen_1",
+        state: "failed",
+        error: "conflict",
+      }).success,
+    ).toBe(true);
+  });
+
 });

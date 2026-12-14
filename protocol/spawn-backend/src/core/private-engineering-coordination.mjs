@@ -23,6 +23,13 @@ const states=['queued','leased','running','waiting_for_input','submitted','accep
 const table='private_engineering_coordination_v1';
 const sourceHeader = terms => `Repository: ${terms.repository}\nCommit: ${terms.commit}\n\n`;
 const briefBytes = brief => new TextEncoder().encode(brief).byteLength;
+// A brief must render as something: trim() alone accepts a brief made only of
+// zero-width/default-ignorable, Braille blank, interlinear annotation,
+// Egyptian format controls or lone combining marks, which would dispatch an
+// assignment whose task text is invisible. Same visible-text rule as the
+// offline conversation body; joiners/marks inside visible prose stay allowed.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu;
+const visibleText = x => x.replace(BLANK_RENDERING,'').length>0;
 const scriptPath = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/)*[A-Za-z0-9_][A-Za-z0-9._-]*\.(?:js|mjs|cjs)$/;
 const nodeVersion = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -68,7 +75,13 @@ export class PrivateEngineeringCoordination {
     return r;
   }
   #save(r){this.sql.exec(`UPDATE ${table} SET state=?,body=? WHERE id=?`,r.state,this.canonicalJson(r),r.id)}
-  #clock(){const t=this.now();need(nat(t),'PRIVATE_ENGINEERING_CLOCK');return t}
+  #clock(){
+    need(typeof this.now==='function','PRIVATE_ENGINEERING_CLOCK');
+    let t;
+    try{t=this.now()}catch{need(false,'PRIVATE_ENGINEERING_CLOCK')}
+    need(nat(t)&&t>0,'PRIVATE_ENGINEERING_CLOCK');
+    return t;
+  }
   #terms(raw){
     let t;
     try{t=this.#copy(raw)}catch{need(false,'PRIVATE_ENGINEERING_TERMS')}
@@ -174,6 +187,9 @@ export class PrivateEngineeringCoordination {
     need(['requested','dispatched'].includes(r.state),'PRIVATE_ENGINEERING_REQUEST_REQUIRED');
     need(typeof brief==='string'&&brief.trim()===brief&&brief.length>0&&briefBytes(brief)<=16384&&this.hash(brief)===t.brief_sha256,'PRIVATE_ENGINEERING_BRIEF_CHANGED');
     if(r.original){const retained=this.#checkAssignment(r,this.assignments.read(r.original.assignment_id));need(this.canonicalJson(retained)===this.canonicalJson(r.original),'PRIVATE_ENGINEERING_ASSIGNMENT_CHANGED');this.#owner(subject,e);this.#live(t);return this.#view(r)}
+    // A new brief must be visible. Exact retries of an already-journaled
+    // assignment keep its old byte/hash contract and recheck live authority.
+    need(visibleText(brief),'PRIVATE_ENGINEERING_BRIEF_CHANGED');
     need(this.#clock()+t.delivery_ms<=t.expires_at_ms,'PRIVATE_ENGINEERING_EXPIRY');
     const executorBrief = sourceHeader(t) + brief;
     need(briefBytes(executorBrief) <= 16384, 'PRIVATE_ENGINEERING_BRIEF_TOO_LARGE');

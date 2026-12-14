@@ -1,17 +1,15 @@
 import { z } from "zod";
-import { DomainError, hash } from "../common";
+import { DomainError, hash, hasVisibleLabel } from "../common";
 import type { BullServiceRegistry } from "./bull-services";
 
 // Catalogue ids, inputs, deliverables and acceptance text of only blank
 // rendering name nothing a reviewer can read, and trim() alone lets
 // them through.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const name = z
   .string()
   .min(1)
   .refine(
-    (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+    hasVisibleLabel,
     "Must contain visible text",
   );
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);

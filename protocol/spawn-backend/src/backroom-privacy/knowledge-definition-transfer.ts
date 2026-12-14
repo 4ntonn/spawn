@@ -62,10 +62,16 @@ const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\
 function boundedText(value: unknown,max: number,allowEmpty: boolean): value is string {
   return typeof value === 'string' && (allowEmpty || value.replace(BLANK_RENDERING, '').trim().length > 0) && encoder.encode(value).length <= max && decoder.decode(encoder.encode(value)) === value;
 }
-export function readPortableAgentDefinition(value: unknown): PortableAgentDefinition {
+function parsePortableAgentDefinition(value: unknown, fresh: boolean): PortableAgentDefinition {
   requireImport(fields(value,['schemaVersion','name','systemInstructions','backstory']) && value.schemaVersion === AGENT_DEFINITION_VERSION);
   requireImport(boundedText(value.name,400,false) && value.name === value.name.trim() && Array.from(value.name).length <= 100 && boundedText(value.systemInstructions,8192,false) && boundedText(value.backstory,8192,true));
+  if (fresh) requireImport([value.name, value.systemInstructions].every(text =>
+    text.replace(BLANK_RENDERING, '').replace(/[\p{Mn}\p{Me}]/gu, '').length > 0));
   return { schemaVersion: AGENT_DEFINITION_VERSION,name:value.name,systemInstructions:value.systemInstructions,backstory:value.backstory };
+}
+/** Fresh portable input; retained decoding below preserves old signed bytes. */
+export function readPortableAgentDefinition(value: unknown): PortableAgentDefinition {
+  return parsePortableAgentDefinition(value, true);
 }
 function cleanText(value: unknown, check: (text:string)=>boolean): boolean {
   if (typeof value === 'string') return check(value);
@@ -89,7 +95,7 @@ export function decodeRetainedDefinition<T extends TransferableCreator>(deps: De
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw Error('KNOWLEDGE_DEFINITION_IMPORT_REFUSED'); }
   if (object.kind === 'agent_definition') {
-    const definition = readPortableAgentDefinition(value);
+    const definition = parsePortableAgentDefinition(value, false);
     requireImport(deps.canonical(definition) === text && cleanText(definition,deps.noSecrets));
     return {kind:'agent_definition',definition};
   }

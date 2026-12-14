@@ -88,6 +88,15 @@ describe("ConversationTools open retry idempotency and terms validation", () => 
       "\u2060",
       "Valid \u202e spoofed",
       "Valid \u0085 c1",
+      // Blank fillers and lone combining marks are outside Cf, so the
+      // constructor format/control check cannot see them; a purpose
+      // of them renders as nothing and the negotiation visible-text
+      // rule refuses it on open, so construction must refuse it too.
+      "\u2800",
+      "\u3164\u115f",
+      " \u2800 ",
+      "\u0301",
+      "\u20e3",
     ]) {
       expect(
         () =>

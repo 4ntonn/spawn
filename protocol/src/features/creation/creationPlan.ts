@@ -2,6 +2,7 @@ import { z } from "zod";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { RoomRoleName } from "../../api/roomTypes";
+import { researchConfigForWrite } from "../../api/roomSchemas";
 import { modelUsable, utf8Bytes } from "../agents/validation";
 import type {
   ConfigurationExportGrant,
@@ -474,6 +475,14 @@ export function creationPlanDigest(
     activation: plan.activation,
   });
 }
+
+/** Fresh reference requests add writer rules; retained packages and digests do not. */
+export function freshCreationStepInputValid(step: CreationStep): boolean {
+  return step.kind !== "room" ||
+    step.input.config?.kind !== "research" ||
+    researchConfigForWrite.safeParse(step.input.config).success;
+}
+
 export function buildCreationPlan(value: unknown, scope: string): CreationPlan {
   const draft = parseCreationDraft(value);
   check(ref.safeParse(scope).success, "INVALID_CREATION_SCOPE");
@@ -509,6 +518,11 @@ export function buildCreationPlan(value: unknown, scope: string): CreationPlan {
       });
       predecessor = step_id;
     });
+  }
+  for (const step of steps) {
+    check(freshCreationStepInputValid(step), "INVALID_CREATION_DRAFT", [
+      `rooms.${step.key}.input.config`,
+    ]);
   }
   const plan: Omit<CreationPlan, "digest"> = {
     schema_version: "spawn.creation-plan.v1",

@@ -18,7 +18,7 @@ const MIME_TYPE_PATTERN =
   /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(?:[ \t]*;[ \t]*[A-Za-z0-9!#$&^_.+-]+=(?:[A-Za-z0-9!#$&^_.+-]+|"[^"\r\n\\]*"))*$/;
 
 const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  /[\p{Default_Ignorable_Code_Point}\u2800\p{Mn}\p{Me}]/gu;
 const boundedText = (max: number) =>
   z
     .string()
@@ -35,8 +35,11 @@ const boundedText = (max: number) =>
         // that property and is listed explicitly. U+11FF is NOT stripped:
         // it is HANGUL JONGSEONG SSANGNIEUN, a real trailing consonant
         // that renders visibly in isolation, so a value of only U+11FF
-        // has visible content. The original text is returned and stored
-        // unchanged.
+        // has visible content. Non-spacing/enclosing marks (Mn/Me) are
+        // stripped too: a value of only lone combining marks has no base
+        // character and names nothing, while marks on a visible base keep
+        // that base. Spacing marks (Mc) render on their own and stay. The
+        // original text is returned and stored unchanged.
         v.replace(BLANK_RENDERING, "").trim().length > 0 &&
         !LONE_SURROGATE.test(v) &&
         !FORBIDDEN_TEXT_CHARS.test(v) &&

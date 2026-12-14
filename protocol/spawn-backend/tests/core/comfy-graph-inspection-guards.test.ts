@@ -200,7 +200,7 @@ describe("inspectComfyGraph boundary guards", () => {
   it("rejects blank-rendering-only node ids, class types, display ids, input names and link sources", () => {
     // trim() removes none of these, so a graph whose identifiers render
     // blank passed as structurally valid with a blank class in the report.
-    for (const blank of ["\u200B", "\u2060\uFEFF", "\u2800", "\u115F\u1160", "\u3164", "\u0085"]) {
+    for (const blank of ["\u200B", "\u2060\uFEFF", "\u2800", "\u115F\u1160", "\u3164", "\u0085", "\u0600", "\u{110bd}"]) {
       const cases: Array<[unknown, string]> = [
         [{ [blank]: { class_type: "SaveImage", inputs: {} } }, "INVALID_NODE"],
         [{ a: { class_type: blank, inputs: {} } }, "INVALID_NODE"],

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleText } from "./visibleText";
 import { creatorDefinition } from "./creatorPipelineSchemas";
 
 // A summary may be omitted (empty after trimming stays allowed), but a
@@ -113,14 +114,15 @@ export const contentWorkflowOutput = z.discriminatedUnion("kind", [
     })
     .strict(),
 ]);
-export const contentWorkflowSource = z
+const isoDateTime = z.iso.datetime({ offset: true });
+const makeContentWorkflowSource = (timestamp: z.ZodType<string>) => z
   .object({
     run_id: id,
     pipeline_id: id,
     run_revision: revision,
     review_id: id,
     review_hash: digest,
-    run_updated_at: z.string(),
+    run_updated_at: timestamp,
     outputs: z
       .array(contentWorkflowOutput)
       .min(1)
@@ -158,6 +160,8 @@ export const contentWorkflowSource = z
       ),
   })
   .strict();
+export const contentWorkflowSource = makeContentWorkflowSource(isoDateTime);
+const storedContentWorkflowSource = makeContentWorkflowSource(z.string());
 export type ContentWorkflowSource = z.infer<typeof contentWorkflowSource>;
 
 // trim().min(1) alone accepts text made only of blank-rendering fillers
@@ -255,7 +259,7 @@ const storedWorkflowName = z
     const trimmed = value.trim().length;
     return trimmed >= 1 && trimmed <= 100;
   }, { message: "Stored name must trim to 1-100 characters" });
-const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, name: z.ZodType<string>) => z
+const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, name: z.ZodType<string>, timestamp: z.ZodType<string>, source: z.ZodType<ContentWorkflowSource>) => z
   .object({
     record_version: z.literal(1),
     workflow_id: id,
@@ -265,8 +269,8 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, na
     tags,
     definition: creatorDefinition,
     definition_hash: digest,
-    source: contentWorkflowSource,
-    created_at: z.string(),
+    source,
+    created_at: timestamp,
   })
   .strict()
   .superRefine((entry, ctx) => {
@@ -298,12 +302,12 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, na
       }
     }
   });
-export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100));
+export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100), isoDateTime, contentWorkflowSource);
 /** Reads an entry that is already stored. Entries saved before the
  * repeated-tag and visible-text rules may repeat a tag or have a
  * blank-rendering name; a new entry must not. Stored tags and names are
  * returned byte for byte. */
-export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags, storedWorkflowName);
+export const storedContentWorkflowEntry = workflowEntry(storedWorkflowTags, storedWorkflowName, z.string(), storedContentWorkflowSource);
 export type ContentWorkflowEntry = z.infer<typeof contentWorkflowEntry>;
 export const contentWorkflowSaveCommand = z
   .object({
@@ -356,6 +360,8 @@ const visibleOwnerId = z
 const contentWorkflowEvaluationBase = (
   notes: z.ZodType<string>,
   ownerId: z.ZodType<string> = visibleOwnerId,
+  timestamp: z.ZodType<string> = isoDateTime,
+  source: z.ZodType<ContentWorkflowSource> = contentWorkflowSource,
 ) =>
   z
   .object({
@@ -376,8 +382,8 @@ const contentWorkflowEvaluationBase = (
       })
       .strict(),
     evidence_class: z.literal("server_recorded_run_with_manual_review"),
-    source: contentWorkflowSource,
-    created_at: z.string(),
+    source,
+    created_at: timestamp,
   })
   .strict()
   .superRefine((evaluation, issue) => {
@@ -409,6 +415,8 @@ export const contentWorkflowEvaluation =
 export const storedContentWorkflowEvaluation = contentWorkflowEvaluationBase(
   storedEvaluationNotes,
   z.string().trim().min(1).max(200),
+  z.string(),
+  storedContentWorkflowSource,
 );
 export type ContentWorkflowEvaluation = z.infer<
   typeof contentWorkflowEvaluation
@@ -450,7 +458,7 @@ export const comfyGraphInspection = z
       .int()
       .nonnegative()
       .max(CONTENT_WORKFLOW_LIMITS.graphLinks),
-    signature_snapshot: z.string().max(200),
+    signature_snapshot: z.string().max(200).refine(hasVisibleText, "Text must contain visible characters"),
     classes: z
       .array(
         z
@@ -479,7 +487,7 @@ export const comfyGraphInspection = z
             severity: z.enum(["error", "warning"]),
             code: visibleText(80),
             node_id: z.string().max(160).optional(),
-            input: z.string().max(160).optional(),
+            input: z.string().max(160).refine(hasVisibleText, "Text must contain visible characters").optional(),
             message: visibleText(500),
           })
           .strict(),
@@ -761,5 +769,18 @@ export const contentWorkflowCatalog = z
         path: ["modules"],
         message: "Duplicate module id",
       });
+    // Authored display names share the existing quantity-preserving fold.
+    // Space-width fillers separate words; stored spellings remain untouched.
+    const labelKey = (value: string) => catalogueKey(
+      value.replace(/[\u2800\u115f\u1160\u3164\uffa0]/gu, " "),
+    );
+    if (new Set(catalog.providers.map((item) => labelKey(item.name))).size !== catalog.providers.length)
+      issue.addIssue({ code: "custom", path: ["providers"], message: "Duplicate provider name" });
+    if (new Set(catalog.modules.map((item) => labelKey(item.title))).size !== catalog.modules.length)
+      issue.addIssue({ code: "custom", path: ["modules"], message: "Duplicate module title" });
+    catalog.providers.forEach((provider, index) => {
+      if (new Set(provider.sources.map((item) => labelKey(item.label))).size !== provider.sources.length)
+        issue.addIssue({ code: "custom", path: ["providers", index, "sources"], message: "Duplicate source label in provider sources" });
+    });
   });
 export type ContentWorkflowCatalog = z.infer<typeof contentWorkflowCatalog>;

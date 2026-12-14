@@ -82,39 +82,12 @@ describe("characterJob error_code matches terminal state", () => {
     }
   });
 
-  it("rejects a failed job without a visible error_code", () => {
-    for (const error_code of [null, "", " ", "\u200b", "\u2800"]) {
-      const parsed = characterJob.safeParse({
-        ...baseJob,
-        state: "failed" as const,
-        reservation: "released" as const,
-        actual_micro_usd: null,
-        artifact_ids: [],
-        bank_state: "released" as const,
-        error_code,
-      });
-      expect(parsed.success).toBe(false);
-      if (!parsed.success)
-        expect(
-          parsed.error.issues.some(
-            (issue) =>
-              issue.path.join(".") === "error_code" &&
-              issue.message ===
-                "failed character jobs must include a visible error_code",
-          ),
-        ).toBe(true);
+  it("keeps failed native observations with no code readable", () => {
+    expect(characterJob.parse({ ...baseJob, state: "failed", error_code: null }).error_code).toBeNull();
+    for (const error_code of ["", " ", "\u2800", "\u0007", "\uFFF9", "\u{13430}"]) {
+      expect(characterJob.safeParse({ ...baseJob, state: "failed", error_code }).success).toBe(false);
     }
-    expect(
-      characterJob.safeParse({
-        ...baseJob,
-        state: "failed" as const,
-        reservation: "released" as const,
-        actual_micro_usd: null,
-        artifact_ids: [],
-        bank_state: "released" as const,
-        error_code: "provider_timeout",
-      }).success,
-    ).toBe(true);
+    expect(characterJob.parse({ ...baseJob, state: "failed", error_code: "provider_timeout" }).error_code).toBe("provider_timeout");
   });
 
   it("rejects reservation and bank_state settling opposite ways", () => {

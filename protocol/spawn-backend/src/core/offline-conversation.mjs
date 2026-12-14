@@ -24,16 +24,36 @@ function validateRef(r){
   require(keys(r,referenceKeys)&&r.version===CONVERSATION_VERSION&&endpoint(r.source)&&endpoint(r.target)&&!eq(r.source,r.target)&&id(r.actor)&&id(r.thread)&&id(r.original_key)&&keys(r.grant,['ref','epoch'])&&id(r.grant.ref)&&integer(r.grant.epoch)&&r.grant.epoch>0&&integer(r.expires_at_ms)&&r.expires_at_ms>0&&digest(r.original_id)&&digest(r.request_sha256)&&r.original_id===originalId(r));
   return r;
 }
-export function conversationPacket(raw){
-  const request=clean(raw);require(keys(request,requestKeys)&&typeof request.text==='string'&&Buffer.byteLength(request.text)>0&&Buffer.byteLength(request.text)<=8192&&(request.reply_to===null||digest(request.reply_to)));
+// Prose permits U+200B word breaks and script-shaping joiners, as in
+// conversation-negotiation's visibleText; other format (bidi override/
+// isolate, BOM) and control characters would display differently from the
+// text the packet hash binds, so fresh ingress refuses them. That policy is
+// not retroactive: a v1 packet retained before it existed must still verify
+// exactly as stored (same text, same bound digests, never normalized), or
+// status/cancellation/replay of a previously valid original would strand it
+// as OFFLINE_CORRUPT. So the retained flag below is internal only -- it is
+// never exported, and callers may pass it only for rows already in the
+// journal (or an exact replay of one); enqueue/receive re-check the fresh
+// policy whenever no such retained row exists, so a new packet cannot ride
+// the retained path into authority.
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\u2800\p{Mn}\p{Me}]/gu;
+const hasVisibleBody = text => text.replace(BLANK_RENDERING, '').length > 0;
+// Unicode's complete subdivision flag sequences are legitimate prose. Partial
+// or unrelated tag controls still fail the existing format-character rule.
+const subdivisionFlags = /\u{1f3f4}\u{e0067}\u{e0062}(?:\u{e0065}\u{e006e}\u{e0067}|\u{e0073}\u{e0063}\u{e0074}|\u{e0077}\u{e006c}\u{e0073})\u{e007f}/gu;
+const FORBIDDEN_TEXT_CHARS = /(?![\u200B\u200C\u200D])[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u;
+const freshText = text => hasVisibleBody(text) && !FORBIDDEN_TEXT_CHARS.test(text.replace(subdivisionFlags, ''));
+function buildPacket(raw,retained=false){
+  const request=clean(raw);require(keys(request,requestKeys)&&typeof request.text==='string'&&Buffer.byteLength(request.text)>0&&Buffer.byteLength(request.text)<=8192&&(retained||freshText(request.text))&&(request.reply_to===null||digest(request.reply_to)));
   const {text,reply_to,...metadata}=request;
   const reference=validateRef({...metadata,original_id:originalId(metadata),request_sha256:hash(request)});
   return {reference,text,reply_to};
 }
-function parsePacket(raw){
+export function conversationPacket(raw){return buildPacket(raw);}
+function parsePacket(raw,retained=false){
   const p=clean(raw);require(keys(p,['reference','text','reply_to']));
   const r=validateRef(p.reference),{original_id,request_sha256,...metadata}=r;
-  const expected=conversationPacket({...metadata,text:p.text,reply_to:p.reply_to});require(eq(p,expected),'OFFLINE_PACKET_CHANGED');return expected;
+  const expected=buildPacket({...metadata,text:p.text,reply_to:p.reply_to},retained);require(eq(p,expected),'OFFLINE_PACKET_CHANGED');return expected;
 }
 const binding = r => ({original_id:r.original_id,request_sha256:r.request_sha256});
 const applied = r => ({...binding(r),status:'APPLIED',receipt_sha256:hash(['conversation-receipt',r])});
@@ -81,24 +101,24 @@ export class ConversationJournal {
     this.sql.exec('CREATE TABLE IF NOT EXISTS offline_conversation_seal_requests_v1(id TEXT PRIMARY KEY,ref TEXT NOT NULL)');
   }
   gate(action,subject,ref){require(this.authorize(action,subject,ref)===true,'OFFLINE_NOT_AUTHORIZED');}
-  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');let p;try{p=parsePacket(parseJson(r.packet));}catch{throw Error('OFFLINE_CORRUPT');}require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
-  inbox(ref){const r=one(this.sql,'SELECT * FROM offline_conversation_inbox_v1 WHERE id=?',ref.original_id);if(!r)return null;require(eq(parseJson(r.ref),ref),'OFFLINE_ORIGINAL_CONFLICT');const o=checkObservation(parseJson(r.result),ref);if(o.status==='APPLIED'){let p;try{p=parsePacket(parseJson(r.packet));}catch{throw Error('OFFLINE_CORRUPT');}require(r.packet!==null&&eq(p.reference,ref),'OFFLINE_CORRUPT');}else require(o.status==='ORIGINAL_NO_EFFECT'&&r.packet===null,'OFFLINE_CORRUPT');return {...r,o};}
+  out(id){const r=one(this.sql,'SELECT * FROM offline_conversation_outbox_v1 WHERE id=?',id);require(r,'OFFLINE_NOT_AUTHORIZED');let p;try{p=parsePacket(parseJson(r.packet),true);}catch{throw Error('OFFLINE_CORRUPT');}require(p.reference.original_id===id&&eq(p.reference.source,this.scope),'OFFLINE_CORRUPT');return {...r,p};}
+  inbox(ref){const r=one(this.sql,'SELECT * FROM offline_conversation_inbox_v1 WHERE id=?',ref.original_id);if(!r)return null;require(eq(parseJson(r.ref),ref),'OFFLINE_ORIGINAL_CONFLICT');const o=checkObservation(parseJson(r.result),ref);if(o.status==='APPLIED'){let p;try{p=parsePacket(parseJson(r.packet),true);}catch{throw Error('OFFLINE_CORRUPT');}require(r.packet!==null&&eq(p.reference,ref),'OFFLINE_CORRUPT');}else require(o.status==='ORIGINAL_NO_EFFECT'&&r.packet===null,'OFFLINE_CORRUPT');return {...r,o};}
   /** One statement, so the three counts share one snapshot. `retained` is a
    * bare count(*), which SQLite takes from the primary-key index without
    * opening a row; the journal never holds more than `retention` originals. */
   capacity(){return one(this.sql,"SELECT (SELECT count(*) FROM offline_conversation_outbox_v1) retained, count(*) unresolved, sum(CASE WHEN state='unknown' OR (attempts>0 AND state='leased') THEN 1 ELSE 0 END) uncertain FROM offline_conversation_outbox_v1 WHERE "+UNRESOLVED);}
   counts(){const c=this.capacity();return {retained:c.retained,unresolved:c.unresolved??0,uncertain:c.uncertain??0,charged:c.unresolved??0,capacity:this.limit,retention:this.retention};}
-  enqueue(raw,subject){const p=conversationPacket(raw),r=p.reference;require(eq(r.source,this.scope));return this.store.atomic(()=>{
+  enqueue(raw,subject){const p=buildPacket(raw,true),r=p.reference;require(eq(r.source,this.scope));return this.store.atomic(()=>{
     const prior=one(this.sql,'SELECT packet FROM offline_conversation_outbox_v1 WHERE id=?',r.original_id);
-    if(prior){let old;try{old=parsePacket(parseJson(prior.packet));}catch{throw Error('OFFLINE_CORRUPT');}this.gate('replay',subject,old.reference);require(eq(old,p),'OFFLINE_ORIGINAL_CONFLICT');return binding(r);}
+    if(prior){let old;try{old=parsePacket(parseJson(prior.packet),true);}catch{throw Error('OFFLINE_CORRUPT');}this.gate('replay',subject,old.reference);require(eq(old,p),'OFFLINE_ORIGINAL_CONFLICT');return binding(r);}require(freshText(p.text));
     this.gate('enqueue',subject,r);const now=this.store.now();require(!this.store.draining()&&r.expires_at_ms>now&&r.expires_at_ms-now<=86400000,'OFFLINE_INTAKE_CLOSED');
     if(p.reply_to!==null){const parent=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',p.reply_to);require(parent,'OFFLINE_REPLY_PARENT');const before=validateRef(parseJson(parent.ref));require(before.original_id===p.reply_to&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source)&&before.expires_at_ms>now,'OFFLINE_REPLY_PARENT');this.gate('read',subject,before);require(this.inbox(before)?.o.status==='APPLIED','OFFLINE_REPLY_PARENT');}
     const c=this.counts();require(c.unresolved<this.limit&&c.retained<this.retention,'OFFLINE_CAPACITY');
     this.sql.exec('INSERT INTO offline_conversation_outbox_v1 VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',r.original_id,r.thread,canonicalJson(p),'queued',0,now,now,0);this.gate('enqueue',subject,r);return binding(r);
   });}
-  receive(raw,subject){const p=parsePacket(raw),r=p.reference;require(eq(r.target,this.scope),'OFFLINE_RECIPIENT');return this.store.atomic(()=>{
+  receive(raw,subject){const p=parsePacket(raw,true),r=p.reference;require(eq(r.target,this.scope),'OFFLINE_RECIPIENT');return this.store.atomic(()=>{
     const existing=one(this.sql,'SELECT id FROM offline_conversation_inbox_v1 WHERE id=?',r.original_id);
-    if(existing){this.gate('receive_replay',subject,r);return this.inbox(r).o;}
+    if(existing){this.gate('receive_replay',subject,r);return this.inbox(r).o;}require(freshText(p.text));
     this.gate('receive',subject,r);require(r.expires_at_ms>this.store.now(),'OFFLINE_EXPIRED');
     if(p.reply_to!==null){const parent=this.out(p.reply_to);const before=parent.p.reference;require(parent.attempts>0&&parent.state!=='no_effect'&&before.thread===r.thread&&eq(before.source,r.target)&&eq(before.target,r.source),'OFFLINE_REPLY_PARENT');if(final(parent.state))require(retainedResult(parent).status==='APPLIED','OFFLINE_REPLY_PARENT');}
     require(one(this.sql,'SELECT count(*) n FROM offline_conversation_inbox_v1').n<this.retention,'OFFLINE_CAPACITY');
@@ -114,7 +134,7 @@ export class ConversationJournal {
       const o=noEffect(r,'recipient');this.sql.exec('INSERT INTO offline_conversation_inbox_v1 VALUES(?,?,NULL,?)',r.original_id,canonicalJson(r),canonicalJson(o));this.gate('seal',subject,r);return o;
     });
   }
-  read(id,subject){return this.store.atomic(()=>{const row=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',id);require(row,'OFFLINE_NOT_AUTHORIZED');const r=validateRef(parseJson(row.ref));this.gate('read',subject,r);const x=this.inbox(r);require(x?.o.status==='APPLIED'&&r.expires_at_ms>this.store.now(),'OFFLINE_NOT_AUTHORIZED');return parsePacket(parseJson(x.packet));});}
+  read(id,subject){return this.store.atomic(()=>{const row=one(this.sql,'SELECT ref FROM offline_conversation_inbox_v1 WHERE id=?',id);require(row,'OFFLINE_NOT_AUTHORIZED');const r=validateRef(parseJson(row.ref));this.gate('read',subject,r);const x=this.inbox(r);require(x?.o.status==='APPLIED'&&r.expires_at_ms>this.store.now(),'OFFLINE_NOT_AUTHORIZED');return parsePacket(parseJson(x.packet),true);});}
   status(id,subject){return this.store.atomic(()=>{const x=this.out(id);this.gate('status',subject,x.p.reference);return {state:x.state,attempts:x.attempts,cancelled:!!x.cancelled,observation:retainedObservation(x),result:final(x.state)?retainedResult(x):null};});}
   cancel(id,subject){return this.store.atomic(()=>{const x=this.out(id),r=x.p.reference;this.gate('cancel',subject,r);if(final(x.state))return retainedResult(x);
     if(x.attempts===0){const o=noEffect(r,'source');this.sql.exec("UPDATE offline_conversation_outbox_v1 SET state='no_effect',cancelled=1,result=?,observation=? WHERE id=?",canonicalJson(o),canonicalJson(o),id);return o;}

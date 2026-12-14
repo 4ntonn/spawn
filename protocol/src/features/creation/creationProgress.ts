@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { creationPlanDigest } from "./creationPlan";
+import { creationPlanDigest, freshCreationStepInputValid } from "./creationPlan";
 import type { CreationPlan, CreationStep } from "./creationTypes";
 
 export type CreationStepState =
@@ -267,6 +267,12 @@ export function nextCreationStep(
     ),
     "CREATION_DEPENDENCY_PENDING",
   );
+  // A fresh pending step must satisfy today's write rules. Recovery of an
+  // already-attempted command keeps the original intent/key so a response
+  // lost under the previous policy remains recoverable by the host.
+  if (progress.steps[index].state === "pending") {
+    requireValue(freshCreationStepInputValid(step), "CREATION_ROOM_CONFIG_INVALID");
+  }
   return structuredClone(step);
 }
 

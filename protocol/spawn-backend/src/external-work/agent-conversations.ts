@@ -89,6 +89,27 @@ function assertVisibleText(value: string) {
     422,
   );
 }
+// One criterion listed twice is one criterion, however respelled with
+// blank-width fillers, whitespace runs, or fullwidth ASCII lookalikes,
+// while the stored criteria stay verbatim. Case stays distinct, and
+// there is no compatibility folding beyond fullwidth ASCII: notation
+// like x\u00b2 vs x2 or H\u2082O vs H2O, and meaningful internal
+// joiners (U+200C/U+200D), remain distinct criteria.
+function foldCriterion(criterion: string) {
+  return criterion
+    .replace(/[\uFF01-\uFF5E]/gu, (char) =>
+      String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/[\u2800\u115f\u1160\u3164\uffa0\u200b]/gu, " ")
+    .replace(/[\p{White_Space}\p{Cc}]+/gu, " ")
+    .trim();
+}
+function assertDistinctCriteria(criteria: readonly string[]) {
+  assert(
+    new Set(criteria.map(foldCriterion)).size === criteria.length,
+    "INVALID_EXTERNAL_REQUEST",
+    422,
+  );
+}
 export const conversationTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("backroom"), alias: z.enum(aliases) }).strict(),
   z
@@ -126,6 +147,9 @@ export const conversationDraftSchema = z
         title: z.string().trim().min(1).max(100),
         summary: z.string().trim().min(1).max(2000),
         deliverable: z.string().trim().min(1).max(4096),
+        // Duplicate criteria are refused in draft() when a new draft
+        // is created, not here: an exact retry of a draft saved before
+        // that rule must still replay (see assertVisibleText above).
         acceptance_criteria: z
           .array(z.string().trim().min(1).max(4096))
           .min(1)
@@ -489,7 +513,7 @@ export class AgentConversationStore {
     // Each query also binds four fixed values (the cursor timestamp twice,
     // the cursor id and the installation id), and Durable Object SQLite
     // allows at most 100 bound parameters per query, so a chunk holds at
-    // most 96 room ids.    
+    // most 96 room ids.
     const chunks: string[][] = [];
     for (let at = 0; at < ids.length; at += 96)
       chunks.push(ids.slice(at, at + 96));
@@ -615,6 +639,11 @@ export class AgentConversationStore {
         );
         return view(conversation);
       }
+      // Only a new draft is checked, after the authorized replay and
+      // digest-conflict checks above and before quota or writes: a
+      // retained draft with repeated criteria still replays exactly,
+      // and a changed body under the same key still conflicts first.
+      assertDistinctCriteria(input.proposal.acceptance_criteria);
       // Creating a new draft: its proposal must render visibly. (Exact
       // retries of an already-saved draft returned above.)
       for (const value of [

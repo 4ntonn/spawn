@@ -439,6 +439,19 @@ test('bidi, zero-width and lone-surrogate opaque references are refused', async 
   }
 });
 
+test('blank-rendering-only opaque references are refused', async t => {
+  const data = await fixture(t);
+  for (const value of ['\u200d', '\u200c', '\u00ad', '\ufe0f', '\u2800', '\u115f', '\u1160', '\u3164', '\uffa0']) {
+    data.manifest.source.repository = value;
+    await assert.rejects(data.inspect(), /invalid_manifest/, JSON.stringify(value));
+  }
+  // A joiner inside visible text stays valid: the report is produced
+  // (with consent gaps, since the scope changed), not refused.
+  data.manifest.source.repository = 'repo\u200dname';
+  const report = await data.inspect();
+  assert.equal(report.schema_version, 'spawn.bull-pilot-package-report.v1');
+});
+
 test('a pilot manifest with duplicate JSON keys is refused', async t => {
   const data = await fixture(t);
   const raw = encoded(data.manifest).toString().replace(

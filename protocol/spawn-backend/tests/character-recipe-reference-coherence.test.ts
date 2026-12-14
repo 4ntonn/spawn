@@ -88,6 +88,25 @@ describe("characterRecipe reference coherence", () => {
     ).toBe(true);
   });
 
+  it("rejects a prompt-only recipe advertising references", () => {
+    const bad = characterRecipe.safeParse({
+      ...imageRecipe,
+      reference_mode: "prompt",
+      reference_types: ["image"],
+    });
+    expect(bad.success).toBe(false);
+    if (!bad.success) {
+      expect(bad.error.issues).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: ["max_references"],
+            message: "Prompt-only recipe must not advertise references",
+          }),
+        ]),
+      );
+    }
+  });
+
   it("rejects non-empty reference_types or non-prompt reference_mode when max_references is zero", () => {
     const badTypes = characterRecipe.safeParse({
       ...imageRecipe,

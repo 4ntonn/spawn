@@ -122,7 +122,13 @@ export class ResearchGitHandoff {
   #copy(v){return JSON.parse(this.wire.canonicalJson(v))}
   #hash(v){const d=this.hashCanonical(this.wire.canonicalJson(v));need(dig(d),'RESEARCH_GIT_DIGEST');return d}
   #eq(a,b){return this.wire.canonicalJson(a)===this.wire.canonicalJson(b)}
-  #clock(){const t=this.now();need(nat(t));return t;}
+  #clock(){
+    need(typeof this.now==='function');
+    let t;
+    try{t=this.now();}catch{need(false);}
+    need(nat(t)&&t>0);
+    return t;
+  }
   #selection(ref,epoch,subject){
     need(id(ref)&&nat(epoch)&&epoch>0);
     const s=this.#copy(this.resolveSelection(ref,epoch,subject));
