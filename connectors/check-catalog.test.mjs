@@ -941,9 +941,14 @@ test('embedded invisible or control characters do not bind an identity', () => {
   // and connectors/check-connector.mjs already refuse this set in
   // catalogue names and identifiers. A lone surrogate is likewise not a
   // Unicode scalar value: UTF-8 encoding writes it as U+FFFD, so the
-  // identity compared is not the identity a reader sees.
+  // identity compared is not the identity a reader sees. The blank-only
+  // test above strips Braille blank, Hangul fillers and the default-
+  // ignorable Khmer/Mongolian/variation selectors from its visible-text
+  // copy. Embedded filler characters must not bind a separate identity:
+  // "fixture\u2800owner" renders with an empty gap yet binds as a
+  // distinct owner, and "fixture\ufe0fowner" displays as "fixtureowner".
   const { contract, capture } = fixture();
-  for (const spoof of ['\u00ad', '\u034f', '\u180e', '\u2061', '\u2064', '\u200b', '\u2060', '\ufeff', '\u202e', '\u2066', '\u0007', '\u0085', '\ud800']) {
+  for (const spoof of ['\u00ad', '\u034f', '\u180e', '\u2061', '\u2064', '\u200b', '\u2060', '\ufeff', '\u202e', '\u2066', '\u0007', '\u0085', '\ud800', '\u2800', '\u115f', '\u1160', '\u3164', '\uffa0']) {
     const owner = structuredClone(capture);
     owner.before.owner_id = `fixture${spoof}owner`;
     owner.after = structuredClone(owner.before);
@@ -958,4 +963,18 @@ test('embedded invisible or control characters do not bind an identity', () => {
   joined.before.owner_id = 'fixture\u200cowner';
   joined.after = structuredClone(joined.before);
   assert.equal(checkCatalog(joined, contract).overallMatch, true);
+});
+
+test('identity validation requires a base character but preserves accents and presentation', () => {
+  const { contract, capture } = fixture();
+  for (const owner_id of ['\u0301', '\u0301\u20dd']) {
+    const next = structuredClone(capture);
+    next.before.owner_id = owner_id; next.after = structuredClone(next.before);
+    assert.throws(() => checkCatalog(next, contract), /identity_binding_missing/);
+  }
+  for (const owner_id of ['fixture\u0301owner', 'weather\u2600\ufe0f', '\u1820\u180b', '\u4e00\u{e0100}', '\u115f\u1161', '\u1100\u1160']) {
+    const next = structuredClone(capture);
+    next.before.owner_id = owner_id; next.after = structuredClone(next.before);
+    assert.equal(checkCatalog(next, contract).overallMatch, true);
+  }
 });

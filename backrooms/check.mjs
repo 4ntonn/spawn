@@ -87,6 +87,12 @@ const SECRET = [
   /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
+  // A bare JWT is the same session credential the Bearer clause above
+  // refuses, minus the label (the shape common.ts noSecrets refuses):
+  // the header segment of a JSON JOSE header always opens "eyJ" ({"), so
+  // three long base64url segments are a credential shape, not prose.
+  // Short or two-segment dotted strings still pass.
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}={0,2}(?![A-Za-z0-9_-])/,
 ];
 const TEMPLATE_KEYS = [
   "seed_id", "template_version", "name", "description", "mapping_status", "kind", "purpose",
@@ -94,6 +100,12 @@ const TEMPLATE_KEYS = [
   "required_work_capabilities", "optional_work_capabilities",
 ];
 const bytes = (value) => new TextEncoder().encode(value).length;
+
+// Strip non-content fillers before normalization and trim the resulting
+// edges. Mathematical operators and joiners carry meaning and stay distinct.
+function keyInput(value) {
+  return value.replace(/[\u2800\u115f\u1160\u3164\uffa0\u00ad\u034f\u180e\ufff9-\ufffb\u{13430}-\u{1343f}\u2060\ufeff\u200b]/gu, '').trim();
+}
 
 /** Room names compare case-insensitively after trimming and NFKC normalization:
  * canonically equivalent spellings (composed or decomposed "Café") are one name,
@@ -110,7 +122,7 @@ export function roomNameKey(name) {
   // a key: "FFI-04" and "ﬃ-04" are one name. This is deliberately not
   // complete Unicode case folding (for example Armenian և is not folded
   // to եւ); it covers the Latin/Greek equivalences above only.
-  return String(name).trim()
+  return keyInput(String(name))
     // Narrow the fold so different quantities stay different entries:
     // a vulgar fraction directly after a digit is a mixed number
     // (1\u00BD is one and a half, not 11/2), so mark the whole-number
@@ -149,7 +161,7 @@ export function roomNameKey(name) {
  * room-name, workflow-tag and look-name keys, so NFKC folds it onto
  * the plain spelling; case stays distinct. */
 function duplicateTextKey(value) {
-  return value.trim()
+  return keyInput(value)
     // Narrow the NFKC fold so different quantities stay different
     // entries: a vulgar fraction directly after a digit is a mixed
     // number (1\u00BD is one and a half, not 11/2), so mark the
@@ -192,8 +204,16 @@ function exactKeys(errors, where, value, required, optional = []) {
 // Default_Ignorable — the same lone-mark rule mods/check.mjs and the
 // work-preference visible-text check apply. Marks on a visible base keep
 // working, since the base letter remains in the validation copy.
+// U+FFF9-U+FFFB interlinear annotation anchors and U+13430-U+1343F
+// Egyptian hieroglyph format controls render as nothing too but sit
+// outside Default_Ignorable_Code_Point, so they need naming explicitly —
+// the placeholder check below and mods/check.mjs already strip them.
+// Identifier fields refuse them outright (checkInvisibleFormatCharacters);
+// prose fields only reach this check, so without them a description of
+// only anchors passed and displayed blank. Anchors around visible
+// annotation text keep working, since that text remains in the copy.
 function hasVisibleText(value) {
-  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\p{Mn}\p{Me}]/gu, "").trim().length > 0;
+  return value.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, "").trim().length > 0;
 }
 // U+200B can separate words in sentence or instruction prose (e.g. Thai).
 // Names, headings and identifiers must reject it even within visible text.
@@ -386,6 +406,7 @@ export function checkTemplate(template, where, status) {
     const seenSections = new Set();
     for (let i = 0; i < template.output_sections.length; i++) {
       const section = template.output_sections[i];
+      const previousErrors = errors.length;
       text(errors, `${where}.output_sections[${i}]`, section, 200);
       // Headings identify deliverable sections, so an invisible operator
       // would let "Summary\u2061" render as the existing "Summary" heading
@@ -393,7 +414,7 @@ export function checkTemplate(template, where, status) {
       // room-name and shot-id guards.
       checkIdentifierOperators(errors, `${where}.output_sections[${i}]`, section);
       checkInvisibleFormatCharacters(errors, `${where}.output_sections[${i}]`, section);
-      if (typeof section !== "string") continue;
+      if (typeof section !== "string" || errors.length !== previousErrors) continue;
       const sectionKey = duplicateTextKey(section);
       check(errors, `${where}.output_sections[${i}]`, !seenSections.has(sectionKey), "must not repeat a section heading");
       seenSections.add(sectionKey);
@@ -666,13 +687,19 @@ async function main() {
 // alias compared unequal here and the checker exited 0 without validating
 // anything. Compare real paths instead, like mods/check.mjs does.
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url);
-  const entry = resolve(entryArg);
-  try {
-    return realpathSync(self) === realpathSync(entry);
-  } catch {
-    return self === entry;
+  if (import.meta.main === true) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
+  try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 if (isCliEntry(process.argv[1])) await main();

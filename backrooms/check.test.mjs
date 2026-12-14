@@ -430,6 +430,32 @@ test("template text of only lone combining marks has no visible text", () => {
   template.input_brief = "Ask [cafe\u0301].";
   assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
+test("template prose of only annotation anchors or hieroglyph format controls has no visible text", () => {
+  // U+FFF9-U+FFFB (interlinear annotation anchors) and U+13430-U+1343F
+  // (Egyptian hieroglyph format controls) render as nothing and sit outside
+  // Default_Ignorable_Code_Point. Identifier fields already refuse them via
+  // checkInvisibleFormatCharacters and the placeholder check strips them,
+  // but prose fields (description, purpose, briefs) only go through
+  // hasVisibleText, so a description of only anchors displayed blank.
+  for (const value of ["\uFFF9", "\uFFFA", "\uFFFB", "\u{13430}", "\u{1343F}", " \uFFF9\u{13430} ", "\uFFF9\u2800"]) {
+    const template = researchTemplate(["Only one question?"]);
+    template.description = value;
+    const errors = checkTemplate(template, "test", "proposed");
+    assert.ok(
+      errors.some((error) => error.includes(".description:") && error.includes("visible text")),
+      `expected a visible-text error for description ${JSON.stringify(value)}, got: ${JSON.stringify(errors)}`,
+    );
+  }
+  const purpose = researchTemplate(["Only one question?"]);
+  purpose.purpose = "\uFFF9";
+  assert.ok(checkTemplate(purpose, "test", "proposed").some((error) => error.includes(".purpose:") && error.includes("visible text")));
+  // Anchors around visible annotation text stay allowed in prose: the
+  // visible text remains in the validation copy and stored text is unchanged.
+  const template = researchTemplate(["Only one question?"]);
+  template.description = "\uFFF9note\uFFFAannotation\uFFFB room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("template text rejects bidi embedding, override and isolate controls", () => {
   const template = researchTemplate(["Only one question?"]);
   template.name = "Neon\u202ERoom";
@@ -1206,6 +1232,39 @@ test("an explicitly named symlinked proposal is rejected like a scanned one", ()
   }
 });
 
+test("importing check.mjs from an inline caller does not run the catalogue checker", () => {
+  const result = spawnSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    "import { pathToFileURL } from 'node:url'; const m = await import(pathToFileURL(process.argv[1]).href); console.log(typeof m.parseManifestJson);",
+    join(here, "check.mjs"),
+  ], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "function\n");
+});
+
+test("the catalogue checker still runs as a direct CLI and behind --import", () => {
+  const direct = spawnSync(process.execPath, [join(here, "check.mjs")], { encoding: "utf8" });
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.match(direct.stdout, /catalogue \(\d+ rooms\)/);
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-import-"));
+  try {
+    writeFileSync(join(dir, "preload.mjs"), "export {};\n");
+    const preloaded = spawnSync(process.execPath, ["--import", "./preload.mjs", join(here, "check.mjs")], {
+      cwd: dir,
+      encoding: "utf8",
+    });
+    assert.equal(preloaded.status, 0, preloaded.stderr);
+    assert.equal(preloaded.stdout, direct.stdout);
+    const script = join(here, "check.mjs");
+    const selfPreloaded = spawnSync(process.execPath, ["--import", script, script], { encoding: "utf8" });
+    assert.equal(selfPreloaded.status, 0, selfPreloaded.stderr);
+    assert.equal(selfPreloaded.stdout, direct.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("invoking check.mjs through a symlinked directory alias still runs the CLI entrypoint", () => {
   const root = mkdtempSync(join(tmpdir(), "backrooms-check-symlink-"));
   try {
@@ -1285,6 +1344,22 @@ test("fine-grained GitHub tokens and Bearer credentials are rejected like in mod
     template.description = prose;
     assert.deepEqual(checkTemplate(template, "test", "proposed"), [], prose);
   }
+});
+
+test("a bare JWT is rejected, the same credential rejected after Bearer", () => {
+  const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+  for (const brief of [`Draw [reference]. ${jwt}`, `Draw [reference]. "${jwt}"`]) {
+    const template = artTemplate(["art.image_generate"]);
+    template.input_brief = brief;
+    assert.ok(
+      checkTemplate(template, "test", "proposed").includes("test.input_brief: looks like it contains a secret"),
+      brief,
+    );
+  }
+  // Short or two-segment dotted strings are not a credential shape.
+  const template = artTemplate(["art.image_generate"]);
+  template.description = "Ordinary dotted.text.here and eyJ alone.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
 });
 
 test("catalogue with a flipped safety policy fails", () => {
@@ -1594,4 +1669,22 @@ test("invisible format characters are rejected in section headings, coding label
   const result = runChecker((catalogue) => { catalogue.source.path = "src\u{e0041}/api/demo.ts"; });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /source\.path: must not contain invisible format characters/);
+});
+
+test('filler removal precedes normalization and final trimming in room keys', () => {
+  for (const filler of ['\u2800', '\u115f', '\u1160', '\u3164', '\uffa0', '\uFFF9', '\u{13430}']) {
+    assert.equal(roomNameKey(`${filler} Neon ${filler}`), roomNameKey('Neon'));
+    assert.equal(roomNameKey(`Neon ${filler} Room`), roomNameKey('Neon Room'));
+    assert.equal(roomNameKey(`Cafe${filler}\u0301`), roomNameKey('Café'));
+  }
+  assert.notEqual(roomNameKey('Family 👨\u200d👩'), roomNameKey('Family 👨👩'));
+});
+
+test('question keys retain mathematical operators while normalizing filler splits', () => {
+  for (const operator of ['\u2061', '\u2062', '\u2063', '\u2064']) {
+    const template = researchTemplate([`Evaluate 2${operator}3.`, 'Evaluate 23.']);
+    assert.deepEqual(checkTemplate(template, 'test', 'proposed'), []);
+  }
+  const template = researchTemplate(['Cafe\u2800\u0301?', 'Café?']);
+  assert.ok(checkTemplate(template, 'test', 'proposed').some(error => error.includes('without duplicates')));
 });

@@ -80,6 +80,11 @@ function shape(value, rule, path, errors) {
     if (!value.isWellFormed()) errors.push(`${path}: lone surrogate`);
     if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(value)) errors.push(`${path}: control characters`);
     if (rule.minLength && value.length < rule.minLength) errors.push(`${path}: empty value`);
+    // Plain whitespace keeps its existing field-specific diagnostic below.
+    // Non-whitespace annotation/filler text must not count as content.
+    if (rule.minLength && value.trim() && !value.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim()) {
+      errors.push(`${path}: blank-rendering-only value`);
+    }
     if (rule.pattern && !new RegExp(rule.pattern).test(value)) errors.push(`${path}: invalid format`);
   }
   if (typeof value === 'number' && rule.minimum !== undefined && value < rule.minimum) errors.push(`${path}: below minimum`);
@@ -190,8 +195,19 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
  * comparison skipped the CLI body for a checkout reached through a symlinked directory (macOS
  * TMPDIR, a linked worktree) and exited 0, which reads as a passing validation. */
 function isCliEntry(entryArg) {
-  if (!entryArg) return false;
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryArg);
+  if (import.meta.main === true) return true;
+  if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
+  if (entryArg.startsWith('file:')) {
+    try {
+      const url = new URL(entryArg);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
+  }
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 

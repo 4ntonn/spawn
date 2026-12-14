@@ -6,6 +6,12 @@ function cases(register,schema,validate){
  const at="2026-11-30T20:00:00Z",clone=()=>JSON.parse(JSON.stringify(register));const result=[];
  const test=(name,edit,valid,clock=at)=>{const x=clone();edit(x);const r=validate(x,schema,clock);if(r.valid!==valid||r.production_authorized!==false)throw Error(name+" expected "+valid+" got "+JSON.stringify(r));result.push(name);};
  test("baseline structurally valid; never authorized",()=>{},true);
+ for (const blank of ["\uFFF9", "\uFFFB", "\u{13430}", "\u{1343F}", "\u2800", "\u3164", "\u200d", "\u0301", "\u0301\u20dd"]) {
+  test("objective refuses blank rendering " + blank.codePointAt(0).toString(16), x=>x.profiles[0].objective=blank,false);
+ }
+ for (const prose of ["Visible 👩‍💻 work", "فارسی‌نویسی", "Cafe\u0301", "Useful notation"]) {
+  test("objective preserves meaningful prose " + prose, x=>x.profiles[0].objective=prose,true);
+ }
  test("missing profile",x=>x.profiles.pop(),false);
  test("duplicate profile",x=>x.profiles.push(x.profiles[0]),false);
  test("missing room kind",x=>x.declared_room_kinds.pop(),false);
