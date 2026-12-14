@@ -861,6 +861,8 @@ test('rejects bidi controls, C1 controls and lone surrogates in display_name but
     'A\u{e0020}gent',
     'A\u{e0041}gent',
     'A\u{e007f}gent',
+    'A\u{13430}gent',
+    'A\u{1343f}gent',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
@@ -884,6 +886,7 @@ test('rejects a display_name that renders blank but keeps joiners inside visible
     '\u2800',
     '\u3164',
     '\u115f\uffa0',
+    '\u{13430}',
   ]) {
     assert.throws(
       () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
