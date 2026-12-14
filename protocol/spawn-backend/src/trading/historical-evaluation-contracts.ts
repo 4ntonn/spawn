@@ -286,6 +286,13 @@ export const historicalAttemptSchema = z.object({
   if (attempt.outcome === "no_fill" &&
     !((attempt.action === "target" || attempt.action === "reduce") &&
       attempt.fill_at_ms === null)) return false;
+  // fill_at_ms and fill_input_hash are set only once a fill is
+  // attempted, which leaves the outcome filled or no_fill (the
+  // byte-limit rewrite then marks it failed, retaining both); a
+  // refused attempt never reached a fill and carries neither.
+  if (attempt.outcome === "refused" &&
+    (attempt.fill_at_ms !== null || attempt.fill_input_hash !== null))
+    return false;
   // Turnover is set only by a successful fill, to |delta| at the
   // fill price with delta nonzero, so it is positive exactly for a
   // filled attempt and zero otherwise; summary turnover sums it.
