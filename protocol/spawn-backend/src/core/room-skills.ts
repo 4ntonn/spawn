@@ -136,13 +136,12 @@ export function editSkills(room: RoomWorkspace, input: z.infer<typeof roomSkills
       dependency_digests: old?.dependency_digests ?? [],
     });
   }
-  const stages = room.skill_dependencies?.native_stages ?? room.discovery?.steps;
-  if (stages?.length)
-    assert(
-      Object.keys(input.stage_instructions ?? {}).every((id) => stages.some((step) => step.id === id)),
-      "ROOM_STAGE_NOT_FOUND",
-      422,
-    );
+  const stages = room.skill_dependencies?.native_stages ?? room.discovery?.steps ?? [];
+  assert(
+    Object.keys(input.stage_instructions ?? {}).every((id) => stages.some((step) => step.id === id)),
+    "ROOM_STAGE_NOT_FOUND",
+    422,
+  );
   const tags = input.local_capability_tags ?? room.local_capability_tags ?? [];
   assert(new Set(tags).size === tags.length, "INVALID_BODY", 422);
   return manifest(
