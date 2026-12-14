@@ -224,6 +224,11 @@ test("non-normalized spellings of the CIMD client_id are refused, not left to th
     " https://claude.ai/oauth/mcp-oauth-client-metadata",
     "https:\\\\claude.ai/oauth/mcp-oauth-client-metadata",
     "http://claude.ai/oauth/mcp-oauth-client-metadata",
+    // Unparseable https:-shaped spellings are URL attempts, not the
+    // pre-registered client: the old literal gate routed them into the
+    // refusal path, so the parsed gate must too.
+    "https://claude.ai:99999/oauth/mcp-oauth-client-metadata",
+    "https://claude.ai:badport/oauth/mcp-oauth-client-metadata",
   ]) {
     const err = await oauth.validateAuthorizeRequest(authorizeParams({ client_id: id })).catch((e) => e);
     assert.equal(err.code, "invalid_client", id);

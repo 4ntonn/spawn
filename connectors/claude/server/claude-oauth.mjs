@@ -501,7 +501,11 @@ export function createClaudeOAuth(config = {}) {
       const { protocol } = new URL(clientId);
       return protocol === "https:" || protocol === "http:";
     } catch {
-      return false;
+      // An unparseable http:/https:-shaped ID (broken port or host) is
+      // still a URL attempt, not the pre-registered client: route it
+      // into checkClientIdUrl, which refuses it as invalid_client,
+      // instead of returning null to the host path.
+      return /^https?:/i.test(clientId.trim());
     }
   }
 
