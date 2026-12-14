@@ -121,6 +121,31 @@ describe("acceptance test duplicate key folds compatibility spellings", () => {
         ],
       }).success,
     ).toBe(true);
+    // Superscript modifier letters keep their position: A\u1d40A
+    // (transpose times A) is not ATA, and e\u02e3 is not ex. Circled
+    // zero is a whole digit: \u2460\u24ea\u00BD is 10\u00BD, not 101/2.
+    expect(
+      termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: [
+          "Compute A\u1d40A",
+          "Compute ATA",
+          "Evaluate e\u02e3",
+          "Evaluate ex",
+          "finishes within \u2460\u24ea\u00BD hours",
+          "finishes within 101/2 hours",
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      termsSchema.safeParse({
+        ...baseTerms,
+        acceptance_tests: [
+          "finishes within \u2460\u24ea\u00BD hours",
+          "finishes within 10\u00BD hours",
+        ],
+      }).success,
+    ).toBe(false);
     expect(
       retainedTermsSchema.safeParse({
         ...baseTerms,
