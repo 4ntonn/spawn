@@ -345,6 +345,45 @@ function parseAgeMs(age) {
   return Number(value) * 1000;
 }
 
+const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const HTTP_WEEKDAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const HTTP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function httpDatePartsMs(year, monthName, day, hour, minute, second, weekday) {
+  const month = HTTP_MONTHS.indexOf(monthName);
+  if (month === -1) return NaN;
+  const ms = Date.UTC(year, month, day, hour, minute, second);
+  const date = new Date(ms);
+  const matches = date.getUTCFullYear() === year && date.getUTCMonth() === month &&
+    date.getUTCDate() === day && date.getUTCHours() === hour &&
+    date.getUTCMinutes() === minute && date.getUTCSeconds() === second &&
+    HTTP_WEEKDAYS[date.getUTCDay()] === weekday;
+  return matches ? ms : NaN;
+}
+
+function parseDateMs(date, receivedAt) {
+  if (date === null) return 0;
+  let match = /^([A-Z][a-z]{2}), (\d{2}) ([A-Z][a-z]{2}) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(date);
+  let parsed;
+  if (match) {
+    parsed = httpDatePartsMs(Number(match[4]), match[3], Number(match[2]),
+      Number(match[5]), Number(match[6]), Number(match[7]), match[1]);
+  } else if ((match = /^([A-Z][a-z]+), (\d{2})-([A-Z][a-z]{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/.exec(date))) {
+    const weekday = HTTP_WEEKDAYS_LONG.indexOf(match[1]);
+    const receivedYear = new Date(receivedAt).getUTCFullYear();
+    let year = Math.floor(receivedYear / 100) * 100 + Number(match[4]);
+    if (year > receivedYear + 50) year -= 100;
+    parsed = weekday === -1 ? NaN : httpDatePartsMs(year, match[3], Number(match[2]),
+      Number(match[5]), Number(match[6]), Number(match[7]), HTTP_WEEKDAYS[weekday]);
+  } else if ((match = /^([A-Z][a-z]{2}) ([A-Z][a-z]{2}) (\d{2}| \d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/.exec(date))) {
+    parsed = httpDatePartsMs(Number(match[7]), match[2], Number(match[3]),
+      Number(match[4]), Number(match[5]), Number(match[6]), match[1]);
+  } else {
+    return Infinity;
+  }
+  return Number.isFinite(parsed) ? Math.max(0, receivedAt - parsed) : Infinity;
+}
+
 /**
  * @param {object} [config]
  * @param {string} [config.issuer]
@@ -694,8 +733,9 @@ export function createClaudeOAuth(config = {}) {
     // exact freshness left, so the minimum TTL must not floor it back up
     // past that lifetime; the bounds still apply when no Age was sent.
     const ageHeader = response.headers.get("age");
-    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - parseAgeMs(ageHeader);
-    const ttl = remaining <= 0 ? 0 : ageHeader === null ? Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS) : Math.min(remaining, CIMD_TTL_MAX_MS);
+    const spent = Math.max(parseAgeMs(ageHeader), parseDateMs(response.headers.get("date"), now()));
+    const remaining = (maxAge ?? CIMD_TTL_DEFAULT_MS) - spent;
+    const ttl = remaining <= 0 ? 0 : ageHeader === null && spent === 0 ? Math.min(Math.max(remaining, CIMD_TTL_MIN_MS), CIMD_TTL_MAX_MS) : Math.min(remaining, CIMD_TTL_MAX_MS);
     return { doc, ttl };
   }
 
