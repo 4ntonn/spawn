@@ -23,7 +23,7 @@ export interface PublishedMcpCatalogue {
 
 /** These observations describe the enabled host profile, never authorization.
  * The two original optional groups retain their established comparison names. */
-export const MCP_HOST_CAPABILITY_TOOLS = {
+export const MCP_HOST_CAPABILITY_TOOLS = Object.freeze({
   bull_funded_orders: [
     "spawn_preview_bull_order_terms", "spawn_read_bull_order", "spawn_reserve_bull_order",
   ],
@@ -41,7 +41,8 @@ export const MCP_HOST_CAPABILITY_TOOLS = {
     "spawn_agent_wallet_challenge", "spawn_agent_wallet_status", "spawn_begin_market_order",
     "spawn_connect_agent_wallet", "spawn_get_market_order", "spawn_submit_market_order",
   ],
-} as const;
+} as const);
+for (const names of Object.values(MCP_HOST_CAPABILITY_TOOLS)) Object.freeze(names);
 
 /** Compose the retained native tools/list capture with the public package's
  * actual optional Bull registrar. No tool callback or network is executed. */
