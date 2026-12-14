@@ -99,7 +99,9 @@ export class PortfolioLedger {
       seller_hash: this.sellerHash,
     };
     assert(
-      customer.owner_id !== this.sellerOwner && distinctEvidence(entry),
+      customer.owner_id !== this.sellerOwner &&
+        entry.verification_predicate_passed &&
+        distinctEvidence(entry),
       "PORTFOLIO_PROOF_INVALID",
       422,
     );
