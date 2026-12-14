@@ -131,7 +131,7 @@ export type StockMultiplierSchedule = z.infer<
 >;
 
 /** Official extension names, sorted in snapshots. This list is scoped to stock instruments only. */
-export const STOCK_SUPPORTED_EXTENSIONS = [
+export const STOCK_SUPPORTED_EXTENSIONS = Object.freeze([
   "ConfidentialTransferMint",
   "DefaultAccountState",
   "MetadataPointer",
@@ -140,7 +140,7 @@ export const STOCK_SUPPORTED_EXTENSIONS = [
   "ScaledUiAmountConfig",
   "TokenMetadata",
   "TransferHook",
-] as const;
+] as const);
 const extensionNames = new Set<string>(STOCK_SUPPORTED_EXTENSIONS);
 const nullableKey = stockPublicKeySchema.nullable();
 export const observedStockMintControlProfileSchema = z
