@@ -86,6 +86,18 @@ test('rejects a quote whose agreement expiry does not match the requested expiry
   assert.equal(summary.agreementExpiresAt, response.expiresAt + 60);
 });
 
+test('rejects a quote that stays valid after the agreement it quotes expires', () => {
+  for (const quoteExpiresAt of [response.expiresAt + 1, now / 1000 + 365 * 24 * 3600]) {
+    assert.throws(
+      () => summarizeFixtureQuote(plan, { ...response, quoteExpiresAt }, now),
+      /quote expiry extends past the agreement expiry/,
+      `accepted quoteExpiresAt=${quoteExpiresAt}`,
+    );
+  }
+  const summary = summarizeFixtureQuote(plan, { ...response, quoteExpiresAt: response.expiresAt }, now);
+  assert.equal(summary.quoteExpiresAt, response.expiresAt);
+});
+
 test('readQuoteJson refuses duplicate object keys in a quote response', async () => {
   // JSON.parse keeps only the last duplicate, so a quote naming amountRaw
   // twice would be summarized as the second amount while a reader that
