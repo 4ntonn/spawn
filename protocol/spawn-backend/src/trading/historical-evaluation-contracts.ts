@@ -329,8 +329,14 @@ export const historicalCellSchema = z.object({
       JSON.stringify(cell.attempts[0].day_opening_equity)) return false;
   const comparable = cell.attempts.filter(attempt => attempt.comparable).length;
   if (cell.state === "pending")
+    // createCells seeds exactly the two registration assets: zero
+    // base and the positive initial quote.
     return cell.cursor === 0 && cell.reason === null &&
-      cell.partition_input_hash === null && cell.initial_equity === null;
+      cell.partition_input_hash === null && cell.initial_equity === null &&
+      cell.balances.length === 2 &&
+      cell.balances.filter(balance => balance.raw === "0").length === 1 &&
+      cell.balances.every(balance =>
+        balance.raw === "0" || /^[1-9][0-9]*$/.test(balance.raw));
   if (cell.cursor === 0 || cell.partition_input_hash === null) return false;
   if (cell.state === "running") return cell.reason === null;
   if (cell.state === "complete")
