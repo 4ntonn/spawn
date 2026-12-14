@@ -134,38 +134,38 @@ export function validateControls(d: Dataset, r: ControlsRegistration) {
     4;
   if (work > 20000000) fail("DERIVATION_WORK_LIMIT");
 }
-export const FIXED_REGISTER = {
-  source_universe: ["source-0", "source-1", "source-2"],
+export const FIXED_REGISTER = Object.freeze({
+  source_universe: Object.freeze(["source-0", "source-1", "source-2"] as const),
   instrument_universe: "exact-dataset-asset-tuple; no ticker substitution",
-  sentiment_flow: {
+  sentiment_flow: Object.freeze({
     entry_sentiment_bps: 4000,
     entry_flow_bps: 2000,
     independent_sources: 3,
     liquidity_bps: 6000,
     exit_sentiment_bps: -3000,
     exit_flow_below: 0,
-  },
-  price_flow: {
+  } as const),
+  price_flow: Object.freeze({
     entry_residual_at_most_bps: -150,
     entry_flow_bps: 2000,
     liquidity_bps: 6000,
     exit_residual_bps: 200,
     exit_flow_below: 0,
-  },
-  quote_residual: {
+  } as const),
+  quote_residual: Object.freeze({
     entry_residual_at_most_bps: -150,
     entry_flow_bps: 0,
     liquidity_bps: 6000,
     exit_residual_bps: 200,
-  },
-  risk: {
+  } as const),
+  risk: Object.freeze({
     ...DEFAULT_AUTONOMOUS_MANDATE,
     decision_mode: "rules",
-    simulation_latency_ms: [500, 2000],
+    simulation_latency_ms: Object.freeze([500, 2000] as const),
     max_events: 64,
     max_data_reads: 256,
     max_operating_cost_usdc_micros: "1000000000",
-  },
+  } as const),
   costs:
     "dataset conditions; base/doubled trading and execution fees; 500/2000ms execution delay; operating costs deducted separately",
   success_criteria:
@@ -180,7 +180,7 @@ export const FIXED_REGISTER = {
     "training-post-attempt-mean-base-weight.v1: canonical sentiment-flow fee1-delay500 TRAINING; all attempts; settled balances valued at decision marks; arithmetic mean integer bps; freeze before calibration/test; static engine target; report signed mismatch",
   matched_exposure_scope:
     "training-average static allocation comparator; not exact retrospective or per-trade dynamic exposure matching",
-} as const;
+} as const);
 export function splitAt(r: ControlsRegistration, at: number) {
   const split = r.splits.find((s) => at >= s.start_ms && at < s.end_ms);
   if (!split) fail("SIGNAL_OUTSIDE_PARTITION");
