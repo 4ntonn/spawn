@@ -364,8 +364,15 @@ export async function custodianPublication(
   };
 }
 
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\u2800]/gu;
 export const custodianQuestionSchema = z.strictObject({
-  question: z.string().trim().min(1).max(1024),
+  question: z
+    .string()
+    .trim()
+    .min(1)
+    .max(1024)
+    .refine((value) => value.replace(BLANK_RENDERING, "").length > 0),
   service_id: backroomManifestSchema.shape.services.element.shape.service_id
     .max(160)
     .optional(),
