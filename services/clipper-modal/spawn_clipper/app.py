@@ -608,8 +608,12 @@ def api():
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         if not job_id.startswith("srcimport_") or len(job_id) > 160:
             return JSONResponse({"job_id": job_id, "state": "not_found"}, status_code=404)
-        view, won = _cancel_import(job_id)
-        if won:
+        view, _won = _cancel_import(job_id)
+        if view["state"] == "failed" and view["error"] == "CANCELLED":
+            # A repeat cancel retries the best-effort stop, as the job
+            # cancel does: the first stop may have failed silently, and
+            # the win flag is False once the terminal record exists, so
+            # gating on it left a still-running import unstoppable for its timeout.
             call_id = imports.get(f"call:{job_id}")
             if call_id:
                 _request_call_stop(call_id)
