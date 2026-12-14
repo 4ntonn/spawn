@@ -215,10 +215,14 @@ export const historicalAttemptSchema = z.object({
     return false;
   // A retained fill hash needs execution evidence. The byte-limit rewrite
   // deliberately keeps this evidence while marking the attempt failed/refused.
+  // The hash is set only after requireFact(before) in the target/reduce
+  // branch, so it also implies decision valuation evidence, which the
+  // rewrite likewise retains.
   if (attempt.fill_input_hash !== null &&
     !(((attempt.action === "target" || attempt.action === "reduce") ||
        (attempt.outcome === "failed" && attempt.action === "refuse" &&
         attempt.reason === "HISTORICAL_ATTEMPT_BYTES_EXHAUSTED")) &&
+      attempt.decision_input_hash !== null &&
       attempt.actual_delay_ms !== null && attempt.cost_input_hash !== null))
     return false;
   // causal_input_hash is the feature input when features were computed
