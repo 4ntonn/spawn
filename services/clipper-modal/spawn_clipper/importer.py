@@ -578,7 +578,11 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 ),
                 "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "main", "-pix_fmt", "yuv420p",
                 "-b:v", f"{attempt}k", "-maxrate", f"{int(attempt * 1.2)}k", "-bufsize", f"{attempt * 2}k",
-                *(["-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2"] if audio else []),
+                # The AAC encoder pads its final frame, so a source exactly
+                # at the cap re-encodes a few ms over it; trim the audio to
+                # the cap rather than refusing an in-limit import.
+                *(["-af", f"atrim=end={max_duration_ms / 1000:.3f}",
+                    "-c:a", "aac", "-b:a", f"{AUDIO_KBPS}k", "-ac", "2"] if audio else []),
                 *common, str(encoded),
             ]
         )
