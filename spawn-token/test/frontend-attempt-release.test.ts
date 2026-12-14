@@ -47,6 +47,24 @@ describe('frontend reviewAndSubmit keeps the intent when a check fails before th
   await expect(bridge.reviewAndSubmit(f.envelope)).rejects.toMatchObject({code:'LAUNCH_ALREADY_ATTEMPTED'});
   expect(f.events).toEqual(['review']);
  });
+ it('still submits after the review callback rejects once',async()=>{
+  const f=await setup();
+  f.advance(3_000);
+  let reviews=0;
+  f.options.confirmReview=async()=>{
+   f.events.push('review');
+   reviews+=1;
+   if(reviews===1)throw new Error('review dialog unavailable');
+   return true;
+  };
+  const bridge=createFrontendWalletBridge(f.options);
+  await expect(bridge.reviewAndSubmit(f.envelope)).rejects.toThrow('review dialog unavailable');
+  // A rejected callback is not a decline: nothing was signed or submitted,
+  // so the same intent must remain usable inside its quote window.
+  const result=await bridge.reviewAndSubmit(f.envelope);
+  expect(result.outcome).toBe('submitted');
+  expect(f.events).toEqual(['review','review','mint','wallet','record','submit']);
+ });
  it('still submits after mint signer resolution fails once',async()=>{
   const f=await setup();
   f.advance(3_000);
