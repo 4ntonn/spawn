@@ -135,6 +135,8 @@ async function fixture(role: "buyer" | "seller" = "buyer", profile: CircleHumanP
     activate(value: boolean) { active = value; nativeActive = value; },
     newSession() { sessionRef = "new-session"; },
     expire() { now = quote.expires_at_seconds * 1000; },
+    setNow(value: number) { now = value; },
+    get wallets() { return wallets!; },
     afterCall(fn: typeof afterCall) { afterCall = fn; },
     afterNativeChallenge(fn: typeof afterNativeChallenge) { afterNativeChallenge = fn; },
     loseSignReply() { loseSignReply = true; }, loseApproveReply() { loseApproveReply = true; },
@@ -389,5 +391,27 @@ describe("Circle original native Bull order consent", () => {
       code: "BULL_CIRCLE_ORDER_CONSENT_NATIVE_BINDING_MISMATCH",
       status: 409,
     });
+  });
+  it("fails closed on non-positive, non-integer, or throwing clocks in unexpired check", async () => {
+    const f = await fixture();
+    for (const badNow of [0, -1, Number.NEGATIVE_INFINITY, Number.NaN, 1.5]) {
+      f.setNow(badNow);
+      await expect(f.flow.create("session", f.input)).rejects.toMatchObject({
+        code: "BULL_CIRCLE_ORDER_CONSENT_EXPIRED",
+        status: 409,
+      });
+    }
+    const throwingFlow = new CircleHumanBullOrderConsent(
+      f.sql,
+      fn => f.sql.transaction(fn),
+      f.wallets,
+      f.native,
+      () => { throw new Error("clock unavailable"); },
+    );
+    await expect(throwingFlow.create("session", f.input)).rejects.toMatchObject({
+      code: "BULL_CIRCLE_ORDER_CONSENT_EXPIRED",
+      status: 409,
+    });
+    expect(f.signPosts()).toHaveLength(0);
   });
 });
