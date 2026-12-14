@@ -45,7 +45,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86' as const;
+  'sha256:48c36050e10f3626200c8ef3927c0c0ab7111d4344e4193bbaabea361d207af5' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -91,7 +91,11 @@ export type MonidPriceKind = v.InferOutput<typeof monidPriceKindSchema>;
 const identifier = v.pipe(v.string(), v.regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/));
 const digest = v.pipe(v.string(), v.regex(/^sha256:[a-f0-9]{64}$/));
 const moneyMinor = v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]{0,15})$/));
-const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max));
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Cf}\u2800]/gu;
+const shortText = (max: number) => v.pipe(v.string(), v.minLength(1), v.maxLength(max),
+  v.check(value => value.replace(BLANK_RENDERING, '').length > 0,
+    'MONID_TEXT_NOT_VISIBLE'));
 const longText = (max: number) => v.pipe(v.string(), v.maxLength(max));
 
 function isRealCalendarTimestamp(value: string): boolean {
