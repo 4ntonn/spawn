@@ -109,7 +109,13 @@ function assertVisibleString(value, minLen, maxLen, reason) {
   const text = assertBoundedString(value, minLen, maxLen, reason);
   // Ignore invisible characters only for this check. Joiners in visible
   // text must remain intact for emoji sequences and shaped scripts.
-  if (!text.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0]/gu, '').trim()) {
+  // Mn/Me combining marks strip too: a lone mark has no base character
+  // to render on, so a name of only combining marks renders blank even
+  // though the marks are not Default_Ignorable — the same lone-mark rule
+  // backrooms/check.mjs and mods/check.mjs apply to catalogue names.
+  // Marks on a visible base keep working, since the base letter remains
+  // in the validation copy.
+  if (!text.replace(/[\p{Default_Ignorable_Code_Point}\u2800\u115f\u3164\uffa0\p{Mn}\p{Me}]/gu, '').trim()) {
     throw new Error(reason);
   }
   return text;
