@@ -337,7 +337,14 @@ async function main() {
       let pngOffsOk = true;
       let pngSterCount = 0;
       let pngSterOk = true;
-      let hasPngBadProfileChunk = false;
+    let pngActlCount = 0;
+    let pngApngFrames = 0;
+    let pngFctlCount = 0;
+    let pngApngSequence = 0;
+    let pngApngOk = true;
+    let pngApngFrameHasData = false;
+    let pngApngFrameUsesIdat = false;
+        let hasPngBadProfileChunk = false;
       let hasPngBadCriticalCrc = false;
       let hasPngEarlyIend = false;
       const pngProfileChunkCounts = { iCCP: 0, sBIT: 0 };
@@ -514,7 +521,82 @@ async function main() {
                   if (data.length < 1 || data[0] > 1) pngSterOk = false;
                 }
               }
-              if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
+              // APNG animation chunks are ancillary, so a static PNG decoder
+                // would skip them, but a preview that claims to be animated must
+                // still be a well-formed animation: one acTL before IDAT, an
+                // fcTL for every declared frame, frame data for each fcTL (the
+                // IDAT sequence for a first frame declared before IDAT, fdAT
+                // chunks afterwards), and fcTL/fdAT sequence numbers running
+                // 0, 1, 2, ... with no gaps or repeats.
+                if (chunkType === "acTL") {
+                  pngActlCount += 1;
+                  if (pngActlCount > 1 || sawPngIdat || chunkLength !== 8) {
+                    pngApngOk = false;
+                  } else {
+                    const actl = await readAt(offset + 8, 8);
+                    pngApngFrames = actl.readUInt32BE(0);
+                    if (pngApngFrames === 0) pngApngOk = false;
+                  }
+                } else if (chunkType === "fcTL") {
+                  pngFctlCount += 1;
+                  if (
+                    pngActlCount !== 1 ||
+                    chunkLength !== 26 ||
+                    pngFctlCount > pngApngFrames ||
+                    (pngFctlCount > 1 && !pngApngFrameHasData)
+                  ) {
+                    pngApngOk = false;
+                  }
+                  if (chunkLength === 26) {
+                    const fctl = await readAt(offset + 8, 26);
+                    if (fctl.readUInt32BE(0) !== pngApngSequence) pngApngOk = false;
+                    const frameWidth = fctl.readUInt32BE(4);
+                    const frameHeight = fctl.readUInt32BE(8);
+                    const frameX = fctl.readUInt32BE(12);
+                    const frameY = fctl.readUInt32BE(16);
+                    if (
+                      frameWidth === 0 ||
+                      frameHeight === 0 ||
+                      frameX + frameWidth > header.readUInt32BE(16) ||
+                      frameY + frameHeight > header.readUInt32BE(20) ||
+                      fctl[24] > 2 ||
+                      fctl[25] > 1 ||
+                      (!sawPngIdat &&
+                        (frameWidth !== header.readUInt32BE(16) ||
+                          frameHeight !== header.readUInt32BE(20) ||
+                          frameX !== 0 ||
+                          frameY !== 0))
+                    ) {
+                      pngApngOk = false;
+                    }
+                  }
+                  pngApngSequence += 1;
+                  pngApngFrameHasData = false;
+                  pngApngFrameUsesIdat = !sawPngIdat;
+                } else if (chunkType === "fdAT") {
+                  if (
+                    pngActlCount !== 1 ||
+                    pngFctlCount === 0 ||
+                    pngApngFrameUsesIdat ||
+                    !sawPngIdat ||
+                    chunkLength <= 4
+                  ) {
+                    pngApngOk = false;
+                  }
+                  if (chunkLength >= 4) {
+                    const fdat = await readAt(offset + 8, 4);
+                    if (fdat.readUInt32BE(0) !== pngApngSequence) pngApngOk = false;
+                  }
+                  pngApngSequence += 1;
+                  if (chunkLength > 4) pngApngFrameHasData = true;
+                } else if (
+                  chunkType === "IDAT" &&
+                  pngApngFrameUsesIdat &&
+                  chunkLength > 0
+                ) {
+          pngApngFrameHasData = true;
+        }
+        if (Object.hasOwn(pngProfileChunkCounts, chunkType)) {
                 pngProfileChunkCounts[chunkType] += 1;
                 const data = await readAt(offset + 8, Math.min(chunkLength, 82));
                 const sbitLength = { 0: 1, 2: 3, 3: 3, 4: 2, 6: 4 }[header[25]];
@@ -656,7 +738,10 @@ async function main() {
         pngOffsOk &&
         pngSterCount <= 1 &&
         pngSterOk &&
-        (header[25] !== 3 || hasPngPlte) &&
+        pngApngOk &&
+        (pngActlCount === 0 ||
+            (pngFctlCount === pngApngFrames && pngApngFrameHasData)) &&
+              (header[25] !== 3 || hasPngPlte) &&
         !pngPlteMisplaced &&
           !pngBkgdMisplaced &&
           !pngHistMisplaced &&
