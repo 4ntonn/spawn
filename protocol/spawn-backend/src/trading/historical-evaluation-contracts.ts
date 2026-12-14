@@ -165,6 +165,12 @@ export const historicalAttemptSchema = z.object({
   if (attempt.comparable !== (attempt.costs_complete &&
     attempt.valuation_complete && attempt.period_return !== null)) return false;
   if (attempt.valuation_complete !== (attempt.net_equity !== null)) return false;
+  // advanceCell only computes a period return after costs complete
+  // and the after-equity valuation succeeds, so a recorded return
+  // with incomplete costs or valuation is a shape it never emits
+  // (and comparability alone does not refuse it).
+  if (attempt.period_return !== null &&
+    !(attempt.costs_complete && attempt.valuation_complete)) return false;
   // period_return is after-equity over a positive reference minus one,
   // with after-equity itself positive, so it is always above -100%: a
   // return of -1 or below would mean the equity reached zero or less.
