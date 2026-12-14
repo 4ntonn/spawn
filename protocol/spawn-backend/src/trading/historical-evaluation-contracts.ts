@@ -579,7 +579,8 @@ export const historicalReportSchema = z.object({
               BigInt(summary.initial_equity.denominator) -
               BigInt(summary.net_equity.denominator) *
                 BigInt(summary.initial_equity.numerator)));
-    return summary.coverage_bps * Math.max(summary.attempts, 1) <=
+    return summary.attempts >= 1 &&
+      summary.coverage_bps * Math.max(summary.attempts, 1) <=
         (summary.filled + Math.max(held, 0)) * 10000 &&
       summary.timing.length === summary.attempts &&
       summary.timing.every((row, index) =>
