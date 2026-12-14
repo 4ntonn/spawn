@@ -580,6 +580,28 @@ test("rejects Stripe-style and AWS access keys like backrooms/check.mjs", () => 
   }
 });
 
+test("rejects a bare JWT, the same credential it rejects after Bearer", () => {
+  const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+  for (const description of [`Use ${jwt}`, `"${jwt}"`, `${jwt}.`]) {
+    const manifest = structuredClone(validStyle);
+    manifest.description = description;
+    assert.ok(
+      checkManifest(manifest).includes("mod.json.description: looks like it contains a secret"),
+      description,
+    );
+  }
+  // Short or two-segment dotted strings are not a credential shape.
+  for (const prose of [
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0 captions",
+    "eyJshort.short.short captions",
+    "Ordinary dotted.text.here and eyJ alone",
+  ]) {
+    const manifest = structuredClone(validStyle);
+    manifest.description = prose;
+    assert.deepEqual(checkManifest(manifest), [], prose);
+  }
+});
+
 test("CLI explicit-file mode rejects symlinked mod.json and non-mod.json filenames", () => {
   const dir = mkdtempSync(join(tmpdir(), "mods-check-explicit-"));
   try {

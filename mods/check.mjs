@@ -26,6 +26,12 @@ const SECRET = [
   /\bBearer\s+(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}/,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
   /api[-_]?key=[A-Za-z0-9-]{16,}/i,
+  // A bare JWT is the same session credential the Bearer clause above
+  // refuses, minus the label (the shape common.ts noSecrets refuses):
+  // the header segment of a JSON JOSE header always opens "eyJ" ({"), so
+  // three long base64url segments are a credential shape, not prose.
+  // Short or two-segment dotted strings still pass.
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}={0,2}(?![A-Za-z0-9_-])/,
 ];
 
 function exact(errors, at, value, keys) {

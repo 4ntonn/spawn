@@ -1287,6 +1287,22 @@ test("fine-grained GitHub tokens and Bearer credentials are rejected like in mod
   }
 });
 
+test("a bare JWT is rejected, the same credential rejected after Bearer", () => {
+  const jwt = `eyJ${"a1".repeat(10)}.${"b2".repeat(10)}.${"c3".repeat(10)}`;
+  for (const brief of [`Draw [reference]. ${jwt}`, `Draw [reference]. "${jwt}"`]) {
+    const template = artTemplate(["art.image_generate"]);
+    template.input_brief = brief;
+    assert.ok(
+      checkTemplate(template, "test", "proposed").includes("test.input_brief: looks like it contains a secret"),
+      brief,
+    );
+  }
+  // Short or two-segment dotted strings are not a credential shape.
+  const template = artTemplate(["art.image_generate"]);
+  template.description = "Ordinary dotted.text.here and eyJ alone.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("catalogue with a flipped safety policy fails", () => {
   for (const mutate of [
     (catalogue) => { catalogue.policy.automatic_provider_calls = true; },
