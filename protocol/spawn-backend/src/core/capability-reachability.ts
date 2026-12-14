@@ -127,7 +127,11 @@ export const receiverPin = z.strictObject({
   room_id: room,
   scope: digest,
   revision,
-  services: z.array(service).min(1).max(64),
+  services: z
+    .array(service)
+    .min(1)
+    .max(64)
+    .refine((services) => new Set(services).size === services.length),
   manifest_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
