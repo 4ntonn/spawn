@@ -73,6 +73,14 @@ describe("session fence: a stored row whose binding or revocation no longer pars
       activation_id: "act_1",
       revocation: null,
     },
+    "row with an extra field": {
+      binding: BINDING,
+      state: "active",
+      epoch: 5,
+      activation_id: "act_1",
+      revocation: null,
+      extra: true,
+    },
     "revoked without a revocation": {
       binding: BINDING,
       state: "revoked",
