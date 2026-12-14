@@ -699,6 +699,13 @@ def _render(source: Path, clips: list[dict], job: dict, work: str) -> None:
                 "0:v:0",
                 "-map",
                 "0:a:0?",
+                # Like the importer: the source's tags (a phone recording's
+                # GPS location, title, comment) and chapters do not travel
+                # into a clip the owner shares.
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -842,7 +849,8 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-ss", f"{start:.3f}",
                 "-t", f"{end - start:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
-                "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
+                "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+                "-c:v", "libx264",
                 "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "18", "-c:a", "aac", str(cut),
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)
             actual = reframe_clip(cut, reframed, CORE_ROOT, framing)
@@ -850,6 +858,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             subprocess.run([
                 "ffmpeg", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i", str(reframed),
                 "-vf", f"subtitles={captions},setsar=1", "-map", "0:v:0", "-map", "0:a:0?",
+                "-map_metadata", "-1", "-map_chapters", "-1",
                 "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
                 "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
                 "-movflags", "+faststart", str(output),
@@ -865,7 +874,7 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
     subprocess.run(
         [
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
-            "-map", "0:v:0", "-map", "0:a:0?",
+            "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
             "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
             # Like the auto/contain deliverable: moov up front, so playback
