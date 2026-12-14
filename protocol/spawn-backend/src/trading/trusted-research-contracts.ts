@@ -71,7 +71,7 @@ export const researchPayloadSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("identity"), asset: researchAssetSchema }).strict(),
   z.object({ kind: z.literal("controls"), asset_id: researchId, profile: researchId,
     mint_authority: researchId.nullable(), freeze_authority: researchId.nullable(),
-    transfer_paused: z.boolean(), extensions: z.array(researchId).max(16), supported: z.boolean() }).strict(),
+    transfer_paused: z.boolean(), extensions: z.array(researchId).max(16).refine(v => new Set(v).size === v.length), supported: z.boolean() }).strict(),
   z.object({ kind: z.literal("issuer"), asset_id: researchId, applicability: z.enum(["applicable", "ordinary_inapplicable"]),
     issuer_id: researchId.nullable(), instrument_id: researchId.nullable(), terms_version: researchId.nullable(),
     active: z.boolean(), backing_transfers_to_pair: z.literal(false) }).strict(),
@@ -98,10 +98,11 @@ export const researchPayloadSchema = z.discriminatedUnion("kind", [
     impact_bps: z.number().int().min(0).max(10000), execution_available: z.boolean(),
     costs: z.array(z.object({ kind: z.enum(["data", "model", "operating", "failed_attempt"]),
       asset_id: researchId, amount_raw: z.string().regex(/^[0-9]{1,30}$/),
-      price_per_raw_unit: researchRatioSchema, currency: researchId }).strict()).max(4),
+      price_per_raw_unit: researchRatioSchema, currency: researchId }).strict()).max(4)
+      .refine(costs => new Set(costs.map(cost => `${cost.kind}:${cost.asset_id}`)).size === costs.length),
   }).strict(),
   z.object({ kind: z.literal("gap"), interval: researchIntervalSchema, reason: researchId }).strict(),
-]);
+]).refine(v => v.kind !== "execution" || v.fill_at_ms >= v.decision_at_ms);
 export type ResearchPayload = z.infer<typeof researchPayloadSchema>;
 export const researchWireRecordSchema = z.object({
   id: researchId, lineage: researchId, revision: z.number().int().min(1).max(128), parent_id: researchId.nullable(),
