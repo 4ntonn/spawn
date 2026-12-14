@@ -17,7 +17,8 @@ const summary = (partition: string, stress_id: string, arm: string) => ({
   final_exposures: [{ asset_id: "base", raw: "0" }, { asset_id: "quote", raw: "1000" }],
   aggregate_charges: [], mean_base_weight_bps: 5000, target_mismatch_bps: 0,
   timing: Array.from({ length: 20 }, (_, i) => ({
-    decision_at_ms: 1000 * (i + 1), actual_delay_ms: 500,
+    decision_at_ms: 1000 * (i + 1),
+    actual_delay_ms: stress_id === "fee2-min-delay2000" ? 2000 : 500,
     outcome: "filled" as const, reason: "HISTORICAL_HYPOTHETICAL_FILL",
     input_hash: HASH,
   })),
