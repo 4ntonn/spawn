@@ -62,6 +62,27 @@ def _read_render(path: Path) -> bytes:
     return body
 
 
+def _assert_render_output(path: Path, expected_ms: int) -> None:
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,duration", "-of", "json",
+             "-protocol_whitelist", "file,pipe", str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            check=False, timeout=30,
+        )
+        document = json.loads(probe.stdout)
+        durations = [
+            float(stream["duration"]) * 1000
+            for stream in document["streams"]
+            if stream.get("codec_type") == "video"
+        ]
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise PolicyError("RENDER_FAILED") from error
+    if probe.returncode != 0 or len(durations) != 1 or not math.isfinite(durations[0]) or durations[0] <= 0 or durations[0] < expected_ms - 250:
+        raise PolicyError("RENDER_FAILED")
+
+
 def run_job(job: dict) -> dict:
     refuse_publish_environment()
     # Unconditional, before any download: the transcription path imports
@@ -920,6 +941,7 @@ def render_chosen(job: dict, on_clip=None) -> dict:
             output = Path(work) / f"clip-{index}.mp4"
             _encode_vertical(source, output, clip, width, height)
             body = _read_render(output)
+            _assert_render_output(output, clip["out_ms"] - clip["in_ms"])
             _put(clip["put_url"], body, "video/mp4")
             record = {
                 "index": index,

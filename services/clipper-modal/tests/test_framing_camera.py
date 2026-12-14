@@ -3,6 +3,8 @@ import math
 import unittest
 
 from spawn_clipper.framing import _face_safe_camera
+from spawn_clipper.framing import _smooth_analysis
+from unittest.mock import patch
 
 
 class _StubCamera:
@@ -38,6 +40,44 @@ class _StubCamera:
 
 
 class FaceSafeCameraTests(unittest.TestCase):
+    def test_completed_detection_misses_clear_evidence_but_skipped_frames_hold(self):
+        class Tracker:
+            def get_target(self, frame):
+                return (1200,100,200,200) if frame in (0,12) else None
+        for fallback in (False, True):
+            camera = _face_safe_camera(_StubCamera)()
+            tracker = Tracker()
+            original = tracker.get_target
+            def analyze(_source, _bounds, _strategies, _fps, _width, _height, camera, tracker):
+                xs = []
+                for frame in range(16):
+                    if frame % 4 == 0:
+                        target = tracker.get_target(frame)
+                        if target:
+                            camera.update_target(target)
+                        elif fallback and frame == 8:
+                            camera.update_target((1000,100,200,200))
+                    xs.append(camera.get_crop_box()[0])
+                return xs
+            with patch("spawn_clipper.framing.smooth_scene_camera", side_effect=lambda xs, *_args: xs):
+                _smooth_analysis(analyze)("source",[(0,16)],["TRACK"],30,1920,1080,camera,tracker)
+            self.assertEqual(camera._spawn_faces[:4],[(1200.0,100.0,200.0,200.0)]*4)
+            self.assertEqual(camera._spawn_faces[4:8],[None]*4)
+            self.assertEqual(camera._spawn_faces[8:12],[(1000.0,100.0,200.0,200.0)]*4 if fallback else [None]*4)
+            self.assertEqual(camera._spawn_faces[12:],[(1200.0,100.0,200.0,200.0)]*4)
+            self.assertEqual(tracker.get_target,original)
+            self.assertNotIn("get_target",tracker.__dict__)
+
+    def test_detection_observer_is_restored_after_failed_analysis(self):
+        class Tracker:
+            def get_target(self): return None
+        tracker = Tracker()
+        camera = _face_safe_camera(_StubCamera)()
+        def fail(*_args): raise RuntimeError("decode failed")
+        with self.assertRaisesRegex(RuntimeError,"decode failed"):
+            _smooth_analysis(fail)("source",[(0,1)],["TRACK"],30,1920,1080,camera,tracker)
+        self.assertNotIn("get_target",tracker.__dict__)
+
     def test_clamps_x1_non_negative_when_video_narrower_than_crop(self):
         camera = _face_safe_camera(_StubCamera)(crop_width=600, video_width=500, center_x=250)
         camera.update_target((150, 100, 200, 200))
@@ -91,6 +131,28 @@ class FaceSafeCameraTests(unittest.TestCase):
         self.assertFalse(camera._pending_snap)
         self.assertEqual(camera._safe_face, (1200.0, 100.0, 200.0, 200.0))
         self.assertEqual(camera.forwarded_boxes, [None, None, (1200.0, 100.0, 200.0, 200.0)])
+
+    def test_missing_detection_clears_stale_safe_face(self):
+        camera = _face_safe_camera(_StubCamera)()
+        camera.begin_scene()
+        camera.update_target((1200, 100, 200, 200))
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces, [(1200.0, 100.0, 200.0, 200.0)])
+
+        # The face is lost: this frame has no detection, so the old box
+        # must not be recorded as its evidence or constrain its crop.
+        camera.update_target(None)
+        self.assertIsNone(camera._safe_face)
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces[-1], None)
+
+        # An invalid detection is likewise missing data, not the old face.
+        camera.update_target((1200, 100, 200, 200))
+        self.assertEqual(camera._safe_face, (1200.0, 100.0, 200.0, 200.0))
+        camera.update_target((1200, 100, 0, 200))
+        self.assertIsNone(camera._safe_face)
+        camera.get_crop_box()
+        self.assertEqual(camera._spawn_faces[-1], None)
 
 
 if __name__ == "__main__":

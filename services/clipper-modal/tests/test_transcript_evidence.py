@@ -168,6 +168,20 @@ class TranscriptEvidenceTest(unittest.TestCase):
             normalized({"segments": [{"start": i, "end": i + 1, "text": "a" * 4000}
                                      for i in range(MAX_TEXT_BYTES // 4000 + 1)]})
 
+    def test_word_text_rejects_control_and_bidi_without_losing_the_sentence(self):
+        # Segment text refuses bidi overrides and controls because it is
+        # burned in as captions; word text is burned in the same way, so a
+        # clean segment must not retain word timings carrying them.
+        for word in ("Hello\u202eworld", "Hello\x00world", "Hello\u2066world"):
+            raw = {"segments": [{"start": 0, "end": 2, "text": "Hello world", "words": [
+                {"start": .1, "end": .4, "word": word},
+            ]}]}
+            with self.subTest(word=word):
+                value = normalized(raw)
+                self.assertEqual(value["segments"][0]["text"], "Hello world")
+                self.assertNotIn("words", value["segments"][0])
+                self.assertEqual(value["evidence"]["word_timed_segments"], 0)
+
     def test_word_limits_match_utf16_without_losing_the_sentence(self):
         text = "\U0001f600" * 33
         value = normalized({"segments": [{"start": 0, "end": 2, "text": text,

@@ -144,6 +144,19 @@ class RotatedSourceRenderTest(unittest.TestCase):
         # Without side data the stored size is the decoded size.
         self.assertEqual(runner._probe_size(self.directory / "stored.mp4"), (960, 540))
 
+    def test_frame_already_uses_opencv_display_orientation(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("OpenCV required for the analysis-frame path")
+        for rotation, expected in [(90,(540,960)),(270,(540,960)),(180,(960,540))]:
+            path = self.phone if rotation == 90 else _phone_recording(self.directory,rotation)
+            frame = runner._frame(path)
+            self.assertEqual(frame,{"width":expected[0],"height":expected[1]})
+            self.assertEqual(expected,runner._probe_size(path))
+            if rotation in (90,270):
+                self.assertEqual(runner._center_crop(frame,"9:16")["width"],1)
+
     def test_render_chosen_renders_every_framing_mode_of_a_rotated_source(self):
         uploaded = {}
 

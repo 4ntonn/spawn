@@ -41,10 +41,18 @@ MIN_VIDEO_KBPS = 120
 SIZE_HEADROOM = 0.9
 _MP4_BRANDS = {b"isom", b"iso2", b"iso3", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"dash", b"M4V "}
 # Prefer small H.264/AAC renditions so most talks fit without re-encoding.
+# The cap is on the short side, matching _fit: a portrait rendition is capped
+# by width, so a 9:16 Short is fetched at 480x854 instead of the 240x426 that
+# a height<=480 cap alone would pick. Portrait tiers come first at each size
+# so a portrait source never falls through to the height-capped tier.
 YTDLP_FORMAT = (
+    "bv*[aspect_ratio<1][width<=480][vcodec^=avc1]+ba[acodec^=mp4a]/"
+    "b[aspect_ratio<1][width<=480][vcodec^=avc1]/"
     "bv*[height<=480][vcodec^=avc1]+ba[acodec^=mp4a]/"
     "b[height<=480][vcodec^=avc1]/"
+    "bv*[aspect_ratio<1][width<=480]+ba/b[aspect_ratio<1][width<=480]/"
     "bv*[height<=480]+ba/b[height<=480]/"
+    "bv*[aspect_ratio<1][width<=720]+ba/b[aspect_ratio<1][width<=720]/"
     "bv*[height<=720]+ba/b[height<=720]/"
     "wv*+wa/w"
 )
@@ -65,7 +73,9 @@ def run_import(job: dict) -> dict:
         probe = _probe(output)
         duration_ms = _duration_ms(probe)
         size = output.stat().st_size
-        if not 1 <= duration_ms <= int(job["max_duration_ms"]):
+        if duration_ms < 1000:
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if duration_ms > int(job["max_duration_ms"]):
             raise PolicyError("IMPORT_TOO_LONG")
         if not 1 <= size <= int(job["max_bytes"]):
             raise PolicyError("IMPORT_TOO_LARGE")
