@@ -189,8 +189,14 @@ const quoteSchema = z.object({
   asset: z.string().optional(),
   cluster: z.string().optional(),
   feeUsd: z.number().nonnegative(),
-  expiresAt: z.number().int().positive(),
-  quoteExpiresAt: z.number().int().positive(),
+  // Seconds, like the sibling planner schema in bull-base-order-quote.ts
+  // and the observation state schema: an expiry past the safe-integer
+  // range cannot name an exact second, yet quoteExpiresAt is only
+  // compared against now and then returned verbatim as
+  // quote_expires_at_seconds, so an unsafe value would present a quote
+  // as valid until a time no reader can represent exactly.
+  expiresAt: z.number().int().positive().safe(),
+  quoteExpiresAt: z.number().int().positive().safe(),
   steps: z
     .array(z.object({ name: z.string(), transaction }))
     .min(1)

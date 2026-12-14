@@ -312,6 +312,10 @@ describe("Bull hire planning through authenticated conversation HTTP", () => {
     for (const patch of [
       { amountRaw: "1" },
       { quoteExpiresAt: 1 },
+      // Past the safe-integer range the expiry cannot name an exact
+      // second; it must refuse like the sibling planner schema instead
+      // of presenting the quote as valid until an unrepresentable time.
+      { quoteExpiresAt: Number.MAX_SAFE_INTEGER + 1 },
       { termsHash: "changed" },
       { agreement: "changed" },
     ]) {
