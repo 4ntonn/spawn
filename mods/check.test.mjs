@@ -37,7 +37,7 @@ const validStyle = {
   },
 };
 
-test("accepts valid color strings in all three fields", () => {
+test("rejects private-use characters in name", () => { for (const ch of ["\ue000", "\uf8ff", "\u{f0000}", "\u{100000}"]) { const m = structuredClone(validStyle); m.name = `Caption${ch}Fixture`; assert.ok(checkManifest(m).some((e) => e.includes("no private-use")), `expected private-use error for U+${ch.codePointAt(0).toString(16)}`); } }); test("accepts valid color strings in all three fields", () => {
   assert.deepEqual(checkManifest(structuredClone(validStyle)), []);
 });
 
