@@ -287,6 +287,12 @@ const termsObject = (
   });
 
 export const termsSchema = termsObject(boundedText, acceptanceTestKey).superRefine((v, ctx) => {
+  if (v.limits.max_tool_calls === 0 && v.allowed_tools.length > 0)
+    ctx.addIssue({
+      code: "custom",
+      path: ["allowed_tools"],
+      message: "Allowed tools require a positive max_tool_calls",
+    });
   if (v.limits.max_depth === 0 && v.allowed_child_service_ids.length > 0)
       ctx.addIssue({
         code: "custom",
