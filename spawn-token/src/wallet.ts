@@ -112,7 +112,17 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
       const submission:WalletSubmission={signature:bs58.encode(signature),signed_transaction_base64:tx.serialize().toString('base64'),message_hash:launch.message_hash};
       // Must succeed before transport. Server persists signature/message hash; signed bytes remain browser-only.
       await recordSigned.call(options,{...submission});
-      await freshness(launch,signal);
+      try {
+        await freshness(launch,signal);
+      } catch {
+        // The signature is already recorded and the intent fenced, so a
+        // freshness failure here (fee/rent moved, block height passed,
+        // quote expired, abort) is an unknown outcome to reconcile by
+        // signature, exactly like a transport failure below — throwing
+        // would strand the recorded signature with no submission returned
+        // and no retry possible.
+        return {status:'unknown',submission:{...submission}};
+      }
       try {
         const returned=await submitSigned.call(options,{...submission});
         if(returned !== submission.signature) return {status:'unknown',submission:{...submission}};
