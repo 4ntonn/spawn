@@ -12,8 +12,17 @@ import { readBullHireObservation } from "../src/external-work/bull-hiring-eviden
 const badTypes = [
   "text/html",
   "application/json; charset=utf-16",
-  "application/json;; charset=utf-8",
+  "application/json;; charset=utf-16",
   "application/json; charset=utf-8; charset=utf-8",
+];
+// Empty parameter positions are valid (RFC 9110 section 5.6.6:
+// parameters = *( OWS ";" OWS [ parameter ] )), so these spellings of an
+// honest JSON reply must be accepted; the nonempty parameters around the
+// empty slot are still validated (see the charset=utf-16 case above).
+const goodTypes = [
+  "application/json; charset=utf-8",
+  "application/json;; charset=utf-8",
+  "application/json; charset=utf-8;",
 ];
 const declared = (payload: unknown, contentType: string) =>
   new Response(JSON.stringify(payload), {
@@ -122,16 +131,18 @@ describe("Bull provider reply Content-Type", () => {
         status: 502,
       });
     }
-    const honest: typeof fetch = async (input) => {
-      const url = new URL(String(input));
-      return declared(
-        catalogReplies[url.pathname + url.search],
-        "application/json; charset=utf-8",
-      );
-    };
-    await expect(readBullCapabilities(honest)).resolves.toMatchObject({
-      chains: [],
-    });
+    for (const contentType of goodTypes) {
+      const honest: typeof fetch = async (input) => {
+        const url = new URL(String(input));
+        return declared(
+          catalogReplies[url.pathname + url.search],
+          contentType,
+        );
+      };
+      await expect(readBullCapabilities(honest)).resolves.toMatchObject({
+        chains: [],
+      });
+    }
   });
 
   it("refuses a hire quote that is not declared JSON", async () => {
@@ -142,10 +153,10 @@ describe("Bull provider reply Content-Type", () => {
         status: 502,
       });
     }
-    const honest = vi.fn(async () =>
-      declared(quote(), "application/json; charset=utf-8"),
-    );
-    await expect(readBullHireQuote(quotePlan, honest)).resolves.toBeTruthy();
+    for (const contentType of goodTypes) {
+      const honest = vi.fn(async () => declared(quote(), contentType));
+      await expect(readBullHireQuote(quotePlan, honest)).resolves.toBeTruthy();
+    }
   });
 
   it("refuses an agreement observation that is not declared JSON", async () => {
@@ -158,11 +169,11 @@ describe("Bull provider reply Content-Type", () => {
         status: 502,
       });
     }
-    const honest = vi.fn(async () =>
-      declared(matches, "application/json; charset=utf-8"),
-    );
-    await expect(
-      readBullHireObservation(observationPlan, "5", honest),
-    ).resolves.toMatchObject({ observation: "provider_terms_match" });
+    for (const contentType of goodTypes) {
+      const honest = vi.fn(async () => declared(matches, contentType));
+      await expect(
+        readBullHireObservation(observationPlan, "5", honest),
+      ).resolves.toMatchObject({ observation: "provider_terms_match" });
+    }
   });
 });
