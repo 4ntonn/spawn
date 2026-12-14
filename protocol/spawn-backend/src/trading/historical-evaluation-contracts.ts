@@ -227,6 +227,14 @@ export const historicalAttemptSchema = z.object({
     : BigInt(attempt.turnover_value.numerator) !== 0n) return false;
   if (attempt.net_equity !== null &&
     BigInt(attempt.net_equity.numerator) <= 0n) return false;
+  // actual_delay_ms is the execution fill time minus the decision,
+  // and executionAt only accepts a fill strictly after the decision
+  // and no later than the score time: a zero, negative-span, or
+  // past-the-horizon delay is not an execution the kernel accepted.
+  if (attempt.actual_delay_ms !== null &&
+    (attempt.actual_delay_ms < 1 ||
+      attempt.actual_delay_ms >
+        attempt.score_at_ms - attempt.decision_at_ms)) return false;
   return attempt.feature_at_ms <= attempt.decision_at_ms &&
     attempt.decision_at_ms < attempt.score_at_ms &&
     (attempt.donor_at_ms === null ||
