@@ -84,11 +84,18 @@ export const backroomSkillSchema = v.strictObject({
   skill_id: identifier,
   version: v.pipe(v.number(), v.integer(), v.minValue(1)),
   service_id: identifier,
-  dependency_digests: v.pipe(v.array(sha256Hex), v.minLength(2)),
+  dependency_digests: v.pipe(
+    v.array(sha256Hex),
+    v.minLength(2),
+    v.check(
+      (digests) => new Set(digests).size === digests.length,
+      'DUPLICATE_SKILL_DEPENDENCY_DIGEST',
+    ),
+  ),
 });
 export type BackroomSkill = v.InferOutput<typeof backroomSkillSchema>;
 
-export const backroomManifestSchema = v.strictObject({
+export const backroomManifestSchema = v.pipe(v.strictObject({
   schema_version: v.literal(DUTY_MANIFEST_VERSION),
   room_id: v.pipe(v.string(), v.regex(/^(The Backrooms|[A-Z0-9]+-[0-9]{2})$/)),
   site: v.pipe(v.string(), v.regex(/^F01-(0[1-9]|1[01])-(0[1-9]|1[0-4])$/)),
@@ -113,7 +120,15 @@ export const backroomManifestSchema = v.strictObject({
   declared_capabilities: v.pipe(v.array(capabilitySchema), v.minLength(1)),
   manifest_sha256: sha256Hex,
   source_manifest_sha256: sha256Hex,
-});
+}), v.check(
+  (manifest) =>
+    new Set(manifest.skills.map((skill) => skill.skill_id)).size ===
+      manifest.skills.length &&
+    manifest.skills.every((skill) =>
+      manifest.services.some((service) => service.service_id === skill.service_id),
+    ),
+  'MANIFEST_SKILL_REFERENCE_INVALID',
+));
 export type BackroomManifest = v.InferOutput<typeof backroomManifestSchema>;
 
 export const backroomCatalogueSchema = v.strictObject({
