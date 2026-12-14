@@ -68,6 +68,8 @@ export class BullOriginalRecoverySource {
     return this.lookup(found[0].order_id);
   }
   page(after: string | null, limit: number): BullRecoveryEntry[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256)
+      throw new RangeError("Bull recovery page size out of range");
     const rows = after === null
       ? this.sql.exec<{ order_id: string }>("SELECT order_id FROM bull_funded_orders ORDER BY order_id LIMIT ?", limit)
       : this.sql.exec<{ order_id: string }>("SELECT order_id FROM bull_funded_orders WHERE order_id>? ORDER BY order_id LIMIT ?", after, limit);
