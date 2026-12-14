@@ -10,7 +10,7 @@ import {
 } from "../common";
 import { idSchema, moneySchema } from "./contracts";
 
-export const PUBLIC_CONVERSATION_BACKROOMS = [
+export const PUBLIC_CONVERSATION_BACKROOMS = Object.freeze([
   {
     alias: "vesper-04",
     name: "VESPER-04",
@@ -53,7 +53,8 @@ export const PUBLIC_CONVERSATION_BACKROOMS = [
     kind: "public_character" as const,
     room_id: null,
   },
-] as const;
+] as const);
+for (const room of PUBLIC_CONVERSATION_BACKROOMS) Object.freeze(room);
 
 const aliases = PUBLIC_CONVERSATION_BACKROOMS.map((room) => room.alias) as [
   (typeof PUBLIC_CONVERSATION_BACKROOMS)[number]["alias"],
