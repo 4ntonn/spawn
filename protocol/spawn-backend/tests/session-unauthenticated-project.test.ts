@@ -27,6 +27,42 @@ describe("session authentication project", () => {
     ).toBe(true);
   });
 
+  it("refuses a signed-out session naming an owner or wallet", () => {
+    for (const [field, extra] of [
+      ["owner_id", { owner_id: "owner-1" }],
+      ["wallet_public_key", { wallet_public_key: "wallet-1" }],
+    ] as const) {
+      const parsed = session.safeParse({
+        authenticated: false,
+        project_id: null,
+        capabilities,
+        ...extra,
+      });
+      expect(parsed.success).toBe(false);
+      if (!parsed.success)
+        expect(parsed.error.issues).toEqual(
+          expect.arrayContaining([expect.objectContaining({ path: [field] })]),
+        );
+    }
+    expect(
+      session.safeParse({
+        authenticated: false,
+        project_id: null,
+        wallet_public_key: null,
+        capabilities,
+      }).success,
+    ).toBe(true);
+    expect(
+      session.safeParse({
+        authenticated: true,
+        project_id: "project-1",
+        owner_id: "owner-1",
+        wallet_public_key: "wallet-1",
+        capabilities,
+      }).success,
+    ).toBe(true);
+  });
+
   it("refuses a signed-out session naming a project", () => {
     const parsed = session.safeParse({
       authenticated: false,
