@@ -704,6 +704,16 @@ export const historicalReportSchema = z.object({
   const family = new Set(report.cells.map(cell =>
     `${cell.partition}:${cell.stress_id}:${cell.arm}`));
   if (report.cells.length !== 36 || family.size !== 36) return false;
+  if (report.cells.length !== 36 || family.size !== 36) return false;
+  // Finished (complete/partial/incomparable) cells ran every
+  // planned decision of their split, so same-partition finished
+  // summaries share the planned attempt count.
+  for (const partition of ["train", "calibration", "final"]) {
+    const finished = report.cells.filter(cell =>
+      cell.partition === partition && cell.state !== "failed");
+    if (finished.some(cell => cell.attempts !== finished[0].attempts))
+      return false;
+  }
   const familyComplete = report.inference.state === "complete" &&
     report.cells.every(cell => cell.state === "complete" &&
       cell.coverage_bps >= 10000);
