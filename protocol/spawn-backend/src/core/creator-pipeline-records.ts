@@ -1,13 +1,13 @@
 import { assert, bytes, DomainError, hash, rows, type SqlLike } from "../common";
 
-export const CREATOR_RETENTION = {
+export const CREATOR_RETENTION = Object.freeze({
   activeRuns: 100,
   activeReviews: 100,
   activeProposals: 50,
   archiveBytes: 128 * 1024 * 1024,
   historyPage: 25,
   historyPageMax: 50,
-} as const;
+} as const);
 
 // Same blank-rendering set as providerDisplaySchema's hasVisibleContent:
 // trim() removes none of U+2800/U+200B/U+115F/U+0085, so a pipeline_id of
