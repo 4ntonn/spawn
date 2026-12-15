@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Sutton SignWriting gap U+1DA8C-U+1DA9A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1da8c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sutton SignWriting gap U+1DA8C-U+1DA9A")));
+});
