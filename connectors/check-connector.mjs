@@ -813,8 +813,10 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // declared endpoint in uppercase spelling stays accepted while the
     // case-sensitive path must still match exactly.
     for (const url of scanCommand.match(/https?:\/\/[^\s'"]+/gi) ?? []) {
+      // No trailing-punctuation strip: this is a shell argument, not prose,
+      // so a trailing dot/comma/semicolon/paren is part of the path the
+      // host receives and must mismatch like a trailing slash does.
       const candidate = url
-        .replace(/[),.;]+$/, '')
         .replace(/^https?:\/\/[^/?#]*/i, (authority) => authority.toLowerCase());
       if (candidate !== SPAWN_MCP_ENDPOINT) {
         throw new Error('setup_command_endpoint_mismatch');

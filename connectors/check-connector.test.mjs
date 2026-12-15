@@ -640,6 +640,26 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
       `example-agent mcp add --callback-port="27950"junk spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_callback_port_mismatch/,
     ],
+    // Trailing punctuation is part of the shell argument the host receives,
+    // not prose around it: an endpoint spelled with a trailing dot, comma,
+    // or quoted semicolon is a different path than the registered endpoint,
+    // exactly like the trailing slash the scan already refuses.
+    [
+      `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT}.`,
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      `example-agent mcp add spawn --url ${SPAWN_MCP_ENDPOINT},`,
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      `example-agent mcp add spawn --url "${SPAWN_MCP_ENDPOINT};"`,
+      /setup_command_endpoint_mismatch/,
+    ],
+    [
+      `example-agent mcp add spawn --url "${SPAWN_MCP_ENDPOINT})"`,
+      /setup_command_endpoint_mismatch/,
+    ],
     [
       `example-agent mcp add --client-id attacker spawn ${SPAWN_MCP_ENDPOINT}`,
       /setup_command_client_id_mismatch/,
