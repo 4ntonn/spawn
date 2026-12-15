@@ -32,7 +32,10 @@ const provider = z
     arbiter: wallet,
     chain: z.literal("base"),
     currency: z.literal("USDC"),
-    price_micro_usdc: moneySchema.refine((v) => BigInt(v) > 0n),
+    // Zod runs this refine even after the money regex failed; never hand
+    // BigInt non-digits, or safeParse leaks a raw SyntaxError instead of
+    // the typed BULL_SERVICE_SOURCE_MISMATCH the caller asserts.
+    price_micro_usdc: moneySchema.refine((v) => /^[1-9][0-9]{0,18}$/.test(v)),
     turnaround_ms: z.number().int().positive(),
     reviewer_id: idSchema,
     qualification_evidence_hash: evidenceHash,
