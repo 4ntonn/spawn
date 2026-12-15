@@ -114,9 +114,21 @@ function nativePart(pin: Pin): CircleBullNativeChallenge {
 }
 function binding(value: CircleBullNativeChallenge, input: CircleBullQuotedApprovalInput, enrollment: Enrollment) {
   const a = value.approval, t = a.terms;
+  // The human must never be asked to sign a self-dealing or empty escrow:
+  // distinct installations and wallets, neither wallet naming the pinned
+  // token/agreement deployment, and a positive principal, as the Bull hire
+  // and x402 offer bindings already require.
   check(value.ownerId === enrollment.ownerId && value.projectId === enrollment.projectId &&
     a.role === input.role && a.order_id === t.order_id && a.order_digest === hash(t) && a.order_digest === input.order.quote_id &&
     t.conversation_id === input.order.conversation_id &&
+    t.buyer_installation !== t.seller_installation &&
+    // Compare wallets case-insensitively and require a plain decimal
+    // principal, so a checksummed twin or a hex/non-numeric amount can
+    // never slip past (or throw raw) even if a caller bypasses the schema.
+    new Set([t.payer, t.payee, t.arbiter].map(wallet => wallet.toLowerCase())).size === 3 &&
+    [t.payer, t.payee, t.arbiter].every(wallet =>
+      wallet.toLowerCase() !== t.token.toLowerCase() && wallet.toLowerCase() !== t.contract.toLowerCase()) &&
+    /^(0|[1-9][0-9]*)$/.test(t.amount_micro) && BigInt(t.amount_micro) > 0n &&
     input.installation_id === (input.role === "buyer" ? t.buyer_installation : t.seller_installation) &&
     enrollment.walletAddress === (input.role === "buyer" ? t.payer : t.payee), "NATIVE_BINDING_MISMATCH");
 }

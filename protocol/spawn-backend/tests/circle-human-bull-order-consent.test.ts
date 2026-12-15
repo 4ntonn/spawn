@@ -175,6 +175,26 @@ describe("Circle original native Bull order consent", () => {
     await f.flow.retainResult("session", f.input, signing, await f.sdk());
     expect(await f.flow.apply("session", f.input)).toMatchObject({ state: "approved", receipt: { role: "seller" } });
   });
+  it.each(["payee-is-payer", "payee-is-payer-checksummed", "arbiter-is-payer", "payee-is-token", "zero-amount", "hex-amount", "non-numeric-amount", "seller-is-buyer"])(
+    "refuses consent terms with %s before a message request", async change => {
+      const f = await fixture();
+      const t = f.preview.approval.terms;
+      if (change === "payee-is-payer") t.payee = t.payer;
+      if (change === "payee-is-payer-checksummed") t.payee = "0x" + t.payer.slice(2).toUpperCase();
+      if (change === "arbiter-is-payer") t.arbiter = t.payer;
+      if (change === "payee-is-token") t.payee = t.token;
+      if (change === "zero-amount") t.amount_micro = "0";
+      if (change === "hex-amount") t.amount_micro = "0x10";
+      if (change === "non-numeric-amount") t.amount_micro = "four";
+      if (change === "seller-is-buyer") t.seller_installation = t.buyer_installation;
+      f.preview.approval.order_digest = hash(t);
+      f.input.order.quote_id = hash(t);
+      await expect(f.flow.create("session", f.input)).rejects.toMatchObject({
+        code: "BULL_CIRCLE_ORDER_CONSENT_NATIVE_BINDING_MISMATCH",
+        status: 409,
+      });
+      expect(f.signPosts()).toHaveLength(0);
+    });
   it("claims exactly one provider POST across concurrent connections and preserves the original trace", async () => {
     const f = await fixture(); const other = f.second();
     let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
