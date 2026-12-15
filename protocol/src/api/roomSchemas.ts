@@ -895,6 +895,23 @@ export const workflow = z.object({
           "terminal workflow steps must not still be running or awaiting input",
       });
     }
+    // A failed or cancelled workflow can legitimately leave a step
+    // never-started, but a succeeded workflow claims the plan finished:
+    // a pending, queued or blocked step is still outstanding work, so
+    // the workflow cannot already have succeeded.
+    if (
+      value.state === "succeeded" &&
+      (step.state === "pending" ||
+        step.state === "queued" ||
+        step.state === "blocked")
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["steps", i, "state"],
+        message:
+          "succeeded workflow steps must not still be pending, queued or blocked",
+      });
+    }
     // execution.max_budget_micro_usd is the consented ceiling for the
     // whole workflow, so a single step capped above it is authorized
     // beyond that consent (the same sub-cap rule creatorProposal applies
