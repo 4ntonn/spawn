@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Supplemental Symbols Extended-A gap U+1FAC9-U+1FACC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fac9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Symbols Extended-A gap U+1FAC9-U+1FACC")));
+});
