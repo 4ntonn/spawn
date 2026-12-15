@@ -76,6 +76,11 @@ export function projectBullCatalogue(roomsInput, nativeTargets) {
           exchangeTargets.add(edge.target);
           if (!roomIds.has(edge.target) && !targetIds.has(edge.target))
             throw new Error(`Unknown exchange target ${edge.target} in room ${room.id}`);
+          // An exchange direction is a peer direction: a room naming
+          // itself is not a peer, and the coverage schema refuses it, so
+          // refuse it here instead of emitting an atlas it then rejects.
+          if (edge.target === room.id)
+            throw new Error(`Exchange target is the room itself ${room.id}`);
         }
         const roles = new Map();
         for (const role of room.residents) {

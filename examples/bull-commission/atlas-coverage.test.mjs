@@ -86,6 +86,11 @@ test('projection rejects duplicate room, stage and native-target ids and unknown
     [[room({ exchanges: [{ target: 'nowhere', description: 'hi' }] })], [], /Unknown exchange target nowhere/],
     [[room({ exchanges: [{ target: 'target-1', description: 'hi' }, { target: 'target-1', description: 'again' }] })],
       [['target-1', 'native-1']], /Duplicate exchange target target-1/],
+    // The coverage schema refuses a room exchanging with itself (a peer
+    // direction no peer can receipt); the projection must refuse it here
+    // instead of emitting an atlas assessBullRoomCoverage then rejects.
+    [[room({ exchanges: [{ target: 'room-1', description: 'hi' }] })], [],
+      /Exchange target is the room itself room-1/],
   ];
   for (const [rooms, targets, pattern] of cases) {
     writeFileSync(importer,
