@@ -46,6 +46,18 @@ describe("durable exact-original Base recovery accounting", () => {
       expect(originalRows(f)).toEqual(before);
     });
 
+  it.each(["abc", "1.25"])("refuses a stored max_gas_cost_wei of %s as a typed order mismatch, not a raw BigInt SyntaxError", async max_gas_cost_wei => {
+    const f = setup();
+    const row = [...f.mounted.sql.exec<{ body: string }>(
+      "SELECT body FROM bull_funded_orders WHERE order_id=?", id)][0];
+    const order = JSON.parse(row.body);
+    order.terms = { ...order.terms, max_gas_cost_wei };
+    order.order_digest = hash(order.terms);
+    f.mounted.sql.exec("UPDATE bull_funded_orders SET body=? WHERE order_id=?",
+      JSON.stringify(order), id);
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_ORDER_MISMATCH");
+  });
+
   it("keeps absent history unknown and unsigned maxima retained", async () => {
     const f = setup();
     expect(f.mounted.recovery.read("missing-order")).toBeNull();

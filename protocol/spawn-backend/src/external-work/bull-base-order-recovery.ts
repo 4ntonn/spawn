@@ -50,7 +50,12 @@ const slots = ["approve", "fund", "attest", "settlement", "claim"] as const;
 const ref = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const digest = z.string().regex(/^0x[0-9a-f]{64}$/);
 const address = z.string().regex(/^0x[0-9a-f]{40}$/);
-const uint = z.string().regex(/^(0|[1-9]\d{0,77})$/).refine(value => BigInt(value) < (1n << 256n));
+const uintText = /^(0|[1-9]\d{0,77})$/;
+// Zod runs this refine even after the regex failed; never hand BigInt
+// non-digits, or a malformed stored amount leaks a raw SyntaxError
+// instead of the typed recovery-order refusal.
+const uint = z.string().regex(uintText)
+  .refine(value => !uintText.test(value) || BigInt(value) < (1n << 256n));
 const sourceId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
 const revertWitnessSchema = z.object({
   schema: z.literal("spawn.bull-base-original-revert-witness.v1"),
