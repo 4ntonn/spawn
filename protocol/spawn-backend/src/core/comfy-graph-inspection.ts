@@ -212,7 +212,12 @@ export function inspectComfyGraph(text: string): ComfyGraphInspection {
   let errors = 0;
   let omitted = 0;
   let omittedErrors = 0;
-  const issue = (entry: Issue) => {
+  const issue = (rawEntry: Issue) => {
+    const entry: Issue = { ...rawEntry };
+    if (entry.node_id !== undefined && entry.node_id.length > 160)
+      delete entry.node_id;
+    if (entry.input !== undefined && entry.input.length > 160)
+      delete entry.input;
     if (entry.severity === "error") errors++;
     if (omitted === 0 && report.issues.length < CONTENT_WORKFLOW_LIMITS.graphIssues) {
       report.issues.push(entry);
