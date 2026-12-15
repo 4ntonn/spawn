@@ -22,7 +22,7 @@ const numberParameter = z
       .regex(/^(0|[1-9][0-9]*)$/)
       .transform(Number),
   ])
-  .pipe(z.int().nonnegative());
+  .pipe(z.int().nonnegative().max(Number.MAX_SAFE_INTEGER));
 const identifier = z
   .string()
   .max(160)
