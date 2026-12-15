@@ -978,3 +978,17 @@ test('identity validation requires a base character but preserves accents and pr
     assert.equal(checkCatalog(next, contract).overallMatch, true);
   }
 });
+
+test('embedded bidi marks do not bind an identity', () => {
+  const { contract, capture } = fixture();
+  for (const mark of ['\u061c', '\u200e', '\u200f']) {
+    const owner = structuredClone(capture);
+    owner.before.owner_id = `fixture${mark}owner`;
+    owner.after = structuredClone(owner.before);
+    assert.throws(() => checkCatalog(owner, contract), /identity_binding_missing/);
+    const room = structuredClone(capture);
+    room.before.room_ids = [`r${mark}1`];
+    room.after = structuredClone(room.before);
+    assert.throws(() => checkCatalog(room, contract), /identity_sets_invalid/);
+  }
+});

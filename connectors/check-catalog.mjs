@@ -55,9 +55,13 @@ const string = v => typeof v === 'string' && v.length > 0 && v.length <= 2048;
 // catalogue names. U+200C/U+200D joiners stay allowed (see blank test).
 // Stray fillers cannot distinguish an authority identity. Contextual Hangul
 // fillers, accents, script marks and presentation selectors remain meaningful.
+// Bidi marks (U+061C, U+200E, U+200F) are invisible directionality
+// controls: embedded in an identity they bind a distinct value that
+// renders as the plain identity, so visibleString must refuse them
+// rather than let a marked identity bind.
 const visibleString = v => string(v) && v.isWellFormed() &&
   !/\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(v) &&
-  !/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u180e\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb\u{13430}-\u{1343f}\u206a-\u206f\u{e0001}\u{e0020}-\u{e007f}]/u.test(v) &&
+  !/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb\u{13430}-\u{1343f}\u206a-\u206f\u{e0001}\u{e0020}-\u{e007f}]/u.test(v) &&
   v.replace(/[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\u115f\u3164\uffa0\ufff9-\ufffb\u{13430}-\u{1343f}]/gu, '').trim().length > 0;
 const uint = v => Number.isSafeInteger(v) && v >= 0;
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
