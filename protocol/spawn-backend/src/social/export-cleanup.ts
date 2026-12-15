@@ -434,7 +434,15 @@ export class SocialExportCleanup {
     this.now = deps.now ?? Date.now;
   }
   private currentTime(): number {
-    const value = this.now();
+    if (typeof this.now !== "function") {
+      throw new Error("SOCIAL_EXPORT_CLOCK_INVALID");
+    }
+    let value: number;
+    try {
+      value = this.now();
+    } catch {
+      throw new Error("SOCIAL_EXPORT_CLOCK_INVALID");
+    }
     if (!validClock(value)) throw new Error("SOCIAL_EXPORT_CLOCK_INVALID");
     return value;
   }

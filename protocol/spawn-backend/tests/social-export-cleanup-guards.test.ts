@@ -336,4 +336,30 @@ describe("social export cleanup clock, origin, and receipt guards", () => {
     expect(row?.review_id).toBe("rev-attached");
     expect(journal.get(SCOPE, "rev-attached")?.approved).toBe(true);
   });
+
+  it("fails closed with SOCIAL_EXPORT_CLOCK_INVALID on throwing or non-callable clocks", async () => {
+    for (const badClock of [
+      () => {
+        throw new Error("clock unavailable");
+      },
+      "not-a-function" as unknown as () => number,
+    ]) {
+      const { sql, tx } = makeSqlite();
+      const journal = new SocialJournal(sql, tx, () => 1_700_000_000_000);
+      const cleanup = new SocialExportCleanup({
+        scope: SCOPE,
+        origin: "https://app.example",
+        journal,
+        bucket: {
+          async head() {
+            return null;
+          },
+          async delete() {},
+        },
+        now: badClock,
+      });
+
+      await expect(cleanup.run()).rejects.toThrow("SOCIAL_EXPORT_CLOCK_INVALID");
+    }
+  });
 });
