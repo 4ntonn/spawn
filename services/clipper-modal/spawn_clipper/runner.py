@@ -358,7 +358,18 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # otherwise blank-rendering) label displays as nothing in the v1
     # suggestion document, so it takes the same "unknown" fallback as
     # an empty label, matching the v2 language guard in transcript.py.
-    language = str(payload.get("language") or "unknown").strip()[:32]
+    # A non-string language is not a label: stringifying it retained a
+    # Python repr ("['en']", "True", "123") as the suggestion's language
+    # instead of the "unknown" fallback, like the non-string title the
+    # picked-short path already refuses to stringify. The retained label
+    # is also capped at 32 UTF-16 units, as the v2 guard caps it, not 32
+    # code points (17 astral characters are 34 units).
+    raw_language = payload.get("language")
+    language = (
+        truncate_caption_text(raw_language.strip(), 32)
+        if isinstance(raw_language, str)
+        else "unknown"
+    )
     if not language or not has_visible_text(language) or _refused_language_label(language):
         language = "unknown"
     return {"language": language, "segments": segments[:512]}
