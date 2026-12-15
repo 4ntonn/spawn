@@ -224,49 +224,57 @@ export interface MonidEndpointRegistryOptions {
 }
 
 /** One independently reviewed qualification record for one endpoint. */
-export const monidQualifiedEndpointRecordSchema = v.strictObject({
-  version: v.literal(MONID_ENDPOINT_RECORD_VERSION),
-  recordId: identifier,
-  providerId: identifier,
-  endpointId: endpointPath,
-  routeId: identifier,
-  adapterRevision: digest,
-  inspectedAt: timestamp,
-  inspectedMetadataDigest: digest,
-  /**
-   * The metadata digest as reviewed — the evidence. It is set at
-   * qualification time and never moves afterwards: a metadata-only refresh
-   * updates `inspectedMetadataDigest` (the latest observation) but leaves
-   * this field alone, so a refreshed record still restores against the
-   * original receipt without rewriting the evidence.
-   */
-  reviewedMetadataDigest: digest,
-  schemaDigest: digest,
-  method: monidHttpMethodSchema,
-  effectClass: v.picklist(['read', 'artifact', 'external', 'financial', 'persistent']),
-  outputContract: identifier,
-  priceInterpretation: monidPriceInterpretationSchema,
-  billingBounds: v.strictObject({
-    maxCostMinor: moneyMinor,
-    currency: v.literal('USD'),
-  }),
-  retryBehavior: v.strictObject({
-    maxAttempts: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5)),
-    baseBackoffMs: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(60_000)),
-  }),
-  cancelBehavior: v.picklist(['supported', 'unsupported']),
-  qualificationReceipt: monidReviewReceiptSchema,
-  lifecycle: monidEndpointLifecycleSchema,
-  invalidationReason: v.optional(shortText(512)),
-  requiresRemoteImmutability: v.boolean(),
-  deprecation: v.optional(
-    v.strictObject({
-      message: longText(2048),
-      sunsetAt: v.optional(timestamp),
+export const monidQualifiedEndpointRecordSchema = v.pipe(
+  v.strictObject({
+    version: v.literal(MONID_ENDPOINT_RECORD_VERSION),
+    recordId: identifier,
+    providerId: identifier,
+    endpointId: endpointPath,
+    routeId: identifier,
+    adapterRevision: digest,
+    inspectedAt: timestamp,
+    inspectedMetadataDigest: digest,
+    /**
+     * The metadata digest as reviewed — the evidence. It is set at
+     * qualification time and never moves afterwards: a metadata-only refresh
+     * updates `inspectedMetadataDigest` (the latest observation) but leaves
+     * this field alone, so a refreshed record still restores against the
+     * original receipt without rewriting the evidence.
+     */
+    reviewedMetadataDigest: digest,
+    schemaDigest: digest,
+    method: monidHttpMethodSchema,
+    effectClass: v.picklist(['read', 'artifact', 'external', 'financial', 'persistent']),
+    outputContract: identifier,
+    priceInterpretation: monidPriceInterpretationSchema,
+    billingBounds: v.strictObject({
+      maxCostMinor: moneyMinor,
+      currency: v.literal('USD'),
     }),
+    retryBehavior: v.strictObject({
+      maxAttempts: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(5)),
+      baseBackoffMs: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(60_000)),
+    }),
+    cancelBehavior: v.picklist(['supported', 'unsupported']),
+    qualificationReceipt: monidReviewReceiptSchema,
+    lifecycle: monidEndpointLifecycleSchema,
+    invalidationReason: v.optional(shortText(512)),
+    requiresRemoteImmutability: v.boolean(),
+    deprecation: v.optional(
+      v.strictObject({
+        message: longText(2048),
+        sunsetAt: v.optional(timestamp),
+      }),
+    ),
+    supersedes: v.optional(digest),
+  }),
+  v.check(
+    (record) =>
+      (record.lifecycle === 'qualified') ===
+      (record.invalidationReason === undefined),
+    'MONID_RECORD_LIFECYCLE_REASON_MISMATCH',
   ),
-  supersedes: v.optional(digest),
-});
+);
 export type MonidQualifiedEndpointRecord = v.InferOutput<typeof monidQualifiedEndpointRecordSchema>;
 
 export interface MonidQualifyInput {
