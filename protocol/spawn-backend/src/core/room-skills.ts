@@ -108,7 +108,8 @@ export function verifiedSkillsHash(room: RoomWorkspace) {
     skills &&
       stage_instructions &&
       local_capability_tags &&
-      skills_manifest_sha256 === sha256Hex({ skills, stage_instructions, local_capability_tags }),
+      skills_manifest_sha256 === sha256Hex({ skills, stage_instructions, local_capability_tags }) &&
+      new Set(skills.map((skill) => skill?.skill_id)).size === skills.length,
     "ROOM_SKILLS_CORRUPT",
     409,
   );

@@ -113,6 +113,22 @@ describe("public manifest projection and native fork", () => {
     expect(f.effects.spend_micro_usd).toBe(0);
   });
 
+  it("refuses retained skills that repeat a skill_id under a recomputed manifest hash", async () => {
+    const f = fixture(), child = await request(f, cloneCommand());
+    const stored = f.rooms.get(child.room_id);
+    stored.skills = [...stored.skills!, { ...stored.skills![0], version: stored.skills![0].version + 1,
+      instructions: "A second retained entry for the same skill." }];
+    stored.skills_manifest_sha256 = sha256Hex({ skills: stored.skills,
+      stage_instructions: stored.stage_instructions, local_capability_tags: stored.local_capability_tags });
+    expect(() => verifiedSkillsHash(stored)).toThrow("ROOM_SKILLS_CORRUPT");
+    f.rooms.put(stored);
+    const command = roomDefinitionCommand.parse({ action: "skills", room_id: child.room_id, key: "duplicate-retained",
+      body: { expected_revision: child.revision,
+        skills: [{ skill_id: "local-review", instructions: "Check original evidence." }] } });
+    await expect(request(f, command)).rejects.toThrow("ROOM_SKILLS_CORRUPT");
+    expect(f.rooms.get(child.room_id).revision).toBe(child.revision);
+  });
+
   it("refuses unknown stages, duplicate skill edits and corrupt retained dependencies before restart", async () => {
     const f = fixture(), child = await request(f, cloneCommand());
     const make = (body: object) => roomDefinitionCommand.parse({ action: "skills", room_id: child.room_id, key: "invalid",
