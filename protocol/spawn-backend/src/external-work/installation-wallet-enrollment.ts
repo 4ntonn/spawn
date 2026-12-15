@@ -35,7 +35,12 @@ function validateNetwork(network: AgentWalletNetwork) {
   check(network === "eip155:8453" || network === "eip155:84532", "WALLET_NETWORK_UNSUPPORTED");
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  if (value === null || typeof value !== "object") return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 function ownData(obj: unknown, key: string, code: string): unknown {
   check(isRecord(obj), code);
@@ -102,11 +107,14 @@ export class InstallationWalletEnrollments<Subject, Proof> {
 
   reserve(subject: Subject, installationId: string, request: Request): WalletEnrollment {
     return this.store.atomic(() => {
-      const { mode, network, intentId } = request;
+      check(isRecord(request), "WALLET_INVALID_INTENT");
+      const mode = ownData(request, "mode", "WALLET_INVALID_INTENT");
+      const network = ownData(request, "network", "WALLET_NETWORK_UNSUPPORTED") as AgentWalletNetwork;
+      const intentId = ownData(request, "intentId", "WALLET_INVALID_INTENT");
       const owner = this.resolve(subject, "enroll", installationId, network);
       check(validIntent(intentId) && (mode === "create" || mode === "attach" || mode === "circle-attach"),
         "WALLET_INVALID_INTENT");
-      const requested = mode === "create" ? null : normalizeWallet(request.wallet);
+      const requested = mode === "create" ? null : normalizeWallet(ownData(request, "wallet", "WALLET_INVALID_INVENTORY"));
       const original = one<WalletEnrollment>(this.store.sql,
         "SELECT * FROM agent_wallet_enrollments_v1 WHERE installationId=? AND network=? AND (epoch=? OR state <> 'revoked') ORDER BY epoch DESC LIMIT 1",
         installationId, network, owner.epoch);
