@@ -91,6 +91,26 @@ describe("Bull agreement observation", () => {
       expect(view).not.toHaveProperty("provider_status");
     }
   });
+  it("refuses an agreement expiring later than the agreed expiry duration allows", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    // Created at or before now with the agreed 72h duration, an agreement
+    // cannot expire beyond now + 72h (60s tolerance, as in the quote
+    // reader); a year-long escrow under the same terms hash is a
+    // different term, not a match.
+    const overstretched = await readBullHireObservation(
+      plan,
+      "5",
+      reply({ ...matches, expiresAt: now + 365 * 24 * 3600 }),
+    );
+    expect(overstretched.observation).toBe("terms_mismatch");
+    expect(overstretched).not.toHaveProperty("provider_status");
+    const within = await readBullHireObservation(
+      plan,
+      "5",
+      reply({ ...matches, expiresAt: now + 72 * 3600 }),
+    );
+    expect(within.observation).toBe("provider_terms_match");
+  });
   it("reports insufficient or unavailable evidence and rejects an unsafe id before fetching", async () => {
     expect(
       (

@@ -147,6 +147,14 @@ export async function readBullHireObservation(
     s.payer.toLowerCase() !== request.payer ||
     s.payee.toLowerCase() !== request.payee ||
     s.termsHash.toLowerCase() !== termsHash ||
+    // The agreed expiry duration is part of the commitment the terms hash
+    // binds, and the quote reader pins expiresAt to now + expiryHours
+    // (60s tolerance). An agreement created at or before now honouring
+    // that duration cannot expire later than now + expiryHours; a later
+    // expiry is a different escrow term, not a terms match. An earlier
+    // expiry stays a match: the agreement may have been created long
+    // before this observation (including one already released).
+    s.expiresAt > Math.floor(Date.now() / 1000) + request.expiryHours * 3600 + 60 ||
     s.conditions.length !== 1 ||
     !condition ||
     condition.index !== 0 ||
