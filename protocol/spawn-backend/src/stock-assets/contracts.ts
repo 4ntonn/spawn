@@ -236,6 +236,13 @@ const orderedTimes = (value: {
   observed_at_ms: number;
   expires_at_ms: number;
 }) => value.expires_at_ms > value.observed_at_ms;
+const multiplierMatchesObservation = (value: {
+  multiplier: StockMultiplierSchedule;
+  observed_at_ms: number;
+}) =>
+  value.multiplier.active.effective_from_ms <= value.observed_at_ms &&
+  (value.multiplier.pending === null ||
+    value.multiplier.pending.effective_from_ms > value.observed_at_ms);
 const evidenceKind = z.enum(["rpc_finalized", "synthetic_fixture"]);
 const chainObservation = {
   ...timing,
@@ -320,7 +327,11 @@ export const stockMintEvidenceSchema = z
     ...chainObservation,
   })
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    multiplierMatchesObservation,
+    "Multiplier schedule must match the observation time",
+  );
 export type StockMintEvidence = z.infer<typeof stockMintEvidenceSchema>;
 
 /** QuoteControl is conditional on the admission source, in evidence and in
@@ -399,7 +410,11 @@ const verifiedIdentityFields = {
 export const verifiedStockIdentitySchema = z
   .object(verifiedIdentityFields)
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    multiplierMatchesObservation,
+    "Multiplier schedule must match the observation time",
+  );
 export type VerifiedStockIdentity = z.infer<typeof verifiedStockIdentitySchema>;
 export const stockInstrumentSnapshotSchema = z
   .object({
@@ -408,6 +423,10 @@ export const stockInstrumentSnapshotSchema = z
   })
   .strict()
   .refine(orderedTimes)
+  .refine(
+    multiplierMatchesObservation,
+    "Multiplier schedule must match the observation time",
+  )
   .refine(
     (value) => value.pump_admission.observed_slot === value.observed_slot,
     "Mint and Pump admission must share a finalized slot",
