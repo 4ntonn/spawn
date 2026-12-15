@@ -1,6 +1,6 @@
 import {Connection} from '@solana/web3.js';
 import bs58 from 'bs58';
-import {LaunchError,requireCondition} from '../metadata.js';
+import {LaunchError,requireCondition,validateText} from '../metadata.js';
 import type {Lamports} from '../types.js';
 import type {EconomyReceiptRpc,InstructionDto} from './types.js';
 const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
@@ -46,7 +46,20 @@ function denseArray<T>(value:unknown,code:string):T[]{
 /** Reuses the host's existing configured Helius/Solana Connection. No new RPC URL, key, signing or send capability. */
 export function createEconomyRpcAdapter(connection:Connection):EconomyReceiptRpc {
  return {
-  getGenesisHash:()=>connection.getGenesisHash(),
+  // Every other answer this adapter returns is shape-checked before it
+  // reaches a caller; the genesis hash was the one passthrough, so a
+  // malformed RPC reply (a number, an object, an empty string) was
+  // served as-is by the read-only /economy/genesis route instead of
+  // failing closed. No base58 format check, matching the launch and
+  // receipt adapters, so fake fixture genesis values stay valid.
+  async getGenesisHash(){
+   const genesis=await connection.getGenesisHash();
+   // Same text standard receipt.ts applies to genesis_hash: blank,
+   // untrimmed, control-bearing, lone-surrogate and oversize answers
+   // fail closed too, not just non-string/empty ones.
+   validateText(genesis,256,'INVALID_GENESIS_HASH');
+   return genesis;
+  },
   async getSignatureStatus(signature){
    const result=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
    requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result),'INVALID_SIGNATURE_STATUS');
