@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Lydian gap U+1093A-U+1093E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1093a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lydian gap U+1093A-U+1093E")));
+});
