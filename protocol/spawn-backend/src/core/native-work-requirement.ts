@@ -20,6 +20,11 @@ export const workDecisionCapabilities = [
   "art.image_generate",
   "video.render",
 ] as const;
+// The prompt and advertised schema are rebuilt from this list on each call,
+// while the validators captured it at module load. Freezing it keeps a
+// caller that pushes a routing-only capability (art.pixel_grid) from making
+// the model an offer the validator then rejects.
+Object.freeze(workDecisionCapabilities);
 export type WorkDecisionCapability = (typeof workDecisionCapabilities)[number];
 
 // trim().min(1) alone accepts text made only of blank-rendering fillers

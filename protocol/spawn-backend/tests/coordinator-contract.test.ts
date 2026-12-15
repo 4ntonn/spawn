@@ -145,6 +145,18 @@ describe("work decision", () => {
     expect(coordinatorWorkDecisionOutput(JSON.stringify({ assessment, plan: null }), decision()).assessment).toEqual(assessment);
     expect(coordinatorStructuredOutput(JSON.stringify({ assessment, plan: null }), decision())).toEqual({ assessment, plan: null });
   });
+  it("cannot rewrite the advertised work-decision capabilities in place", () => {
+    expect(Object.isFrozen(workDecisionCapabilities)).toBe(true);
+    expect(() => {
+      (workDecisionCapabilities as unknown as string[]).push("art.pixel_grid");
+    }).toThrow();
+    expect([...workDecisionCapabilities]).toEqual([
+      "research.cited_findings",
+      "coding.diff_review",
+      "art.image_generate",
+      "video.render",
+    ]);
+  });
   it("offers the model exactly the capabilities the validator accepts", () => {
     const decision = () => coordinatorWorkDecisionContract("coding", "1000", "100");
     const advertised = coordinatorWorkDecisionJsonSchema(decision()).properties.assessment.properties.required_capabilities as {
