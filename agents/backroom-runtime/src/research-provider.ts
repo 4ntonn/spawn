@@ -123,7 +123,13 @@ export function nativeResearchProvider(authority: () => NativeResearchAuthority)
         // The binding caps this single funded call; a reply reporting more
         // output tokens than the cap cannot describe the authorized call.
         result.output_tokens <= binding.max_output_tokens &&
-        result.input_tokens <= 131_072, 'NATIVE_RESEARCH_ORIGINAL_CHANGED');
+        result.input_tokens <= 131_072 &&
+        // The binding always carries system instructions and a visible
+        // message, so a settled reply claiming the prompt cost zero input
+        // tokens cannot describe the funded call, the mirror of the settled
+        // zero-output-token refusal. Held accounting is not settled yet.
+        (result.accounting !== 'settled' || result.input_tokens > 0),
+      'NATIVE_RESEARCH_ORIGINAL_CHANGED');
       requireCondition(!signalAborted(signal), 'NATIVE_RESEARCH_ABORTED');
       requireCondition(Date.now() < binding.deadline_ms, 'NATIVE_RESEARCH_DEADLINE_EXCEEDED');
       const message: AssistantMessage = {
