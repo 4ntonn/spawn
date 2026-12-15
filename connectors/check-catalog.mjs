@@ -170,7 +170,16 @@ function canonical(v, depth = 0, seen = new Set(), budget = { remaining: MAX_CAN
     }).join(',') + '}';
   } finally { seen.delete(v); }
 }
-const equal = (a, b) => canonical(a) === canonical(b);
+// The canonical budget above bounds shared-object schema expansion; it must
+// not bound identity comparison, because room_ids/job_ids carry no count
+// limit and a legitimate large binding's canonical form exceeds it. Binding
+// values are already normalized scalars and sorted string arrays, so compare
+// them fieldwise instead.
+function sameBinding(a, b) {
+  return Object.keys(a).every(k => Array.isArray(a[k])
+    ? a[k].length === b[k].length && a[k].every((item, i) => item === b[k][i])
+    : a[k] === b[k]);
+}
 
 function binding(identity) {
   requireCondition(object(identity), 'identity_missing');
@@ -260,7 +269,7 @@ export function checkCatalog(capture, contract) {
   const contractTools = readDenseArray(rawContractTools, 'contract_invalid');
   const before = binding(readOwnData(capture, 'before', 'identity_missing'));
   const after = binding(readOwnData(capture, 'after', 'identity_missing'));
-  requireCondition(equal(before, after), 'authority_changed');
+  requireCondition(sameBinding(before, after), 'authority_changed');
   const scopes = new Set(before.scopes), tools = collect(readOwnData(capture, 'pages', 'page_bound')), expected = new Map();
   for (const tool of contractTools) {
     requireCondition(object(tool), 'contract_invalid');

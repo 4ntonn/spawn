@@ -119,6 +119,21 @@ test('matching capture is not authenticated qualification and never echoes IDs',
   assert.doesNotMatch(JSON.stringify(result), /fixture_(owner|project|bot|install|grant)/);
 });
 
+test('a large identity binding compares without the schema canonicalization budget', () => {
+  const f = fixture();
+  // room_ids/job_ids carry no count bound (only scopes do), and the capture
+  // file bound is 8 MiB: 8,000 UUID-shaped room ids are a legitimate
+  // identity, yet their canonical form exceeds the 262,144-char budget that
+  // exists to bound shared-object schema expansion.
+  const roomIds = Array.from({ length: 8000 }, (_, i) =>
+    `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  f.capture.before.room_ids = roomIds;
+  f.capture.after.room_ids = [...roomIds].reverse();
+  assert.equal(run(f).overallMatch, true);
+  f.capture.after.room_ids[0] = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  assert.throws(() => run(f), /authority_changed/);
+});
+
 test('rejects changes to each authority field, extra identity fields, and revoked/missing identity', () => {
   for (const key of ['owner_id', 'project_id', 'bot_id', 'installation_id', 'grant_id', 'grant_epoch', 'room_policy_revision', 'scopes', 'room_ids', 'job_ids', 'room_access', 'room_creation_allowed', 'home_room_id', 'client_id']) {
     const f = fixture();
