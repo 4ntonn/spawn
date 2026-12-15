@@ -80,31 +80,52 @@ function checked(t: BullSigningTerms) {
   amount(t.max_gas_cost_wei);
 }
 
+function ownData(obj: unknown, key: PropertyKey): unknown {
+  check(obj !== null && typeof obj === "object");
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    check(false);
+  }
+  check(desc !== undefined && desc.enumerable === true && "value" in desc);
+  return desc.value;
+}
+
+function snapshotFeeQuote(q: unknown): BullFeeQuote {
+  check(isObject(q));
+  return {
+    fee_wei: ownData(q, "fee_wei") as string,
+    expires_at_seconds: ownData(q, "expires_at_seconds") as number,
+    signature: ownData(q, "signature") as string,
+  };
+}
+
 function fundingCall(
   t: BullSigningTerms,
   q: BullFeeQuote,
   feeSigner: string,
   now: number,
 ) {
-  check(isObject(q));
-  const fee = amount(q.fee_wei);
+  const safeQ = snapshotFeeQuote(q);
+  const fee = amount(safeQ.fee_wei);
   check(
-    expiry(q.expires_at_seconds) > now &&
+    expiry(safeQ.expires_at_seconds) > now &&
       fee <= amount(t.max_protocol_fee_wei) &&
       fee <= 500000000000000000n &&
       typeof feeSigner === "string" &&
       addr.test(feeSigner) &&
       BigInt(feeSigner) !== 0n &&
-      typeof q.signature === "string" &&
-      /^0x[0-9a-fA-F]{130}$/.test(q.signature),
+      typeof safeQ.signature === "string" &&
+      /^0x[0-9a-fA-F]{130}$/.test(safeQ.signature),
   );
   if (t.fee_quote !== undefined) {
+    const pinnedQ = snapshotFeeQuote(t.fee_quote);
     check(
-      isObject(t.fee_quote) &&
-        typeof t.fee_quote.signature === "string" &&
-        q.fee_wei === t.fee_quote.fee_wei &&
-        q.expires_at_seconds === t.fee_quote.expires_at_seconds &&
-        q.signature.toLowerCase() === t.fee_quote.signature.toLowerCase(),
+      typeof pinnedQ.signature === "string" &&
+        safeQ.fee_wei === pinnedQ.fee_wei &&
+        safeQ.expires_at_seconds === pinnedQ.expires_at_seconds &&
+        safeQ.signature.toLowerCase() === pinnedQ.signature.toLowerCase(),
     );
   }
   const conditions = [[1, t.arbiter, "0x", 0]];
@@ -137,13 +158,13 @@ function fundingCall(
         t.terms_hash,
         conditionsHash,
         fee,
-        q.expires_at_seconds,
+        safeQ.expires_at_seconds,
       ],
     ),
   );
   let recovered: string;
   try {
-    recovered = verifyMessage(getBytes(quoteHash), q.signature);
+    recovered = verifyMessage(getBytes(quoteHash), safeQ.signature);
   } catch {
     check(false);
   }
@@ -160,7 +181,7 @@ function fundingCall(
         t.terms_hash,
         conditions,
       ],
-      [fee, q.expires_at_seconds, q.signature],
+      [fee, safeQ.expires_at_seconds, safeQ.signature],
     ]),
   };
 }
@@ -330,6 +351,23 @@ export function verifyBaseBullBuyerSignature(
   return tx.hash!;
 }
 
+function snapshotQuoteStep(step: unknown) {
+  check(isObject(step));
+  const name = ownData(step, "name");
+  const tx = ownData(step, "transaction");
+  check(isObject(tx));
+  return {
+    name,
+    transaction: {
+      chainId: ownData(tx, "chainId"),
+      from: ownData(tx, "from"),
+      to: ownData(tx, "to"),
+      value: ownData(tx, "value"),
+      data: ownData(tx, "data"),
+    },
+  };
+}
+
 /** Check the returned unsigned planner calls before either owner approves the exact expiry. */
 export function verifyBaseBullQuoteSteps(
   t: BullSigningTerms,
@@ -348,13 +386,8 @@ export function verifyBaseBullQuoteSteps(
 ) {
   checked(t);
   check(expiry(nowSeconds) < t.expires_at_seconds && Array.isArray(steps) && steps.length === 2);
-  const [approve, create] = steps;
-  check(
-    isObject(approve) &&
-      isObject(create) &&
-      isObject(approve.transaction) &&
-      isObject(create.transaction),
-  );
+  const approve = snapshotQuoteStep(ownData(steps, 0));
+  const create = snapshotQuoteStep(ownData(steps, 1));
   const a = approve.transaction,
     c = create.transaction;
   check(
