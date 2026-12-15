@@ -51,6 +51,11 @@ export const bullCoverageCatalogue = z
     );
     unique(ids);
     unique(value.native_targets.map((item) => item.room_id));
+    if (value.native_targets.some((item) => ids.includes(item.room_id)))
+      ctx.addIssue({
+        code: "custom",
+        message: "Native target room is a catalogue identity",
+      });
     const known = new Set(ids);
     for (const item of value.rooms) {
       unique(item.stages.map((s) => s.id));
