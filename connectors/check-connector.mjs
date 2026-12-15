@@ -993,9 +993,14 @@ async function main() {
   const connectorsDir = dirname(fileURLToPath(import.meta.url));
   const contractBytes = await readFile(
     new URL('../agents/mcp-contract/spawn-mcp-tools.v1.json', import.meta.url),
-    'utf8',
   );
-  const contract = JSON.parse(contractBytes);
+  // Same duplicate-key guard check-catalog.mjs applies to this contract:
+  // plain JSON.parse keeps only the last "scopes" list, so a contract
+  // naming the official scopes first and an extended list second would
+  // grant scopes here that the catalog checker refuses to read at all.
+  const contract = parseManifestJson(
+    new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(contractBytes),
+  );
   const allowedScopes = contract?.auth?.scopes;
   if (!Array.isArray(allowedScopes) || allowedScopes.length === 0) {
     throw new Error('contract_scopes_unavailable');

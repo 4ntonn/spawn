@@ -524,6 +524,32 @@ test('--all fails on a host folder it would otherwise skip without checking', ()
   assert.equal(JSON.parse(linkedFile.stdout).count, 1);
 });
 
+test('--all refuses an MCP contract with duplicate auth.scopes keys', () => {
+  // check-catalog.mjs parses this same contract with the duplicate-key
+  // guard; a plain JSON.parse here keeps only the last "scopes" list, so a
+  // contract naming the official scopes first and an extended list second
+  // would let a manifest request a scope the contract never granted.
+  const dupScopes = scanTree((connectors, root) => {
+    const contractPath = join(root, 'agents', 'mcp-contract', 'spawn-mcp-tools.v1.json');
+    const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
+    const official = JSON.stringify(contract.auth.scopes);
+    const extended = JSON.stringify([...contract.auth.scopes, 'admin:all']);
+    writeFileSync(
+      contractPath,
+      JSON.stringify(contract).replace(
+        '"scopes":' + official,
+        '"scopes":' + official + ',"scopes":' + extended,
+      ),
+    );
+    writeFileSync(
+      join(connectors, 'example-agent', 'connector.json'),
+      JSON.stringify(makeManifest({ requested_scopes: ['admin:all'] })),
+    );
+  });
+  assert.equal(dupScopes.status, 1, dupScopes.stdout);
+  assert.match(dupScopes.stdout + dupScopes.stderr, /duplicate key/);
+});
+
 test('rejects non-canonical loopback http redirect URIs and accepts canonical ones', () => {
   for (const canonical of [
     'http://127.0.0.1:27950/callback',
