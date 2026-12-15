@@ -41,7 +41,16 @@ function manifest(
   stage_instructions: Record<string, string>,
   local_capability_tags: string[],
 ): RoomSkills {
-  const payload = { skills, stage_instructions, local_capability_tags };
+  // The returned manifest becomes the room's next retained revision, so it
+  // must not alias the current one: editSkills carries unedited skill
+  // objects (and an edited skill's dependency_digests) over from the room,
+  // and a caller mutating the result would otherwise rewrite the retained
+  // skills in place and break their verified hash.
+  const payload = {
+    skills: structuredClone(skills),
+    stage_instructions: { ...stage_instructions },
+    local_capability_tags: [...local_capability_tags],
+  };
   assert(
     skills.length <= 64 &&
       Object.keys(stage_instructions).length <= 64 &&
