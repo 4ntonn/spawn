@@ -416,3 +416,77 @@ describe("bull x402 kind bounds", () => {
     await expect(readBullCapabilities(fixture.read)).resolves.toBeDefined();
   });
 });
+
+describe("bull registry label text", () => {
+  // The label pattern admits spaces, dots, underscores and hyphens, so a
+  // provider label of only those characters ("   ", "...", "---") names
+  // no chain or asset yet is published verbatim, and a padded label
+  // ("Base ") slips past the exact-match duplicate registry-name check
+  // as a second entry for the same displayed name. The assets field in
+  // the same schema already refuses blank-rendering text.
+  const withRegistry = (mutate: (registry: any) => void) => {
+    const { registry } = makeFixture();
+    const copy = structuredClone(registry) as any;
+    mutate(copy);
+    return makeFixture({ "/api/v1": copy });
+  };
+
+  it.each([
+    ["blank planned chain name", (r: any) => (r.chains[0].name = "   ")],
+    ["punctuation-only planned chain name", (r: any) => (r.chains[0].name = "...")],
+    ["padded supported chain name", (r: any) => (r.supportedChains[0].name = "Solana ")],
+    ["punctuation-only stable label", (r: any) => (r.supportedChains[0].stable = "---")],
+    ["blank gas label", (r: any) => (r.supportedChains[0].gas = " ")],
+  ])("rejects a %s", async (_name, mutate) => {
+    const fixture = withRegistry(mutate as (registry: any) => void);
+    await expect(readBullCapabilities(fixture.read)).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+
+  it("rejects a padded x402 asset symbol", async () => {
+    const fixture = makeFixture({
+      "/api/x402/supported": {
+        kinds: [
+          {
+            x402Version: 2,
+            scheme: "bull-agreement",
+            network: "eip155:8453",
+            extra: {
+              assetSymbol: " USDC",
+              asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+              assetDecimals: 6,
+              maxWindowSeconds: 604800,
+            },
+          },
+        ],
+      },
+    });
+    await expect(readBullCapabilities(fixture.read)).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+
+  it("rejects repeated internal whitespace evading the duplicate-name check", async () => {
+    const fixture = withRegistry((r: any) => {
+      r.chains = [
+        { name: "Base Sepolia", status: "planned" },
+        { name: "Base  Sepolia", status: "planned" },
+      ];
+    });
+    await expect(readBullCapabilities(fixture.read)).rejects.toMatchObject({
+      code: "BULL_CAPABILITIES_UNAVAILABLE",
+      status: 502,
+    });
+  });
+
+  it("accepts labels with internal spaces", async () => {
+    const fixture = withRegistry((r: any) => {
+      r.chains[0].name = "Base Sepolia";
+      r.supportedChains[0].stable = "USD Coin";
+    });
+    await expect(readBullCapabilities(fixture.read)).resolves.toBeDefined();
+  });
+});
