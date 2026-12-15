@@ -137,7 +137,13 @@ function snapshotSources(
   sources: readonly [BaseBullReceiptSource, BaseBullReceiptSource],
   code: string,
 ): [BaseBullReceiptSource, BaseBullReceiptSource] {
-  if (!Array.isArray(sources) || sources.length !== 2) throw new DomainError(code, 409);
+  let validArray = false;
+  try {
+    validArray = Array.isArray(sources) && sources.length === 2;
+  } catch {
+    throw new DomainError(code, 409);
+  }
+  if (!validArray) throw new DomainError(code, 409);
   const selected: BaseBullReceiptSource[] = [];
   for (const index of [0, 1] as const) {
     const entry = ownDataField(sources, index);
