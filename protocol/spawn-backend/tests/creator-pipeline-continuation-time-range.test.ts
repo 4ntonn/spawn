@@ -111,4 +111,23 @@ describe("creator continuation clock outside the Date range", () => {
     );
     expect(creatorContinuations(fakeSql([]), SCOPE, MAX_TIME_MS)).toHaveLength(1);
   });
+
+  it("refuses zero now timestamps in both creatorContinuations and recordCreatorContinuationFailure", () => {
+    const writes: unknown[][] = [];
+    expect(() => creatorContinuations(fakeSql([]), SCOPE, 0)).toThrow(
+      expect.objectContaining({ code: "CREATOR_CONTINUATION_TIME", status: 500 }),
+    );
+    expect(() =>
+      recordCreatorContinuationFailure(
+        fakeSql(writes),
+        SCOPE,
+        CONTINUATION,
+        { code: "TEMPORARY" },
+        0,
+      ),
+    ).toThrow(
+      expect.objectContaining({ code: "CREATOR_CONTINUATION_TIME", status: 500 }),
+    );
+    expect(writes).toEqual([]);
+  });
 });

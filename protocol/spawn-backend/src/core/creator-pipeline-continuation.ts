@@ -81,7 +81,7 @@ export function creatorContinuations(
 ): CreatorContinuation[] {
   if (!exists(sql)) return [];
   assert(
-    Number.isSafeInteger(now) && now >= 0 && now <= MAX_TIME_MS,
+    Number.isSafeInteger(now) && now > 0 && now <= MAX_TIME_MS,
     "CREATOR_CONTINUATION_TIME",
     500,
   );
@@ -155,7 +155,7 @@ export function recordCreatorContinuationFailure(
   now: number,
 ) {
   assert(
-    Number.isSafeInteger(now) && now >= 0 && now <= MAX_TIME_MS,
+    Number.isSafeInteger(now) && now > 0 && now <= MAX_TIME_MS,
     "CREATOR_CONTINUATION_TIME",
     500,
   );
