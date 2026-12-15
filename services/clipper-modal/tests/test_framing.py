@@ -1,7 +1,9 @@
 """Bounded framing regression checks; real tracking additionally needs GPU-image qualification."""
 import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -165,6 +167,37 @@ class FramingContractTest(unittest.TestCase):
             self.assertIs(modules["reframe_v2"]._analyze_trajectory, original_analysis)
             self.assertIs(modules["reframe_v2"].dedupe_sendcmd_lines, original_analysis)
             self.assertIs(modules["main"].SmoothedCameraman, object)
+
+    def test_auto_restores_environment_and_sys_path_after_render(self):
+        import types
+        from spawn_clipper.framing import reframe_clip
+        def render(_source, output, _aspect, **kwargs):
+            self.assertEqual(os.environ["AUTO_LAYOUT"], "0")
+            self.assertEqual(os.environ["REFRAME_ENGINE"], "v2")
+            Path(output).write_bytes(b"fixture")
+        modules = {name: types.SimpleNamespace(ENABLED=True, SHADOW=True, CUT_MODE=True)
+            for name in ("main", "screencast_layout", "split_layout", "active_speaker", "layout_picker")}
+        modules["main"].SmoothedCameraman = object
+        original_analysis = lambda *args: []
+        modules["reframe_v2"] = types.SimpleNamespace(render=render, SPARSE_TRAJECTORY=True, GENERAL_CONTENT_HEIGHT_RATIO=.42, _analyze_trajectory=original_analysis, dedupe_sendcmd_lines=original_analysis)
+        with tempfile.TemporaryDirectory() as d, patch.dict("sys.modules", modules), \
+                patch("spawn_clipper.framing.assert_core_checkout"), \
+                patch.dict(os.environ, {"AUTO_LAYOUT": "1"}, clear=False):
+            os.environ.pop("REFRAME_ENGINE", None)
+            self.assertEqual(reframe_clip(Path(d)/"input", Path(d)/"output", d), "scene_aware_auto")
+            self.assertNotIn(d, sys.path)
+            self.assertEqual(os.environ["AUTO_LAYOUT"], "1")
+            self.assertNotIn("REFRAME_ENGINE", os.environ)
+
+    def test_auto_falls_back_when_another_core_is_already_loaded(self):
+        import types
+        from spawn_clipper.framing import reframe_clip
+        modules = {"main": types.SimpleNamespace(__file__="/elsewhere/core/main.py")}
+        with tempfile.TemporaryDirectory() as d, patch.dict("sys.modules", modules), \
+                patch("spawn_clipper.framing.assert_core_checkout"), \
+                patch("spawn_clipper.framing._whole_frame") as whole:
+            self.assertEqual(reframe_clip(Path(d)/"input", Path(d)/"output", d), "whole_frame_fallback")
+            whole.assert_called_once()
 
     def test_camera_safety_preserves_accepted_face_and_ignores_unconfirmed_jump(self):
         from spawn_clipper.framing import _face_safe_camera

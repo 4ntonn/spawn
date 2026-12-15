@@ -196,12 +196,29 @@ def reframe_clip(source: Path, output: Path, core_root: str, mode: str = "auto")
         print("SPAWN framing fallback: PolicyError; preserving whole frame", flush=True)
         _whole_frame(source, output)
         return "whole_frame_fallback"
+    # The engine modules are imported by bare name, so once a core checkout
+    # has been loaded in this process a later call naming a different
+    # checkout would silently reuse the first core's code while asserting
+    # the second. Refuse that mismatch with the honest whole-frame fallback
+    # instead of rendering with an unasserted engine.
+    loaded_main = sys.modules.get("main")
+    loaded_file = getattr(loaded_main, "__file__", None)
+    if loaded_file and Path(loaded_file).resolve().parent != Path(core_root).resolve():
+        print("SPAWN framing fallback: core already loaded from another checkout; preserving whole frame", flush=True)
+        _whole_frame(source, output)
+        return "whole_frame_fallback"
     inserted = core_root not in sys.path
     if inserted:
         sys.path.insert(0, core_root)
     # Set BEFORE imports and override cached module flags too. A rendering job
     # must never acquire a direct-provider path from deployment environment.
-    for key in ("AUTO_LAYOUT", "SCREENCAST_LAYOUT", "SPLIT_LAYOUT", "SPEAKER_SIGNAL", "SPEAKER_CUT"):
+    # The overrides are scoped to this call: leaving them (and the core
+    # checkout on sys.path, where its bare `main` module shadows any other)
+    # behind would silently reconfigure every later job in this process.
+    env_keys = ("AUTO_LAYOUT", "SCREENCAST_LAYOUT", "SPLIT_LAYOUT", "SPEAKER_SIGNAL", "SPEAKER_CUT",
+                "REFRAME_ENGINE", "GENERAL_CONTENT_HEIGHT_RATIO")
+    previous_env = {key: os.environ.get(key) for key in env_keys}
+    for key in env_keys[:5]:
         os.environ[key] = "0"
     os.environ["REFRAME_ENGINE"] = "v2"
     os.environ["GENERAL_CONTENT_HEIGHT_RATIO"] = "0"
@@ -247,8 +264,14 @@ def reframe_clip(source: Path, output: Path, core_root: str, mode: str = "auto")
     except Exception as error:
         # Full-frame is an honest safe fallback; log the cause, not a false
         # successful tracking claim. Do not log signed source URLs or secrets.
-        if inserted and core_root in sys.path:
-            sys.path.remove(core_root)
         print(f"SPAWN framing fallback: {type(error).__name__}; preserving whole frame", flush=True)
         _whole_frame(source, output)
         return "whole_frame_fallback"
+    finally:
+        for key, value in previous_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        if inserted and core_root in sys.path:
+            sys.path.remove(core_root)
