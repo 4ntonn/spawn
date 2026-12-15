@@ -1,5 +1,5 @@
 import { Connection,Message,PublicKey,VersionedTransaction } from '@solana/web3.js';
-import { LaunchError,requireCondition } from './metadata.js';
+import { LaunchError,requireCondition,validateText } from './metadata.js';
 import type { LaunchRpc,ReceiptRpc,Lamports,SimulationQuote } from './types.js';
 // instanceof Uint8Array fails for bytes from another JavaScript realm
 // (node:vm, a worker, an iframe); the intrinsic @@toStringTag getter does
@@ -24,8 +24,19 @@ const BASE64_PATTERN=/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{
 const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 /** Adapt an existing configured RPC connection. This wrapper exposes no signing, transport or wallet methods. */
 export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc;receipt:ReceiptRpc}{
+  // The declared contract is Promise<string>; a malformed RPC answer must not
+  // reach callers dressed as a genesis hash. No base58 format check, so fake
+  // genesis values in fixtures stay valid.
+  const genesisHash=async():Promise<string>=>{
+    const value=await connection.getGenesisHash();
+    // Same text standard receipt.ts applies to genesis_hash: blank,
+    // untrimmed, control-bearing, lone-surrogate and oversize answers
+    // fail closed too, not just non-string/empty ones.
+    validateText(value,256,'INVALID_GENESIS_HASH');
+    return value;
+  };
   const launch:LaunchRpc={
-    getGenesisHash:()=>connection.getGenesisHash(),
+    getGenesisHash:genesisHash,
     getProgramAccount:async program=>{
       const account=await connection.getAccountInfo(new PublicKey(program),'confirmed');
       if(account===null||account===undefined)return null;
@@ -42,7 +53,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
       requireCondition(typeof blockhash==='string'&&blockhash.length>0&&Number.isSafeInteger(lastValidBlockHeight)&&lastValidBlockHeight>=0,'INVALID_BLOCKHASH_RESPONSE');
       return {blockhash,last_valid_block_height:lastValidBlockHeight};
     },
-    getBlockHeight:()=>connection.getBlockHeight('confirmed'),
+    getBlockHeight:async()=>safeSlot(await connection.getBlockHeight('confirmed'),'INVALID_BLOCK_HEIGHT'),
     getFeeForMessage:async bytes=>{
       requireCondition(typeof bytes==='string'&&bytes.length>0&&BASE64_PATTERN.test(bytes),'INVALID_MESSAGE_BASE64');
       const rawBytes=Buffer.from(bytes,'base64');
@@ -114,7 +125,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
     }
   };
   const receipt:ReceiptRpc={
-    getGenesisHash:()=>connection.getGenesisHash(),
+    getGenesisHash:genesisHash,
     async getSignatureStatus(signature){
       const result=await connection.getSignatureStatuses([signature],{searchTransactionHistory:true});
       requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result),'INVALID_SIGNATURE_STATUS');
