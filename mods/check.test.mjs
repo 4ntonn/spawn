@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Transport and Map Symbols gap U+1F6D9-U+1F6DB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f6d9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Transport and Map Symbols gap U+1F6D9-U+1F6DB")));
+});
