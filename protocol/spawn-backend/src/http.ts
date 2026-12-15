@@ -1,4 +1,5 @@
-import { DomainError, id, bytes, publicErrorFields } from "./common";
+import { DomainError, id, publicErrorFields } from "./common";
+import { boundedBytes, isJsonMediaType } from "./external-work/request-body";
 export function success(
   data: unknown,
   status = 200,
@@ -28,13 +29,24 @@ export function failure(e: unknown): Response {
   );
 }
 export async function jsonBody(request: Request): Promise<unknown> {
-  if (!request.headers.get("content-type")?.startsWith("application/json"))
+  if (!isJsonMediaType(request.headers.get("content-type")))
     throw new DomainError("JSON_REQUIRED", 415);
-  const b = await request.text();
-  if (bytes(b) > 131072) throw new DomainError("BODY_TOO_LARGE", 413);
   try {
-    return JSON.parse(b);
-  } catch {
+    // Read through the bounded reader the rest of the backend uses: the cap
+    // trips while streaming instead of after request.text() has already
+    // materialised an unbounded body, and strict UTF-8 decoding refuses
+    // bytes that text() would silently repair with U+FFFD inside a string.
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        await boundedBytes(request, 131072),
+      ),
+    );
+  } catch (cause) {
+    if (cause instanceof DomainError) {
+      if (cause.code === "EXTERNAL_BODY_TOO_LARGE")
+        throw new DomainError("BODY_TOO_LARGE", 413);
+      throw cause;
+    }
     throw new DomainError("INVALID_JSON", 400);
   }
 }
