@@ -109,6 +109,37 @@ describe("expired export of an approved, linked post", () => {
       post("partially_published", "published", "cancelled", { x: { remote_id: "1" } })],
     ["cancelled status with a target still queued", post("cancelled", "cancelled", "queued")],
     ["an unknown status", post("archived", "cancelled", "cancelled")],
+    // The journal's qualifiedPost() refuses a post whose targets carry no
+    // distinct identity or an unknown platform; such a malformed publisher
+    // reply must not confer deletion authority here either.
+    ["published with both targets carrying one target id", {
+      id: "post_1", status: "published", version: 3, publish_at: "",
+      targets: [
+        target("target_1", "acct-x", "x", "published", { remote_id: "1" }),
+        target("target_1", "acct-ig", "instagram", "published", { remote_id: "2" }),
+      ],
+    }],
+    ["published with a target carrying no id", {
+      id: "post_1", status: "published", version: 3, publish_at: "",
+      targets: [
+        target("target_1", "acct-x", "x", "published", { remote_id: "1" }),
+        { account_id: "acct-ig", platform: "instagram", status: "published", remote_id: "2" } as never,
+      ],
+    }],
+    ["published with a target on an unknown platform", {
+      id: "post_1", status: "published", version: 3, publish_at: "",
+      targets: [
+        target("target_1", "acct-x", "myspace", "published", { remote_id: "1" }),
+        target("target_2", "acct-ig", "instagram", "published", { remote_id: "2" }),
+      ],
+    }],
+    ["cancelled with both targets carrying one target id", {
+      id: "post_1", status: "cancelled", version: 3, publish_at: "",
+      targets: [
+        target("target_1", "acct-x", "x", "cancelled"),
+        target("target_1", "acct-ig", "instagram", "cancelled"),
+      ],
+    }],
   ];
   // A blank-rendering-only remote_id names no published post a reader can
   // see, so it is not evidence the publisher is finished with the export.

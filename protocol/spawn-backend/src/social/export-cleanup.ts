@@ -379,13 +379,21 @@ function finished(review: SocialReview, post: PublisherPost): boolean {
   )
     return false;
   const accounts = review.targets.map((target) => target.account_id);
+  // A target the journal's qualifiedPost() would refuse to record — no
+  // distinct target identity, or a platform outside the publisher's set —
+  // is a malformed publisher reply, and confers no deletion authority.
   return (
     accounts.every(identity) &&
     new Set(accounts).size === accounts.length &&
-    new Set(post.targets.map((target) => target.account_id)).size ===
+    new Set(post.targets.map((target) => target?.id)).size ===
+      accounts.length &&
+    new Set(post.targets.map((target) => target?.account_id)).size ===
       accounts.length &&
     post.targets.every(
       (target) =>
+        target &&
+        identity(target.id) &&
+        ["x", "instagram", "tiktok"].includes(target.platform) &&
         accounts.includes(target.account_id) &&
         (cancelled
           ? target.status === "cancelled"
