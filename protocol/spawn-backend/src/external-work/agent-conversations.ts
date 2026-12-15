@@ -1016,7 +1016,48 @@ export class AgentConversationStore {
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new DomainError("CONVERSATION_CORRUPT", 500);
     }
-    return parsed as Stored;
+    const conversation = parsed as Stored;
+    const messageIds = new Set<string>();
+    const agreementIds = new Set<string>();
+    assert(
+      Array.isArray(conversation.messages) &&
+        Array.isArray(conversation.agreements) &&
+        Number.isSafeInteger(conversation.created_at_ms) &&
+        Number.isSafeInteger(conversation.updated_at_ms) &&
+        conversation.updated_at_ms >= conversation.created_at_ms &&
+        conversation.messages.every((message, index) => {
+          if (
+            message === null ||
+            typeof message !== "object" ||
+            message.seq !== index + 1 ||
+            typeof message.message_id !== "string" ||
+            !message.message_id ||
+            messageIds.has(message.message_id)
+          )
+            return false;
+          messageIds.add(message.message_id);
+          return true;
+        }) &&
+        conversation.agreements.every((agreement) => {
+          if (
+            agreement === null ||
+            typeof agreement !== "object" ||
+            typeof agreement.installation_id !== "string" ||
+            !agreement.installation_id ||
+            agreementIds.has(agreement.installation_id)
+          )
+            return false;
+          agreementIds.add(agreement.installation_id);
+          return true;
+        }) &&
+        (conversation.draft === null ||
+          (typeof conversation.draft === "object" &&
+            conversation.draft.conversation_id ===
+              conversation.conversation_id)),
+      "CONVERSATION_CORRUPT",
+      500,
+    );
+    return conversation;
   }
 
   private load(conversationId: string): Stored | null {
