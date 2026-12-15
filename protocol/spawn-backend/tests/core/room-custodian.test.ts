@@ -12,6 +12,7 @@ import {
 } from "../../src/core/portfolio-ledger";
 import {
   custodianDirectory,
+  custodianManifest,
   custodianQuestion,
   custodianView,
 } from "../../src/core/room-custodian";
@@ -193,6 +194,24 @@ describe("Portfolio publication", () => {
     expect(rows(db, "SELECT name FROM sqlite_master")).toEqual([]);
   });
 });
+
+describe("Custodian manifest cache isolation", () => {
+  it("mutating a returned manifest does not rewrite the cached catalogue", () => {
+    const first = custodianManifest(video.manifest_sha256)!;
+    const originalName = first.custodian.name;
+    const originalTitle = first.services[0].title;
+    first.custodian.name = "mutated";
+    first.services[0].title = "mutated";
+    first.room_id = "MUTATED-00";
+    const second = custodianManifest(video.manifest_sha256)!;
+    expect(second).not.toBe(first);
+    expect(second.room_id).toBe(video.room_id);
+    expect(second.custodian.name).toBe(originalName);
+    expect(second.services[0].title).toBe(originalTitle);
+    expect(custodianManifest("0".repeat(64))).toBeUndefined();
+  });
+});
+
 describe("Custodian grounding", () => {
   const id = entry().room_id;
   const snapshot = {

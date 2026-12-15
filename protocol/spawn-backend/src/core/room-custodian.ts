@@ -25,7 +25,14 @@ function catalogueSource() {
 }
 
 export function custodianManifest(digest: string) {
-  return catalogueSource().manifests.find((m) => m.manifest_sha256 === digest);
+  // The parsed catalogue is cached for the isolate's lifetime, so hand out
+  // a copy: a caller mutating the returned manifest must not rewrite the
+  // verified catalogue every later reader sees (seededCapability and
+  // resolveForkManifest already clone for the same reason).
+  const manifest = catalogueSource().manifests.find(
+    (m) => m.manifest_sha256 === digest,
+  );
+  return manifest ? structuredClone(manifest) : undefined;
 }
 
 export const custodianRoomId = z
@@ -226,11 +233,15 @@ export function deliveryManifest(
     seller.project_id,
   );
   const room: RoomWorkspace | undefined = row && JSON.parse(row.body);
-  return room?.room_id === roomId &&
+  const manifest =
+    room?.room_id === roomId &&
     !room.privacy &&
     (!requirePublic || room.visibility === "public")
-    ? workspaceManifest(sql, seller, room)
-    : null;
+      ? workspaceManifest(sql, seller, room)
+      : null;
+  // Same cached-catalogue copy as custodianManifest: the manifest a caller
+  // receives must not alias the isolate's verified catalogue.
+  return manifest ? structuredClone(manifest) : null;
 }
 
 export function workspaceCustodian(
