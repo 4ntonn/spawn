@@ -76,9 +76,36 @@ def _assert_render_output(path: Path, expected_ms: int) -> None:
             for stream in document["streams"]
             if stream.get("codec_type") == "video"
         ]
+        # The reviewed range is the whole authority for this upload, so
+        # an output running past it carries source the owner never
+        # chose: the auto/contain second encode takes the reframed
+        # file whole (no -t), and an audio track can outlive the
+        # picture. The too-short check below needs its mirror, holding
+        # every reported duration -- each stream and the format
+        # duration already probed above -- to the same 250 ms
+        # tolerance frame/AAC padding gets on the short side.
+        reported = [
+            float(stream["duration"]) * 1000
+            for stream in document["streams"]
+        ]
+        format_duration = document.get("format", {}).get("duration")
+        if format_duration is not None:
+            reported.append(float(format_duration) * 1000)
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, KeyError, AttributeError) as error:
         raise PolicyError("RENDER_FAILED") from error
-    if probe.returncode != 0 or len(durations) != 1 or not math.isfinite(durations[0]) or durations[0] <= 0 or durations[0] < expected_ms - 250:
+    if (
+        probe.returncode != 0
+        or len(durations) != 1
+        or not math.isfinite(durations[0])
+        or durations[0] <= 0
+        or durations[0] < expected_ms - 250
+        or any(
+            not math.isfinite(duration)
+            or duration <= 0
+            or duration > expected_ms + 250
+            for duration in reported
+        )
+    ):
         raise PolicyError("RENDER_FAILED")
 
 

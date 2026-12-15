@@ -31,6 +31,39 @@ class RenderProbeFailureTests(unittest.TestCase):
                 _assert_render_output(Path("clip.mp4"),1000)
             self.assertEqual(caught.exception.code,"RENDER_FAILED")
 
+    def test_overlong_render_is_refused(self):
+        # The reviewed range is the whole authority for the upload: a
+        # video, audio track or container running past it carries
+        # source the owner never chose, so it is refused like a short
+        # render instead of being uploaded as the chosen clip.
+        documents = [
+            {"streams": [{"codec_type": "video", "duration": "10"}]},
+            {"streams": [{"codec_type": "video", "duration": "1"},
+                         {"codec_type": "audio", "duration": "10"}]},
+            {"format": {"duration": "10"},
+             "streams": [{"codec_type": "video", "duration": "1"}]},
+            {"streams": [{"codec_type": "video", "duration": "1"},
+                         {"codec_type": "audio", "duration": "NaN"}]},
+        ]
+        for document in documents:
+            result = SimpleNamespace(stdout=json.dumps(document), returncode=0)
+            with self.subTest(document=document), mock.patch.object(runner.subprocess, "run", return_value=result):
+                with self.assertRaises(PolicyError) as caught:
+                    _assert_render_output(Path("clip.mp4"), 1000)
+                self.assertEqual(caught.exception.code, "RENDER_FAILED")
+
+    def test_render_within_padding_tolerance_passes(self):
+        # Frame/AAC padding past the range end, inside the same 250 ms
+        # tolerance the short side gets, is still the chosen clip.
+        document = {
+            "format": {"duration": "1.24"},
+            "streams": [{"codec_type": "video", "duration": "1.2"},
+                        {"codec_type": "audio", "duration": "1.24"}],
+        }
+        result = SimpleNamespace(stdout=json.dumps(document), returncode=0)
+        with mock.patch.object(runner.subprocess, "run", return_value=result):
+            self.assertIsNone(_assert_render_output(Path("clip.mp4"), 1000))
+
     def test_short_render_is_never_uploaded(self):
         job={"job_id":"short-render","source_get_url":"https://example.com/source","source_bytes":1,"source_sha256":"0"*64,
              "clips":[{"in_ms":0,"out_ms":1000,"put_url":"https://example.com/output"}]}
