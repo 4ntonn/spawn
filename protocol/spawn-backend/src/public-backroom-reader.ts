@@ -21,6 +21,37 @@ import type {
 
 const unavailable = () =>
   new DomainError("PUBLIC_BACKROOM_UNAVAILABLE", 503, true);
+// The directory envelope is a small JSON object. Read it under the same
+// 2 MiB bound the publisher client uses instead of response.json(), which
+// buffers the whole body before the envelope schema ever runs, so a broken
+// or hostile directory object cannot make this reader hold an unbounded
+// body in memory inside the timeout window.
+const MAX_RPC_RESPONSE_BYTES = 2 * 1024 * 1024;
+async function boundedRpcJson(response: Response): Promise<unknown> {
+  if (!response.body) throw unavailable();
+  const reader = response.body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const item = await reader.read();
+      if (item.done) break;
+      size += item.value.byteLength;
+      // The byte cap alone never trips on empty chunks; bound those too.
+      if (size > MAX_RPC_RESPONSE_BYTES || parts.length >= 65_536) {
+        await reader.cancel().catch(() => {});
+        throw unavailable();
+      }
+      parts.push(item.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
 const envelope = z
   .object({ data: z.unknown(), request_id: publicBackroomId })
   .strict();
@@ -90,7 +121,7 @@ export async function publicBackroomRpc(
             signal: controller.signal,
           });
         if (!response.ok) throw unavailable();
-        const body = envelope.parse(await response.json());
+        const body = envelope.parse(await boundedRpcJson(response));
         return body.data;
       })(),
       new Promise<never>((_, reject) => {
