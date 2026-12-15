@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   assert,
   bytes,
+  hasVisibleText,
   hash,
   id,
   noSecrets,
@@ -21,16 +22,23 @@ const service = z
   .max(160)
   .regex(/^[a-z0-9][a-z0-9._-]*(?![\s\S])/);
 const reference = z.string().regex(/^inquiry_[a-f0-9]{32}$/);
+// The brief is the inquiry the target room reads, so trim() is not enough:
+// a brief of only zero-width/Braille-blank characters delivered a blank
+// inquiry into the inbox, and embedded bidi overrides, C1 controls or a
+// lone surrogate spoof or corrupt the text that is shown. Refuse those
+// like the other display-text fields; tab/newline and ZWNJ/ZWJ shaping
+// inside visible text stay allowed.
 const brief = z
   .string()
   .min(1)
   .max(2048)
   .refine(
     (s) =>
-      s.trim().length > 0 &&
+      hasVisibleText(s) &&
+        !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s) &&
       bytes(s) <= 4096 &&
       noSecrets(s) &&
-      !/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/.test(s),
+      !/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]|\udb40[\udc00-\udc7f\udd00-\uddef]/.test(s),
   );
 const admission = z.strictObject({
   expected_revision: revision,
