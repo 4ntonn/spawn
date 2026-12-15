@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, noSecrets } from "../common";
+import { assert, bytes, hasVisibleLabel, noSecrets } from "../common";
 import type { RoomWorkspace } from "../room-contracts";
 import { sha256Hex, skillDependencyDigests, type BackroomManifest } from "./platform-room-seed-manifest";
 import type { ForkDependencies } from "./room-fork-manifest";
@@ -8,7 +8,11 @@ const identifier = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,95}$/)
   .refine(noSecrets);
-const instruction = z.string().min(1).max(4096).regex(/\S/).refine(noSecrets);
+// \S alone admits instructions made only of blank-rendering characters
+// (zero-width/format controls, the braille blank, a lone combining mark),
+// which display as nothing in the room definition. Require a visible base,
+// as the shared label rule does; marks on visible text stay allowed.
+const instruction = z.string().min(1).max(4096).refine(hasVisibleLabel).refine(noSecrets);
 const skillEdit = z.strictObject({ skill_id: identifier, instructions: instruction });
 export const roomSkillsBody = z
   .strictObject({
