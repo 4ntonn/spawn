@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Geometric Shapes Extended gap U+1F7DA-U+1F7DF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f7da}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Geometric Shapes Extended gap U+1F7DA-U+1F7DF")));
+});
