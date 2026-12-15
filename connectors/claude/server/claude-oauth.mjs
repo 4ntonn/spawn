@@ -842,6 +842,23 @@ export function createClaudeOAuth(config = {}) {
     if (resource != null && !isAcceptedResource(resource)) {
       throw new OAuthError("invalid_target", "resource is not this MCP server");
     }
+    // The scope ceiling authorize enforces must hold here too: a refresh
+    // (RFC 6749 section 6) naming scopes outside the client's ceiling --
+    // markets, bull, commission -- is refused with invalid_scope, as the
+    // README promises without qualifying which endpoint. Narrowing
+    // against the original grant stays the host's job; an absent scope
+    // keeps the grant's scopes, a present-but-empty one declares nothing.
+    const scopeParam = params.get("scope");
+    if (scopeParam != null) {
+      const requested = parseScope(scopeParam);
+      if (requested.length === 0) {
+        throw new OAuthError("invalid_scope", "scope declares no scopes");
+      }
+      const outside = requested.filter((s) => !client.scopes.includes(s));
+      if (outside.length > 0) {
+        throw new OAuthError("invalid_scope", `Scopes not available to this client: ${outside.join(" ")}`);
+      }
+    }
     return client;
   }
 

@@ -849,6 +849,16 @@ test("token endpoint: CIMD clients are public, need a verifier and a matching re
   }
   await rejects(oauth.validateTokenClient({ ...base, grant_type: "client_credentials" }), "unauthorized_client");
   await rejects(oauth.validateTokenClient({ ...base, resource: "https://elsewhere.example" }), "invalid_target");
+  // The scope ceiling authorize enforces (README: markets, bull and
+  // commission scopes are refused with invalid_scope) must also hold at
+  // the token endpoint: a refresh naming an out-of-ceiling scope, an
+  // empty scope declaration, or a tab-joined token must not pass the
+  // gate the host relies on before checking the refresh token.
+  const refresh = { client_id: HOSTED_ID, grant_type: "refresh_token", refresh_token: "r" };
+  await rejects(oauth.validateTokenClient({ ...refresh, scope: "markets:read" }), "invalid_scope");
+  await rejects(oauth.validateTokenClient({ ...refresh, scope: "" }), "invalid_scope");
+  await rejects(oauth.validateTokenClient({ ...refresh, scope: "jobs:read_open\tmarkets:read" }), "invalid_scope");
+  assert.equal((await oauth.validateTokenClient({ ...refresh, scope: "jobs:read_open" })).clientId, HOSTED_ID);
 });
 
 test("a CIMD client without refresh_token can't refresh", async () => {
