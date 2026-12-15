@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Caucasian Albanian gap U+10564-U+1056E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10564}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Caucasian Albanian gap U+10564-U+1056E")));
+});
