@@ -273,7 +273,12 @@ def check_platform_info(info: dict, max_duration_ms: int) -> None:
             raise PolicyError("IMPORT_TOO_LONG") from None
         if not finite:
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
-        if duration * 1000 > max_duration_ms:
+        # Compare as a decimal: 2.007 * 1000 is 2007.0000000000002 in binary float.
+        decimal_duration = Decimal(str(duration))
+        with localcontext() as context:
+            context.prec = max(28, len(decimal_duration.as_tuple().digits) + 4)
+            over_cap = decimal_duration * 1000 > max_duration_ms
+        if over_cap:
             raise PolicyError("IMPORT_TOO_LONG")
 
 
