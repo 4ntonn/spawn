@@ -32,7 +32,14 @@ const video = {
   role_id: null,
   reference_artifact_id: null,
 } as const;
-export const CREATOR_PRESETS = [
+function deepFreeze<T>(value: T, seen = new Set<object>()): T {
+  if (value === null || typeof value !== "object" || seen.has(value)) return value;
+  seen.add(value);
+  for (const nested of Object.values(value)) deepFreeze(nested, seen);
+  return Object.freeze(value);
+}
+
+export const CREATOR_PRESETS = deepFreeze([
   {
     id: "clip-one",
     name: "Clip one",
@@ -133,7 +140,7 @@ export const CREATOR_PRESETS = [
   description: string;
   family: "clipping" | "video";
   definition: CreatorDefinition;
-}[];
+}[]);
 export function creatorPreset(id: string): CreatorDefinition {
   const preset = CREATOR_PRESETS.find((p) => p.id === id);
   if (!preset) throw new Error("Unknown creator template");
