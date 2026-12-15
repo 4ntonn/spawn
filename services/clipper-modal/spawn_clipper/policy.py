@@ -542,7 +542,9 @@ def _split_long_segments(segments: list[dict], duration_ms: int):
             seg_end <= seg_start
             or seg_start < 0
             or seg_end > duration_ms
-            or not str(segment.get("text") or "").strip()
+            or not has_visible_text(str(segment.get("text") or "").strip())
+            or _caption_text_invalid(str(segment.get("text") or ""))
+            or not _utf8_text(str(segment.get("text") or ""))
         ):
             continue
         if seg_end - seg_start <= MAX_CLIP_MS:
@@ -595,7 +597,7 @@ def windows_from_transcript(
             # ValueError here; one malformed segment must not abort planning.
             continue
         text = str(segment.get("text") or "").strip()
-        if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not text:
+        if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not has_visible_text(text) or _caption_text_invalid(text) or not _utf8_text(text):
             continue
         if seg_end <= covered_until:
             # The segment's speech lies entirely inside a clip already
