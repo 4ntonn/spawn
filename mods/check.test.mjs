@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Nabataean gap U+1089F-U+108A6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1089f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Nabataean gap U+1089F-U+108A6")));
+});
