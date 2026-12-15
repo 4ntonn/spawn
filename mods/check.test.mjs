@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Playing Cards gap U+1F0C0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f0c0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Playing Cards gap U+1F0C0")));
+});
