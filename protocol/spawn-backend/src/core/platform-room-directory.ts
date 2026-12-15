@@ -156,12 +156,22 @@ export class PlatformRoomDirectoryStore {
     };
   }
   list(): PlatformRoomSeedProjection[] {
-    if (!this.configured?.publish_catalogue) return [];
-    return rows<{ body: string; projection_hash: string }>(
+    const configured = this.configured;
+    if (!configured?.publish_catalogue) return [];
+    const packet = configured.packet;
+    const seenSeeds = new Set<string>();
+    const seenRooms = new Set<string>();
+    return rows<{
+      identity_key: string;
+      room_id: string;
+      publication_id: string;
+      body: string;
+      projection_hash: string;
+    }>(
       this.sql,
-      "SELECT body,projection_hash FROM platform_room_directory WHERE namespace=? AND owner_hash=? ORDER BY rowid LIMIT 6",
-      this.configured.packet.catalogue_id,
-      hash(this.configured.operator),
+      "SELECT identity_key,room_id,publication_id,body,projection_hash FROM platform_room_directory WHERE namespace=? AND owner_hash=? ORDER BY rowid LIMIT 6",
+      packet.catalogue_id,
+      hash(configured.operator),
     ).map((row) => {
       const parsed = projectionSchema.safeParse(JSON.parse(row.body));
       assert(
@@ -169,7 +179,41 @@ export class PlatformRoomDirectoryStore {
         "PLATFORM_DIRECTORY_CORRUPT",
         500,
       );
-      return parsed.data as PlatformRoomSeedProjection;
+      const projection = parsed.data;
+      const provenance = projection.provenance;
+      const entry = packet.templates.find(
+        (candidate) => candidate.seed_id === provenance.seed_id,
+      );
+      assert(
+        entry &&
+          row.identity_key === provenance.seed_id &&
+          row.room_id === projection.room_id &&
+          !seenSeeds.has(provenance.seed_id) &&
+          !seenRooms.has(projection.room_id) &&
+          provenance.catalogue_id === packet.catalogue_id &&
+          provenance.catalogue_version === packet.catalogue_version &&
+          provenance.template_version === entry.template_version &&
+          provenance.manifest_digest === packet.manifest_digest &&
+          provenance.plan_digest === packet.plan.digest &&
+          provenance.source_artifact_sha256 ===
+            configured.source_artifact_sha256 &&
+          projection.name === entry.name &&
+          projection.description === entry.description &&
+          projection.kind === entry.kind &&
+          row.publication_id ===
+            hash({
+              domain: "spawn.platform-room-seed-publication.v1",
+              owner: configured.operator.owner_id,
+              project: configured.operator.project_id,
+              plan_digest: packet.plan.digest,
+              seed_id: entry.seed_id,
+            }),
+        "PLATFORM_DIRECTORY_CORRUPT",
+        500,
+      );
+      seenSeeds.add(provenance.seed_id);
+      seenRooms.add(projection.room_id);
+      return projection as PlatformRoomSeedProjection;
     });
   }
 }
