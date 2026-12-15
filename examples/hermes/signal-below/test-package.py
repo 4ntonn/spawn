@@ -51,9 +51,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert arp.read_bytes()==receipt_bytes
     # Checked-in build/test inputs must refuse as --output even when
     # candidate mode is given custom art/receipt inputs.
-    for name in ("CONTROLS.txt","test.mjs","test-runtime.mjs","package.json",
-                 "fixture-art.json","fixture-art-receipt.json",
-                 "fixture-qa-receipt.json"):
+    for name in ("CONTROLS.txt","README.md","VERIFICATION.md","test.mjs",
+                 "test-runtime.mjs","test-package.py","package.json",
+                 "package-lock.json","fixture-art.json",
+                 "fixture-art-receipt.json","fixture-qa-receipt.json"):
         refused=subprocess.run(["python3",str(root/"build.py"),"--mode","candidate",
             "--art",str(arp),"--art-receipt",str(arp),"--qa-receipt",str(qrp),
             "--output",str(root/name)],capture_output=True,text=True)

@@ -124,7 +124,7 @@ def refuse_output_overwrite(output, inputs):
     # run, the same loss the Bull atlas export refuses. A symlink alias
     # resolves to its target; a hard link shares its inode under another name,
     # so compare both the resolved path and, when both exist, the file itself.
-    protected=[HERE/name for name in (*SOURCES,'build.py','bundle.mjs','CONTROLS.txt','test.mjs','test-runtime.mjs','package.json','fixture-qa-receipt.json')]
+    protected=[HERE/name for name in (*SOURCES,'build.py','bundle.mjs','CONTROLS.txt','README.md','VERIFICATION.md','test.mjs','test-runtime.mjs','test-package.py','package.json','package-lock.json','fixture-qa-receipt.json')]
     protected+=sorted(HERE.glob('fixture-art*.json'))
     protected+=[path for path in inputs if path is not None]
     for path in protected:
