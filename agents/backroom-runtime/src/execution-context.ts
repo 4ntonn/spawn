@@ -17,6 +17,11 @@ export function nativeExecutionContext(): NativeExecutionContext {
 const CALL_SITE_SEGMENT = /^[a-z0-9_.:-]{1,100}$/;
 const TOOL_NAME_SEGMENT = /^[A-Za-z0-9_.-]{1,200}$/;
 const TOOL_CALL_ID_SEGMENT = /^[A-Za-z0-9_.:-]{1,200}$/;
+// The FlueExecutionOperation union: anything else (a padded 'task ', an
+// unknown framework phase) must not fall through and inherit the current
+// or root call site, which would skip the task guard below and attribute
+// model work to the root identity.
+const OPERATION_TYPES = new Set(['agent', 'model', 'tool', 'task', 'coordinator']);
 
 function isNonArrayObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
@@ -49,7 +54,7 @@ export function nativeExecutionInstrumentation(): FlueInstrumentation {
     async interceptor(operation, flue, next) {
       requireCondition(isNonArrayObject(operation), 'NATIVE_CALL_SITE_INVALID');
       const opType = readProperty(operation, 'type');
-      requireCondition(typeof opType === 'string' && opType.length > 0, 'NATIVE_CALL_SITE_INVALID');
+      requireCondition(typeof opType === 'string' && OPERATION_TYPES.has(opType), 'NATIVE_CALL_SITE_INVALID');
       requireCondition(isNonArrayObject(flue), 'NATIVE_MODEL_CONTEXT_REQUIRED');
       requireCondition(typeof next === 'function', 'NATIVE_CALL_SITE_INVALID');
       const current = context.getStore();

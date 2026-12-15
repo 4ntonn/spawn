@@ -52,3 +52,38 @@ test('interceptor and withNativeCallSite reject non-function callbacks with NATI
     }
   });
 });
+
+test('interceptor rejects unknown or padded operation types instead of inheriting the root call site', async () => {
+  const instrumentation = nativeExecutionInstrumentation();
+  // Only 'task'/'tool' get special call-site handling; any other non-empty
+  // string used to fall through and inherit `root`, so a padded 'task '
+  // skipped the task call-site guard and an unknown type ran model work
+  // under the root identity.
+  for (const badType of ['task ', ' task', 'tool ', 'MODEL', 'compaction', 'agent ']) {
+    let entered = false;
+    await assert.rejects(
+      () =>
+        instrumentation.interceptor(
+          { type: badType, toolName: 'task', toolCallId: 'call_1' } as never,
+          validFlue,
+          async () => {
+            entered = true;
+            return nativeExecutionContext().callSite;
+          },
+        ),
+      (error: unknown) => error instanceof Error && error.message === 'NATIVE_CALL_SITE_INVALID',
+    );
+    assert.equal(entered, false);
+  }
+  // Every operation type in the Flue union still enters.
+  for (const goodOp of [
+    { type: 'agent', operationId: 'op_1', operationKind: 'prompt' },
+    { type: 'model', turnId: 't1' },
+    { type: 'coordinator', phase: 'reconcile' },
+  ]) {
+    const callSite = await instrumentation.interceptor(goodOp as never, validFlue, async () =>
+      nativeExecutionContext().callSite,
+    );
+    assert.equal(callSite, 'root');
+  }
+});
