@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash } from "../common";
+import { assert, DomainError, hash } from "../common";
 import {
   baseBullQuoteCommitment,
   bullOrderQuoteInput,
@@ -36,17 +36,34 @@ const planner = z.object({
     .length(2),
 });
 
+function parseOrFail<S extends z.ZodType>(
+  schema: S,
+  value: unknown,
+  code: string,
+  status: number,
+): z.infer<S> {
+  try {
+    const parsed = schema.safeParse(value);
+    assert(parsed.success, code, status);
+    return parsed.data;
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    throw new DomainError(code, status);
+  }
+}
+
 /** Bull assigns an absolute expiry at quote time. Commit the work and limits first. */
 export function prepareBaseBullOrderQuote(
   conversation: Conversation,
   input: z.infer<typeof bullOrderQuoteInput>,
 ) {
-  const parsedInput = bullOrderQuoteInput.safeParse(input);
-  assert(parsedInput.success, "INVALID_EXTERNAL_REQUEST", 422);
-  const { selected, request } = selectBullOrderQuote(
-    conversation,
-    parsedInput.data,
+  const parsedInput = parseOrFail(
+    bullOrderQuoteInput,
+    input,
+    "INVALID_EXTERNAL_REQUEST",
+    422,
   );
+  const { selected, request } = selectBullOrderQuote(conversation, parsedInput);
   return { ...request, terms: baseBullQuoteCommitment(selected) };
 }
 
@@ -62,19 +79,26 @@ export function acceptBaseBullOrderQuote(
     "INVALID_EXTERNAL_REQUEST",
     422,
   );
-  const parsedInput = bullOrderQuoteInput.safeParse(input);
-  assert(parsedInput.success, "INVALID_EXTERNAL_REQUEST", 422);
-  const { selected } = selectBullOrderQuote(conversation, parsedInput.data);
+  const parsedInput = parseOrFail(
+    bullOrderQuoteInput,
+    input,
+    "INVALID_EXTERNAL_REQUEST",
+    422,
+  );
+  const { selected } = selectBullOrderQuote(conversation, parsedInput);
   const quote_commitment = baseBullQuoteCommitment(selected);
   const terms_hash = bullTermsHash("base", quote_commitment);
-  const parsedPlanner = planner.safeParse(raw);
-  assert(parsedPlanner.success, "BULL_BASE_SIGNING_MISMATCH", 409);
-  const response = parsedPlanner.data;
+  const response = parseOrFail(
+    planner,
+    raw,
+    "BULL_BASE_SIGNING_MISMATCH",
+    409,
+  );
   assert(
     response.agreement.toLowerCase() === selected.contract &&
       response.termsHash.toLowerCase() === terms_hash &&
       Math.abs(
-        response.expiresAt - nowSeconds - parsedInput.data.expiry_hours * 3600,
+        response.expiresAt - nowSeconds - parsedInput.expiry_hours * 3600,
       ) <= 60,
     "BULL_BASE_SIGNING_MISMATCH",
     409,
