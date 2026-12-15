@@ -490,7 +490,8 @@ export const historicalFitSchema = z.object({
     fit.samples.every(sample => sample.achieved_base_weight_bps !== null) &&
     fit.target_weight_bps === Math.floor(fit.samples.reduce(
       (total, sample) => total + sample.achieved_base_weight_bps!, 0) / fit.samples.length)
-: fit.target_weight_bps === null && fit.reason !== null));
+: fit.target_weight_bps === null &&
+    fit.reason === "HISTORICAL_TRAINING_EXPOSURE_UNAVAILABLE"));
 export type HistoricalFit = z.infer<typeof historicalFitSchema>;
 
 const interval = z.object({ low: historicalRatioSchema, high: historicalRatioSchema }).strict()
