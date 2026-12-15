@@ -94,6 +94,15 @@ describe("commissioning raw-json guards", () => {
       // An empty slot does not excuse a nonempty malformed parameter.
       "application/json;; charset=iso-8859-1",
       "application/json; boundary;",
+      // OWS is SP / HTAB only (RFC 9110 section 5.6.3): VT, FF and NBSP
+      // padding is not whitespace, however String.trim() treats it, so the
+      // commissioning copy refuses it like isJsonMediaType does.
+      "application/json\u000b; charset=utf-8",
+      "application/json\u000c; charset=utf-8",
+      "application/json\u00a0; charset=utf-8",
+      "application/json;\u00a0; charset=utf-8",
+      "application/json; charset\u00a0=utf-8",
+      "application/json; charset=\u00a0utf-8",
     ]) {
       const req = new Request("https://fixture.invalid/commission", {
         method: "POST",

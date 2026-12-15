@@ -41,6 +41,19 @@ describe("external-work request-body guards", () => {
     expect(isJsonMediaType("application/json;; charset=utf-16")).toBe(false);
     expect(isJsonMediaType("application/json;; charset=utf-8; charset=utf-8")).toBe(false);
     expect(isJsonMediaType("application/json;; boundary")).toBe(false);
+    // RFC 9110 OWS is SP / HTAB only: String.trim() also strips VT, FF and
+    // NBSP, so those bytes padding the media type, an empty parameter slot,
+    // or the charset name/value must fail closed instead of being read as
+    // whitespace a conforming parser would not skip. Real OWS still passes.
+    expect(isJsonMediaType("application/json\t;\tcharset\t=\tutf-8")).toBe(true);
+    for (const pad of ["\u000b", "\u000c", "\u00a0"]) {
+      expect(isJsonMediaType(`application/json${pad}; charset=utf-8`)).toBe(false);
+      expect(isJsonMediaType(`${pad}application/json`)).toBe(false);
+      expect(isJsonMediaType(`application/json;${pad}; charset=utf-8`)).toBe(false);
+      expect(isJsonMediaType(`application/json; charset${pad}=utf-8`)).toBe(false);
+      expect(isJsonMediaType(`application/json; charset=${pad}utf-8`)).toBe(false);
+      expect(isJsonMediaType(`application/json; charset=utf-8${pad}`)).toBe(false);
+    }
   });
 
   it("aborts and cancels immediately on a non-Uint8Array stream chunk instead of turning size into NaN", async () => {

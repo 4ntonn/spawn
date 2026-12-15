@@ -45,6 +45,15 @@ function splitMediaTypeParams(header: string): string[] | null {
   return parts;
 }
 
+// RFC 9110 section 5.6.3: OWS is SP / HTAB only. String.trim() also strips
+// VT, FF, NBSP and other Unicode whitespace, so a Content-Type padded with
+// those bytes (all legal ByteString header values) was accepted here while
+// a conforming parser in the path reads a different, malformed media type
+// or parameter name -- the ambiguity the checks below fail closed on.
+function trimOws(value: string): string {
+  return value.replace(/^[ 	]+|[ 	]+$/g, "");
+}
+
 // RFC 9110 section 5.6.2: a parameter is name "=" (token / quoted-string),
 // and parameter names are case-insensitive. A malformed or repeated
 // parameter is ambiguous — another parser in the path may read a different
@@ -60,24 +69,24 @@ function isUtf8JsonContentType(header: string | null): boolean {
   const split = splitMediaTypeParams(header);
   if (!split) return false;
   const [mediaType, ...params] = split;
-  if (mediaType?.trim().toLowerCase() !== "application/json") return false;
+  if (trimOws(mediaType ?? "").toLowerCase() !== "application/json") return false;
   const seenParams = new Set<string>();
   for (const param of params) {
-    const trimmed = param.trim();
+    const trimmed = trimOws(param);
     // RFC 9110 section 5.6.6 allows empty parameter positions
     // (*( OWS ";" OWS [ parameter ] )); skip the slot, but every
     // nonempty parameter is still validated in full below.
     if (!trimmed) continue;
     const eq = trimmed.indexOf("=");
     if (eq === -1) return false;
-    const key = trimmed.slice(0, eq).trim().toLowerCase();
-    const rawValue = trimmed.slice(eq + 1).trim();
+    const key = trimOws(trimmed.slice(0, eq)).toLowerCase();
+    const rawValue = trimOws(trimmed.slice(eq + 1));
     if (!PARAM_TOKEN.test(key) || seenParams.has(key)) return false;
     seenParams.add(key);
     if (!PARAM_TOKEN.test(rawValue) && !PARAM_QUOTED.test(rawValue))
       return false;
     if (key !== "charset") continue;
-    let value = trimmed.slice(eq + 1).trim();
+    let value = trimOws(trimmed.slice(eq + 1));
     if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
       value = value.slice(1, -1).replace(/\\(.)/g, "$1");
     }
