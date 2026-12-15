@@ -128,10 +128,22 @@ export async function prepareBaseBullAttestation(order: BullOrder, rpc: BullBase
 }
 export type BaseBullAttestationCall = Awaited<ReturnType<typeof prepareBaseBullAttestation>>;
 
+function ownDataField(obj: unknown, key: string): unknown {
+  check(obj !== null && typeof obj === "object" && !Array.isArray(obj));
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    check(false);
+  }
+  check(desc !== undefined && desc.enumerable === true && "value" in desc);
+  return desc.value;
+}
+
 function boundCall(order: BullOrder, observed: BaseBullAttestationCall) {
   const expected = reviewedCall(order);
   for (const field of Object.keys(expected) as (keyof typeof expected)[]) {
-    check(expected[field] === observed[field]);
+    check(expected[field] === ownDataField(observed, field));
   }
   return expected;
 }
@@ -228,15 +240,56 @@ export async function observeBaseBullAttestation(
 ) {
   return baseBullNotYet(observeAttestation(...args));
 }
+function snapshotAttestationRequest(request: unknown): BullBaseAttestationRequest {
+  check(request !== null && typeof request === "object" && !Array.isArray(request));
+  let ownKeys: (string | symbol)[];
+  try {
+    ownKeys = Reflect.ownKeys(request);
+  } catch {
+    check(false);
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of ownKeys) {
+    check(typeof key === "string");
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(request, key);
+    } catch {
+      check(false);
+    }
+    check(desc !== undefined && desc.enumerable === true && "value" in desc);
+    out[key] = desc.value;
+  }
+  check(typeof out.unsigned_transaction === "string");
+  return out as unknown as BullBaseAttestationRequest;
+}
+
 async function observeAttestation(
   order: BullOrder,
   request: BullBaseAttestationRequest,
   pinnedTxHash: string,
   rpc: BullBaseRpc,
 ) {
-  const { request_id, ...body } = request;
+  const safeRequest = snapshotAttestationRequest(request);
+  const { request_id, ...body } = safeRequest;
   check(hash(body) === request_id);
-  const call = boundCall(order, request);
+  const call = boundCall(order, safeRequest);
+  let reserved: Transaction;
+  try {
+    reserved = Transaction.from(safeRequest.unsigned_transaction);
+  } catch {
+    check(false);
+  }
+  check(
+    !reserved.isSigned() &&
+      reserved.type === 2 &&
+      reserved.unsignedSerialized === safeRequest.unsigned_transaction &&
+      reserved.chainId === BigInt(base.id) &&
+      reserved.to?.toLowerCase() === call.to &&
+      reserved.value === 0n &&
+      reserved.data === call.data &&
+      reserved.accessList?.length === 0,
+  );
   const txHash = parseCheck(digest, pinnedTxHash);
   const proof = await finalizedBaseBullReceipt(txHash, rpc);
   if (!proof) return null;
@@ -251,17 +304,6 @@ async function observeAttestation(
   check(original && hash(original.lock) === hash(order.lock));
   const anchor = await baseBullBlockAt(BigInt(call.anchor_block_number), rpc);
   check(anchor.hash === call.anchor_block_hash && anchor.timestamp < block.timestamp);
-  const reserved = Transaction.from(request.unsigned_transaction);
-  check(
-    !reserved.isSigned() &&
-      reserved.type === 2 &&
-      reserved.unsignedSerialized === request.unsigned_transaction &&
-      reserved.chainId === BigInt(base.id) &&
-      reserved.to?.toLowerCase() === call.to &&
-      reserved.value === 0n &&
-      reserved.data === call.data &&
-      reserved.accessList?.length === 0,
-  );
   const tx = nodeReply(
     baseBullTransaction.extend({
       blockNumber: baseBullQuantity,
