@@ -202,6 +202,10 @@ export function prepareBaseBullSettlementRequest(
     Number.isSafeInteger(terms.expires_at_seconds) && terms.expires_at_seconds > 0,
   );
   const agreementId = uint(lock.agreement_id);
+  // Agreement ids start at 1, as attestation already requires: a stored
+  // lock naming agreement 0 would otherwise mint a release(0)/refund(0)
+  // request against an agreement that never existed.
+  check(agreementId > 0n);
   if (kind === "release") {
     check(
       nowSeconds < terms.expires_at_seconds &&
