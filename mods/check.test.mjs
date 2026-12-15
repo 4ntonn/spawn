@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Supplemental Arrows-C gap U+1F848-U+1F84F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f848}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Arrows-C gap U+1F848-U+1F84F")));
+});
