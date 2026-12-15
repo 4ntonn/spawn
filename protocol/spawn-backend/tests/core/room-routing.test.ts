@@ -137,6 +137,32 @@ describe("native public room routing", () => {
       expect(selectRoomRoutes(query, [target]).candidates).toHaveLength(0);
     },
   );
+  it("treats the same capabilities and exclusions in another order as the same request", () => {
+    const media = room("media", "art");
+    media.public_service.commission.media_output_kinds = ["image", "video"];
+    media.public_service.commission.media_recipes = [
+      { available: true, request: { kind: "image" } },
+      { available: true, request: { kind: "video" } },
+    ] as NonNullable<
+      typeof media.public_service.commission.media_recipes
+    >;
+    const first = selectRoomRoutes(
+      {
+        required_capabilities: ["video.render", "art.image_generate"],
+        exclude_room_ids: ["room_y", "room_x"],
+      },
+      [media],
+    );
+    const second = selectRoomRoutes(
+      {
+        required_capabilities: ["art.image_generate", "video.render"],
+        exclude_room_ids: ["room_x", "room_y"],
+      },
+      [media],
+    );
+    expect(first.candidates).toHaveLength(1);
+    expect(second).toEqual(first);
+  });
   it("rejects unbounded, duplicate, unknown and empty query inputs", () => {
     for (const query of [
       "",
