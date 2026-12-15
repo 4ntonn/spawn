@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Symbols for Legacy Computing Supplement tail (U+1FBFB-U+1FBFF)", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fbfb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Symbols for Legacy Computing Supplement tail (U+1FBFB-U+1FBFF)")));
+});
