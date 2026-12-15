@@ -260,6 +260,13 @@ function text(errors, where, value, max, { required = true, allowWordBreak = fal
   // would collide on the same replacement character. Same guard
   // mods/check.mjs applies to mod display text.
   check(errors, where, value.isWellFormed(), "must not contain lone surrogates");
+  // Private-use characters (category Co) have no agreed glyph: they need a
+  // separately agreed font mapping, which the portable catalogue does not
+  // carry, so "Neon\uE003Room" renders as the taken name "NeonRoom" (or
+  // with a box) while roomNameKey keeps them distinct, and a name of only
+  // private-use characters displays as nothing. Same rule mods/check.mjs
+  // applies to mod display text.
+  check(errors, where, !/\p{Co}/u.test(value), "must not contain private-use characters");
   check(errors, where, !hasTextControl(value, allowWordBreak), "must not contain control characters");
   check(errors, where, !SECRET.some((pattern) => pattern.test(value)), "looks like it contains a secret");
 }

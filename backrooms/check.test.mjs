@@ -570,6 +570,28 @@ test("template text rejects zero-width format characters", () => {
     ["test.description: must contain visible text"]);
 });
 
+test("template text rejects private-use characters", () => {
+  // Private-use characters (category Co) have no agreed glyph: they need a
+  // separately agreed font mapping the catalogue does not carry, so
+  // "Neon\uE003Room" renders as the taken name "NeonRoom" (or with a box)
+  // while roomNameKey keeps them distinct — only the U+E000-U+E002 marks
+  // the key itself uses are stripped. A name of only private-use characters
+  // displays as nothing. Same rule mods/check.mjs applies to mod text.
+  const template = researchTemplate(["Only one question?"]);
+  template.name = "Neon\uE003Room";
+  template.description = "A test\uF8FF room.";
+  template.purpose = "Answer\u{F0000} questions.";
+  const errors = checkTemplate(template, "test", "proposed");
+  assert.equal(errors.filter((error) => error.includes("must not contain private-use characters")).length, 3);
+  template.name = "\uE003\uE004";
+  template.description = "A test room.";
+  template.purpose = "Answer questions.";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"),
+    ["test.name: must not contain private-use characters"]);
+  template.name = "Neon Room";
+  assert.deepEqual(checkTemplate(template, "test", "proposed"), []);
+});
+
 test("research rooms need at least one question", () => {
   const errors = checkTemplate(researchTemplate([]), "test", "proposed");
   assert.ok(errors.some((error) => error.includes(".config.questions") && error.includes("1-16")));
