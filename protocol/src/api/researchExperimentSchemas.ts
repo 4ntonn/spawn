@@ -1011,7 +1011,7 @@ export const researchExperimentRecord = z.object({
           entry.money.kind !== "subsidy",
       );
       const recordedEntries = entries.filter(
-        (entry) => entry.money.kind !== "not_applicable" || entry.usage.length > 0,
+        (entry) => entry.usage.length > 0 || entry.money.kind === "external_cost",
       );
       if (coverage.status === "recorded" && recordedEntries.length === 0)
         ctx.addIssue({

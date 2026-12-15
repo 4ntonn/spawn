@@ -76,6 +76,53 @@ describe("research experiment resource accounting refusals", () => {
     expect(refusal(record)).toBe("RESEARCH_RESOURCE_NOT_APPLICABLE");
   });
 
+  it("refuses recorded coverage backed only by an entry recording neither usage nor an amount", () => {
+    const record = fixture();
+    record.resources.coverage.find((item) => item.category === "proof")!.status = "recorded";
+    const hollowEntry = structuredClone(record.resources.entries[0]);
+    hollowEntry.entry_id = "proof-hollow-entry";
+    hollowEntry.economic_fact_id = "proof-hollow-fact";
+    hollowEntry.attempt_id = null;
+    hollowEntry.category = "proof";
+    hollowEntry.scope = "experiment";
+    hollowEntry.knowledge_artifact = null;
+    hollowEntry.usage = [];
+    hollowEntry.money = { kind: "unknown", reason: "Proof cost unresolved." };
+    record.resources.entries.push(hollowEntry);
+    expect(refusal(record)).toBe("RESEARCH_RECORDED_RESOURCE_MISSING");
+    expect(researchExperimentRecord.safeParse(record).success).toBe(false);
+    expect(() => summarizeResearchExperiment(record)).toThrow("RESEARCH_RECORDED_RESOURCE_MISSING");
+  });
+
+  it("accepts unknown money beside recorded usage with no complete total", () => {
+    const record = fixture();
+    record.resources.entries.find((entry) => entry.category === "storage")!.money =
+      { kind: "unknown", reason: "Storage bill unresolved." };
+    expect(refusal(record)).toBe("accepted");
+    const summary = summarizeResearchExperiment(record);
+    expect(summary.unknown_money_entries).toBe(1);
+    expect(summary.full_actual_external_micro_usd).toBeNull();
+  });
+
+  it("accepts an external cost entry with no usage rows because it records an amount", () => {
+    const record = fixture();
+    record.resources.entries.find((entry) => entry.category === "storage")!.usage = [];
+    expect(refusal(record)).toBe("accepted");
+    expect(summarizeResearchExperiment(record).full_actual_external_micro_usd).toBe("1002000");
+  });
+
+  it("accepts the hollow entry under honest unknown coverage", () => {
+    const record = fixture();
+    const storage = record.resources.entries.find((entry) => entry.category === "storage")!;
+    storage.usage = [];
+    storage.money = { kind: "unknown", reason: "Storage bill unresolved." };
+    record.resources.coverage.find((item) => item.category === "storage")!.status = "unknown";
+    expect(refusal(record)).toBe("accepted");
+    const summary = summarizeResearchExperiment(record);
+    expect(summary.unknown_resource_categories).toEqual(["storage"]);
+    expect(summary.full_actual_external_micro_usd).toBeNull();
+  });
+
   it("refuses real provider evidence while generation cost is declared not applicable", () => {
     const record = fixture();
     record.evidence_mode = "observed";

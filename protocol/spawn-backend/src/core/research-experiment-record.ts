@@ -460,8 +460,12 @@ export function validateResearchExperimentRecord(
   for (const coverage of record.resources.coverage) {
     const entries = record.resources.entries.filter((item) => item.category === coverage.category &&
       item.money.kind !== "internal_transfer" && item.money.kind !== "subsidy");
+    // An entry records a resource only when it carries usage or an
+    // amount: an entry with empty usage and unknown money records
+    // neither, so it cannot satisfy "recorded" coverage (unresolved
+    // accounting remains unknown).
     const recordedEntries = entries.filter((item) =>
-      item.money.kind !== "not_applicable" || item.usage.length > 0);
+      item.usage.length > 0 || item.money.kind === "external_cost");
     assert(coverage.status !== "recorded" || recordedEntries.length > 0, "RESEARCH_RECORDED_RESOURCE_MISSING", 422);
     assert(coverage.status !== "not_applicable" || entries.length === 0, "RESEARCH_RESOURCE_NOT_APPLICABLE", 422);
   }
