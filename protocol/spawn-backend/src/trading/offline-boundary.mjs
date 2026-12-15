@@ -65,8 +65,9 @@ const callSuffix = String.raw`(?:${callGap}\(|${gap}\)${gap}\(|${gap}(?:\.|\?\.)
 const callNames = ["require", "eval", "fetch", "Function", "signTransaction",
   "signAllTransactions", "sendTransaction", "sendRawTransaction",
   "broadcastTransaction", "placeOrder", "submitOrder"];
+const constructorMember = String.raw`(?:(?:\.|\?\.)${gap}${ident("constructor")}|${bracket("constructor")})${gap}(?:\.|\?\.|\[|${callGap}\()`;
 const activeAuthority = new RegExp(
-  String.raw`\bimport${gap}\(|(?:${callNames.map(name).join("|")})${callSuffix}|new${gap}(?:${name("WebSocket")}|${name("XMLHttpRequest")})${gap}\(|${name("process")}${gap}(?:(?:\.|\?\.)${gap}${name("env")}|(?:\?\.)?${bracket("env")})|(?:${[...callNames, "WebSocket", "XMLHttpRequest"].map(bracket).join("|")})${callSuffix}`);
+  String.raw`${constructorMember}|\bimport${gap}\(|(?:${callNames.map(name).join("|")})${callSuffix}|new${gap}(?:${name("WebSocket")}|${name("XMLHttpRequest")})${gap}\(|${name("process")}${gap}(?:(?:\.|\?\.)${gap}${name("env")}|(?:\?\.)?${bracket("env")})|(?:${[...callNames, "WebSocket", "XMLHttpRequest"].map(bracket).join("|")})${callSuffix}`);
 const importSpecifier = new RegExp(String.raw`\b(?:from${gap}|import${gap})(["'])([^"'\n]+)\1`, "g");
 export function checkMarketsBoundary(sources) {
   const edges = [];
