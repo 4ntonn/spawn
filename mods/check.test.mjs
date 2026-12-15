@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Mahjong Tiles tail (U+1F02C-U+1F02F)", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f02c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mahjong Tiles tail (U+1F02C-U+1F02F)")));
+});
