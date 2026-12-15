@@ -140,7 +140,7 @@ def smooth_scene_camera(
                 x = min(max(x, right-crop_val), left)
             else:
                 x = fx+fw/2-crop_val/2
-        result.append(round(min(max(0, x), max_x)))
+        result.append(min(round(min(max(0, x), max_x)), math.floor(max_x)))
     return result
 
 
