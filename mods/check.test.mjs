@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Rumi Numeral Symbols gap U+10E7F-U+10E7F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10e7f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rumi Numeral Symbols gap U+10E7F-U+10E7F")));
+});
