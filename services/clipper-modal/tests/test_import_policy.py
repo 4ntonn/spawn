@@ -36,6 +36,9 @@ class ImportPolicyTest(unittest.TestCase):
         cases = {
             "https://www.youtube.com/watch?v=abc": ("youtube", ("youtube",)),
             "https://youtu.be/abc": ("youtube", ("youtube",)),
+            "https://music.youtube.com/watch?v=abc": ("youtube", ("youtube",)),
+            "https://youtube-nocookie.com/embed/abc": ("youtube", ("youtube",)),
+            "https://www.youtube-nocookie.com/embed/abc": ("youtube", ("youtube",)),
             "https://www.twitch.tv/videos/123": ("twitch", ("twitch:vod", "twitch:clips")),
             "https://clips.twitch.tv/SomeClip": ("twitch", ("twitch:clips",)),
             "https://x.com/user/status/1": ("x", ("twitter",)),

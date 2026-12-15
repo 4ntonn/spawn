@@ -222,7 +222,8 @@ _IMPORT_JOB_ID = re.compile(r"^srcimport_[A-Za-z0-9_-]{1,150}$")
 # Host -> yt-dlp extractor names (matched case-insensitively and in full).
 # No generic extractor: any other host is treated as a direct file download.
 _IMPORT_PLATFORMS: dict[str, tuple[str, tuple[str, ...]]] = {}
-for _host in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"):
+for _host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+              "youtube-nocookie.com", "www.youtube-nocookie.com", "youtu.be"):
     _IMPORT_PLATFORMS[_host] = ("youtube", ("youtube",))
 for _host in ("twitch.tv", "www.twitch.tv", "m.twitch.tv"):
     _IMPORT_PLATFORMS[_host] = ("twitch", ("twitch:vod", "twitch:clips"))
