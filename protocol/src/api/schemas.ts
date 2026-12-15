@@ -202,7 +202,7 @@ export const run = z
     clarification: z
       .object({
         clarification_id: visibleText("run.clarification.clarification_id"),
-        question: str,
+        question: visibleText("run.clarification.question"),
       })
       .nullable()
       .optional(),
