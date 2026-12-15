@@ -70,7 +70,13 @@ export function creatorContinuationNextAt(
     scope.owner_id,
     scope.project_id,
   )[0];
-  return found?.due ?? null;
+  const due = found?.due ?? null;
+  assert(
+    due === null || (Number.isSafeInteger(due) && due >= 0),
+    "CREATOR_RECORD_CORRUPT",
+    500,
+  );
+  return due;
 }
 
 export function creatorContinuations(
@@ -120,6 +126,14 @@ export function creatorContinuations(
     assert(
       stored.run.run_id === row.schedule_run_id &&
         stored.run.room_id === row.record_room,
+      "CREATOR_RECORD_CORRUPT",
+      500,
+    );
+    assert(
+      Number.isSafeInteger(row.due_at) &&
+        row.due_at >= 0 &&
+        Number.isSafeInteger(row.attempts) &&
+        row.attempts >= 0,
       "CREATOR_RECORD_CORRUPT",
       500,
     );
