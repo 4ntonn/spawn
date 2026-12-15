@@ -89,10 +89,21 @@ function compatible(order: BullOrder, exposure: BullOperationalExposure) {
     case "deferred_credit": return originalLock && !!order.deferred_credit && !order.terminal && order.settlement_check === "credit_unclaimed";
     case "released":
     case "refunded":
+      // Mirror the terminal predicate capacity accounting and recovery use:
+      // a confirmed transfer names its transaction, and a release nobody
+      // reviewed is only the observed settlement whose receipt is this
+      // agreement's release with unproven review chronology. Anything less
+      // stays unclassified (and unresolved) instead of reporting resolved.
       return order.settlement_check === "confirmed" && originalLock && !!order.lock && !!order.terminal &&
+        typeof order.terminal.transaction_hash === "string" && order.terminal.transaction_hash.length > 0 &&
         order.terminal.agreement_id === order.lock.agreement_id &&
         order.terminal.kind === (exposure === "released" ? "release" : "refund") &&
-        (exposure === "released" ? order.status === "released" || order.status === "released_unreviewed" : order.status === "refunded");
+        (exposure === "refunded" ? order.status === "refunded" :
+          order.status === "released" ||
+          (order.status === "released_unreviewed" &&
+            order.observed_settlement?.review_chronology === "unproven" &&
+            order.observed_settlement.receipt?.kind === "release" &&
+            order.observed_settlement.receipt?.agreement_id === order.terminal.agreement_id));
     default: return false;
   }
 }
