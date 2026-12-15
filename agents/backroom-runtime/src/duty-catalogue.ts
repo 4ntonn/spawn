@@ -9,7 +9,7 @@ import {
 let cachedCatalogue: BackroomCatalogue | undefined;
 let cachedIndex: ReadonlyMap<string, BackroomManifest> | undefined;
 
-export function loadBackroomCatalogue(): BackroomCatalogue {
+function cachedBackroomCatalogue(): BackroomCatalogue {
   if (!cachedCatalogue) {
     const parsed = v.parse(backroomCatalogueSchema, rawCatalogue);
     const byId = new Map<string, BackroomManifest>();
@@ -25,15 +25,22 @@ export function loadBackroomCatalogue(): BackroomCatalogue {
   return cachedCatalogue;
 }
 
+// The parsed catalogue is cached for the isolate's lifetime, so callers get
+// copies: mutating a returned catalogue, list or manifest must not rewrite
+// the manifests every later caller (and the digest check) sees.
+export function loadBackroomCatalogue(): BackroomCatalogue {
+  return structuredClone(cachedBackroomCatalogue());
+}
+
 export function listBackroomManifests(): readonly BackroomManifest[] {
-  return loadBackroomCatalogue().manifests;
+  return structuredClone(cachedBackroomCatalogue().manifests);
 }
 
 export function getBackroomManifest(roomId: string): BackroomManifest {
-  loadBackroomCatalogue();
+  cachedBackroomCatalogue();
   const manifest = cachedIndex?.get(roomId);
   if (!manifest) {
     throw new Error(`BACKROOM_MANIFEST_NOT_FOUND:${roomId}`);
   }
-  return manifest;
+  return structuredClone(manifest);
 }
