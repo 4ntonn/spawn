@@ -16,4 +16,5 @@ export type ModRef = z.infer<typeof modRef>;
 export const roomMods = z
   .array(modRef)
   .max(ROOM_MOD_LIMIT)
-  .refine((refs) => new Set(refs.map((ref) => ref.id)).size === refs.length, "A mod can be installed once per room");
+  .refine((refs) => new Set(refs.map((ref) => ref.id)).size === refs.length, "A mod can be installed once per room")
+  .refine((refs) => new Set(refs.map((ref) => ref.hash)).size === refs.length, "The same mod content can be installed once per room");
