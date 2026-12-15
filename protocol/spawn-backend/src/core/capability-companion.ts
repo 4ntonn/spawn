@@ -75,20 +75,42 @@ export function capabilityCompanion(
     ).length
   )
     return null;
-  const [entry] = rows<{ manifest: string; kind: string }>(
+  const [entry] = rows<{ manifest: string; body: unknown }>(
     sql,
-    `SELECT c.manifest, json_extract(w.body,'$.kind') AS kind FROM capability_companions c
+    `SELECT c.manifest, w.body AS body FROM capability_companions c
      JOIN room_workspaces w ON w.room_id=c.room AND w.owner=c.owner AND w.project=c.project
-     WHERE c.room=? AND c.owner=? AND c.project=? AND json_extract(w.body,'$.visibility')='public'
-     AND json_type(w.body,'$.privacy') IS NULL AND json_type(w.body,'$.workspace_access_policy') IS NULL`,
+     WHERE c.room=? AND c.owner=? AND c.project=?`,
     roomId,
     owner.owner_id,
     owner.project_id,
   );
   if (!entry) return null;
+  // Parse the retained room body here, not with SQLite json_extract:
+  // json_extract throws a raw "malformed JSON" error on a corrupt body and
+  // reads a duplicated member first-wins, while JSON.parse is last-wins, so
+  // a body naming "visibility" twice could pass as public here and private
+  // everywhere else. A body that does not parse to an object is stale.
+  let room: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown =
+      typeof entry.body === "string" ? JSON.parse(entry.body) : null;
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      room = parsed as Record<string, unknown>;
+    }
+  } catch {
+    room = null;
+  }
+  assert(room, "CAPABILITY_BINDING_STALE", 409);
+  if (
+    room.visibility !== "public" ||
+    Object.hasOwn(room, "privacy") ||
+    Object.hasOwn(room, "workspace_access_policy")
+  ) {
+    return null;
+  }
   const manifest = seededCapability(sql, owner, entry.manifest);
   assert(
-    manifest && manifest.archetype === entry.kind,
+    manifest && manifest.archetype === room.kind,
     "CAPABILITY_BINDING_STALE",
     409,
   );
