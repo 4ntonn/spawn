@@ -45,7 +45,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86' as const;
+  'sha256:6c2991c9a42955f168c2c8c95ec495fcef9fed018a0ab1342df7d0a0da927ab5' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */

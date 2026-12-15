@@ -315,7 +315,7 @@ this endpoint has happened yet.
 | Retry | 2 attempts, 500 ms base backoff |
 | Cancel | `supported` |
 | Review receipt | `q-rec-exa-search-01`, reviewer `reviewer-01`, kind `fixture` |
-| Adapter revision | `sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86` |
+| Adapter revision | `sha256:6c2991c9a42955f168c2c8c95ec495fcef9fed018a0ab1342df7d0a0da927ab5` |
 | Schema digest | `sha256:183bba801ceda943cf2ffaf60aec74f1f17601c74ef99d13684d23624507542d` |
 | Metadata digest | `sha256:115189695634ded0a39feef3fde0aa83208ec7f1e168fd04e9a2a3ee76e8285a` |
 | Required body field | `query` |

@@ -63,7 +63,7 @@ const route = (outputSemantics: string) => ({
 });
 
 test('monid short text must contain visible text', () => {
-  const blanks = ['\u200b', '\u2800', '\u0085', '\u0007', '\ufff9', '\u{13430}', '\u115f', '   '];
+  const blanks = ['\u200b', '\u2800', '\u0085', '\u0007', '\ufff9', '\u{13430}', '\u115f', '   ', '\u0301', '\u20d0'];
   for (const blank of blanks) {
     assert.throws(() => parseRoomCapabilityProfile(profile(blank)));
     assert.throws(() => parseQualifiedRoute(route(blank)));
