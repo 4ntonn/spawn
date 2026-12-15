@@ -459,7 +459,7 @@ export class CreatorPipelineRecords {
 
   pruneReviews(room: string, now: number) {
     assert(
-      Number.isSafeInteger(now) && now >= 0,
+      Number.isSafeInteger(now) && now > 0,
       "CREATOR_RETENTION_INVALID",
       422,
     );

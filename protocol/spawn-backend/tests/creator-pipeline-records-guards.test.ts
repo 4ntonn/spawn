@@ -479,4 +479,18 @@ describe("creator-pipeline-records guards", () => {
     }
   });
 
+  it("rejects zero and non-positive now timestamps in pruneReviews()", () => {
+    const { db, sql } = makeDb();
+    try {
+      const records = new CreatorPipelineRecords(sql, scope, 1024);
+      for (const badNow of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5]) {
+        expect(() => records.pruneReviews("room-1", badNow)).toThrow(
+          expect.objectContaining({ code: "CREATOR_RETENTION_INVALID", status: 422 }),
+        );
+      }
+    } finally {
+      db.close();
+    }
+  });
+
 });
