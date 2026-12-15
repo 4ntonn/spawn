@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Old Turkic gap U+10C49-U+10C4F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10c49}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Old Turkic gap U+10C49-U+10C4F")));
+});
