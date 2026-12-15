@@ -249,7 +249,6 @@ export function creatorMediaUsage(
       );
     }
   }
-  let suggestion_bytes = 0;
   if (tables.has("creator_clip_suggestions")) {
     for (const row of rows<{ body: unknown }>(
       sql,
@@ -258,18 +257,19 @@ export function creatorMediaUsage(
       project,
     )) {
       const record = parseRecord(row.body, "CREATOR_MEDIA_STORAGE_CORRUPT");
-      suggestion_bytes = addOptionalBytes(
-        suggestion_bytes,
-        record.rendered_bytes,
-      );
+      // A rendered suggestion is stored clip media, the same way its
+      // reserved audio already counts as analysis audio below: charge it
+      // to clip_bytes, not only to used_bytes, so the reported breakdown
+      // sums to the total it explains.
+      clip_bytes = addOptionalBytes(clip_bytes, record.rendered_bytes);
       analysis_audio_bytes = addOptionalBytes(
         analysis_audio_bytes,
         record.audio_reserved_bytes,
       );
     }
   }
-  const used_bytes = source_bytes + clip_bytes + analysis_audio_bytes + suggestion_bytes;
-  assert([source_bytes, clip_bytes, analysis_audio_bytes, suggestion_bytes, pending_cleanup_bytes, used_bytes].every((value) => Number.isSafeInteger(value) && value >= 0) && pending_cleanup_bytes <= source_bytes, "CREATOR_MEDIA_STORAGE_CORRUPT", 500);
+  const used_bytes = source_bytes + clip_bytes + analysis_audio_bytes;
+  assert([source_bytes, clip_bytes, analysis_audio_bytes, pending_cleanup_bytes, used_bytes].every((value) => Number.isSafeInteger(value) && value >= 0) && pending_cleanup_bytes <= source_bytes, "CREATOR_MEDIA_STORAGE_CORRUPT", 500);
   return { used_bytes, limit_bytes: CREATOR_MEDIA_STORAGE_BYTES, source_bytes, clip_bytes, analysis_audio_bytes, pending_cleanup_bytes };
 }
 

@@ -254,7 +254,9 @@ describe("creator-media-capacity guards", () => {
         used_bytes: 3300,
         limit_bytes: CREATOR_MEDIA_STORAGE_BYTES,
         source_bytes: 700,
-        clip_bytes: 500,
+        // 500 of clip output plus the suggestion's 700 rendered bytes:
+        // the breakdown sums to used_bytes.
+        clip_bytes: 1200,
         analysis_audio_bytes: 1400,
         pending_cleanup_bytes: 200,
       });
