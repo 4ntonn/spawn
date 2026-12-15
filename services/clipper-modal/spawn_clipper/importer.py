@@ -322,6 +322,8 @@ def _validate_platform_format_urls(chosen: dict, resolved_hosts: set[str] | None
     for fragment in fragments:
         if not isinstance(fragment, dict):
             raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
+        if fragment.get("url") is None and not fragment.get("path"):
+            raise PolicyError("IMPORT_FORMAT_UNSUPPORTED")
         if fragment.get("url") is not None:
             resolve_once(fragment.get("url"))
         path = fragment.get("path")
