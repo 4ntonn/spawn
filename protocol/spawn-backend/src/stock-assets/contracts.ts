@@ -305,6 +305,16 @@ export const stockIssuerEvidenceSchema = z
 export type StockIssuerEvidence = z.infer<typeof stockIssuerEvidenceSchema>;
 
 /** Already decoded from a coherent finalized account batch by a trusted adapter. No RPC happens here. */
+function pausedNeedsPausableConfig(value: {
+  transfers_paused: boolean;
+  control_profile: { extensions: string[] };
+}): boolean {
+  return (
+    !value.transfers_paused ||
+    value.control_profile.extensions.includes("PausableConfig")
+  );
+}
+
 export const stockMintEvidenceSchema = z
   .object({
     identity: stockInstrumentIdentitySchema,
@@ -320,7 +330,11 @@ export const stockMintEvidenceSchema = z
     ...chainObservation,
   })
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    pausedNeedsPausableConfig,
+    "Paused transfers require the PausableConfig extension",
+  );
 export type StockMintEvidence = z.infer<typeof stockMintEvidenceSchema>;
 
 /** QuoteControl is conditional on the admission source, in evidence and in
@@ -399,7 +413,11 @@ const verifiedIdentityFields = {
 export const verifiedStockIdentitySchema = z
   .object(verifiedIdentityFields)
   .strict()
-  .refine(orderedTimes);
+  .refine(orderedTimes)
+  .refine(
+    pausedNeedsPausableConfig,
+    "Paused transfers require the PausableConfig extension",
+  );
 export type VerifiedStockIdentity = z.infer<typeof verifiedStockIdentitySchema>;
 export const stockInstrumentSnapshotSchema = z
   .object({
@@ -411,6 +429,10 @@ export const stockInstrumentSnapshotSchema = z
   .refine(
     (value) => value.pump_admission.observed_slot === value.observed_slot,
     "Mint and Pump admission must share a finalized slot",
+  )
+  .refine(
+    pausedNeedsPausableConfig,
+    "Paused transfers require the PausableConfig extension",
   );
 export type StockInstrumentSnapshot = z.infer<
   typeof stockInstrumentSnapshotSchema
