@@ -29,10 +29,10 @@ export const researchQualificationSchema = z.object({
   authorship: z.literal("synthetic_fixture"), authentication: z.literal("unqualified"),
   fixture_id: z.literal("paired-revision-v1"), external_untouchedness: z.literal("unqualified"),
 }).strict();
-export const RESEARCH_FIXTURE_QUALIFICATION = researchQualificationSchema.parse({
+export const RESEARCH_FIXTURE_QUALIFICATION = Object.freeze(researchQualificationSchema.parse({
   authorship: "synthetic_fixture", authentication: "unqualified",
   fixture_id: "paired-revision-v1", external_untouchedness: "unqualified",
-});
+}));
 const scope = z.object({ owner_id: researchId, project_id: researchId, room_id: researchId }).strict();
 export const researchIntervalSchema = z.object({ start_ms: researchClock, end_ms: researchClock }).strict()
   .refine(v => v.start_ms < v.end_ms);
