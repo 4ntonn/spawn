@@ -124,6 +124,31 @@ function selectVisiblePriorReceipts(
   return completed.filter((receipt) => allowed.has(receipt.stage_id));
 }
 
+// selectVisiblePriorReceipts only filters the receipts that already exist,
+// so a stage whose declared inputStepIds name a missing, later, or repeated
+// stage (or itself) would silently run without that input and could still
+// complete and verify. A duplicated stage id is the same defect from the
+// other side: receipts and journal entries are keyed by stage id, so the
+// second stage would be indistinguishable from the first. Refuse a stage
+// graph that is not a sequence of distinct stages each naming only distinct
+// earlier stages, before the lifecycle fence or any provider effect.
+function validateStageGraph(stages: readonly DutyStage[]): void {
+  const earlier = new Set<string>();
+  for (const stage of stages) {
+    if (earlier.has(stage.id)) {
+      throw new DutyRuntimeError('DUTY_STAGE_GRAPH_INVALID', 422);
+    }
+    const inputs = stage.inputStepIds ?? [];
+    if (
+      new Set(inputs).size !== inputs.length ||
+      inputs.some((inputId) => !earlier.has(inputId))
+    ) {
+      throw new DutyRuntimeError('DUTY_STAGE_GRAPH_INVALID', 422);
+    }
+    earlier.add(stage.id);
+  }
+}
+
 function validateNonEmptyInput(value: string): string {
   if (typeof value !== 'string' || !/\S/.test(value)) {
     throw new DutyRuntimeError('DUTY_INPUT_INVALID', 422);
@@ -277,9 +302,10 @@ export async function executeBackroomDuty(
   const provider = options.provider;
   const expectedLease = request.expected_lease_generation;
   await verifyManifestDigest(manifest);
+  const stages = resolveEffectiveStages(manifest);
+  validateStageGraph(stages);
   const initialLease = await options.lifecycleFence.assertRunning(runtimeRoomId, expectedLease);
 
-  const stages = resolveEffectiveStages(manifest);
   const stageReceipts: DutyStageReceipt[] = [];
   let pendingHumanStage: PendingHumanStage | null = null;
   let activeLease = initialLease;
