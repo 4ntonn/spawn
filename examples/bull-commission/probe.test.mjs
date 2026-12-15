@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { fixture } from './demo.mjs';
 import { planCommission } from './plan.mjs';
 import { readQuoteJson, summarizeFixtureQuote } from './probe.mjs';
@@ -98,4 +103,21 @@ test('readQuoteJson refuses duplicate object keys in a quote response', async ()
     () => readQuoteJson(new Response('{"steps":[{"name":"other","name":"createAgreement"}]}')),
     /duplicate key "name"/,
   );
+});
+
+// The probe CLI takes no arguments: --help (or any flag) must print usage
+// and exit before any network call, never POST the example commission to
+// the live planner. A preload stub makes any fetch attempt visible.
+test('probe CLI rejects arguments before fetching', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-probe-args-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stub = join(dir, 'no-fetch.mjs');
+  writeFileSync(stub, "globalThis.fetch = async () => { throw new Error('FETCH_ATTEMPTED'); };\n");
+  const script = fileURLToPath(new URL('./probe.mjs', import.meta.url));
+  for (const args of [['--help'], ['--unknown'], ['extra']]) {
+    const result = spawnSync(process.execPath, ['--import', stub, script, ...args], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0, args.join(' '));
+    assert.ok(result.stderr.includes('Usage: node examples/bull-commission/probe.mjs'), args.join(' ') + ': ' + result.stderr);
+    assert.ok(!result.stderr.includes('FETCH_ATTEMPTED'), args.join(' ') + ' fetched despite bad arguments');
+  }
 });

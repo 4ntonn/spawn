@@ -84,6 +84,9 @@ export async function readQuoteJson(response, maxBytes = 256 * 1024) {
 }
 
 if (isCliEntry(import.meta)) {
+  // No arguments: --help or any flag must not POST the example commission
+  // to the live planner.
+  if (process.argv.length > 2) throw new Error('Usage: node examples/bull-commission/probe.mjs');
   const sample = fixture();
   const deliveryWindow = sample.order.deadline_at - sample.now;
   sample.now = Date.now();
