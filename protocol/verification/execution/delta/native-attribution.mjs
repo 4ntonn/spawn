@@ -82,7 +82,10 @@ export function extractCertificate(bytes, change) {
   }
   requireValue(sha(snapshot) === expectedAfterSha256, 'changed Lean source bytes mismatch');
   const prefix = '-- spawn.delta-w6-certificate.v1 ';
-  const lines = new TextDecoder('utf-8', { fatal: true }).decode(snapshot).split('\n').filter(line => line.startsWith(prefix));
+  // The selected change may carry CRLF line endings (its hash above is over
+  // those exact bytes); the carriage return is line ending, not part of the
+  // hex annotation, so split on either spelling.
+  const lines = new TextDecoder('utf-8', { fatal: true }).decode(snapshot).split(/\r?\n/).filter(line => line.startsWith(prefix));
   requireValue(lines.length === 1, 'expected one certificate annotation');
   const encoded = lines[0].slice(prefix.length);
   requireValue(/^(?:[0-9a-f]{2}){1,105}$/.test(encoded), 'invalid certificate annotation');

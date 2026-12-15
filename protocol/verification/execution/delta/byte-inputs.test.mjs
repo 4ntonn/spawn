@@ -94,3 +94,12 @@ test('extractCertificate hardens Uint8Array snapshots across detached, OOB resiz
     assert.throws(() => extractCertificate(bad, change), /changed Lean source bytes mismatch/);
   }
 });
+
+test('extractCertificate accepts a certificate annotation in a CRLF Lean source', () => {
+  const source = Buffer.from('-- spawn.delta-w6-certificate.v1 deadbeef\r\ntheorem t : True := trivial\r\n', 'utf8');
+  const change = {
+    bytes: source.length,
+    after_sha256: 'sha256:' + createHash('sha256').update(source).digest('hex'),
+  };
+  assert.deepEqual(extractCertificate(source, change), Buffer.from('deadbeef', 'hex'));
+});
