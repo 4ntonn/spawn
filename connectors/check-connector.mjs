@@ -563,7 +563,16 @@ export function validateConnectorManifest(manifest, allowedScopes) {
   if (schemaVersion !== CONNECTOR_SCHEMA_VERSION) throw new Error('schema_version_invalid');
 
   const hostId = readOwn(manifest, 'host_id', 'host_id_invalid');
-  if (typeof hostId !== 'string' || !/^[a-z0-9][a-z0-9-]{1,31}$/.test(hostId)) {
+  // host_id names the connectors/<host-id>/ folder and the setup_command
+  // binary, so it follows the same single-hyphen id shape mods/check.mjs
+  // and backrooms/check.mjs enforce: a trailing or doubled hyphen
+  // ("ab-", "a--b") is not a host name either of them would accept.
+  if (
+    typeof hostId !== 'string' ||
+    hostId.length < 2 ||
+    hostId.length > 32 ||
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(hostId)
+  ) {
     throw new Error('host_id_invalid');
   }
   assertNoSecrets(hostId, 'host_id_contains_secret');

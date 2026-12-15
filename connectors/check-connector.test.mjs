@@ -1609,3 +1609,16 @@ test('connector names reject annotation-only content while preserving meaningful
     assert.doesNotThrow(() => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES));
   }
 });
+test('host_id refuses trailing or doubled hyphens like the other id validators', () => {
+  for (const host_id of ['ab-', 'a--b', '-ab', 'a', 'a'.repeat(33)]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ host_id }), ALLOWED_SCOPES),
+      /host_id_invalid/,
+    );
+  }
+  for (const host_id of ['ab', 'grok-bot', 'a1-b2']) {
+    const manifest = makeManifest({ host_id });
+    delete manifest.setup_command;
+    assert.equal(validateConnectorManifest(manifest, ALLOWED_SCOPES).host_id, host_id);
+  }
+});
