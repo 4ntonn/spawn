@@ -50,6 +50,7 @@ export class BullOriginalRecoverySource {
         ((order.terminal.kind === "refund" && order.status === "refunded") ||
          (order.terminal.kind === "release" && (order.status === "released" ||
           (order.status === "released_unreviewed" && order.observed_settlement?.review_chronology === "unproven" &&
+           order.observed_settlement.receipt?.kind === "release" &&
            order.observed_settlement.receipt?.agreement_id === order.terminal.agreement_id)))))
       return { orderId, disposition: "terminal" };
     if (!order.funding_tx) return { orderId, disposition: "inactive" };

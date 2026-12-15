@@ -58,3 +58,29 @@ it("recovers one original from the actual Bull order journal through its existin
     expect(journal.read(terms.order_id)?.terminal).toBeNull();
   } finally { sql.db.close(); }
 });
+
+it("keeps a released_unreviewed order eligible when the observed receipt is a refund, not a release", () => {
+  const fundingTx = "0x" + "a".repeat(64);
+  const base = {
+    terms: { order_id: "order-1" },
+    status: "released_unreviewed",
+    settlement_check: "confirmed",
+    funding_tx: fundingTx,
+    lock: { transaction_hash: fundingTx, agreement_id: "21" },
+    terminal: { kind: "release", transaction_hash: "0x" + "c".repeat(64), agreement_id: "21" },
+  };
+  const sourceFor = (receiptKind: string) => new BullOriginalRecoverySource(
+    {} as never,
+    { read: () => ({ ...base, observed_settlement: {
+      receipt: { kind: receiptKind, transaction_hash: "0x" + "d".repeat(64), agreement_id: "21" },
+      review_chronology: "unproven",
+    } }) as never },
+    () => "source-room",
+  );
+  // Provider capacity treats this row as held (receipt.kind must be
+  // "release"); recovery must not retire it from reconciliation polling.
+  expect(sourceFor("refund").lookup("order-1")).toEqual(
+    { orderId: "order-1", roomId: "source-room", disposition: "eligible" });
+  expect(sourceFor("release").lookup("order-1")).toEqual(
+    { orderId: "order-1", disposition: "terminal" });
+});
