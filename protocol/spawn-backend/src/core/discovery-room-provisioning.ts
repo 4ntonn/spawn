@@ -122,7 +122,13 @@ export function discoveryRoute(store: WorkspaceStore) {
       value.purpose === "generation" &&
       value.enabled &&
       value.configured &&
-      value.available,
+      value.available &&
+      // An unpriced route cannot meter the residents installDiscovery
+      // creates on it; every sibling route selector requires pricing, so
+      // skip to a later priced route instead of provisioning onto this one.
+      Boolean(value.pricing_version) &&
+      value.input_micro_usd_per_token !== null &&
+      value.output_micro_usd_per_token !== null,
   );
 }
 
