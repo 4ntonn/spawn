@@ -78,16 +78,21 @@ export function privateAgentConversation(
 export function privateAgentConversationSelector(
   value: string,
 ): PrivateAgentSelector {
+  if (typeof value !== 'string')
+    throw new Error('PRIVATE_ROOM_RUNTIME_SCOPE_INVALID');
   const [version, owner_id, project_id, room_id, run_id, epoch, extra] =
     value.split('~');
+  const run_epoch = /^[1-9][0-9]{0,15}$/.test(epoch ?? '')
+    ? Number(epoch)
+    : Number.NaN;
   if (
     version !== 'spawn-private-v1' ||
     extra !== undefined ||
-    !/^[1-9][0-9]{0,14}$/.test(epoch ?? '') ||
+    !Number.isSafeInteger(run_epoch) ||
     ![owner_id, project_id, room_id, run_id].every((part) =>
       /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(part ?? ''),
     )
   )
     throw new Error('PRIVATE_ROOM_RUNTIME_SCOPE_INVALID');
-  return { owner_id, project_id, room_id, run_id, run_epoch: Number(epoch) };
+  return { owner_id, project_id, room_id, run_id, run_epoch };
 }
