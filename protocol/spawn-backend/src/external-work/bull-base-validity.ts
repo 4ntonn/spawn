@@ -199,7 +199,10 @@ export function prepareBaseBullValidityCandidate(original:OriginalSignedBaseRequ
   check(ref.safeParse(request_id).success&&hash(request)===request_id&&ref.safeParse(request.order_digest).success&&
     bytes32.safeParse(original.transaction_hash).success&&address.safeParse(request.sender).success);
   check(typeof signedRaw==="string"&&signedRaw.length<=4098&&/^0x02(?:[0-9a-fA-F]{2})+$/.test(signedRaw));
-  const tx=Transaction.from(signedRaw);
+  // Hex-shaped bytes can still be undecodable (or carry an unrecoverable
+  // signature); that is a typed mismatch, not a raw ethers decode error.
+  let tx:Transaction;
+  try{tx=Transaction.from(signedRaw);void tx.from;}catch{check(false);}
   check(tx.isSigned()&&tx.serialized===signedRaw.toLowerCase()&&tx.hash===original.transaction_hash&&
     tx.from?.toLowerCase()===request.sender&&tx.chainId===8453n&&tx.type===2&&tx.to&&
     tx.unsignedSerialized===request.unsigned_transaction&&tx.accessList?.length===0&&

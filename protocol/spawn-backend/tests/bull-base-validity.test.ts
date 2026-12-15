@@ -89,6 +89,11 @@ describe("Base v1.5.0 validity authorization",()=>{
     expect(()=>prepareBaseBullValidityCandidate({...f.entry,request:{...f.entry.request,additional_fee_bound_wei:"0"}},f.raw,window)).toThrow();
     expect(()=>prepareBaseBullValidityCandidate(f.entry,f.raw,{...window,lastBlock:window.firstBlock+9})).toThrow();
     expect(()=>prepareBaseBullValidityCandidate(f.entry,f.raw,{...window,lastBlock:window.firstBlock-1})).toThrow();
+    // Hex-shaped but undecodable signed bytes (a damaged journal row) are a
+    // typed mismatch, not a raw ethers decode error.
+    for(const malformed of ["0x02c0","0x02ff"])
+      expect(()=>prepareBaseBullValidityCandidate(f.entry,malformed,window))
+        .toThrow("BULL_BASE_VALIDITY_MISMATCH");
   });
 });
 
