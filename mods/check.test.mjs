@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Old Hungarian gap U+10CB3-U+10CBF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10cb3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Old Hungarian gap U+10CB3-U+10CBF")));
+});
