@@ -121,3 +121,9 @@ class CameraCommandRenderTest(unittest.TestCase):
             actual=hashes(f'sendcmd=f={p},crop@c=200:360:100:0')
             self.assertEqual(len(actual),60)
             self.assertEqual(actual,exact)
+
+    def test_interpolation_between_extreme_boxes_stays_finite(self):
+        boxes = [(-1e308, 0, 10, 10)] * 2 + [(1e308, 0, 10, 10)] * 2
+        out = _interpolate_boxes(boxes)
+        self.assertEqual(out[1][0], 0)
+        self.assertTrue(all(abs(v) != float("inf") for box in out for v in box))

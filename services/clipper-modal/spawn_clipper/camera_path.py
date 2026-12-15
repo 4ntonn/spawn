@@ -58,7 +58,7 @@ def _interpolate_boxes(boxes: Sequence[Box]) -> list[Box]:
             assert a is not None and b is not None
             for i in range(left + 1, right):
                 t = (i - left) / (right - left)
-                result[i] = tuple(x + (y - x) * t for x, y in zip(a, b))
+                result[i] = tuple(x * (1 - t) + y * t for x, y in zip(a, b))
         start = end
     return result
 
@@ -104,16 +104,17 @@ def smooth_scene_camera(
             right += 1
         nearby = [(j, measurements[j]) for j in range(left, right)]
         weights = [radius + 1 - abs(i-j) for j, _ in nearby]
-        composed.append(tuple(sum(b[k]*w for (_, b), w in zip(nearby, weights))/sum(weights)
+        total_weight = sum(weights)
+        composed.append(tuple(sum(b[k]*(w/total_weight) for (_, b), w in zip(nearby, weights))
                               for k in range(4)))
     result = []
     for i in range(len(xs)):
-        total = weight = 0.0
+        weight = 0.0
         for j in range(max(0, i - radius), min(len(xs), i + radius + 1)):
             w = radius + 1 - abs(i - j)
-            total += xs_vals[j] * w  # type: ignore[operator]
             weight += w
-        x = total / weight
+        x = sum(xs_vals[j] * ((radius + 1 - abs(i - j)) / weight)  # type: ignore[operator]
+                for j in range(max(0, i - radius), min(len(xs), i + radius + 1)))
         if not math.isfinite(x):
             return list(xs)
         box = composed[i]
