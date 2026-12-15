@@ -73,6 +73,24 @@ export class BullObservationQueue {
     this.sql.exec("DELETE FROM bull_obs_global_priority WHERE order_id=?", orderId);
     this.sql.exec("DELETE FROM bull_obs_deferred WHERE order_id=?", orderId);
   }
+  private assertQueueRow(row: Row) {
+    if (
+      !Number.isSafeInteger(row.first_at) || row.first_at < 0 ||
+      !Number.isSafeInteger(row.due_at) || row.due_at < row.first_at ||
+      !Number.isSafeInteger(row.generation) || row.generation < 0 ||
+      !Number.isSafeInteger(row.expires_at) || row.expires_at < 0 ||
+      (row.dirty !== 0 && row.dirty !== 1) ||
+      (row.expires_at > 0 && (row.generation === 0 || row.expires_at <= row.due_at))
+    )
+      throw new Error("Corrupt Bull observation row");
+  }
+  private assertParkedRow(row: Parked) {
+    if (
+      !Number.isSafeInteger(row.first_at) || row.first_at < 0 ||
+      !Number.isSafeInteger(row.due_at) || row.due_at < row.first_at
+    )
+      throw new Error("Corrupt Bull observation row");
+  }
   private parked(orderId: string) {
     return this.one<Parked>("SELECT * FROM bull_obs_parked WHERE order_id=?", orderId);
   }
@@ -91,12 +109,14 @@ export class BullObservationQueue {
   private enqueue(orderId: string, roomId: string, now: number, dirty: boolean): WakeResult {
     if (!orderId || !roomId) throw new Error("Missing canonical Bull order or room");
     const row = this.one<Row>("SELECT * FROM bull_obs_queue WHERE order_id=?", orderId);
+    if (row) this.assertQueueRow(row);
     if (row) {
       if (row.room_id !== roomId) throw new Error("Bull observation room mismatch");
       if (dirty && row.expires_at > now) this.sql.exec("UPDATE bull_obs_queue SET dirty=1 WHERE order_id=?", orderId);
       return "coalesced";
     }
     const parked = this.parked(orderId);
+    if (parked) this.assertParkedRow(parked);
     if (parked && parked.room_id !== roomId) throw new Error("Bull observation room mismatch");
     // A parked wake is already durable. Only the canonical sweep may promote it.
     if (dirty && parked) return "coalesced";
@@ -152,6 +172,7 @@ export class BullObservationQueue {
         if (row.disposition === "eligible") {
           const priorRoom = this.one<Priority>("SELECT order_id,room_id FROM bull_obs_deferred WHERE order_id=?", row.orderId);
           const parked = this.parked(row.orderId);
+          if (parked) this.assertParkedRow(parked);
           if ((priorRoom && priorRoom.room_id !== row.roomId) ||
               (global?.order_id === row.orderId && global.room_id !== row.roomId) ||
               (parked && parked.room_id !== row.roomId)) throw new Error("Bull observation room mismatch");
@@ -226,12 +247,14 @@ export class BullObservationQueue {
       // reclaim capacity reserved for another original. Only this transaction
       // changes expired scheduling state; stale workers still fail the exact fence.
       for (const expired of Array.from(this.sql.exec<Row>("SELECT * FROM bull_obs_queue WHERE expires_at>0 AND expires_at<=?", now))) {
+        this.assertQueueRow(expired);
         const global = this.globalPriority(), priority = this.roomPriority(expired.room_id);
         if ((global && global.order_id !== expired.order_id) || (priority && priority.order_id !== expired.order_id))
           this.park(expired, time(Math.max(expired.due_at, now + this.policy.retryMs)));
       }
       const row = this.one<Row>(`SELECT q.* FROM bull_obs_queue q JOIN bull_obs_rooms r USING(room_id) WHERE q.due_at<=? AND q.expires_at<=? ORDER BY r.last_sequence,q.due_at,q.first_at,q.order_id LIMIT 1`, now, now);
       if (!row) return null;
+      this.assertQueueRow(row);
       const generation = positive(gate.sequence + 1), expiresAt = time(now + this.policy.leaseMs);
       this.sql.exec("UPDATE bull_obs_gate SET sequence=?,next_at=? WHERE id=1", generation, time(now + this.policy.spacingMs));
       this.sql.exec("UPDATE bull_obs_rooms SET last_sequence=? WHERE room_id=?", generation, row.room_id);
@@ -244,6 +267,7 @@ export class BullObservationQueue {
     time(now);
     return this.tx(() => {
       const row = this.one<Row>("SELECT * FROM bull_obs_queue WHERE order_id=?", lease.orderId);
+      if (row) this.assertQueueRow(row);
       if (!row || row.room_id !== lease.roomId || row.generation !== lease.generation || row.expires_at !== lease.expiresAt || row.expires_at <= now) return false;
       if (outcome.kind === "observed" && !row.dirty) {
         this.sql.exec("DELETE FROM bull_obs_queue WHERE order_id=?", row.order_id);
