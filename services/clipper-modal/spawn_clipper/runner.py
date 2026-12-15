@@ -826,6 +826,19 @@ def _attach_face_tracks(source: Path, clips: list[dict], frame: dict | None, sam
                 image = _face_sample(capture, cv2, clip["in_ms"], clip["out_ms"])
                 if image is None:
                     continue
+                # The detector box is in the sampled image's pixels, so
+                # clamp and normalize against that image's own size: a
+                # source whose resolution changes mid-file (a splice or a
+                # screen-recording resize, stored as-is by the importer
+                # copy path) samples a frame of a different size than the
+                # one probed at open, and the first frame's dimensions
+                # dragged the crop off the face -- or clamped a face past
+                # its edge to an empty intersection and dropped it.
+                shape = getattr(image, "shape", None)
+                if shape is not None and len(shape) >= 2 and shape[0] > 0 and shape[1] > 0:
+                    height, width = shape[0], shape[1]
+                else:
+                    width, height = frame["width"], frame["height"]
                 candidates = main.detect_face_candidates(image) or []
                 # One malformed candidate must not cost the clip its face
                 # track: a non-dict row, a missing or non-finite box, or a
