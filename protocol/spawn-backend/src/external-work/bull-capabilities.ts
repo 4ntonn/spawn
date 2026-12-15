@@ -203,7 +203,16 @@ async function loadCatalog(read: typeof fetch) {
         agreements,
         templates: supported,
         unavailable_templates: unavailable,
-        streams: agreements && Boolean(chain.contracts.stream),
+        // A stream value that renders as nothing names no stream contract,
+        // exactly like the empty string already treated as absent; it must
+        // not publish streams: true for this chain.
+        streams:
+          agreements &&
+          Boolean(
+            chain.contracts.stream
+              ?.replace(BLANK_RENDERING, "")
+              .trim(),
+          ),
         rfq_market: surface.rfqMarket,
         identity: surface.agentIdentity,
         bridge: surface.bridge,
