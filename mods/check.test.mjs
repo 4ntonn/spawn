@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Latin Extended-F gap U+10786", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10786}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-F gap U+10786")));
+});
