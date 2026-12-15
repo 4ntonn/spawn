@@ -50,9 +50,8 @@ MAX_RENDER_BYTES = 64 * 1024 * 1024
 def _read_render(path: Path) -> bytes:
     """Read a finished render, refusing an oversized one from its file size.
 
-    The manual encode path sets no maxrate, so a noisy 60-second clip can
-    encode well past the cap; measuring it with read_bytes() first would
-    load the whole oversized file into memory just to reject it.
+    Measuring an oversized render with read_bytes() first would load the
+    whole file into memory just to reject it.
     """
     if path.stat().st_size > MAX_RENDER_BYTES:
         raise PolicyError("RENDER_TOO_LARGE")
@@ -1095,7 +1094,11 @@ def _encode_vertical(source: Path, output: Path, clip: dict, width: int, height:
             "ffmpeg", "-y", "-ss", f"{start:.3f}", "-to", f"{end:.3f}", "-protocol_whitelist", "file,pipe", "-i", str(source),
             "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
             "-vf", f"crop={w}:{h}:{x}:{y},scale=720:1280,setsar=1,subtitles={captions}",
-            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            # Bound the deliverable like the auto/contain encode: without a
+            # maxrate a noisy 60-second clip encodes far past the 64 MiB
+            # render cap and is only refused after the full encode.
+            "-maxrate", "6M", "-bufsize", "12M", "-c:a", "aac",
             # Like the auto/contain deliverable: moov up front, so playback
             # can start before the whole clip has downloaded.
             "-movflags", "+faststart", str(output),
