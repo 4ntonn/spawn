@@ -276,6 +276,29 @@ function isLoopbackRedirect(uri) {
   }
 }
 
+// Vary: * (RFC 9111 §4.1) means the selected representation depends on
+// request aspects beyond any listed field, so a cache must not reuse it
+// for a later request without successful validation. This cache keeps no
+// validator (no ETag/Last-Modified, no revalidation) — the same reason
+// the no-cache handling above refetches instead of reusing — so a
+// Vary: * document caches nothing, whatever its max-age says; otherwise
+// a rotated redirect_uris list the origin explicitly marked unreusable
+// stays trusted until the TTL runs out. A named Vary field is not a
+// problem here: this fetch always sends the same request headers, so
+// Vary: Accept can keep caching as today. A member that is not a valid
+// field-name token cannot be matched against the request at all, so it
+// cannot be shown reusable either.
+function varyForbidsReuse(vary) {
+  if (vary === null) return false;
+  for (const member of vary.split(",")) {
+    const name = member.trim();
+    if (!name) continue;
+    if (name === "*") return true;
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name)) return true;
+  }
+  return false;
+}
+
 function parseMaxAge(cacheControl) {
   if (!cacheControl) return null;
   // Split the directive list on commas outside quoted-strings: a quoted
@@ -686,6 +709,10 @@ export function createClaudeOAuth(config = {}) {
     } catch {
       throw new OAuthError("invalid_client", "Client metadata is not valid JSON");
     }
+    // A Vary: * document (or a malformed Vary member) must not be reused
+    // without revalidation, which this cache cannot do: hand it back
+    // with a zero TTL so it is not cached (see varyForbidsReuse above).
+    if (varyForbidsReuse(response.headers.get("vary"))) return { doc, ttl: 0 };
     const maxAge = parseMaxAge(response.headers.get("cache-control"));
     // Only the freshness the intermediary has not already spent remains,
     // whether the lifetime came from max-age or the local default; a

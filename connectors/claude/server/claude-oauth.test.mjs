@@ -640,6 +640,43 @@ test("a no-cache metadata document is refetched instead of reused", async () => 
   }
 });
 
+test("a Vary: * metadata document is refetched instead of reused", async () => {
+  // RFC 9111 §4.1: Vary: * means the selected representation depends on
+  // request aspects beyond any listed field, so a cache must not reuse it
+  // for a later request without successful validation. This cache keeps
+  // no validator and cannot revalidate, so — like no-cache — the only
+  // compliant reuse is none, whatever max-age (or the local default)
+  // says. A named Vary field is not a problem: this fetch always sends
+  // the same request headers, so Vary: Accept can keep caching.
+  const resolveTwice = async (headers, secondAt) => {
+    let clock = 0;
+    const calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return new Response(JSON.stringify(hostedDoc()), {
+        headers: { "content-type": "application/json", ...headers },
+      });
+    };
+    const oauth = createClaudeOAuth({ fetch, now: () => clock });
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    clock = secondAt;
+    await oauth.resolveMetadataClient(HOSTED_ID);
+    return calls.length;
+  };
+  // The star forbids reuse even alongside a generous max-age, mixed
+  // with named fields, and against the one-hour default.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: "*" }, 0), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: "Accept, *" }, 0), 2);
+  assert.equal(await resolveTwice({ vary: "*" }, 0), 2);
+  // A malformed Vary member cannot be matched against the request, so
+  // it cannot be shown reusable either.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: '"*"' }, 0), 2);
+  // Named fields keep caching for the stated lifetime.
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: "Accept" }, 0), 1);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: "Accept" }, 601_000), 2);
+  assert.equal(await resolveTwice({ "cache-control": "max-age=600", vary: "Accept-Encoding, Accept-Language" }, 0), 1);
+});
+
 test("the cache ignores s-maxage and honours the max-age directive", async () => {
   const doc = hostedDoc();
   for (const [cacheControl, refetchAt] of [
