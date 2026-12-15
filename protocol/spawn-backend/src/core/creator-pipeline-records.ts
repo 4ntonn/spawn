@@ -75,6 +75,7 @@ function serializeRecord(
 function validateRunRecord(
   snapshot: Record<string, unknown>,
   id: string,
+  room: string,
 ): { pipeline_id: string; automation?: { next_attempt_at?: number | null } } {
   const candidate = snapshot.run;
   assert(
@@ -86,6 +87,7 @@ function validateRunRecord(
   );
   const run = candidate as {
     run_id?: unknown;
+    room_id?: unknown;
     pipeline_id?: unknown;
     state?: unknown;
     cancellation_pending?: unknown;
@@ -93,6 +95,16 @@ function validateRunRecord(
   };
   assert(
     run.run_id === undefined || run.run_id === id,
+    "CREATOR_RECORD_INVALID",
+    422,
+  );
+  // Same binding for the room: the record and its continuation schedule
+  // row are keyed by the storage room, and the continuation reader fails
+  // closed when the body names a different room -- admitting such a body
+  // here would schedule a poison row that blocks the whole due batch.
+  // A missing room_id stays accepted, like a missing run_id above.
+  assert(
+    run.room_id === undefined || run.room_id === room,
     "CREATOR_RECORD_INVALID",
     422,
   );
@@ -303,7 +315,7 @@ export class CreatorPipelineRecords {
     // A missing run_id stays accepted: legacy rows predate the field, and
     // the continuation reader already fails closed on those.
     const { body, snapshot, bodyHash } = serializeRecord(value, kind === "run");
-    const runRecord = kind === "run" ? validateRunRecord(snapshot, id) : undefined;
+    const runRecord = kind === "run" ? validateRunRecord(snapshot, id, room) : undefined;
     this.assertSlot(kind, room, id);
     if (runRecord) {
       const indexed = rows<{ owner: string; project: string; room: string; pipeline: string }>(
@@ -543,7 +555,7 @@ export class CreatorPipelineRecords {
     // Same guard as put(): an archived run body must remain a valid run record
     // matching both its storage id and its indexed pipeline.
     if (kind === "run") {
-      const runRecord = validateRunRecord(snapshot, id);
+      const runRecord = validateRunRecord(snapshot, id, room);
       assert(
         runRecord.pipeline_id === indexedPipeline,
         "CREATOR_RECORD_SCOPE_CONFLICT",
