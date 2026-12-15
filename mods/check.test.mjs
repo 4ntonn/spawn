@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Sinhala Archaic Numbers gap U+111E0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{111e0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sinhala Archaic Numbers gap U+111E0")));
+});
