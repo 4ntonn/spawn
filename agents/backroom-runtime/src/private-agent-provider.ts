@@ -111,6 +111,14 @@ export function privateAgentProvider(
         binding.conversation_id === instance && !options?.signal?.aborted,
         'PRIVATE_ROOM_RUNTIME_CONTEXT_CHANGED',
       );
+      // The binding deadline bounds execution, as in the native and
+      // research providers: an expired binding must not run the
+      // retained private work, and work that outlives the deadline
+      // must not report success.
+      requireCondition(
+        Date.now() < binding.deadline_ms,
+        'PRIVATE_ROOM_RUNTIME_DEADLINE_EXCEEDED',
+      );
       const result = v.parse(
         privateAgentReceiptSchema,
         await native.execute({
@@ -123,6 +131,10 @@ export function privateAgentProvider(
         result.binding_hash === binding.binding_hash &&
           !options?.signal?.aborted,
         'PRIVATE_ROOM_RUNTIME_RECEIPT_CHANGED',
+      );
+      requireCondition(
+        Date.now() < binding.deadline_ms,
+        'PRIVATE_ROOM_RUNTIME_DEADLINE_EXCEEDED',
       );
       const message: AssistantMessage = {
         role: 'assistant',

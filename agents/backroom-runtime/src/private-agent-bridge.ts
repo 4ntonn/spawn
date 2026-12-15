@@ -31,6 +31,19 @@ export class PrivateAgentBridge {
       canonicalJson(binding.selector) === canonicalJson(selector),
       'PRIVATE_ROOM_RUNTIME_SCOPE_CHANGED',
     );
+    // Expiry prevents a fresh delivery; it must not hide an existing
+    // original admission, as in the native and research bridges. The
+    // private binding's deadline_ms was previously never read here or
+    // in the provider, so an expired binding still dispatched (and
+    // executed) retained private work.
+    if (Date.now() >= binding.deadline_ms) {
+      const recorded = await this.native.admission(selector);
+      requireCondition(
+        recorded !== null && recorded !== undefined,
+        'PRIVATE_ROOM_RUNTIME_DEADLINE_EXCEEDED',
+      );
+      return v.parse(privateAgentAdmissionSchema, recorded);
+    }
     const ticket = {
       selector,
       binding_ref: binding.binding_ref,

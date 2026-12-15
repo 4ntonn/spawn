@@ -46,7 +46,7 @@ async function fixture() {
     binding_ref: 'binding',
     conversation_id: privateAgentConversation(selector),
     delivery_key: 'delivery',
-    deadline_ms: 2_000_000,
+    deadline_ms: Date.now() + 120_000,
   };
   const binding: PrivateAgentBinding = {
     ...payload,
