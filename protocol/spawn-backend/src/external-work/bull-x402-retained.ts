@@ -104,9 +104,14 @@ export function check(ok: unknown, code = "BULL_X402_REPLAY_MISMATCH"): asserts 
   assert(ok, code, 409);
 }
 export function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
-  const p = schema.safeParse(input);
-  check(p.success, "BULL_X402_INVALID_INPUT");
-  return p.data;
+  try {
+    const p = schema.safeParse(input);
+    check(p.success, "BULL_X402_INVALID_INPUT");
+    return p.data;
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false, "BULL_X402_INVALID_INPUT");
+  }
 }
 export function exactOffer(input: unknown) {
   const offer = parse(offerSchema,input);
@@ -132,13 +137,26 @@ function frozenOffer(offer: Offer): Readonly<Offer> {
   return Object.freeze(copy);
 }
 export function authorized(auth: Authority, offer: Offer, candidate: Candidate | null) {
-  check(
-    auth !== null &&
-      typeof auth === "object" &&
-      typeof auth.allows === "function" &&
-      auth.allows(frozenOffer(offer), candidate && Object.freeze({ ...candidate })) === true,
-    "BULL_X402_HOST_AUTHORITY_REQUIRED",
-  );
+  check(auth !== null && typeof auth === "object", "BULL_X402_HOST_AUTHORITY_REQUIRED");
+  let allowsFn: unknown;
+  try {
+    allowsFn = (auth as Record<string, unknown>).allows;
+  } catch {
+    check(false, "BULL_X402_HOST_AUTHORITY_REQUIRED");
+  }
+  check(typeof allowsFn === "function", "BULL_X402_HOST_AUTHORITY_REQUIRED");
+  let allowed: unknown;
+  try {
+    allowed = (allowsFn as Authority["allows"]).call(
+      auth,
+      frozenOffer(offer),
+      candidate && Object.freeze({ ...candidate }),
+    );
+  } catch (err) {
+    if (err instanceof DomainError) throw err;
+    check(false, "BULL_X402_HOST_AUTHORITY_REQUIRED");
+  }
+  check(allowed === true, "BULL_X402_HOST_AUTHORITY_REQUIRED");
 }
 export function originalJobId(original:Bound) {
   return "bull_x402_"+hash({schema:"spawn.bull-x402-job.v1",offer_digest:original.offer_digest,
