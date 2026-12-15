@@ -55,12 +55,22 @@ export function runDemo({ keep = false, openWorkbench = openFixtureWorkbench, tm
 function isCliEntry(entryArg) {
   if (import.meta.main === true) return true;
   if (!entryArg || process.execArgv.some(arg => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
-  // A --entry-url entry arrives as a file: URL, not a filesystem path.
-  let entryPath = entryArg;
+  // A --entry-url entry arrives as a file: URL, not a filesystem path. A
+  // query/fragment suffix is a distinct module identity from a plain
+  // preload of the same file, so the suffixes must match too or the
+  // preload instance would run the demo a second time. Node drops empty
+  // URL delimiters when resolving module identity.
+  const moduleUrl = new URL(import.meta.url);
+  let entryPath = entryArg, entrySuffix = '';
   if (entryPath.startsWith('file:')) {
-    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+    try {
+      const url = new URL(entryPath);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
-  const self = fileURLToPath(import.meta.url), entry = resolve(entryPath);
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl), entry = resolve(entryPath);
   try { return realpathSync(self) === realpathSync(entry); } catch { return self === entry; }
 }
 

@@ -123,3 +123,17 @@ test('a preloaded demo still runs when Node then starts it as the entry point', 
   assert.equal(entryUrl.status, 0, entryUrl.stderr);
   assert.equal(JSON.parse(entryUrl.stdout).profile, 'local-synthetic-only');
 });
+
+// A suffixed --entry-url is a distinct module identity from a plain preload:
+// the preload instance must not also run the demo, so exactly one JSON
+// summary is printed (the same rule the shared cli-entry helpers enforce).
+test('a suffixed entry-url demo runs exactly once after a plain preload', () => {
+  const url = pathToFileURL(script).href;
+  for (const [preload, entry] of [
+    [script, url + '?v=2'], [script, url + '#v2'], [url + '?v=1', url + '?v=2'],
+  ]) {
+    const result = spawnSync(process.execPath, ['--import', preload, '--entry-url', entry], { encoding: 'utf8' });
+    assert.equal(result.status, 0, entry + ': ' + result.stderr);
+    assert.equal(JSON.parse(result.stdout).profile, 'local-synthetic-only', entry + ' did not print exactly one summary');
+  }
+});
