@@ -30,6 +30,7 @@ function validateDemand(row: PlannerDemand): PlannerDemand {
   if (typeof row.room_id !== "string" || !/^[A-Za-z0-9:_-]{1,256}$/.test(row.room_id)) corruptRow();
   storedInteger(row.joined_at, 0);
   storedInteger(row.seen_at, 0);
+  if (row.seen_at < row.joined_at) corruptRow();
   if (row.claim_until !== null) storedInteger(row.claim_until, 0);
   return row;
 }
