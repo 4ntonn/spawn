@@ -15,11 +15,26 @@ export function exists(sql: SqlLike, name: string) {
 // a room, issue a lease, migrate a caller's state or trigger funding recovery.
 export function power(sql: SqlLike, room: string) {
   if (!exists(sql, "room_lifecycle")) return undefined;
-  return rows<RoomPower>(
+  const row = rows<RoomPower>(
     sql,
     "SELECT state,power_generation,lease_generation,skill_snapshot_hash FROM room_lifecycle WHERE room_id=?",
     room,
   )[0];
+  if (!row) return undefined;
+  assert(
+    (row.state === "running" ||
+      row.state === "stopping" ||
+      row.state === "off" ||
+      row.state === "restarting") &&
+      Number.isSafeInteger(row.power_generation) &&
+      row.power_generation >= 1 &&
+      Number.isSafeInteger(row.lease_generation) &&
+      row.lease_generation >= 1 &&
+      /^sha256:[a-f0-9]{64}$/.test(row.skill_snapshot_hash),
+    "ROOM_LIFECYCLE_CORRUPT",
+    500,
+  );
+  return row;
 }
 
 export function roomLeaseCurrent(sql: SqlLike, room: string, lease?: number) {
