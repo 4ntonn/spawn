@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Meroitic Cursive gap U+109B8-U+109BB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{109b8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meroitic Cursive gap U+109B8-U+109BB")));
+});
