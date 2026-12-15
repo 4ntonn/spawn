@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { assert, DomainError, hash, id, rows, type SqlLike } from "../common";
+import {
+  assert,
+  DomainError,
+  hash,
+  id,
+  parseCommissioningJson,
+  rows,
+  type SqlLike,
+} from "../common";
 import { retainedServiceCardSchema } from "../commissioning/contracts";
 import { evidenceHash, identifier } from "../compute-credit-contracts";
 import { idSchema, moneySchema, type ExternalPrincipal } from "./contracts";
@@ -95,18 +103,25 @@ const enrollmentRow = z
   })
   .strict();
 type Enrollment = z.infer<typeof enrollmentRow>;
-type Hire = Selection & {
-  requirements: BullHireRequirements;
-  hire_id: string;
-  buyer_owner: string;
-  buyer_project: string;
-  buyer_installation: string | null;
-  seller_project: string;
-  conversation_id: string | null;
-  funded_order_id: string | null;
-  funded_terms_digest: string | null;
-  cancelled: boolean;
-};
+// The stored hire body is re-read from shared storage, so decode()
+// validates it against the exact shape save() writes, like the
+// enrollment row above; a wrong-schema object must surface as
+// BULL_HIRE_CORRUPT, not be cast and read as not-found/conflict.
+const hireRow = serviceSelection
+  .extend({
+    requirements,
+    hire_id: idSchema,
+    buyer_owner: idSchema,
+    buyer_project: idSchema,
+    buyer_installation: idSchema.nullable(),
+    seller_project: idSchema,
+    conversation_id: idSchema.nullable(),
+    funded_order_id: idSchema.nullable(),
+    funded_terms_digest: evidenceHash.nullable(),
+    cancelled: z.boolean(),
+  })
+  .strict();
+type Hire = z.infer<typeof hireRow>;
 
 export class BullServiceRegistry {
   constructor(
@@ -347,14 +362,16 @@ export class BullServiceRegistry {
   private decode(body: string): Hire {
     let parsed: unknown;
     try {
-      parsed = JSON.parse(body);
+      // Duplicate keys must refuse, not collapse last-wins: a body with
+      // two buyer_owner values could disagree with the owner column the
+      // selection slot is keyed by.
+      parsed = parseCommissioningJson(body);
     } catch {
       throw new DomainError("BULL_HIRE_CORRUPT", 500);
     }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new DomainError("BULL_HIRE_CORRUPT", 500);
-    }
-    return parsed as Hire;
+    const hire = hireRow.safeParse(parsed);
+    if (!hire.success) throw new DomainError("BULL_HIRE_CORRUPT", 500);
+    return hire.data;
   }
 
   private lookup(id: string) {
