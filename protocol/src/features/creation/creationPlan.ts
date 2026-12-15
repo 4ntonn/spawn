@@ -373,6 +373,12 @@ export function forkCreationDraft(
           visibility: "private" as const,
           brief: input.brief,
           ...(input.config ? { config: input.config } : {}),
+          // A trading room is only valid with its token identity (see
+          // roomInput), so dropping it here made every trading fork fail
+          // the re-parse below and silently lost it for other kinds.
+          ...(input.token_identity
+            ? { token_identity: input.token_identity }
+            : {}),
         },
         roles: room.roles.map((assignment) => {
           const agent_key = mapping.get(assignment.agent_key);
