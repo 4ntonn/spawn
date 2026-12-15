@@ -62,6 +62,35 @@ function normalizeWallet(wallet: unknown): Wallet {
 }
 const sameWallet = (record: Pick<WalletEnrollment, "setId" | "walletId" | "address">, wallet: Wallet) =>
   record.setId === wallet.setId && record.walletId === wallet.walletId && record.address === wallet.address;
+function assertEnrollment(row: WalletEnrollment): WalletEnrollment {
+  const wallet = [row.setId, row.walletId, row.address];
+  const hasWallet = wallet.every((part) => part !== null);
+  check(
+    validIntent(row.intentId) && validId(row.ownerId) && validId(row.installationId) &&
+      validId(row.hostId) && validId(row.accountRef) &&
+      Number.isSafeInteger(row.epoch) && row.epoch >= 0 &&
+      (row.network === "eip155:8453" || row.network === "eip155:84532") &&
+      (row.mode === "create" || row.mode === "attach" || row.mode === "circle-attach") &&
+      (row.state === "reserved" || row.state === "awaiting_provider" ||
+        row.state === "bound" || row.state === "revoked") &&
+      (row.createDispatched === 0 || row.createDispatched === 1) &&
+      (hasWallet || wallet.every((part) => part === null)) &&
+      (!hasWallet ||
+        (validId(row.setId) && validId(row.walletId) &&
+          typeof row.address === "string" && /^0x[0-9a-f]{40}$/.test(row.address) &&
+          !/^0x0{40}$/.test(row.address))) &&
+      (row.proofRef === null || /^sha256:[0-9a-f]{64}$/.test(row.proofRef)) &&
+      (row.state !== "bound" || (hasWallet && row.proofRef !== null)) &&
+      ((row.state !== "reserved" && row.state !== "awaiting_provider") || row.proofRef === null) &&
+      (row.mode === "create"
+        ? row.state !== "reserved" && row.state !== "awaiting_provider" || !hasWallet
+        : hasWallet) &&
+      (row.createDispatched === 0 || (row.mode === "create" && row.state !== "reserved")) &&
+      (row.state !== "awaiting_provider" || (row.mode === "create" && row.createDispatched === 1)),
+    "WALLET_ENROLLMENT_CORRUPT",
+  );
+  return row;
+}
 
 /** Use one installation-registry database for all owners and installations. This
  * registry binds Circle agent wallets for receiving only; it issues no spending grant. */
@@ -111,6 +140,7 @@ export class InstallationWalletEnrollments<Subject, Proof> {
         "SELECT * FROM agent_wallet_enrollments_v1 WHERE installationId=? AND network=? AND (epoch=? OR state <> 'revoked') ORDER BY epoch DESC LIMIT 1",
         installationId, network, owner.epoch);
       if (original) {
+        assertEnrollment(original);
         check(original.intentId === intentId && original.ownerId === owner.ownerId &&
           original.hostId === owner.hostId && original.accountRef === owner.accountRef &&
           original.epoch === owner.epoch && original.mode === mode &&
@@ -267,9 +297,10 @@ export class InstallationWalletEnrollments<Subject, Proof> {
   current(subject: Subject, installationId: string, network: AgentWalletNetwork): WalletEnrollment | null {
     return this.store.atomic(() => {
       const scope = this.resolve(subject, "inspect", installationId, network);
-      return one<WalletEnrollment>(this.store.sql, `SELECT * FROM agent_wallet_enrollments_v1
+      const row = one<WalletEnrollment>(this.store.sql, `SELECT * FROM agent_wallet_enrollments_v1
         WHERE ownerId=? AND installationId=? AND hostId=? AND epoch=? AND accountRef=? AND network=?`,
-        scope.ownerId, installationId, scope.hostId, scope.epoch, scope.accountRef, network) ?? null;
+        scope.ownerId, installationId, scope.hostId, scope.epoch, scope.accountRef, network);
+      return row ? assertEnrollment(row) : null;
     });
   }
 
@@ -291,15 +322,16 @@ export class InstallationWalletEnrollments<Subject, Proof> {
     });
   }
   private uncertain(installationId: string, network: AgentWalletNetwork) {
-    return one<WalletEnrollment>(this.store.sql, `SELECT * FROM agent_wallet_enrollments_v1 WHERE
+    const row = one<WalletEnrollment>(this.store.sql, `SELECT * FROM agent_wallet_enrollments_v1 WHERE
       installationId=? AND network=? AND state='revoked' AND createDispatched=1 AND proofRef IS NULL`,
       installationId, network);
+    return row ? assertEnrollment(row) : row;
   }
   private row(intentId: string): WalletEnrollment {
     check(validIntent(intentId), "WALLET_ACCESS_DENIED");
     const row = one<WalletEnrollment>(this.store.sql, "SELECT * FROM agent_wallet_enrollments_v1 WHERE intentId=?", intentId);
     check(row, "WALLET_ACCESS_DENIED");
-    return row;
+    return assertEnrollment(row);
   }
   private resolve(subject: Subject, action: Action, id: string, network: AgentWalletNetwork): Installation {
     validateNetwork(network);
