@@ -45,6 +45,13 @@ test('without import.meta.main the entry check follows argv[1] through links and
   assert.equal(isCliEntry({ url: url + '?v=2', main: false }, script, []), false);
   assert.equal(isCliEntry({ url: url + '#v2', main: false }, url + '#v2', []), true);
   assert.equal(isCliEntry({ url: url + '#v1', main: false }, url + '#v2', []), false);
+
+  // URL schemes are case-insensitive and Node accepts --entry-url with an
+  // uppercase FILE: scheme, keeping argv[1] as typed; the fallback must
+  // still recognise that entry instead of silently doing nothing.
+  const upper = 'FILE://' + url.slice('file://'.length);
+  assert.equal(isCliEntry({ ...meta, main: false }, upper, []), true);
+  assert.equal(isCliEntry({ ...meta, main: false }, 'File://' + join(home, 'other.mjs'), []), false);
 });
 
 test('a preloaded command still runs when Node then starts it as the entry point', t => {
