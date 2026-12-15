@@ -284,7 +284,13 @@ export function projectContentFormat(content: unknown): DiagnosticUpdate {
       ? kind as NonNullable<ModelDiagnostic["response_content_type"]> : "other",
     response_content_utf8_bytes: typeof content === "string" ? bytes(content) : null,
     response_content_wrapper: text === null ? "non_string" : text === "" ? "empty"
-      : /^```json[ \t]*\r?\n[\s\S]*\r?\n```$/i.test(text) ? "fenced_json"
+      // Test the fence on the untrimmed content: trim() would erase the
+      // opening fence's indent, so a four-space opening (an indented code
+      // block, not a fence) with a flush closing fence read as fenced_json.
+      // Blank lines around the fence are still allowed.
+      : typeof content === "string"
+        && /^(?:[ \t]*\r?\n)* {0,3}```json[ \t]*\r?\n[\s\S]*\r?\n {0,3}```[ \t]*(?:\r?\n[ \t]*)*$/i.test(content)
+        ? "fenced_json"
         : text.startsWith("{") || text.startsWith("[") ? "json_like" : "other",
   };
 }
