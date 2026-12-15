@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Ancient Symbols gap U+1019D-U+1019F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1019d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ancient Symbols gap U+1019D-U+1019F")));
+});
