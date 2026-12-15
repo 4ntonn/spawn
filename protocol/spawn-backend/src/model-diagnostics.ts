@@ -58,6 +58,16 @@ export type GatewayErrorDiagnostic = z.infer<typeof gatewayErrorSchema>;
 // inside a name) still passes.
 const BLANK_RENDERING =
   /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+// The identity is stored and shown as the settlement's accounting label,
+// so embedded controls are refused even beside visible text: a BEL or
+// newline splits the label, a bidi override/isolate (Cf) spoofs what it
+// names, U+2028/U+2029 break the single line, and a lone surrogate has
+// no UTF-8 encoding. ZWNJ/ZWJ stay allowed: ordinary script shaping in
+// Persian/Arabic names, not direction overrides. Same rule as the
+// knowledge-release label guard.
+const FORBIDDEN_IDENTITY_CHARS = /(?![\u200C\u200D])[\p{Cf}\p{Cc}\u2028\u2029]/u;
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
 const settlementIdentity = z
   .string()
   .min(1)
@@ -65,7 +75,9 @@ const settlementIdentity = z
   .refine(
     (value) =>
       value.trim() === value &&
-      value.replace(BLANK_RENDERING, "").trim().length > 0,
+      value.replace(BLANK_RENDERING, "").trim().length > 0 &&
+      !FORBIDDEN_IDENTITY_CHARS.test(value) &&
+      !LONE_SURROGATE.test(value),
   );
 
 /** Public accounting facts only; written after both settlement commits. */
