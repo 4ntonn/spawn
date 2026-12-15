@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned CJK Unified Ideographs Extension E tail (U+2CEAE-U+2CEAF)", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ceae}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Unified Ideographs Extension E tail (U+2CEAE-U+2CEAF)")));
+});
