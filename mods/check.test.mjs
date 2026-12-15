@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Inscriptional Parthian gap U+10B56-U+10B57", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10b56}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Inscriptional Parthian gap U+10B56-U+10B57")));
+});
