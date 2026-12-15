@@ -77,6 +77,47 @@ describe("agent conversation message visible text", () => {
     expect(sent.messages.at(-1)?.body).toBe("A visible follow-up");
   });
 
+  it("refuses a message of only lone combining marks", () => {
+    const store = makeStore();
+    // Mn/Me marks with no base character render as nothing, like the
+    // blank-rendering classes above; the sibling guards in
+    // encrypted-journal and work-preference already strip them.
+    expectRefusal(() =>
+      store.open(
+        alice,
+        {
+          target: { kind: "installation", installation_id: bob.installation_id },
+          idempotency_key: "open-marks-only",
+          message: "\u0301\u0301",
+        },
+        { participant: bobParticipant },
+      ),
+    );
+    const opened = store.open(
+      alice,
+      {
+        target: { kind: "installation", installation_id: bob.installation_id },
+        idempotency_key: "open-visible-marks",
+        message: "Let us agree on scope",
+      },
+      { participant: bobParticipant },
+    );
+    expectRefusal(() =>
+      store.send(alice, {
+        conversation_id: opened.conversation_id,
+        idempotency_key: "msg-marks-only",
+        body: "\u20D0",
+      }),
+    );
+    // Marks attached to a visible base stay accepted, stored intact.
+    const sent = store.send(alice, {
+      conversation_id: opened.conversation_id,
+      idempotency_key: "msg-decomposed",
+      body: "cafe\u0301 scope",
+    });
+    expect(sent.messages.at(-1)?.body).toBe("cafe\u0301 scope");
+  });
+
   it("refuses a blank-rendering proposal draft", () => {
     const store = makeStore();
     const opened = store.open(

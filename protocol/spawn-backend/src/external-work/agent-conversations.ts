@@ -74,13 +74,15 @@ const keySchema = z.string().regex(/^[\x21-\x7e]{1,160}$/);
 // Chars that render as nothing but are not whitespace, so trim() does not
 // strip them: Default_Ignorable_Code_Point covers the Hangul fillers
 // (U+115F/U+1160/U+3164/U+FFA0) and the joiners (U+200C/U+200D); U+2800
-// (Braille blank) is not in that property and is listed explicitly, and
-// \p{White_Space} covers U+0085, which trim() also leaves behind. The
+// (Braille blank) is not in that property and is listed explicitly,
+// \p{White_Space} covers U+0085, which trim() also leaves behind, and
+// \p{Mn}/\p{Me} cover lone combining marks with no base to render on
+// (marks attached to visible text survive via their base). The
 // visibility rule is enforced when a message is created, not in the input
 // schemas: an exact idempotent retry of a message accepted before this
 // rule (blank-rendering body) must still replay, on the HTTP entry point
 // too, so schema parsing must let it through to the replay check.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\p{Mn}\p{Me}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const text = z.string().trim().min(1).max(CONVERSATION_LIMITS.max_body);
 function assertVisibleText(value: string) {
   assert(
