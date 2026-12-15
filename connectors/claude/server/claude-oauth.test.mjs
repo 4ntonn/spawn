@@ -112,6 +112,25 @@ test("401 challenge points at the path-suffixed metadata and names the 15 scopes
   assert.equal((await res.json()).error, "invalid_token");
 });
 
+test("401 challenge sanitizes host-supplied header values", async () => {
+  const oauth = createClaudeOAuth();
+  const res = oauth.unauthorizedResponse({
+    error: 'invalid_token"\r\nInjected: yes',
+    description: 'Expired"\r\nInjected: yes',
+    scope: ["rooms:read_selected\r\nInjected: yes", "jobs:read_own"],
+  });
+  assert.equal(res.status, 401);
+  const header = res.headers.get("www-authenticate");
+  assert.doesNotMatch(header, /[\r\n]/);
+  assert.ok(header.includes('error="invalid_tokenInjected: yes"'));
+  assert.ok(header.includes('error_description="ExpiredInjected: yes"'));
+  assert.ok(header.includes('scope="rooms:read_selectedInjected: yes jobs:read_own"'));
+  assert.equal(res.headers.get("injected"), null);
+  const body = await res.json();
+  assert.equal(body.error, 'invalid_token"\r\nInjected: yes');
+  assert.equal(body.error_description, "Expired\r\nInjected: yes");
+});
+
 test("authorization server metadata keeps host fields and turns on CIMD", () => {
   const oauth = createClaudeOAuth();
   const existing = {
@@ -1015,4 +1034,18 @@ test("token: duplicated parameters are rejected in either order (RFC 6749 §3.1)
   });
   dupClient.append("client_id", HOSTED_ID);
   await rejects(oauth.validateTokenClient(dupClient), "invalid_request");
+});
+
+test("401 challenge strips non-ASCII header values instead of throwing", async () => {
+  const oauth = createClaudeOAuth();
+  const res = oauth.unauthorizedResponse({
+    error: "invalid_token\u20ac",
+    description: "caf\u00e9 \u20ac bad",
+    scope: ["read\u20ac", "write"],
+  });
+  assert.equal(res.status, 401);
+  const header = res.headers.get("www-authenticate");
+  assert.ok(header.includes('error="invalid_token"'));
+  assert.ok(header.includes('error_description="caf  bad"'));
+  assert.ok(header.includes('scope="read write"'));
 });

@@ -477,9 +477,17 @@ export function createClaudeOAuth(config = {}) {
     const error = options.error ?? "invalid_token";
     const description = (options.description ?? "Sign in to SPAWN to use this connector").replace(/["\\]/g, "");
     const scope = (options.scope ?? scopeCeiling).join(" ");
+    // Host-supplied values land in quoted-string header parameters: a quote
+    // or backslash breaks out of the parameter, a control character
+    // (CR/LF included) makes the Response constructor reject the header, so
+    // the 401 challenge is never sent. Non-ASCII is stripped too: above
+    // U+00FF the constructor throws, and Latin-1 characters are not valid
+    // in these parameters either. Strip all of them from header copies;
+    // the JSON body keeps the values as before.
+    const challengeValue = (value) => value.replace(/["\\]|[^\x20-\x7e]/g, "");
     const challenge =
-      `Bearer error="${error}", error_description="${description}", ` +
-      `resource_metadata="${prmUrl}", scope="${scope}"`;
+      `Bearer error="${challengeValue(error)}", error_description="${challengeValue(description)}", ` +
+      `resource_metadata="${prmUrl}", scope="${challengeValue(scope)}"`;
     return new Response(JSON.stringify({ error, error_description: description }), {
       status: 401,
       headers: {
