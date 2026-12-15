@@ -152,7 +152,16 @@ function validateStageGraph(stages: readonly DutyStage[]): void {
 }
 
 function validateNonEmptyInput(value: string): string {
-  if (typeof value !== 'string' || !/\S/.test(value)) {
+  // \S alone admits a brief, materials note or request id made only of
+  // blank-rendering characters (zero-width/format controls, the braille
+  // blank, lone combining marks): trim() keeps them, so the provider would
+  // execute a duty whose brief displays as nothing. Require visible text,
+  // the same blank-rendering set work-preference.ts applies; visible text
+  // containing such characters (ZWJ emoji, marks on a base) still passes.
+  if (
+    typeof value !== 'string' ||
+    value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu, '').length === 0
+  ) {
     throw new DutyRuntimeError('DUTY_INPUT_INVALID', 422);
   }
   return value.trim();
