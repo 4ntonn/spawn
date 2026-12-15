@@ -660,7 +660,7 @@ function png(bytes: Uint8Array): Measurement {
         // sample bits. They do not make the image structurally invalid.
         transparency = true;
       } else if (
-        ["gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "hIST", "pHYs", "tIME"].includes(type)
+        ["gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "hIST", "pHYs", "tIME", "oFFs", "sTER"].includes(type)
       ) {
         // Known singleton ancillary chunks (ISO/IEC 15948): each appears at
         // most once, with a fixed length (or one the colour type fixes) and
@@ -703,6 +703,19 @@ function png(bytes: Uint8Array): Measurement {
         } else if (type === "pHYs") {
           requireValue(
             !dataStarted && length === 9 && bytes[start + 8] <= 1,
+          );
+        } else if (type === "oFFs" || type === "sTER") {
+          // PNG extension chunks (the mods preview checker enforces the
+          // same rule): oFFs carries signed x/y offsets and a unit byte
+          // (0 = pixel, 1 = micrometre) in nine bytes; sTER carries one
+          // stereoscopic mode byte (0 or 1). Both are singletons that
+          // precede IDAT, so a duplicated, misplaced or malformed one
+          // must not measure as a valid PNG.
+          requireValue(
+            !dataStarted &&
+              (type === "oFFs"
+                ? length === 9 && bytes[start + 8] <= 1
+                : length === 1 && bytes[start] <= 1),
           );
         } else {
           requireValue(!palette && !dataStarted);
