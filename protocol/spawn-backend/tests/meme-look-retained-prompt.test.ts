@@ -141,6 +141,52 @@ describe("retained meme prompt compatibility", () => {
     expect(memeLookCatalogue.safeParse(invalid).success).toBe(false);
   });
 
+  it.each([
+    { label: "empty", name: "" },
+    { label: "only trimmed whitespace", name: " \t\n" },
+    { label: "overlong blank-rendering", name: "\u2800".repeat(33) },
+    { label: "overlong with stripped control", name: `${"x".repeat(33)}\u202E` },
+  ])("rejects a $label look name that the old grammar did not admit", ({ name }) => {
+    const original = catalogue("Original generation instruction.");
+    const invalid = {
+      ...original,
+      looks: [{ ...original.looks[0]!, name }],
+    };
+    expect(retainedMemeLookCatalogue.safeParse(invalid).success).toBe(false);
+    expect(memeLookCatalogue.safeParse(invalid).success).toBe(false);
+  });
+
+  it.each([
+    { label: "empty", alt: "" },
+    { label: "only trimmed whitespace", alt: " \t\n" },
+    { label: "overlong blank-rendering", alt: "\u2800".repeat(161) },
+    { label: "overlong with stripped control", alt: `${"x".repeat(161)}\u202E` },
+  ])("rejects a $label sample alt that the old grammar did not admit", ({ alt }) => {
+    const original = catalogue("Original generation instruction.");
+    const invalid = {
+      ...original,
+      looks: [{ ...original.looks[0]!, sample: { ...original.looks[0]!.sample, alt } }],
+    };
+    expect(retainedMemeLookCatalogue.safeParse(invalid).success).toBe(false);
+    expect(memeLookCatalogue.safeParse(invalid).success).toBe(false);
+  });
+
+  it("still normalizes maximum-length legacy blank labels and control-only labels", () => {
+    const original = catalogue("Original generation instruction.");
+    original.looks[0]!.name = "\u2800".repeat(32);
+    original.looks[0]!.sample.alt = "\u2800".repeat(160);
+    const maxRetained = retainedMemeLookCatalogue.parse(original);
+    expect(maxRetained.looks[0]!.name).toBe("Untitled look");
+    expect(maxRetained.looks[0]!.sample?.alt).toBe("Untitled look");
+
+    const bidiOnly = catalogue("Original generation instruction.");
+    bidiOnly.looks[0]!.name = "\u202E";
+    bidiOnly.looks[0]!.sample.alt = "\u202E";
+    const bidiRetained = retainedMemeLookCatalogue.parse(bidiOnly);
+    expect(bidiRetained.looks[0]!.name).toBe("Untitled look");
+    expect(bidiRetained.looks[0]!.sample?.alt).toBe("Untitled look");
+  });
+
   it("retains catalogue uniqueness, default membership, bounds and strict fields", () => {
     const original = catalogue("\u2800");
     const invalidCatalogues = [

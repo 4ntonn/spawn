@@ -241,23 +241,43 @@ const cleanLegacyLabel = (value: unknown): unknown => {
     .replace(/ {2,}/gu, " ")
     .trim();
 };
+const normalizeLegacyLabel = (
+  value: unknown,
+  max: number,
+  fallback: unknown,
+): unknown => {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > max) return value;
+  const cleaned = cleanLegacyLabel(value);
+  return rendersBlank(cleaned) ? fallback : cleaned;
+};
+
 const normalizeLegacyLookLabels = (look: unknown): unknown => {
-  if (typeof look !== "object" || look === null) return look;
+  if (typeof look !== "object" || look === null || Array.isArray(look))
+    return look;
   const out = { ...(look as Record<string, unknown>) };
-  const cleanedName = cleanLegacyLabel(out.name);
-  const name = rendersBlank(cleanedName) ? LEGACY_BLANK_LABEL : cleanedName;
+  const name = normalizeLegacyLabel(out.name, 32, LEGACY_BLANK_LABEL);
   out.name = name;
-  if (typeof out.sample === "object" && out.sample !== null) {
+  if (
+    typeof out.sample === "object" &&
+    out.sample !== null &&
+    !Array.isArray(out.sample)
+  ) {
     const sample = { ...(out.sample as Record<string, unknown>) };
-    const cleanedAlt = cleanLegacyLabel(sample.alt);
-    sample.alt = rendersBlank(cleanedAlt) ? name : cleanedAlt;
+    sample.alt = normalizeLegacyLabel(sample.alt, 160, name);
     out.sample = sample;
   }
   return out;
 };
 
 const normalizeLegacyCatalogueLabels = (catalogue: unknown): unknown => {
-  if (typeof catalogue !== "object" || catalogue === null) return catalogue;
+  if (
+    typeof catalogue !== "object" ||
+    catalogue === null ||
+    Array.isArray(catalogue)
+  )
+    return catalogue;
   const out = { ...(catalogue as Record<string, unknown>) };
   if (Array.isArray(out.looks)) {
     out.looks = out.looks.map(normalizeLegacyLookLabels);
