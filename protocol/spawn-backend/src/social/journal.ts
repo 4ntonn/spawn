@@ -249,6 +249,25 @@ function storedReview(body: string): SocialReview {
     throw new SocialJournalError("SOCIAL_REVIEW_INTEGRITY_FAILED", 503);
   return value as SocialReview;
 }
+// The row columns are the lookup identity; a body naming another review,
+// scope, or post is corrupt even when it parses, as referenceState()
+// already treats it. Callers must not approve/link/observe it as the
+// review they asked for.
+function storedReviewFor(
+  body: string,
+  scope: SocialScope,
+  expected: { id: string; post_id: string | undefined },
+): SocialReview {
+  const review = storedReview(body);
+  if (
+    review.id !== expected.id ||
+    review.post_id !== expected.post_id ||
+    review.scope?.owner_id !== scope.owner_id ||
+    review.scope?.project_id !== scope.project_id
+  )
+    throw new SocialJournalError("SOCIAL_REVIEW_INTEGRITY_FAILED", 503);
+  return review;
+}
 /** Workspace SQLite transaction journal. Review survives reloads and uncertain API results. */
 export class SocialJournal implements SocialJournalPort {
   readonly exports: SocialExportLedger;
@@ -304,14 +323,19 @@ export class SocialJournal implements SocialJournalPort {
     });
   }
   get(scope: SocialScope, id: string): SocialReview | null {
-    const found = rows<{ body: string }>(
+    const found = rows<{ id: string; post_id: string | null; body: string }>(
       this.sql,
-      "SELECT body FROM social_publish_reviews WHERE id=? AND owner_id=? AND project_id=?",
+      "SELECT id,post_id,body FROM social_publish_reviews WHERE id=? AND owner_id=? AND project_id=?",
       id,
       scope.owner_id,
       scope.project_id,
     );
-    return found.length ? storedReview(found[0].body) : null;
+    return found.length
+      ? storedReviewFor(found[0].body, scope, {
+          id: found[0].id,
+          post_id: found[0].post_id ?? undefined,
+        })
+      : null;
   }
   private readClock(): number | null {
     if (typeof this.now !== "function") return null;
@@ -383,14 +407,19 @@ export class SocialJournal implements SocialJournalPort {
     });
   }
   post(scope: SocialScope, postId: string): SocialReview | null {
-    const found = rows<{ body: string }>(
+    const found = rows<{ id: string; post_id: string | null; body: string }>(
       this.sql,
-      "SELECT body FROM social_publish_reviews WHERE post_id=? AND owner_id=? AND project_id=?",
+      "SELECT id,post_id,body FROM social_publish_reviews WHERE post_id=? AND owner_id=? AND project_id=?",
       postId,
       scope.owner_id,
       scope.project_id,
     );
-    return found.length ? storedReview(found[0].body) : null;
+    return found.length
+      ? storedReviewFor(found[0].body, scope, {
+          id: found[0].id,
+          post_id: found[0].post_id ?? undefined,
+        })
+      : null;
   }
   private observation(
     scope: SocialScope,
