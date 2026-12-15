@@ -50,7 +50,17 @@ export function projectBullCatalogue(roomsInput, nativeTargets) {
   // projection would silently emit an empty native_targets list.
   const targets = [...nativeTargets];
   const targetIds = new Set();
-  for (const [id] of targets) {
+  for (const target of targets) {
+    // A bare string destructures into its first two characters, so an
+    // authoring slip like 'target-2' would project as
+    // { id: 't', room_id: 'a' } and pass the coverage schema instead
+    // of naming the mistake. Refuse anything but an [id, room_id] pair.
+    if (!Array.isArray(target) || target.length !== 2 ||
+        typeof target[0] !== "string" || typeof target[1] !== "string")
+      throw new Error(
+        `Native target must be an [id, room_id] pair: ${JSON.stringify(target)}`,
+      );
+    const [id] = target;
     if (targetIds.has(id) || roomIds.has(id))
       throw new Error(`Duplicate native target ${id}`);
     targetIds.add(id);

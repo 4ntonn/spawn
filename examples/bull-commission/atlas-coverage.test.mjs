@@ -124,6 +124,28 @@ test('projection keeps native targets from a one-shot iterable', t => {
   ]);
 });
 
+test('projection refuses a native target that is not an [id, room_id] pair', t => {
+  const home = mkdtempSync(join(tmpdir(), 'bull-atlas-target-pair-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const importer = join(home, 'importer.mjs');
+  const room = {
+    id: 'room-1', residents: [{ id: 'resident-1', kind: 'agent' }],
+    brief: 'brief', output: 'output', acceptance: 'acceptance',
+    workflow: [{ id: 'stage-1', roleId: 'resident-1' }], exchanges: [],
+  };
+  // A bare string destructures into its first two characters, so
+  // 'target-2' used to project as { id: 't', room_id: 'a' } and pass
+  // the coverage schema instead of naming the authoring mistake.
+  for (const targets of [['target-2'], [['target-2']], [['target-2', 'room-1', 'extra']]]) {
+    writeFileSync(importer,
+      `const { projectBullCatalogue } = await import(${JSON.stringify(new URL('./atlas-coverage.mjs', import.meta.url).href)});\n` +
+      `projectBullCatalogue([${JSON.stringify(room)}], ${JSON.stringify(targets)});\n`);
+    const result = run(importer);
+    assert.equal(result.status, 1, JSON.stringify(targets));
+    assert.match(result.stderr, /Native target must be an \[id, room_id\] pair/);
+  }
+});
+
 test('projection keeps rooms from a one-shot iterable', t => {
   const home = mkdtempSync(join(tmpdir(), 'bull-atlas-oneshot-rooms-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
