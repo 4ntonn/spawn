@@ -96,6 +96,24 @@ describe('evaluateEconomyProposal audit ledger shape', () => {
   expect(evaluate([{...item,proposal:{...item.proposal,proposal_id:'p_forged',owner_id:'other-owner'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
  });
 
+ it('rejects a stored eligible entry whose reason is a block code',()=>{
+  const item=storedAudit('p1')[0]!;
+  // evaluateEconomyProposal pairs every block code with status 'blocked'
+  // and only marks a proposal eligible with HUMAN_REVIEW_REQUIRED, so an
+  // eligible entry carrying a block code contradicts its own status — yet
+  // it would be counted toward the reserved budget and veto legitimate
+  // proposals. A free-text legacy reason is not a code and stays readable.
+  expect(evaluate([{...item,reason:'POLICY_REVOKED'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,reason:'RESERVED_BUDGET_EXCEEDED'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  // Stored-mode text may carry invisible format characters, so a block
+  // code padded with them renders as the code and must not evade the
+  // exact-match check.
+  expect(evaluate([{...item,reason:'POLICY_REVOKED\u200B'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,reason:'POLICY_\u200BREVOKED'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluate([{...item,reason:'POLICY_REVOKED\u2060'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(evaluateEconomyProposal(binding,policy,{...proposal,requested_lamports:'0'},[{...item,reason:'Held for review'}]).status).toBe('eligible_human_review');
+ });
+
  it('still evaluates a stored eligible entry that satisfies the current policy',()=>{
   const small=evaluateEconomyProposal(binding,policy,{...proposal,proposal_id:'p_small',requested_lamports:'5'},[]);
   const audit=recordEconomyProposal([],small);
@@ -146,6 +164,14 @@ describe('recordEconomyProposal stored audit ledger shape', () => {
   const item=storedAudit('p1')[0]!;
   expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'bogus_action'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
   expect(record([{...item,proposal:{...item.proposal,proposal_id:'p_forged',action:'report',requested_lamports:'10'}}])).toThrow('INVALID_PROPOSAL_AUDIT');
+ });
+
+ it('does not copy a stored eligible entry with a block-code reason forward, nor record one',()=>{
+  const item=storedAudit('p1')[0]!;
+  expect(record([{...item,reason:'POLICY_REVOKED'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(()=>recordEconomyProposal([],{...item,reason:'POLICY_REVOKED'})).toThrow('INVALID_EVALUATED_PROPOSAL');
+  expect(record([{...item,reason:'POLICY_REVOKED\u200B'}])).toThrow('INVALID_PROPOSAL_AUDIT');
+  expect(()=>recordEconomyProposal([],{...item,reason:'POLICY\u0600_REVOKED'})).toThrow('INVALID_EVALUATED_PROPOSAL');
  });
 
  it('still appends to a ledger with well-formed entries and pre-#165 blocked entries',()=>{
