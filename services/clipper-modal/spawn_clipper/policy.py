@@ -702,7 +702,7 @@ def _is_local_host(host: str) -> bool:
 
 def moment_picker(env: dict[str, str] | None = None) -> tuple[str, bool]:
     current = env if env is not None else dict(os.environ)
-    if current.get("GEMINI_API_KEY"):
+    if current.get("GEMINI_API_KEY", "").strip():
         return "gemini", True
     base = current.get("LLM_BASE_URL", "")
     if base:
