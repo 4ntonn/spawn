@@ -9,12 +9,23 @@ import argparse
 import array
 import json
 import math
+import struct
 import subprocess
 import wave
 from pathlib import Path
 
 from spawn_clipper.policy import DEFAULT_CAPTION_STYLE
 from spawn_clipper.runner import _encode_vertical
+
+
+def _decode_s16le(raw: bytes) -> array.array:
+    """Decode ffmpeg's s16le samples explicitly, not in host byte order."""
+    return array.array("h", struct.unpack(f"<{len(raw) // 2}h", raw))
+
+
+def _encode_s16le(samples: array.array) -> bytes:
+    """Encode samples as the little-endian PCM a WAV file stores."""
+    return struct.pack(f"<{len(samples)}h", *samples)
 
 
 def main() -> None:
@@ -33,8 +44,7 @@ def main() -> None:
             "-i", f"flite=text={text}:voice=slt", "-ac", "1", "-ar", str(rate),
             "-f", "s16le", "pipe:1",
         ])
-        speech = array.array("h")
-        speech.frombytes(raw)
+        speech = _decode_s16le(raw)
         voiced = [i for i, value in enumerate(speech) if abs(value) > 150]
         if not voiced:
             raise RuntimeError(f"Fixture speech is empty: {text}")
@@ -51,7 +61,7 @@ def main() -> None:
         handle.setnchannels(1)
         handle.setsampwidth(2)
         handle.setframerate(rate)
-        handle.writeframes(samples.tobytes())
+        handle.writeframes(_encode_s16le(samples))
     source = root / "synthetic-source.mp4"
     subprocess.run([
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
