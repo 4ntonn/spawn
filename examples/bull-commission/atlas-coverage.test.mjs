@@ -102,6 +102,31 @@ test('projection rejects duplicate room, stage and native-target ids and unknown
   }
 });
 
+test('projection rejects an empty catalogue and a room with no stages', t => {
+  // The coverage schema requires rooms.min(1) and stages.min(1), so an
+  // empty projection is an atlas assessBullRoomCoverage then rejects
+  // with a generic catalogue error instead of naming the empty input.
+  const home = mkdtempSync(join(tmpdir(), 'bull-atlas-empty-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const importer = join(home, 'importer.mjs');
+  const room = {
+    id: 'room-1', residents: [{ id: 'resident-1', kind: 'agent' }],
+    brief: 'brief', output: 'output', acceptance: 'acceptance',
+    workflow: [], exchanges: [],
+  };
+  for (const [rooms, pattern] of [
+    [[], /at least one room/],
+    [[room], /at least one stage in room room-1/],
+  ]) {
+    writeFileSync(importer,
+      `const { projectBullCatalogue } = await import(${JSON.stringify(new URL('./atlas-coverage.mjs', import.meta.url).href)});\n` +
+      `projectBullCatalogue(${JSON.stringify(rooms)}, []);\n`);
+    const result = run(importer);
+    assert.equal(result.status, 1, pattern.source);
+    assert.match(result.stderr, pattern);
+  }
+});
+
 test('projection keeps native targets from a one-shot iterable', t => {
   const home = mkdtempSync(join(tmpdir(), 'bull-atlas-oneshot-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

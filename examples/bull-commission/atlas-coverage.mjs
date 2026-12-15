@@ -36,6 +36,13 @@ export function projectBullCatalogue(roomsInput, nativeTargets) {
   // projection, or validation would exhaust it and the projection would
   // fail on rooms.map instead of emitting the catalogue.
   const rooms = [...roomsInput];
+  // The coverage schema requires at least one room and one stage per
+  // room (rooms.min(1), stages.min(1) in bull-room-coverage.ts), so an
+  // empty catalogue or workflow is an atlas assessBullRoomCoverage
+  // then rejects with a generic catalogue error. Refuse both here,
+  // like the duplicate identities below, instead of emitting it.
+  if (rooms.length === 0)
+    throw new Error("Atlas projection requires at least one room");
   // Room, stage and native-target ids key the projected catalogue (the
   // acceptance register requires their union to be unique), and an exchange
   // must name one of them. Duplicate residents already throw below; hold the
@@ -69,6 +76,10 @@ export function projectBullCatalogue(roomsInput, nativeTargets) {
     version: 1,
     rooms: rooms
       .map((room) => {
+        if (room.workflow.length === 0)
+          throw new Error(
+            `Atlas projection requires at least one stage in room ${room.id}`,
+          );
         const stageIds = new Set();
         for (const step of room.workflow) {
           if (stageIds.has(step.id))
