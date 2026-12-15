@@ -37,6 +37,12 @@ export async function verifyEconomyFeeReceipt(binding:EconomyBinding,policy:Econ
   const {plan_hash,...unsigned}=plan;requireCondition(plan_hash===await sha256(canonicalJson(unsigned)),'PLAN_HASH_MISMATCH');
   requireCondition(plan.economy_id===binding.economy_id&&plan.agent_id===binding.agent_id&&plan.owner_id===binding.owner_id&&plan.policy_version===policy.version&&plan.network===binding.network&&plan.genesis_hash===binding.genesis_hash&&plan.mint_address===binding.mint_address&&policy.economy_id===binding.economy_id&&policy.owner_id===binding.owner_id&&policy.fee_basis==='creator_fees_received'&&policy.platform_share_bps===2000,'PLAN_IDENTITY_MISMATCH');
   requireCondition(Number.isSafeInteger(binding.launch_slot)&&binding.launch_slot>=0&&Number.isSafeInteger(plan.observed_slot)&&plan.observed_slot>=binding.launch_slot,'FINALITY_SLOT_MISMATCH');
+  // A 32-byte mint is at most 44 base58 characters; refuse an overlong
+  // mint by length before PublicKey base58-decodes it quadratically
+  // here and at the bonding-curve derivation below, as
+  // assertValidSignature does for signatures. publicKey() in
+  // policy.ts applies the same bound to its callers.
+  requireCondition(typeof binding.mint_address==='string'&&binding.mint_address.length<=44,'MALFORMED_FEE_TRANSACTION_OR_EVENT');
   requireCondition(plan.sharing_config_address===feeSharingConfigPda(new PublicKey(binding.mint_address)).toBase58(),'SHARING_CONFIG_MISMATCH');
   const recipients=policyRecipients(policy);requireCondition(canonicalJson(plan.recipient_shares)===canonicalJson(recipients),'PLAN_SHARE_MISMATCH');
   const expected=await distributionInstructions(binding.mint_address,plan.fee_payer,plan.phase,recipients);requireCondition(canonicalJson(expected)===canonicalJson(plan.instructions),'PLAN_INSTRUCTION_MISMATCH');

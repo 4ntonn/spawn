@@ -6,7 +6,10 @@ const actions=['report','propose_fee_claim','propose_fee_setup','propose_treasur
 export function onlyFields(value:object,fields:readonly string[],code:string):void{requireCondition(value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(key=>fields.includes(key)),code);}
 export function lamports(value:unknown):bigint {requireCondition(typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(value)&&value.length<=80,'INVALID_LAMPORT_AMOUNT');return BigInt(value);}
 export function amount(value:bigint):Lamports{return String(value) as Lamports;}
-export function publicKey(value:string):string {requireCondition(typeof value==='string','INVALID_PUBLIC_KEY');let key:PublicKey;try{key=new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}requireCondition(key.toBase58()===value&&!key.equals(PublicKey.default),'INVALID_PUBLIC_KEY');return value;}
+// A 32-byte public key is at most 44 base58 characters; refuse overlong
+// input by length before PublicKey base58-decodes it quadratically, as
+// assertValidSignature does for signatures in receipt.ts.
+export function publicKey(value:string):string {requireCondition(typeof value==='string'&&value.length<=44,'INVALID_PUBLIC_KEY');let key:PublicKey;try{key=new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}requireCondition(key.toBase58()===value&&!key.equals(PublicKey.default),'INVALID_PUBLIC_KEY');return value;}
 // Visit each object once, like isDeeplyFrozen below: structuredClone
 // preserves cycles and shared references, so a cyclic value reaching a
 // frozen verdict (for example a cyclic proposal agent_id, which evaluates
