@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Symbols and Pictographs Extended-A tail (U+1FAF9-U+1FAFF)", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1faf9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Symbols and Pictographs Extended-A tail (U+1FAF9-U+1FAFF)")));
+});
