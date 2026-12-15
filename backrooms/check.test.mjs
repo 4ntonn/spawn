@@ -125,6 +125,73 @@ test("clean catalogue still passes", () => {
   assert.match(result.stdout, /6 rooms/);
 });
 
+test("a symlinked catalogue fails like a symlinked proposal", () => {
+  // Scanned proposals and explicitly named paths both reject symlinks, but
+  // the catalogue was opened by path with no lstat, so replacing it with a
+  // symlink to a valid catalogue outside catalogue/ passed CI while the
+  // seeded rooms came from a file the checker never vouched for.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const catalogue = join(dir, "catalogue", "platform-rooms.v1.json");
+    const outside = join(dir, "outside-catalogue.json");
+    writeFileSync(outside, readFileSync(catalogue, "utf8"));
+    rmSync(catalogue);
+    symlinkSync(outside, catalogue);
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a catalogue reached through a symlinked directory fails", () => {
+  // O_NOFOLLOW covers only the final path component: replacing the
+  // catalogue/ directory itself with a symlink to an outside directory
+  // holding a valid catalogue seeded rooms from that outside file.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+  const outside = mkdtempSync(join(tmpdir(), "backrooms-outside-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    writeFileSync(
+      join(outside, "platform-rooms.v1.json"),
+      readFileSync(join(dir, "catalogue", "platform-rooms.v1.json"), "utf8"),
+    );
+    rmSync(join(dir, "catalogue"), { recursive: true, force: true });
+    symlinkSync(outside, join(dir, "catalogue"));
+    const result = spawnSync(process.execPath, ["check.mjs"], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("a FIFO catalogue is refused instead of blocking the checker", () => {
+  // open(O_RDONLY) on a FIFO blocks until a writer appears, so the
+  // isFile() refusal on the opened handle never ran and CI hung instead
+  // of failing; the open must be non-blocking for the check to happen.
+  const dir = mkdtempSync(join(tmpdir(), "backrooms-check-"));
+  try {
+    cpSync(here, dir, { recursive: true });
+    const catalogue = join(dir, "catalogue", "platform-rooms.v1.json");
+    rmSync(catalogue);
+    const made = spawnSync("mkfifo", [catalogue], { encoding: "utf8" });
+    if (made.status !== 0) return; // no mkfifo on this platform
+    const result = spawnSync(process.execPath, ["check.mjs"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    assert.equal(result.status, 1, String(result.stdout) + String(result.stderr) + String(result.error ?? ""));
+    assert.match(result.stderr, /catalogue\/platform-rooms\.v1\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("catalogue with no rooms fails", () => {
   // The catalogue seeds the platform rooms; a truncated templates list
   // used to pass as a valid catalogue of zero rooms.
