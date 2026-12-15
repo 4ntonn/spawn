@@ -118,6 +118,8 @@ function contextsFromAtlas(o,atlas){
  const nativeRoomIds=atlas.native_targets.map(t=>t.room_id);
  check(nativeRoomIds.every(id=>typeof id==='string'&&id.length>0)&&new Set(nativeRoomIds).size===nativeRoomIds.length,'native target room identities');
  const validId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+ const visibleLabel=v=>typeof v==='string'&&
+  v.replace(/[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}\p{Mn}\p{Me}]/gu,'').length>0;
  check([...ids,...targets].every(validId),'room id');
  const known=new Set([...ids,...targets]),contexts=[];
  let stages=0,directions=0;
@@ -137,7 +139,7 @@ function contextsFromAtlas(o,atlas){
    // One peer named twice is one direction, not two: the coverage schema
    // requires exchange targets unique per room, and counting the repeat
    // would inflate this room's peer-direction contexts.
-   check(known.has(exchange.target)&&!exchangeTargets.has(exchange.target)&&typeof exchange.request==='string'&&exchange.request.length>0,'peer direction '+room.id);
+   check(known.has(exchange.target)&&!exchangeTargets.has(exchange.target)&&visibleLabel(exchange.request),'peer direction '+room.id);
    exchangeTargets.add(exchange.target);
    directions++;contexts.push({key:'direction:'+room.id+':'+i+':'+exchange.target,kind:'peer_direction',room:room.id,
     definition_hash:room.definition_hash,target:exchange.target,target_kind:targets.includes(exchange.target)?'native_target':'blueprint',direction_index:i});
