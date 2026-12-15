@@ -617,11 +617,23 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
     if audio:
         _assert_decoded_audio_within_cap(source, root, audio_map, limit, max_duration_ms)
     rate = video_bitrate_kbps(max_bytes, duration_ms, bool(audio))
-    height = 720 if rate >= 1500 else 480 if rate >= 450 else 360
     encoded = root / "encoded.mp4"
-    for attempt in (rate, int(rate * 0.8)):
-        if attempt < MIN_VIDEO_KBPS:
-            break
+    # The header duration above can understate the samples (see the lying
+    # header note at the top of _fit), which inflates the first rate: both
+    # attempts then overshoot the byte cap even though the rate for the
+    # actual duration fits above the minimum. When an oversize output's
+    # probed duration is longer than the header claimed, queue one refit
+    # at the actual duration's rate; if that encode overshoots the size
+    # headroom, queue one 0.8 fallback below it. Attempts stay bounded
+    # (rate, 0.8*rate, refit, 0.8*refit) and the rate never rises.
+    attempts = [rate, int(rate * 0.8)]
+    tried: set[int] = set()
+    while attempts and len(tried) < 4:
+        attempt = attempts.pop(0)
+        if attempt < MIN_VIDEO_KBPS or attempt in tried:
+            continue
+        tried.add(attempt)
+        height = 720 if attempt >= 1500 else 480 if attempt >= 450 else 360
         _ffmpeg(
             [
                 "-i", str(source), "-t", limit, *maps,
@@ -646,10 +658,26 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
                 *common, str(encoded),
             ]
         )
-        if _duration_ms(_probe(encoded)) > max_duration_ms:
+        actual_ms = _duration_ms(_probe(encoded))
+        if actual_ms > max_duration_ms:
             raise PolicyError("IMPORT_TOO_LONG")
         if encoded.stat().st_size <= max_bytes:
             return encoded
+        if actual_ms > duration_ms:
+            # Raises IMPORT_TOO_LARGE itself when even the minimum rate
+            # cannot fit the actual duration, which is terminal.
+            refit = video_bitrate_kbps(max_bytes, actual_ms, bool(audio))
+            if refit < attempt and refit not in tried:
+                attempts.append(refit)
+            elif refit >= attempt:
+                # This attempt already ran at (or below) the refit rate
+                # and still overshot: the encoder beat the 0.9 size
+                # headroom (single-pass libx264, -maxrate 1.2x). Queue
+                # the same 0.8 fallback the first rate pair uses rather
+                # than giving up while a lower rate fits.
+                fallback = int(attempt * 0.8)
+                if fallback not in tried and fallback not in attempts:
+                    attempts.append(fallback)
     raise PolicyError("IMPORT_TOO_LARGE")
 
 

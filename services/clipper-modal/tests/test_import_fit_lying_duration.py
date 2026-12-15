@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
+from spawn_clipper import importer
 from spawn_clipper.importer import _fit, _probe, _duration_ms
 from spawn_clipper.policy import PolicyError
 
@@ -68,6 +71,55 @@ class LyingDurationFitTest(unittest.TestCase):
             with self.assertRaises(PolicyError) as caught:
                 _fit(source, root, 8 * 1024 * 1024, 2_000)
             self.assertEqual(caught.exception.code, "IMPORT_TOO_LONG")
+
+    def test_reencode_refits_at_the_actual_duration_when_within_the_cap(self):
+        # The samples run 12s, inside a 30s cap, but the 1s header makes
+        # the first re-encode attempts use a 1-second clip's bitrate and
+        # overshoot a 400 KiB byte cap. At the actual duration the rate
+        # that fits is ~181 kbps, above the 120 kbps minimum, so the
+        # import is fittable and must not end in IMPORT_TOO_LARGE.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = _make_source(root, "mpeg4")
+            fitted = _fit(source, root, 400 * 1024, 30_000)
+            self.assertLessEqual(fitted.stat().st_size, 400 * 1024)
+            self.assertGreater(_duration_ms(_probe(fitted)), 10_000)
+
+    def test_refit_overshoot_falls_back_to_a_lower_rate(self):
+        # The refit rate is computed with 0.9 size headroom, but libx264
+        # single-pass with -maxrate 1.2x can overshoot that headroom.
+        # When the refit-rate encode itself overshoots the cap, _fit
+        # must queue the same 0.8 fallback the first rate pair uses
+        # instead of ending in IMPORT_TOO_LARGE while a lower rate fits.
+        # Stub encoder: every encode overshoots its nominal size by 12%
+        # over the actual 12s. Header claims 1s, cap 400 KiB, no audio:
+        # attempts 2500 and 2000 overshoot, refit 245 yields 411,600
+        # bytes (over the 409,600 cap), 0.8*245=196 yields 329,280.
+        attempts = []
+
+        def fake_ffmpeg(args):
+            rate = int(args[args.index("-b:v") + 1].removesuffix("k"))
+            attempts.append(rate)
+            Path(args[-1]).write_bytes(b"\0" * int(rate * 1000 * 12 / 8 * 1.12))
+
+        def fake_probe(path, entries=None):
+            if Path(path).name == "encoded.mp4":
+                return {"format": {"duration": "12.0"}, "streams": []}
+            return {
+                "format": {"duration": "1.0"},
+                "streams": [{"codec_type": "video", "codec_name": "mpeg4", "index": 0}],
+            }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source = root / "source.mp4"
+            source.write_bytes(b"\0" * 1024)
+            with mock.patch.object(importer, "_ffmpeg", fake_ffmpeg), mock.patch.object(
+                importer, "_probe", fake_probe
+            ):
+                fitted = _fit(source, root, 400 * 1024, 30_000)
+            self.assertLessEqual(fitted.stat().st_size, 400 * 1024)
+            self.assertEqual(attempts, [2500, 2000, 245, 196])
 
     def test_copy_path_refuses_a_source_longer_than_the_cap(self):
         # h264/yuv420p + aac within the byte cap takes the stream-copy path.
