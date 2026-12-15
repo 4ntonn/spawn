@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Mathematical Alphanumeric Symbols gap U+1D4A7-U+1D4A8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1d4a7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mathematical Alphanumeric Symbols gap U+1D4A7-U+1D4A8")));
+});
