@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Cypriot Syllabary gap U+10839-U+1083B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10839}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cypriot Syllabary gap U+10839-U+1083B")));
+});
