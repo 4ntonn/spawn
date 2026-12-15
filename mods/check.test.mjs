@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Osmanya gap U+1049E-U+1049F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1049e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Osmanya gap U+1049E-U+1049F")));
+});
