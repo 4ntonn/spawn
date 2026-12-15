@@ -10,6 +10,15 @@ function isRecoveryRowError(error: unknown): boolean {
      error.code === "BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT");
 }
 
+// A terminal marker naming no transaction or agreement is inconsistent:
+// blank-rendering text (whitespace, zero-width, Braille blank, NEL, control
+// or format controls) passes a length check while naming nothing, unlike
+// the visible-text guards beside it. Such a row stays eligible below.
+const BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const hasVisibleText = (value: unknown): value is string =>
+  typeof value === "string" && value.replace(BLANK_RENDERING, "").trim().length > 0;
+
 /** Existing order journal is authoritative. The host resolves the immutable room
  * binding from retained service/peer admission, never from a watcher payload.
  * A missing binding is operator-visible and never replaced with a guessed room. */
@@ -34,9 +43,9 @@ export class BullOriginalRecoverySource {
     if (!order || order.terms?.order_id !== orderId) return { orderId, disposition: "corrupt" };
     // This is polling eligibility, NOT authority to release a liability or slot.
     // Inconsistent terminal markers remain eligible for reconciliation/inspection.
-    if (order.terminal && order.settlement_check === "confirmed" && order.lock && order.funding_tx &&
-        typeof order.terminal.transaction_hash === "string" && order.terminal.transaction_hash.length > 0 &&
-        typeof order.terminal.agreement_id === "string" && order.terminal.agreement_id.length > 0 &&
+    if (order.terminal && order.settlement_check === "confirmed" && order.lock && hasVisibleText(order.funding_tx) &&
+        hasVisibleText(order.terminal.transaction_hash) &&
+        hasVisibleText(order.terminal.agreement_id) &&
         order.terminal.agreement_id === order.lock.agreement_id && order.lock.transaction_hash === order.funding_tx &&
         ((order.terminal.kind === "refund" && order.status === "refunded") ||
          (order.terminal.kind === "release" && (order.status === "released" ||
