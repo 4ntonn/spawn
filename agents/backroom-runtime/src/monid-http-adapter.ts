@@ -45,7 +45,7 @@ export const MONID_ADAPTER_VERSION = 'spawn.monid-http-adapter.v1' as const;
 /** Revision of this adapter + its pinned API snapshot. Bump on any change.
  * Digest recipe: docs/monid-http-adapter.md, "Adapter revision". */
 export const MONID_ADAPTER_REVISION =
-  'sha256:1c9c46ebd008306cf272dd6640484db3e8d12b55923689dd37cf5354051afd86' as const;
+  'sha256:a45d0b66acf7612242853fa70c794d291a7397df7af24c8f20c65b866e08276b' as const;
 export const MONID_KNOWN_ADAPTER_VERSIONS = [MONID_ADAPTER_VERSION] as const;
 
 /** Run lifecycle statuses, exactly as the Monid API returns them (case-sensitive). */
@@ -454,7 +454,14 @@ export const monidRunResultSchema = v.variant('kind', [
     costMinor: v.optional(moneyMinor),
     currency: v.optional(v.literal('USD')),
     billedUnits: v.optional(v.pipe(v.number(), v.minValue(0))),
-    resultCount: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
+    resultCount: v.optional(
+      v.pipe(
+        v.number(),
+        v.integer(),
+        v.minValue(0),
+        v.maxValue(Number.MAX_SAFE_INTEGER),
+      ),
+    ),
     stoppable: v.literal(false),
     rawRun: v.unknown(),
   }),
