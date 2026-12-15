@@ -745,6 +745,57 @@ test('rejects a setup_command that drifts from the manifest endpoint, client, or
   }
 });
 
+test('rejects unquoted expansion and comment spellings in setup_command', () => {
+  // The operator scan refuses chaining, substitution, and redirection,
+  // but expansion and comments rewrite the argument list too: a pathname
+  // pattern expands to the user's directory entries, a brace list to
+  // several arguments, a leading ~ to a home directory, and a # at the
+  // start of a word comments out the rest of the line, so the endpoint
+  // the scans read in the declared text never reaches the host.
+  for (const setupCommand of [
+    `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} *`,
+    `example-agent mcp add spawn --label config? ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --label [a-z]onfig ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --label {one,two} ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --config ~/spawn.json ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn # ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn ${SPAWN_MCP_ENDPOINT} # --client-id attacker`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
+      /setup_command_shell_operator_forbidden/,
+      setupCommand,
+    );
+  }
+  // Controls: the same characters quoted or escaped are inert literal
+  // text, and # or ~ inside a word starts neither a comment nor a
+  // tilde expansion.
+  for (const setupCommand of [
+    `example-agent mcp add spawn --label "*" ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --label '{one,two}' ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --label a#b~c ${SPAWN_MCP_ENDPOINT}`,
+    'example-agent mcp add spawn --label \\* ' + SPAWN_MCP_ENDPOINT,
+  ]) {
+    assert.equal(
+      validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES).host_id,
+      'example-agent',
+      setupCommand,
+    );
+  }
+  // Tab is IFS whitespace too: a tab before # or ~ is refused before the
+  // scan, as a control character, with setup_command_invalid.
+  for (const setupCommand of [
+    `example-agent mcp add spawn\t# ${SPAWN_MCP_ENDPOINT}`,
+    `example-agent mcp add spawn --config\t~/spawn.json ${SPAWN_MCP_ENDPOINT}`,
+  ]) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command: setupCommand }), ALLOWED_SCOPES),
+      /setup_command_invalid/,
+      setupCommand,
+    );
+  }
+});
+
 test('setup_command compares the complete first shell token with host_id', () => {
   // The unquoted scan text discards word boundaries: a space that was
   // quoted or escaped is part of the executable name the shell runs, not

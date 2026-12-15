@@ -692,7 +692,17 @@ export function validateConnectorManifest(manifest, allowedScopes) {
     // Operators inside single quotes are inert, and inside double quotes
     // only substitution still runs, so a quoted argument such as
     // --label "a;b" stays valid.
+  // Expansion and comments rewrite the words just as surely: an unquoted
+  // pathname pattern (`*`, `?`, `[...]`) expands to whatever files the
+  // user's directory holds, a brace list (`{a,b}`) expands to several
+  // arguments, a leading `~` expands to a home directory, and a `#` at
+  // the start of a word comments out the rest of the line -- so the
+  // endpoint, client id, or port the scans below read in the declared
+  // text may never reach the host, and undeclared arguments may. The
+  // shipped commands are plain words, so refuse those spellings
+  // unquoted too; quoted or escaped, they are inert literal text.
     let quote = null;
+    let atWordStart = true;
     for (let i = 0; i < setupCommand.length; i += 1) {
       const ch = setupCommand[i];
       if (quote === "'") {
@@ -700,6 +710,7 @@ export function validateConnectorManifest(manifest, allowedScopes) {
         continue;
       }
       if (ch === '\\' && quote !== "'") {
+            atWordStart = false;
         i += 1;
         continue;
       }
@@ -710,10 +721,17 @@ export function validateConnectorManifest(manifest, allowedScopes) {
         }
         continue;
       }
-      if (ch === "'" || ch === '"') quote = ch;
-      else if (';|&<>()`$'.includes(ch)) {
+        if (ch === "'" || ch === '"') {
+          quote = ch;
+          atWordStart = false;
+        } else if (
+          ';|&<>()`$*?[]{}'.includes(ch) ||
+          ((ch === '#' || ch === '~') && atWordStart)
+        ) {
         throw new Error('setup_command_shell_operator_forbidden');
-      }
+        } else {
+        atWordStart = ch === ' ' || ch === '\t' || ch === '\n';
+        }
     }
     if (quote !== null) throw new Error('setup_command_shell_operator_forbidden');
     // The endpoint/client/port scans below must see the words the shell
