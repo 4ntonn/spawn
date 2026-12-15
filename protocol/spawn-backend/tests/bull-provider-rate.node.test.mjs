@@ -67,6 +67,12 @@ test("Retry-After handles seconds, HTTP date, missing/invalid and enormous value
   assert.equal(bullRetryAt("Fri, 04 Dec 2026 09:00:00 GMT", now), now);
   assert.equal(bullRetryAt(null, now), now + 3600000);
   assert.equal(bullRetryAt("-1", now), now + 3600000);
+  // Only SP/HTAB is HTTP optional whitespace (RFC 9110 section 5.6.3):
+  // trim() also strips VT/FF/NBSP/BOM, so a malformed "\v0" read as a
+  // zero-second wait and erased the cooldown instead of falling back.
+  for (const header of ["\v0", "\f0", "\u00a00", "\ufeff0", "0\v", "\vFri, 04 Dec 2026 09:00:00 GMT"])
+    assert.equal(bullRetryAt(header, now), now + 3600000, JSON.stringify(header));
+  assert.equal(bullRetryAt("\t60\t", now), now + 60000);
   assert.equal(bullRetryAt("9".repeat(400), now), Number.MAX_SAFE_INTEGER);
 });
 

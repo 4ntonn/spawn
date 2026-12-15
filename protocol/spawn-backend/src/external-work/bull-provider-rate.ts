@@ -44,7 +44,11 @@ function add(now: number, delay: number) {
 }
 export function bullRetryAt(header: string | null, now: number): number {
   clock(now);
-  const trimmed = header === null ? null : header.trim();
+  // Only SP/HTAB is HTTP optional whitespace (RFC 9110 section 5.6.3).
+  // trim() also strips VT/FF/NBSP/BOM and friends, so a malformed
+  // "\v0" read as a zero-second wait and erased the 429 cooldown
+  // instead of taking the one-hour fallback below.
+  const trimmed = header === null ? null : header.replace(/^[ \t]+|[ \t]+$/g, "");
   if (trimmed !== null && /^\d+$/.test(trimmed)) {
     const seconds = Number(trimmed);
     return add(now, seconds * 1000);
