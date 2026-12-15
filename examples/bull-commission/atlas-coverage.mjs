@@ -155,6 +155,16 @@ async function main(args) {
   };
   if (samePath(args[1], args[2]))
     throw new Error('Export output must not overwrite the input catalogue');
+  // The same loss applies to the sources this CLI itself runs from: naming
+  // atlas-coverage.mjs (or plan.mjs / cli-entry.mjs, the package modules it
+  // imports), directly or through a symlink/hard-link alias, as the output
+  // would replace the exporter with its own JSON after a successful-looking
+  // run, the same source loss the Signal Below build refuses. The atlas
+  // snapshot stays a valid output: regenerating it is the export's purpose.
+  const ownSources = ['./atlas-coverage.mjs', './plan.mjs', './cli-entry.mjs']
+    .map(name => fileURLToPath(new URL(name, import.meta.url)));
+  if (ownSources.some(sourcePath => samePath(sourcePath, args[2])))
+    throw new Error('Export output must not overwrite a source file');
   const catalogue = pathToFileURL(resolve(args[1]));
   const root = new URL("./", catalogue);
   const hook = registerHooks({

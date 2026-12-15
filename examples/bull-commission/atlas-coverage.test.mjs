@@ -183,6 +183,32 @@ test('export refuses to overwrite its input catalogue', t => {
   }
 });
 
+test('export refuses to overwrite the exporter sources', t => {
+  const home = mkdtempSync(join(tmpdir(), 'bull-atlas-source-overwrite-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const input = join(home, 'catalog.ts');
+  // One valid room, so the export reaches the write: an empty catalogue is
+  // refused by the coverage assessment before any output is written.
+  const room = {
+    id: 'room-1', brief: 'brief', output: 'output', acceptance: 'acceptance',
+    workflow: [{ id: 'stage-1', roleId: 'resident-1' }], exchanges: [],
+    residents: [{ id: 'resident-1', kind: 'agent' }],
+  };
+  writeFileSync(input,
+    `export const discoveryRooms = [${JSON.stringify(room)}];\n` +
+    'export const nativeExchangeTargets = [];\n');
+  const alias = join(home, 'alias.mjs');
+  symlinkSync(command, alias);
+  const plan = fileURLToPath(new URL('./plan.mjs', import.meta.url));
+  for (const output of [command, alias, plan]) {
+    const before = readFileSync(output, 'utf8');
+    const result = run(command, '--export', input, output);
+    assert.equal(result.status, 1, output);
+    assert.match(result.stderr, /must not overwrite a source file/);
+    assert.equal(readFileSync(output, 'utf8'), before);
+  }
+});
+
 
 test('self-preloading the atlas still prints one register and an inline import prints none', () => {
   const target = new URL('./atlas-coverage.mjs', import.meta.url);
