@@ -44,6 +44,24 @@ export function requireBaseBullCrossRailExclusive(sql:SqlLike,rail:Rail,lock:Loc
   assert(!rows(sql,query,snap.fundingTx,snap.agreementId).length,"BULL_CROSS_RAIL_ORIGINAL_LOCK_CONFLICT",409);
 }
 
+function ownData(obj:unknown,key:string):{ok:true;value:unknown}|{ok:false}{
+  try{
+    if(!obj||typeof obj!=="object"||Array.isArray(obj))return {ok:false};
+    const desc=Object.getOwnPropertyDescriptor(obj,key);
+    if(!desc?.enumerable||!("value" in desc))return {ok:false};
+    return {ok:true,value:desc.value};
+  }catch{return {ok:false};}
+}
+function optionalOwnData(obj:unknown,key:string):{ok:true;value:unknown}|{ok:false}{
+  try{
+    if(!obj||typeof obj!=="object"||Array.isArray(obj))return {ok:false};
+    const desc=Object.getOwnPropertyDescriptor(obj,key);
+    if(desc===undefined)return key in obj?{ok:false}:{ok:true,value:undefined};
+    if(!desc.enumerable||!("value" in desc))return {ok:false};
+    return {ok:true,value:desc.value};
+  }catch{return {ok:false};}
+}
+
 /** When co-located, refuse a legacy order with a hidden/mismatched original
  * in its body versus its indexed columns. Do not rewrite an index or choose
  * a winning rail based on an index mismatch. */
@@ -51,10 +69,29 @@ export function requireBaseBullOrderLockIndex(sql:SqlLike,row:{
   order_id:string;chain:string;funding_tx:string|null;agreement_id:string|null;
 },order:{terms?:{order_id?:unknown;chain?:unknown};funding_tx?:unknown;lock?:{agreement_id?:unknown}|null}){
   if(!exists(sql,x402Table))return;
-  assert(order.terms?.order_id===row.order_id&&order.terms.chain===row.chain&&
-    (order.funding_tx??null)===row.funding_tx&&(order.lock?.agreement_id??null)===row.agreement_id,
+  const rowOrderId=ownData(row,"order_id");
+  const rowChain=ownData(row,"chain");
+  const rowFundingTx=ownData(row,"funding_tx");
+  const rowAgreementId=ownData(row,"agreement_id");
+  const orderTerms=ownData(order,"terms");
+  const orderOrderId=orderTerms.ok?ownData(orderTerms.value,"order_id"):{ok:false as const};
+  const orderChain=orderTerms.ok?ownData(orderTerms.value,"chain"):{ok:false as const};
+  const orderFundingTx=optionalOwnData(order,"funding_tx");
+  const orderLock=optionalOwnData(order,"lock");
+  const orderAgreementId=orderLock.ok&&(orderLock.value===null||orderLock.value===undefined)
+    ?{ok:true as const,value:null}
+    :orderLock.ok?optionalOwnData(orderLock.value,"agreement_id"):{ok:false as const};
+  assert(
+    rowOrderId.ok&&rowChain.ok&&rowFundingTx.ok&&rowAgreementId.ok&&
+    orderOrderId.ok&&orderChain.ok&&orderFundingTx.ok&&orderAgreementId.ok&&
+    typeof rowOrderId.value==="string"&&typeof rowChain.value==="string"&&
+    (rowFundingTx.value===null||typeof rowFundingTx.value==="string")&&
+    (rowAgreementId.value===null||typeof rowAgreementId.value==="string")&&
+    orderOrderId.value===rowOrderId.value&&orderChain.value===rowChain.value&&
+    (orderFundingTx.value??null)===rowFundingTx.value&&
+    (orderAgreementId.value??null)===rowAgreementId.value,
     "BULL_CROSS_RAIL_LOCK_INDEX_INVALID",500);
-  if(row.chain==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:row.funding_tx,agreementId:row.agreement_id});
+  if(rowChain.value==="base")requireBaseBullCrossRailExclusive(sql,"funded-order",{fundingTx:rowFundingTx.value,agreementId:rowAgreementId.value});
 }
 
 /** Presence is a necessary per-transaction guard, not the mount audit or
