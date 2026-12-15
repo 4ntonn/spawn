@@ -500,8 +500,14 @@ export class BullServiceRegistry {
         "BULL_ORIGIN_WORK_CHANGED",
         409,
       );
-      const { participant } = this.available(hire);
+      // Capacity and the current revision gate opening the conversation
+      // (and funding, in checkFunding), not recovering the one already
+      // opened: a lost resume response must still recover it after the
+      // provider fills up or withdraws the offer, as the funded replay
+      // above already returns without consulting availability. The
+      // origin-work check above still fences a changed work order.
       if (!hire.conversation_id) {
+        const { participant } = this.available(hire);
         hire.buyer_installation = buyer.installation_id;
         hire.conversation_id = conversations.openServiceHire(
           { ...buyer, bot_name: botName },

@@ -423,6 +423,23 @@ it("retains the exact work order across connection, cancellation, access denial 
   );
   await expect(resume(one.hire_id)).rejects.toThrow("BULL_ORIGIN_WORK_CHANGED");
 });
+it("recovers the opened conversation after capacity fills and the offer is withdrawn", async () => {
+  await enroll();
+  const connected = await resume((await select()).hire_id);
+  expect(connected.status).toBe("in_conversation");
+  // The bilateral conversation already exists: recovering it after a lost
+  // response must not need a fresh provider slot, or the still-current
+  // offer. Capacity and revision gate opening a conversation and funding
+  // (checkFunding), not recovering the one already opened.
+  source!.available_slots = 0;
+  const atCapacity = await resume(connected.hire_id);
+  expect(atCapacity.conversation_id).toBe(connected.conversation_id);
+  expect(atCapacity.status).toBe("at_capacity");
+  await call(enrolledPath, { enabled: false, expected_generation: 1 });
+  const withdrawn = await resume(connected.hire_id);
+  expect(withdrawn.conversation_id).toBe(connected.conversation_id);
+  expect(withdrawn.status).toBe("service_changed");
+});
 it("reports invalid stored hire JSON on read and repeated selection", async () => {
   await enroll();
   const hire = await select();
