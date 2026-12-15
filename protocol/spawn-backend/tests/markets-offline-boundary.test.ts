@@ -30,13 +30,18 @@ describe("offline markets authority boundary", () => {
       '(0,eval)("1");','(fetch)("https://example.invalid");',
       'fetch.call(null,"https://example.invalid");','eval.apply(null,["1"]);',
       'sendTransaction.call(null,{});',"process['env'].LIVE_KEY;",
-      'Function.call(null,"return 1")();','require.call(null,"node:net");']) {
+      'Function.call(null,"return 1")();','require.call(null,"node:net");',
+      '({}).constructor.constructor("return fetch")()("https://example.invalid");',
+      'const F = (() => {}).constructor("return 1");',
+      'x["constructor"]["constructor"]("return 1")();',
+      'x?.constructor?.("return 1");']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).toThrow();
     }
   });
   it("allows longer identifiers that merely contain a banned name", () => {
     for (const injected of ['myfetch("x");','fetch2("x");','fetch\\u0032("x");',
-      'obj["fetchCount"]();','process.environment.LIVE_KEY;','const x = ["fetch"];']) {
+      'obj["fetchCount"]();','process.environment.LIVE_KEY;','const x = ["fetch"];',
+      'const same = value.constructor === Array;','const label = "constructor";']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).not.toThrow();
     }
   });
