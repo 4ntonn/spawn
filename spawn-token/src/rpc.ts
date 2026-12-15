@@ -6,6 +6,13 @@ import type { LaunchRpc,ReceiptRpc,Lamports,SimulationQuote } from './types.js';
 // not. Buffer still passes.
 const typedArrayTag=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype),Symbol.toStringTag)?.get;
 function isUint8Array(value:unknown):value is Uint8Array{return typedArrayTag?.call(value)==='Uint8Array';}
+// The PublicKey constructor also coerces numbers and byte arrays, and
+// throws a raw web3.js Error on malformed base58; the adapter boundary
+// refuses both as the typed code the rest of spawn-token matches on.
+function publicKeyArg(value:string):PublicKey{
+  requireCondition(typeof value==='string'&&value.length>0,'INVALID_PUBLIC_KEY');
+  try{return new PublicKey(value);}catch{throw new LaunchError('INVALID_PUBLIC_KEY');}
+}
 function numberLamports(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
 function denseStrings(value:unknown,code:string):string[]{
@@ -38,7 +45,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
   const launch:LaunchRpc={
     getGenesisHash:genesisHash,
     getProgramAccount:async program=>{
-      const account=await connection.getAccountInfo(new PublicKey(program),'confirmed');
+      const account=await connection.getAccountInfo(publicKeyArg(program),'confirmed');
       if(account===null||account===undefined)return null;
       requireCondition(typeof account==='object'&&!Array.isArray(account),'INVALID_PROGRAM_ACCOUNT');
       const executable=account.executable;
@@ -178,7 +185,7 @@ export function createSolanaRpcAdapters(connection:Connection):{launch:LaunchRpc
     },
     async getAccount(address,minimum_slot){
       requireCondition(Number.isSafeInteger(minimum_slot)&&minimum_slot>=0,'STALE_ACCOUNT_CONTEXT');
-      const result=await connection.getAccountInfoAndContext(new PublicKey(address),{commitment:'finalized',minContextSlot:minimum_slot});
+      const result=await connection.getAccountInfoAndContext(publicKeyArg(address),{commitment:'finalized',minContextSlot:minimum_slot});
       requireCondition(result!=null&&typeof result==='object'&&!Array.isArray(result),'STALE_ACCOUNT_CONTEXT');
       const context=result.context;
       requireCondition(context!=null&&typeof context==='object'&&!Array.isArray(context),'STALE_ACCOUNT_CONTEXT');
