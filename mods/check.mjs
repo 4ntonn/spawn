@@ -456,6 +456,7 @@ async function webpContainerOk(readAt, size, header) {
       // and ignore subsequent copies. Only the first ICCP must precede
       // image data; duplicate metadata cannot change the selected profile.
       counts[type]++;
+      if (counts[type] === 1 && length === 0) return false;
       if (counts[type] === 1 && type === "ICCP" && (imageCount || frameCount)) return false;
     } else if (type === "ALPH") {
       if (animated || alpha || imageCount || !await alphaOk(at + 8, length, ...canvas)) return false;
