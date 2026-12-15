@@ -107,7 +107,14 @@ export const backroomManifestSchema = v.strictObject({
     persona: nonEmptyText,
     duties: v.pipe(v.array(nonEmptyText), v.minLength(1)),
   }),
-  services: v.pipe(v.array(backroomServiceOfferSchema), v.minLength(1)),
+  // A service_id is how a request names its offer (executeBackroomDuty
+  // selects with find), so two offers under one id would silently run
+  // the first offer's price and verification predicate while the second
+  // is unreachable. Refuse the ambiguity at the schema every manifest
+  // reader shares, as loadBackroomCatalogue refuses duplicate room ids.
+  services: v.pipe(v.array(backroomServiceOfferSchema), v.minLength(1),
+    v.check(services => new Set(services.map(service => service.service_id)).size === services.length,
+      'DUPLICATE_BACKROOM_SERVICE_ID')),
   skills: v.pipe(v.array(backroomSkillSchema), v.minLength(1)),
   native_stages: v.array(dutyStageSchema),
   declared_capabilities: v.pipe(v.array(capabilitySchema), v.minLength(1)),
