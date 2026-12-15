@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,7 +72,20 @@ async function main() {
   const [sourcePath, outputPath, flag, ...extra] = process.argv.slice(2);
   requireValue(sourcePath && outputPath && extra.length === 0 && (flag === undefined || flag === "--check"),
     "Usage: node scripts/project-backroom-catalogue.mjs <native-catalogue.json> <public-catalogue.json> [--check]");
-  requireValue(resolve(sourcePath) !== resolve(outputPath), "Source and public catalogue must be different files");
+  // The write below replaces the output unconditionally, so naming the
+  // source through a symlink alias or a hard link sharing its inode would
+  // destroy the native catalogue it just projected, after a
+  // successful-looking run. A hard link has a different real path, so
+  // compare device+inode when both paths exist, as the atlas export does.
+  const sameFile = (a, b) => {
+    try {
+      const left = statSync(a), right = statSync(b);
+      if (left.dev === right.dev && left.ino === right.ino) return true;
+    } catch { /* output may not exist yet; fall through to path checks */ }
+    try { return realpathSync(a) === realpathSync(b); }
+    catch { return resolve(a) === resolve(b); }
+  };
+  requireValue(!sameFile(sourcePath, outputPath), "Source and public catalogue must be different files");
   let source;
   try { source = JSON.parse(await readFile(sourcePath, "utf8")); }
   catch { throw Error("Cannot read native catalogue JSON"); }

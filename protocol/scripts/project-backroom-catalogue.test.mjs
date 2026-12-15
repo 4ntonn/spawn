@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, symlinkSync, linkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,5 +57,23 @@ test("CLI check fails when native source changed and never rewrites the retained
     source.registry_sha256 = "b".repeat(64); writeFileSync(input, JSON.stringify(source));
     const stale = run(); assert.equal(stale.status, 1); assert.match(stale.stderr, /stale/);
     assert.equal(readFileSync(output, "utf8"), encoded);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("CLI refuses an output that is the source through a symlink or hard link", () => {
+  const directory = mkdtempSync(join(tmpdir(), "spawn-catalogue-projection-"));
+  try {
+    const source = nativeFixture(), input = join(directory, "source.json");
+    const original = JSON.stringify(source);
+    writeFileSync(input, original);
+    const command = fileURLToPath(new URL("./project-backroom-catalogue.mjs", import.meta.url));
+    for (const [name, link] of [["alias.json", symlinkSync], ["hardlink.json", linkSync]]) {
+      const output = join(directory, name);
+      link(input, output);
+      const run = spawnSync(process.execPath, [command, input, output], { encoding: "utf8" });
+      assert.equal(run.status, 1, name);
+      assert.match(run.stderr, /different files/, name);
+      assert.equal(readFileSync(input, "utf8"), original, name);
+    }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
