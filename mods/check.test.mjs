@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Sora Sompeng gap U+110FA-U+110FF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{110fa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sora Sompeng gap U+110FA-U+110FF")));
+});
