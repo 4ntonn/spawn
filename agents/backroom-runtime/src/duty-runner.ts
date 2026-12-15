@@ -212,20 +212,11 @@ async function manualReceipt(
     submitted_by: submission.submitted_by,
     output,
   };
-  // slice() counts UTF-16 code units, so an astral character straddling
-  // the 120-unit summary cap would leave a lone high surrogate in the
-  // receipt summary: not well-formed UTF-16, and a UTF-8 round trip
-  // rewrites it to U+FFFD. Drop the split character whole; the full
-  // content stays in the evidence output and its digest stays unchanged.
-  const truncated = submission.content.slice(0, 120);
-  const summaryText = /[\uD800-\uDBFF]$/.test(truncated)
-    ? truncated.slice(0, -1)
-    : truncated;
   return {
     ...evidence,
     role_name: stage.roleName,
     input_stage_ids: inputStageIds,
-    summary: `[human] ${roomId}/${stage.id}: ${summaryText}`,
+    summary: humanSummary(roomId, stage.id, submission.content),
     artifact_sha256: await sha256Hex(evidence),
     checks_passed: true,
   };
@@ -267,6 +258,104 @@ async function agentReceipt(
     artifact_sha256: await sha256Hex(evidence),
     checks_passed: checksPassed,
   };
+}
+
+function humanSummary(roomId: string, stageId: string, content: string): string {
+  // slice() counts UTF-16 code units, so an astral character straddling
+  // the 120-unit summary cap would leave a lone high surrogate in the
+  // receipt summary: not well-formed UTF-16, and a UTF-8 round trip
+  // rewrites it to U+FFFD. Drop the split character whole; the full
+  // content stays in the evidence output and its digest stays unchanged.
+  const truncated = content.slice(0, 120);
+  const summaryText = /[\uD800-\uDBFF]$/.test(truncated)
+    ? truncated.slice(0, -1)
+    : truncated;
+  return `[human] ${roomId}/${stageId}: ${summaryText}`;
+}
+
+function plainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function exactKeys(value: Record<string, unknown>, keys: string[]): boolean {
+  const actual = Object.keys(value).sort();
+  return actual.length === keys.length &&
+    actual.every((key, index) => key === [...keys].sort()[index]);
+}
+
+/**
+ * A retained journal receipt is recovered work, not new authority: it must
+ * still be the receipt manualReceipt/agentReceipt would have minted for this
+ * stage. Binding fields alone let a corrupt row keep checks_passed while
+ * replacing the output, summary or artifact digest, and verification then
+ * completes on evidence that was never produced. Recompute the evidence
+ * digest from the receipt's own fields and refuse any mismatch.
+ */
+async function retainedReceiptValid(
+  stage: DutyStage,
+  roomId: string,
+  inputStageIds: string[],
+  manual: boolean,
+  receipt: DutyStageReceipt,
+): Promise<boolean> {
+  try {
+    if (!plainRecord(receipt) || !plainRecord(receipt.output)) return false;
+    const baseKeys = [
+      'stage_id', 'contributor', 'role_id', 'role_name', 'evidence_kind',
+      'input_stage_ids', 'summary', 'output', 'artifact_sha256', 'checks_passed',
+    ];
+    if (!exactKeys(receipt, manual ? [...baseKeys, 'submitted_by'] : baseKeys)) return false;
+    if (
+      receipt.stage_id !== stage.id ||
+      receipt.role_id !== stage.roleId ||
+      receipt.role_name !== stage.roleName ||
+      receipt.contributor !== (manual ? 'human' : 'agent') ||
+      receipt.evidence_kind !== (stage.manualEvidence ?? stage.evidence) ||
+      canonicalJson(receipt.input_stage_ids) !== canonicalJson(inputStageIds) ||
+      typeof receipt.summary !== 'string' || !receipt.summary.trim() ||
+      typeof receipt.checks_passed !== 'boolean' ||
+      typeof receipt.artifact_sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(receipt.artifact_sha256)
+    ) return false;
+    let evidence: Record<string, unknown>;
+    if (manual) {
+      const output = receipt.output;
+      if (
+        receipt.checks_passed !== true ||
+        typeof receipt.submitted_by !== 'string' || !/\S/.test(receipt.submitted_by) ||
+        !exactKeys(output, ['content', 'submitted_at', 'artifact_ref', 'input_stage_ids']) ||
+        typeof output.content !== 'string' || !/\S/.test(output.content) ||
+        typeof output.artifact_ref !== 'string' || !/\S/.test(output.artifact_ref) ||
+        typeof output.submitted_at !== 'string' ||
+        !Number.isFinite(Date.parse(output.submitted_at)) ||
+        canonicalJson(output.input_stage_ids) !== canonicalJson(inputStageIds) ||
+        receipt.summary !== humanSummary(roomId, stage.id, output.content)
+      ) return false;
+      evidence = {
+        stage_id: receipt.stage_id,
+        contributor: 'human',
+        role_id: receipt.role_id,
+        evidence_kind: receipt.evidence_kind,
+        submitted_by: receipt.submitted_by,
+        output,
+      };
+    } else {
+      if (receipt.checks_passed && Object.keys(receipt.output).length === 0) return false;
+      evidence = {
+        stage_id: receipt.stage_id,
+        contributor: 'agent',
+        role_id: receipt.role_id,
+        evidence_kind: receipt.evidence_kind,
+        summary: receipt.summary,
+        output: receipt.output,
+      };
+    }
+    return receipt.artifact_sha256 === await sha256Hex(evidence);
+  } catch {
+    return false;
+  }
 }
 
 export async function executeBackroomDuty(
@@ -320,13 +409,7 @@ export async function executeBackroomDuty(
 
     if (work?.kind === 'completed') {
       receipt = work.receipt;
-      if (
-        receipt.stage_id !== stage.id ||
-        receipt.role_id !== stage.roleId ||
-        receipt.contributor !== (manual ? 'human' : 'agent') ||
-        receipt.evidence_kind !== (stage.manualEvidence ?? stage.evidence) ||
-        canonicalJson(receipt.input_stage_ids) !== canonicalJson(inputStageIds)
-      )
+      if (!await retainedReceiptValid(stage, manifest.room_id, inputStageIds, manual, receipt))
         throw new DutyRuntimeError('DUTY_STAGE_BINDING_CHANGED');
     } else if (manual && (!work || work.kind === 'wait')) {
       pendingHumanStage = {
