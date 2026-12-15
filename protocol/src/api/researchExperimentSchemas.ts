@@ -947,7 +947,9 @@ export const researchExperimentRecord = z.object({
     // with no human_ms usage, coverage claiming "recorded" with no
     // recorded entry or "not_applicable" beside entries, and real
     // provider evidence while generation cost is declared
-    // not_applicable. A record parsed through the schema alone must not
+    // not_applicable, at coverage level or entry by entry through
+    // not_applicable money beside recorded usage. A record parsed
+    // through the schema alone must not
     // accept any of those either; each issue is tagged with the domain
     // code so the parse boundary keeps the typed refusal.
     const attemptIdSet = new Set(attemptIds);
@@ -1029,9 +1031,16 @@ export const researchExperimentRecord = z.object({
     const generationIndex = value.resources.coverage.findIndex(
       (item) => item.category === "generation",
     );
+    const generationAccounted = value.resources.entries.some(
+      (item) =>
+        item.category === "generation" &&
+        (item.money.kind === "external_cost" || item.money.kind === "unknown"),
+    );
     if (
       generationIndex !== -1 &&
-      value.resources.coverage[generationIndex]!.status === "not_applicable" &&
+      (value.resources.coverage[generationIndex]!.status === "not_applicable" ||
+        (value.resources.coverage[generationIndex]!.status === "recorded" &&
+          !generationAccounted)) &&
       value.attempts.some((item) =>
         item.evidence_classes.includes("real_provider"),
       )

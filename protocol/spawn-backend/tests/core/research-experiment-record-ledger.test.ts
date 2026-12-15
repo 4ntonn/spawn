@@ -84,6 +84,37 @@ describe("research experiment resource accounting refusals", () => {
     record.resources.coverage.find((item) => item.category === "generation")!.status = "not_applicable";
     expect(refusal(record)).toBe("RESEARCH_PROVIDER_COST_UNACCOUNTED");
   });
+
+  it("refuses real provider evidence when every generation entry declares its money not applicable", () => {
+    const record = fixture();
+    record.evidence_mode = "observed";
+    for (const attempt of record.attempts) attempt.evidence_classes = ["real_provider"];
+    for (const entry of record.resources.entries)
+      if (entry.category === "generation")
+        entry.money = { kind: "not_applicable", reason: "Provider cost declared not applicable." };
+    expect(refusal(record)).toBe("RESEARCH_PROVIDER_COST_UNACCOUNTED");
+    expect(researchExperimentRecord.safeParse(record).success).toBe(false);
+    expect(() => summarizeResearchExperiment(record)).toThrow("RESEARCH_PROVIDER_COST_UNACCOUNTED");
+  });
+
+  it("accepts real provider evidence with unresolved generation money and no complete total", () => {
+    const record = fixture();
+    record.evidence_mode = "observed";
+    for (const attempt of record.attempts) attempt.evidence_classes = ["real_provider"];
+    for (const entry of record.resources.entries)
+      if (entry.category === "generation")
+        entry.money = { kind: "unknown", reason: "Provider bill unresolved." };
+    expect(refusal(record)).toBe("accepted");
+    expect(summarizeResearchExperiment(record).full_actual_external_micro_usd).toBeNull();
+  });
+
+  it("accepts not applicable generation money without real provider evidence", () => {
+    const record = fixture();
+    for (const entry of record.resources.entries)
+      if (entry.category === "generation")
+        entry.money = { kind: "not_applicable", reason: "Local generation; no external cost." };
+    expect(refusal(record)).toBe("accepted");
+  });
 });
 
 describe("research experiment attempt ledger refusals", () => {
