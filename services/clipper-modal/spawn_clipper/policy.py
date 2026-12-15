@@ -508,6 +508,8 @@ def refuse_publish_environment(env: dict[str, str] | None = None) -> None:
     billing = current.get("BILLING_ENABLED", "")
     if billing not in ("", "0", "false"):
         raise PolicyError("BILLING_DISABLED")
+    if current.get("SOCIAL_PUBLISH", "") not in ("", "0", "false"):
+        raise PolicyError("SOCIAL_PUBLISH_DISABLED")
     for name in ("UPLOAD_POST_API_KEY", "FAL_KEY", "ELEVENLABS_API_KEY"):
         if current.get(name):
             raise PolicyError("SOCIAL_PUBLISH_DISABLED")
