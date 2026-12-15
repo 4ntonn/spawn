@@ -325,6 +325,28 @@ export class PublisherClient {
     }
     if (target.pathname !== path.split("?", 1)[0])
       throw new PublisherFailure("SOCIAL_ROUTE_INVALID", 400);
+    // Serialize the body before minting a token or running the guard, and
+    // dispatch exactly those bytes. Serializing inside the fetch try below
+    // turned a body that can never be sent (a circular structure, a BigInt,
+    // or a body on a GET/HEAD request, which the Request constructor
+    // refuses) into PUBLISHER_SUBMISSION_UNCERTAIN — "retry its unchanged
+    // submission" — even though nothing was dispatched and the unchanged
+    // retry can only fail the same way. Snapshotting here also means a
+    // caller mutating the body object while the guard runs cannot change
+    // what is dispatched after the guard approved the request.
+    const method = input.method ?? "GET";
+    let serializedBody: string | undefined;
+    if (input.body !== undefined) {
+      if (/^(?:GET|HEAD)$/i.test(method))
+        throw new PublisherFailure("SOCIAL_BODY_INVALID", 400);
+      try {
+        serializedBody = JSON.stringify(input.body);
+      } catch {
+        throw new PublisherFailure("SOCIAL_BODY_INVALID", 400);
+      }
+      if (serializedBody === undefined)
+        throw new PublisherFailure("SOCIAL_BODY_INVALID", 400);
+    }
     // Keep the final guard in this async frame: returning a token from an
     // awaited helper would yield once more after the authority check and
     // let queued revocation work run before dispatch. A slow guard can
@@ -354,7 +376,7 @@ export class PublisherClient {
     const headers = new Headers({
       Authorization: "Bearer " + requestToken,
     });
-    if (input.body !== undefined)
+    if (serializedBody !== undefined)
       headers.set("Content-Type", "application/json");
     if (input.key) headers.set("Idempotency-Key", input.key);
     const controller = new AbortController();
@@ -374,10 +396,10 @@ export class PublisherClient {
           try {
             response = await this.config.binding.fetch(
               new Request(this.origin + path, {
-                method: input.method ?? "GET",
+                method,
                 headers,
-                ...(input.body !== undefined
-                  ? { body: JSON.stringify(input.body) }
+                ...(serializedBody !== undefined
+                  ? { body: serializedBody }
                   : {}),
                 redirect: "manual",
                 signal: controller.signal,
