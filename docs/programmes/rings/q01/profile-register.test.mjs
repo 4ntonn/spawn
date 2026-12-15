@@ -144,6 +144,9 @@ function cases(register,schema,validate){
  test("a bidi override in register text is refused", x => {
   x.profiles[0].next_blocker = "blocked \u202euntil review";
  }, false);
+ test("as_of must be a calendar date", x => { x.as_of = "garbage"; }, false);
+ test("as_of must be a real calendar date", x => { x.as_of = "2026-02-30"; }, false);
+ test("as_of cannot be after the validation clock", x => { x.as_of = "2026-12-01"; }, false);
  return result;
 }
 const result=cases(register,schema,validate);

@@ -62,6 +62,13 @@ export function validate(data,schema,at=new Date().toISOString()){
  if(data.common.source_contract.commit!==data.baseline.commit)fail("source contract","pin mismatch");
  unique(data.evidence.map(e=>e.id),"evidence");const em=new Map(data.evidence.map(e=>[e.id,e]));
  const now=utcTime(at);if(now === null)fail("as_of","invalid validation clock");
+ // as_of is the register's snapshot date: evidence is checked against the
+ // validation clock, so a non-date or a date after that clock would let a
+ // register claim a snapshot that has not happened yet.
+ const asOf = typeof data.as_of === "string" && /^\d{4}-\d{2}-\d{2}$/.test(data.as_of)
+  ? utcTime(data.as_of + "T00:00:00Z") : null;
+ if (asOf === null || (now !== null && data.as_of > now.slice(0, 10)))
+  fail("as_of", "must be a calendar date not after the validation clock");
  const receiptRefs = [];
  for (const e of data.evidence) {
   if (!identity(e.reviewer)) fail(e.id, "evidence reviewer must be a visible identity");
