@@ -21,12 +21,13 @@ describe("creator pipeline record pipeline_id visibility", () => {
     const { db, records } = makeRecords();
     try {
       expect(() => records.put("run", "room-1", "r1", { run: { pipeline_id: "pipe-1" } })).not.toThrow();
+      expect(() => records.put("run", "room-1", "r2", { run: { pipeline_id: "pipe\u0301" } })).not.toThrow();
     } finally { db.close(); }
   });
   it("rejects a pipeline_id of only control or format characters", () => {
     const { db, records } = makeRecords();
     try {
-      for (const blank of ["\u0007", "\uFFF9", "\u{13430}"]) {
+      for (const blank of ["\u0007", "\uFFF9", "\u{13430}", "\u0600", "\u06DD", "\u0301", "\u20E3"]) {
         expect(() => records.put("run", "room-1", "r-blank", { run: { pipeline_id: blank } }))
           .toThrow(expect.objectContaining({ code: "CREATOR_RECORD_INVALID", status: 422 }));
       }
