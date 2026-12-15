@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Kharoshthi gap U+10A07-U+10A0B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10a07}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kharoshthi gap U+10A07-U+10A0B")));
+});
