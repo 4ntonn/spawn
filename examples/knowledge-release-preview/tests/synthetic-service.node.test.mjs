@@ -39,3 +39,11 @@ test('aborted and wrong source requests are refused; snapshot mutation cannot ch
   const f=setup(),s=f.service,c=new AbortController();c.abort();await assert.rejects(s.port.list(fixtureSource,c.signal));
   await assert.rejects(s.port.list({...fixtureSource,roomRevision:9},signal));const p=await preview(f);s.act('release',p);const snapshot=s.snapshot();snapshot.receipts.length=0;assert.equal(s.snapshot().receipts.length,1);
 });
+
+test('the exported fixture source cannot be rewritten for later services',()=>{
+  assert.equal(Object.isFrozen(fixtureSource),true);
+  assert.equal(Object.isFrozen(fixtureSource.workflow),true);
+  assert.throws(()=>{fixtureSource.roomRevision=9;},TypeError);
+  assert.throws(()=>{fixtureSource.workflow.libraryId='other';},TypeError);
+  assert.equal(fixtureSource.roomRevision,7);
+});

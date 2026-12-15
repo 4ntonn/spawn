@@ -1,10 +1,15 @@
 import { makeReleasePreviewRequest, readReleaseCatalog, readReleasePreview, releaseSourceKey, type KnowledgeReleasePreviewPort, type ReleaseCatalog, type ReleasePreview, type ReleaseSource } from '../../../protocol/src/features/rooms/knowledgeReleasePreview.ts';
 
 const digest = (char: string) => char.repeat(64);
-export const fixtureSource: ReleaseSource = {
+// Frozen (including the nested workflow): this exported fixture is the
+// default source for every service created without one, so a caller
+// rewriting it would silently change the source identity -- owner,
+// project, room, revision and workflow hash -- that later services and
+// list() calls are checked against.
+export const fixtureSource: ReleaseSource = Object.freeze({
   ownerId: 'fixture-source-owner', projectId: 'fixture-source-project', roomId: 'fixture-room', roomRevision: 7,
-  workflow: { libraryId: 'fixture-saved-workflow', definitionHash: 'sha256:' + digest('a') },
-};
+  workflow: Object.freeze({ libraryId: 'fixture-saved-workflow', definitionHash: 'sha256:' + digest('a') }),
+});
 export type Action = 'release' | 'review' | 'accept' | 'admit' | 'correct' | 'revoke' | 'reuse';
 export type Phase = 'selection' | 'released' | 'reviewed' | 'inactive' | 'admitted';
 type Receipt = { sequence: number; action: Action; actor: string; manifestSha256: string };
