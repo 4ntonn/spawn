@@ -29,7 +29,13 @@ export class SqliteWorkbenchStore {
       this.pinPolicy('endpoint',this.scope);
     }catch(e){this.db.close();throw e;}
   }
-  now(){const t=this.clock();require(integer(t)&&t<=Number.MAX_SAFE_INTEGER-86400000,'OFFLINE_CLOCK');return t;}
+  now(){
+    require(typeof this.clock==='function','OFFLINE_CLOCK');
+    let t;
+    try{t=this.clock();}catch{require(false,'OFFLINE_CLOCK');}
+    require(integer(t)&&t>0&&t<=Number.MAX_SAFE_INTEGER-86400000,'OFFLINE_CLOCK');
+    return t;
+  }
   atomic(fn){require(!this.closed,'OFFLINE_CLOSED');const level=this.depth,name='offline_'+level;this.db.exec(level?'SAVEPOINT '+name:'BEGIN IMMEDIATE');this.depth++;try{const result=fn();require(!result||(typeof result!=='object'&&typeof result!=='function')||!('then' in result),'OFFLINE_ASYNC_TRANSACTION');this.db.exec(level?'RELEASE '+name:'COMMIT');return result;}catch(e){if(level){this.db.exec('ROLLBACK TO '+name);this.db.exec('RELEASE '+name);}else this.db.exec('ROLLBACK');throw e;}finally{this.depth--;}}
   getMeta(key){return one(this.sql,'SELECT value FROM offline_workbench_meta_v1 WHERE key=?',key)?.value??null;}
   setMeta(key,value){this.sql.exec('INSERT INTO offline_workbench_meta_v1 VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,value);}

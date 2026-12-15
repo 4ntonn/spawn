@@ -132,4 +132,24 @@ describe("offline-workbench guards", () => {
       }
     });
   });
+
+  it("rejects zero, throwing, and non-callable clocks with OFFLINE_CLOCK in SqliteWorkbenchStore.now()", () => {
+    withTempDir((dir) => {
+      const zero = new SqliteWorkbenchStore(join(dir, "zero.sqlite"), A, () => 0);
+      const throwing = new SqliteWorkbenchStore(join(dir, "throw.sqlite"), A, () => {
+        throw new Error("clock offline");
+      });
+      const mutated = new SqliteWorkbenchStore(join(dir, "mut.sqlite"), A, () => 1000);
+      (mutated as unknown as { clock: unknown }).clock = "not-a-function";
+      try {
+        expect(() => zero.now()).toThrow("OFFLINE_CLOCK");
+        expect(() => throwing.now()).toThrow("OFFLINE_CLOCK");
+        expect(() => mutated.now()).toThrow("OFFLINE_CLOCK");
+      } finally {
+        zero.close();
+        throwing.close();
+        mutated.close();
+      }
+    });
+  });
 });
