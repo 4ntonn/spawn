@@ -245,3 +245,94 @@ describe("BullServiceRegistry DomainError normalization", () => {
     );
   });
 });
+
+describe("BullServiceRegistry enrollment retry", () => {
+  it("replays an installed enable after the provider changes or withdraws", () => {
+    const sql = new TestSql();
+    const tx = <T>(fn: () => T) => sql.transaction(fn);
+    let source: BullProviderSource | null = {
+      provider: {
+        owner_id: "seller-owner",
+        project_id: "seller-project",
+        installation_id: "seller",
+        grant_id: "seller-grant",
+        grant_epoch: 1,
+        publication_hash: hash("published-owner-service-v1"),
+        card: {
+          schema_version: "room_service.v1",
+          service_id: "service.review",
+          room_id: "engineering",
+          version: 1,
+          name: "Engineering review",
+          description: "One accepted compatibility report",
+          contact_public_agent_id: "public-engineer",
+          offer_id: "offer",
+          offer_version: 1,
+          agent_version: 1,
+          capability: "review",
+          input_schema: "brief_v1",
+          output_schemas: ["report_v1"],
+          max_request_bytes: 1024,
+          max_run_micro_usd: "1000",
+          cancellation_terms_hash: hash("cancellation"),
+          availability: "available",
+          unavailable_reason: null,
+        },
+        payee: wallet("2"),
+        arbiter: wallet("3"),
+        chain: "base",
+        currency: "USDC",
+        price_micro_usdc: "25000000",
+        turnaround_ms: 3600000,
+        reviewer_id: "reviewer-public",
+        qualification_evidence_hash: hash("evidence"),
+      },
+      participant: {
+        installation_id: "seller",
+        bot_name: "Engineer",
+        active: true,
+        can_read: true,
+        can_write: true,
+      },
+      available_slots: 1,
+      grant_expires_at_ms: now + 60_000,
+    } as unknown as BullProviderSource;
+    const registry = new BullServiceRegistry(
+      sql,
+      tx,
+      () => source,
+      () => ({ deliverable_digest: hash("d"), criteria_digest: hash("c") }),
+      () => now,
+    );
+    const digest = registry.ownerView(
+      sellerOwner,
+      "engineering",
+      "service.review",
+    ).provider_digest!;
+    const enable = {
+      enabled: true as const,
+      expected_generation: 0,
+      provider_digest: digest,
+    };
+    expect(
+      registry.setEnrollment(sellerOwner, "engineering", "service.review", enable),
+    ).toMatchObject({ generation: 1, enrolled: true });
+
+    // The provider republishes at a new price before the lost response is
+    // retried: the exact replay must return the installed state (now not
+    // enrolled against the live digest), not BULL_SERVICE_CHANGED.
+    source = {
+      ...source,
+      provider: { ...source.provider, price_micro_usdc: "26000000" },
+    } as BullProviderSource;
+    expect(
+      registry.setEnrollment(sellerOwner, "engineering", "service.review", enable),
+    ).toMatchObject({ generation: 1, enrolled: false });
+
+    // Same for a withdrawn provider.
+    source = null;
+    expect(
+      registry.setEnrollment(sellerOwner, "engineering", "service.review", enable),
+    ).toMatchObject({ generation: 1, enrolled: false, provider_digest: null });
+  });
+});

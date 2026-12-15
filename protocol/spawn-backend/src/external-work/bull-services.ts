@@ -231,9 +231,13 @@ export class BullServiceRegistry {
     return this.tx(() => {
       const view = this.ownerView(owner, room, service);
       const desired = input.enabled ? input.provider_digest : null;
-      if (input.enabled)
-        assert(view.provider_digest === desired, "BULL_SERVICE_CHANGED", 409);
       const entry = this.enrollment(room, service);
+      // An exact replay of an installed change returns the installed state
+      // even if the provider has since republished or withdrawn: the view
+      // recomputes `enrolled` against the live digest, so it never claims
+      // an enrollment the live provider no longer matches. Checking the
+      // live digest first made enable retries fail 409 where disable
+      // retries already replayed.
       if (
         entry &&
         entry.generation === input.expected_generation + 1 &&
@@ -242,6 +246,8 @@ export class BullServiceRegistry {
         entry.project === owner.project_id
       )
         return view;
+      if (input.enabled)
+        assert(view.provider_digest === desired, "BULL_SERVICE_CHANGED", 409);
       assert(
         view.generation === input.expected_generation,
         "BULL_ENROLLMENT_CHANGED",
