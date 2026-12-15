@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Mahajani gap U+11177-U+1117F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{11177}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mahajani gap U+11177-U+1117F")));
+});
