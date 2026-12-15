@@ -4,9 +4,16 @@ export function success(
   status = 200,
   headers: HeadersInit = {},
 ): Response {
+  // HeadersInit is not always a record: spreading a Headers instance or an
+  // array of pairs into an object literal silently drops every header (a
+  // Headers instance has no own enumerable keys, an array spreads to numeric
+  // keys). Normalise through Headers so every form the type allows is sent,
+  // keeping no-store unless the caller set a cache policy themselves.
+  const merged = new Headers(headers);
+  if (!merged.has("cache-control")) merged.set("cache-control", "no-store");
   return Response.json(
     { data, request_id: id("request") },
-    { status, headers: { "cache-control": "no-store", ...headers } },
+    { status, headers: merged },
   );
 }
 export function failure(e: unknown): Response {
