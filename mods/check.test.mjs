@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Khojki gap U+11242-U+1124F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{11242}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Khojki gap U+11242-U+1124F")));
+});
