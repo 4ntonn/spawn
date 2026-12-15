@@ -1130,7 +1130,14 @@ def _ass(captions: list, caption_words: list | None = None, *, duration_ms: int 
     for caption in captions[:32]:
         if not isinstance(caption, dict):
             continue
-        text = _ass_literal(str(caption.get("text") or "")[:240])
+        raw_text = caption.get("text")
+        if (
+            not isinstance(raw_text, str)
+            or _refused_transcript_text(raw_text)
+            or not has_visible_text(raw_text)
+        ):
+            continue
+        text = _ass_literal(truncate_caption_text(raw_text))
         if not text:
             continue
         raw_start = _coerce_ms(caption.get("from_ms"))
