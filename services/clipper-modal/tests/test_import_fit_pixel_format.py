@@ -41,6 +41,31 @@ class ImportFitPixelFormatTest(unittest.TestCase):
                 self.assertEqual(stream["codec_name"], "h264")
                 self.assertEqual(stream["pix_fmt"], "yuv420p")
 
+    def test_lossless_420_h264_import_is_reencoded_not_remuxed(self):
+        # A lossless (-qp 0) encode keeps pix_fmt yuv420p but switches the
+        # profile to High 4:4:4 Predictive, which browsers and phones do
+        # not decode either. The pix_fmt check alone remuxes it as is.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "download.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y", "-f", "lavfi",
+                "-i", "testsrc=size=320x240:rate=10:duration=2",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-shortest", "-f", "mp4", str(source),
+            ], check=True, capture_output=True)
+            stream = video_stream(source)
+            self.assertEqual(stream["pix_fmt"], "yuv420p")
+            self.assertEqual(stream["profile"], "High 4:4:4 Predictive")
+            output = _fit(source, root, 8 * 1024 * 1024, 60_000)
+            self.assertEqual(output.name, "encoded.mp4")
+            stream = video_stream(output)
+            self.assertEqual(stream["codec_name"], "h264")
+            self.assertEqual(stream["pix_fmt"], "yuv420p")
+            self.assertIn(stream["profile"], ("Main", "High", "Baseline", "Constrained Baseline"))
+
     def test_8_bit_420_h264_import_is_still_remuxed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -44,7 +44,7 @@ class ProbeBoundedTest(unittest.TestCase):
         entries = argv[argv.index("-show_entries") + 1]
         self.assertEqual(
             entries,
-            "format=duration:stream=index,codec_type,codec_name,pix_fmt"
+            "format=duration:stream=index,codec_type,codec_name,profile,pix_fmt"
             ":stream_disposition=attached_pic",
         )
         self.assert_stderr_discarded(run)

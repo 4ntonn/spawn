@@ -413,7 +413,7 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
 
 def _probe(
     path: Path,
-    entries: str = "format=duration:stream=index,codec_type,codec_name,pix_fmt:stream_disposition=attached_pic",
+    entries: str = "format=duration:stream=index,codec_type,codec_name,profile,pix_fmt:stream_disposition=attached_pic",
 ) -> dict:
     try:
         # Ask only for the fields _duration_ms/_streams/_fit read. The full
@@ -602,9 +602,12 @@ def _fit(source: Path, root: Path, max_bytes: int, max_duration_ms: int) -> Path
     copied = root / "copy.mp4"
     # A 10-bit (High 10) or 4:2:2/4:4:4 H.264 stream is still "h264", but
     # browsers and phones do not decode it. Only 8-bit 4:2:0 is copied as is;
-    # anything else takes the re-encode below, which pins yuv420p.
+    # anything else takes the re-encode below, which pins yuv420p. The
+    # profile must be checked too: a lossless encode keeps yuv420p while
+    # switching to High 4:4:4 Predictive, which is just as undecodable.
     if (
         video.get("codec_name") == "h264"
+        and video.get("profile") in ("Constrained Baseline", "Baseline", "Main", "High")
         and video.get("pix_fmt") in ("yuv420p", "yuvj420p")
         and (not audio or audio.get("codec_name") == "aac")
         and source.stat().st_size <= max_bytes

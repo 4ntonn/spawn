@@ -237,7 +237,7 @@ class ImportPolicyTest(unittest.TestCase):
             "format": {"duration": "10.0"},
             "streams": [
                 {"index": 0, "codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}},
-                {"index": 1, "codec_type": "video", "codec_name": "h264", "pix_fmt": "yuv420p", "disposition": {"attached_pic": 0}},
+                {"index": 1, "codec_type": "video", "codec_name": "h264", "profile": "High", "pix_fmt": "yuv420p", "disposition": {"attached_pic": 0}},
                 {"index": 2, "codec_type": "audio", "codec_name": "aac"},
             ],
         }
