@@ -32,7 +32,12 @@ const bindingSchema = v.strictObject({
   binding_hash: digest,
   conversation_id: v.string(),
   delivery_key: identifier,
-  deadline_ms: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  deadline_ms: v.pipe(
+    v.number(),
+    v.integer(),
+    v.minValue(1),
+    v.maxValue(Number.MAX_SAFE_INTEGER),
+  ),
 });
 export const privateAgentAdmissionSchema = v.strictObject({
   submissionId: v.string(),
