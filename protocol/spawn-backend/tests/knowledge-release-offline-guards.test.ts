@@ -123,7 +123,7 @@ test('encodeOfflineReleaseReceipt rejects Uint8Array subclasses spoofing length 
 test('encodeOfflineReleaseReceipt and verifyOfflineKnowledgeRelease refuse empty, blank-rendering, and control-only identifiers or canonicalRelease', async () => {
   const validEd = Buffer.from(receipt.evidence.ed25519, 'base64');
   const validMl = Buffer.from(receipt.evidence.mlDsa65, 'base64');
-  const blanks = ['', '   ', '\u2800', '\u200b', '\u3164', '\u0085', '\u0000', '\u0007', '\uFFF9', '\u{13430}'];
+  const blanks = ['', '   ', '\u2800', '\u200b', '\u3164', '\u0085', '\u0000', '\u0007', '\uFFF9', '\u{13430}', '\u0301', '\u20e3'];
   let codecCalls = 0;
   const codec: OfflineReleaseCodec = {
     async verifyAttestedKnowledgeRelease() {

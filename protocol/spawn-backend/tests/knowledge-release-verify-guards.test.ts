@@ -89,6 +89,8 @@ describe('knowledge-release-verify fail-closed snapshot and input guards', () =>
       { ownerId: '\uFFF9', projectId: 'project-a', roomId: 'room-A' },
       { ownerId: 'owner-a', projectId: '\u{13430}', roomId: 'room-A' },
       { ownerId: 'owner-a', projectId: 'project-a', roomId: '\uFFF9' },
+      { ownerId: '\u0301', projectId: 'project-a', roomId: 'room-A' },
+      { ownerId: 'owner-a', projectId: '\u20e3', roomId: 'room-A' },
       { ownerId: 123, projectId: 'project-a', roomId: 'room-A' },
       { ...validSource, extra: 'unexpected' },
     ]) {

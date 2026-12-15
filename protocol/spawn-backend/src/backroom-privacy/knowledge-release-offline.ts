@@ -78,7 +78,7 @@ function base64(value: unknown, bytes: number): Buffer | undefined {
   if (decoded.length === bytes && decoded.toString('base64') === value) return decoded;
 }
 
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
+const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 
 function visibleText(value: unknown): value is string {
   return typeof value === 'string' && value.replace(BLANK_RENDERING, '').length > 0;
