@@ -149,6 +149,26 @@ class EditManifestTest(unittest.TestCase):
         self.assertEqual(parsed["captions"], plan["captions"])
         self.assertEqual(parsed["caption_words"], plan["caption_words"])
 
+    def test_out_of_order_captions_admitted_by_the_manifest_render_as_karaoke(self):
+        # Admission compares captions in time order, so the renderer's
+        # karaoke match must too; joining them in listing order silently
+        # dropped the word highlight to the sentence fallback.
+        plan = read_edit_manifest(fixture())
+        plan["captions"] = [{"from_ms": 1500, "to_ms": 3000, "text": "Second voice"},
+                            {"from_ms": 0, "to_ms": 1500, "text": "First voice"}]
+        plan["caption_words"] = [
+            {"from_ms": 0, "to_ms": 700, "text": "First"},
+            {"from_ms": 800, "to_ms": 1400, "text": "voice"},
+            {"from_ms": 1500, "to_ms": 2200, "text": "Second"},
+            {"from_ms": 2300, "to_ms": 3000, "text": "voice"},
+        ]
+        clip = compiled_render_clip(render_clip(envelope(plan)))
+        document = _ass(clip["captions"], clip["caption_words"], duration_ms=clip["out_ms"] - clip["in_ms"],
+                        caption_style=clip["caption_style"])
+        green = r"{\c&HA9FF4C&}"
+        self.assertIn(green + "FIRST", document)
+        self.assertIn(green + "SECOND", document)
+
     def test_worker_admission_binds_the_plan_and_keeps_legacy_request_unchanged(self):
         request = {"job_id": "render_edit_fixture", "source_get_url": "https://objects.example.com/source.mp4",
                    "source_sha256": "ab" * 32, "source_bytes": 2000, "duration_ms": 6000,

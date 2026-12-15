@@ -1199,7 +1199,17 @@ def _words_match_captions(captions: list, words: list, duration_ms: int) -> bool
     # casefold, like read_edit_manifest: a v2 manifest admitted there with
     # "STRASSE" captions over "straße" words must still render its karaoke.
     normalize = lambda text: " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-    caption_text = " ".join(str(caption.get("text") or "") for caption in captions)
+    # Captions may be listed out of order (admission allows it and
+    # compares them in time order); words are sequential, so read the
+    # captions in time order too or the match fails and karaoke is
+    # silently dropped to the sentence fallback.
+    def caption_order(caption: dict) -> tuple:
+        start = _coerce_ms(caption.get("from_ms"))
+        end = _coerce_ms(caption.get("to_ms"))
+        return (start is None, start or 0, end is None, end or 0)
+    caption_text = " ".join(
+        str(caption.get("text") or "") for caption in sorted(captions, key=caption_order)
+    )
     return normalize(caption_text) == normalize(" ".join(word["text"] for word in words))
 
 
