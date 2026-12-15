@@ -68,6 +68,15 @@ export async function publicBackroomRpc(
   timeoutMs = 5000,
 ): Promise<unknown> {
   const controller = new AbortController();
+  // A non-finite or non-positive timeout is not a deadline: setTimeout
+  // collapses NaN, Infinity and values past the 32-bit timer range to about
+  // 1ms, so a caller asking for "no timeout" (Infinity) instead lost every
+  // RPC that took longer than a tick. Fall back to the default deadline and
+  // clamp to the largest delay timers actually honour.
+  const deadlineMs =
+    Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.min(timeoutMs, 2_147_483_647)
+      : 5000;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -85,7 +94,7 @@ export async function publicBackroomRpc(
         return body.data;
       })(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(unavailable()), timeoutMs);
+        timer = setTimeout(() => reject(unavailable()), deadlineMs);
       }),
     ]);
   } catch {
