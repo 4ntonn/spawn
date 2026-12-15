@@ -95,9 +95,14 @@ function parseCheck<Schema extends z.ZodType>(
   schema: Schema,
   value: unknown,
 ): z.output<Schema> {
-  const parsed = schema.safeParse(value);
-  requireMatch(parsed.success);
-  return parsed.data;
+  try {
+    const parsed = schema.safeParse(value);
+    requireMatch(parsed.success);
+    return parsed.data;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("BULL_BASE_FUNDING_EVIDENCE_MISMATCH", 409);
+  }
 }
 
 /** A node that returns null for a transaction, header or log page has not
@@ -152,6 +157,7 @@ async function finalizedReceipt(tx: string, rpc: BullBaseRpc) {
 }
 // Only the opt-in traced observer can select a non-Bull outer destination.
 async function finalizedReceiptAt(tx: string, rpc: BullBaseRpc, target: string) {
+  requireMatch(typeof rpc === "function");
   requireMatch(nodeReply(quantity, await rpc("eth_chainId", [])) === 8453n);
   const rawReceipt = await rpc("eth_getTransactionReceipt", [tx]);
   if (rawReceipt === null) return null;
@@ -779,6 +785,7 @@ export async function baseBullReviewCheckpoint(rpc: BullBaseRpc) {
 
 type ReviewCheckpoint = Awaited<ReturnType<typeof baseBullReviewCheckpoint>>;
 async function blockAt(number: bigint, rpc: BullBaseRpc) {
+  requireMatch(typeof rpc === "function");
   const block = nodeReply(
     headerSchema,
     await rpc("eth_getBlockByNumber", ["0x" + number.toString(16), false]),
