@@ -250,6 +250,7 @@ export async function readBullHireQuote(plan: Plan, read: typeof fetch = fetch) 
       quote.chainId === config.id &&
       quote.termsHash === bullTermsHash(request.chain, request.terms) &&
       quote.quoteExpiresAt > now &&
+      quote.quoteExpiresAt <= quote.expiresAt &&
       Math.abs(quote.expiresAt - now - request.expiryHours * 3600) <= 60,
     "BULL_HIRE_QUOTE_MISMATCH",
     502,
