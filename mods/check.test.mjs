@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Hatran gap U+108F3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{108f3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hatran gap U+108F3")));
+});
