@@ -246,6 +246,11 @@ export function redirectUriMatches(registered, requested) {
   if (registered.includes("#") || requested.includes("#") || a.username !== "" || b.username !== "" || a.password !== "" || b.password !== "") {
     return false;
   }
+  // Port 0 is reserved (RFC 6335) and can never receive the authorization
+  // response, so it is not a usable callback port on either side — the
+  // loopback port relaxation below must not extend to it, and the
+  // exact-match shortcut must not bless it either.
+  if (a.port === "0" || b.port === "0") return false;
   if (registered === requested) return true;
   if (a.protocol !== "http:" || b.protocol !== "http:") return false;
   if (!LOOPBACK_HOSTS.has(a.hostname) || a.hostname !== b.hostname) return false;
@@ -267,6 +272,7 @@ function isLoopbackRedirect(uri) {
     return (
       u.protocol === "http:" &&
       LOOPBACK_HOSTS.has(u.hostname) &&
+      u.port !== "0" &&
       !uri.includes("#") &&
       u.username === "" &&
       u.password === ""

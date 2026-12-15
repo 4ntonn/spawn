@@ -862,6 +862,36 @@ test("redirectUriMatches only relaxes the port for loopback hosts", () => {
   assert.ok(!redirectUriMatches("not a url", "http://127.0.0.1/cb"));
 });
 
+test("a loopback callback on port 0 is refused, not matched port-agnostically", async () => {
+  // Port 0 is reserved (RFC 6335): no listener can ever receive the
+  // authorization response there, so the RFC 8252 port relaxation must not
+  // extend to it — neither as the requested callback nor as the registered
+  // one, and not via the exact-match shortcut either.
+  assert.ok(!redirectUriMatches("http://127.0.0.1/callback", "http://127.0.0.1:0/callback"));
+  assert.ok(!redirectUriMatches("http://localhost:0/callback", "http://localhost:0/callback"));
+  assert.ok(!redirectUriMatches("http://[::1]:0/callback", "http://[::1]:51234/callback"));
+  const doc = {
+    client_id: CODE_ID,
+    client_name: "Claude Code",
+    redirect_uris: ["http://localhost/callback"],
+    grant_types: ["authorization_code", "refresh_token"],
+    response_types: ["code"],
+    token_endpoint_auth_method: "none",
+  };
+  const oauth = createClaudeOAuth({ fetch: fakeFetch({ [CODE_ID]: doc }) });
+  const err = await oauth
+    .validateAuthorizeRequest(authorizeParams({ client_id: CODE_ID, redirect_uri: "http://localhost:0/callback" }))
+    .catch((e) => e);
+  assert.equal(err.code, "invalid_request");
+  assert.equal(err.redirectable, false);
+  // A document whose only loopback callback names port 0 registers no
+  // usable callback at all.
+  const portZeroDoc = createClaudeOAuth({
+    fetch: fakeFetch({ [CODE_ID]: { ...doc, redirect_uris: ["http://localhost:0/callback"] } }),
+  });
+  await rejects(portZeroDoc.resolveMetadataClient(CODE_ID), "invalid_client");
+});
+
 test("token endpoint: CIMD clients are public, need a verifier and a matching resource", async () => {
   const oauth = createClaudeOAuth({ fetch: fakeFetch({ [HOSTED_ID]: hostedDoc() }) });
   const base = { client_id: HOSTED_ID, grant_type: "authorization_code", code: "c", code_verifier: "a".repeat(43), redirect_uri: CLAUDE_HOSTED_CALLBACK };
