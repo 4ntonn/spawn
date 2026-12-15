@@ -922,6 +922,15 @@ export class MonidEndpointRegistry {
 
   private addValidated(record: MonidQualifiedEndpointRecord): void {
     const validated = v.parse(monidQualifiedEndpointRecordSchema, record, { abortEarly: true });
+    // The id is derived from the provider/endpoint pair (see recordIdFor);
+    // parse() refuses a record whose id does not match, and restoring
+    // through the constructor must refuse it too. Otherwise get() looks
+    // up the derived id and never finds the record, two records for one
+    // endpoint coexist under different ids, and serialize() emits JSON
+    // that parse() itself rejects.
+    if (validated.recordId !== recordIdFor(validated.providerId, validated.endpointId)) {
+      throw new MonidAdapterError('MONID_REGISTRY_INVALID', 'Monid record id does not match its provider and endpoint.');
+    }
     // A record restored from serialized JSON is checked the same way as a
     // freshly qualified one: an 'independent' receipt must pass the
     // trusted verifier, or the restore is refused — a serialized record

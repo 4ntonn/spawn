@@ -333,6 +333,15 @@ test('serialize and parse round-trip; tampered record ids are rejected', async (
   const tampered = JSON.parse(registry.serialize()) as Array<Record<string, unknown>>;
   tampered[0]['recordId'] = 'rec-other-endpoint';
   assert.throws(() => MonidEndpointRegistry.parse(JSON.stringify(tampered)), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
+  // Restoring through the constructor is the same restore path as parse:
+  // a record whose id is not derived from its provider/endpoint must be
+  // refused there too, or get() can never find it, two records for one
+  // endpoint can coexist under different ids, and serialize() emits JSON
+  // that parse() itself rejects.
+  assert.throws(
+    () => new MonidEndpointRegistry(undefined, [{ ...record, recordId: 'rec-other-endpoint' }]),
+    (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID',
+  );
   assert.throws(() => MonidEndpointRegistry.parse('not json'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
   assert.throws(() => MonidEndpointRegistry.parse('{}'), (error: unknown) => error instanceof MonidAdapterError && error.code === 'MONID_REGISTRY_INVALID');
 
