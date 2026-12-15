@@ -2336,3 +2336,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Chorasmian gap U+10FCC-U+10FDF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10fcc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Chorasmian gap U+10FCC-U+10FDF")));
+});
