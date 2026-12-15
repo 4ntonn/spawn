@@ -254,7 +254,12 @@ export const diagnosticSchema = z
       !(providerFactsRefused &&
         (value.usage_valid !== null || value.identity_match !== null ||
           value.provider_request_id_hash !== null ||
-          value.settlement !== undefined))
+          value.settlement !== undefined ||
+          value.response_finish_reason != null ||
+          value.response_reasoning_tokens != null ||
+          value.response_content_utf8_bytes != null ||
+          value.output_json_state !== undefined ||
+          value.output_json_error !== undefined))
     );
   });
 export type ModelDiagnostic = z.infer<typeof diagnosticSchema>;
