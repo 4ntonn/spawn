@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Bhaiksuki tail", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{11c6d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bhaiksuki tail")));
+});
