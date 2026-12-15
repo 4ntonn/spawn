@@ -76,7 +76,13 @@ export const discoveryWorkspace = z
         prior.add(step.id);
         if (!step.accepted) unfinished = true;
       }
-      return roles.size === plan.agentRoles.length;
+      const exchangeTargets = new Set(
+        plan.exchanges.map((exchange) => exchange.target),
+      );
+      return (
+        roles.size === plan.agentRoles.length &&
+        exchangeTargets.size === plan.exchanges.length
+      );
     },
     { message: "Invalid discovery workflow or dependencies" },
   );
