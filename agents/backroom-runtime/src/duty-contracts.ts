@@ -69,7 +69,12 @@ export const backroomServiceOfferSchema = v.strictObject({
     outputs: v.pipe(v.array(nonEmptyText), v.minLength(1)),
     rights_scope: v.literal('private_review_only'),
   }),
-  expected_turnaround_sec: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  expected_turnaround_sec: v.pipe(
+    v.number(),
+    v.integer(),
+    v.minValue(1),
+    v.maxValue(Number.MAX_SAFE_INTEGER),
+  ),
   base_price_micro_usd: v.pipe(v.string(), v.regex(/^(0|[1-9][0-9]*)$/)),
   currency: v.literal('USDC'),
   verification_predicate: v.strictObject({
@@ -82,7 +87,12 @@ export type BackroomServiceOffer = v.InferOutput<typeof backroomServiceOfferSche
 
 export const backroomSkillSchema = v.strictObject({
   skill_id: identifier,
-  version: v.pipe(v.number(), v.integer(), v.minValue(1)),
+  version: v.pipe(
+    v.number(),
+    v.integer(),
+    v.minValue(1),
+    v.maxValue(Number.MAX_SAFE_INTEGER),
+  ),
   service_id: identifier,
   dependency_digests: v.pipe(v.array(sha256Hex), v.minLength(2)),
 });
