@@ -105,13 +105,40 @@ export function readBaseBullBuyerFeeReservations(order: BullOrder, journal: Buye
   throw new Error("unreachable");
 }
 
+function ownDataField(obj: unknown, key: string, code: string): unknown {
+  check(isRecord(obj), code);
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    check(false, code);
+  }
+  check(desc !== undefined && desc.enumerable === true && "value" in desc, code);
+  return desc.value;
+}
+
 export function readBaseBullTerminalFeeReservations(order: BullOrder, journal: TerminalJournal) {
   const prior = readBaseBullBuyerFeeReservations(order, journal);
   check(typeof journal.readAttestation === "function", "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
   const attestation = journal.readAttestation(order);
-  check(attestation === null || (attestation && attestation.buyer_held === prior.held &&
-    attestation.approval_transaction_hash === prior.approvalHash), "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
-  return { ...prior, attestation, held: prior.held + (attestation?.bound ?? 0n) };
+  if (attestation === null) {
+    return { ...prior, attestation: null, held: prior.held };
+  }
+  const buyerHeld = ownDataField(attestation, "buyer_held", "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  const approvalTxHash = ownDataField(
+    attestation,
+    "approval_transaction_hash",
+    "BULL_ATTESTATION_FEE_HISTORY_REQUIRED",
+  );
+  const bound = ownDataField(attestation, "bound", "BULL_ATTESTATION_FEE_HISTORY_REQUIRED");
+  check(
+    buyerHeld === prior.held &&
+      approvalTxHash === prior.approvalHash &&
+      typeof bound === "bigint" &&
+      bound >= 0n,
+    "BULL_ATTESTATION_FEE_HISTORY_REQUIRED",
+  );
+  return { ...prior, attestation, held: prior.held + bound };
 }
 
 /** Canonical, sign-only direct terminal call for the already admitted Base v5 profile.
@@ -243,6 +270,34 @@ export type BullBaseSettlementRequest = ReturnType<typeof prepareBaseBullSettlem
  * request separately, and enforce additional Base charges before any submit.
  * A signed hash is not proof of broadcast, finality, or available fee authority.
  */
+function snapshotSettlementRequest(request: unknown): BullBaseSettlementRequest {
+  check(isRecord(request));
+  let ownKeys: (string | symbol)[];
+  try {
+    ownKeys = Reflect.ownKeys(request);
+  } catch {
+    check(false);
+  }
+  const out: Record<string, unknown> = {};
+  for (const key of ownKeys) {
+    check(typeof key === "string");
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = Object.getOwnPropertyDescriptor(request, key);
+    } catch {
+      check(false);
+    }
+    check(desc !== undefined && desc.enumerable === true && "value" in desc);
+    out[key] = desc.value;
+  }
+  check(
+    typeof out.unsigned_transaction === "string" &&
+      typeof out.kind === "string" &&
+      typeof out.additional_fee_bound_wei === "string",
+  );
+  return out as unknown as BullBaseSettlementRequest;
+}
+
 export function verifyBaseBullSettlementSignature(
   order: BullOrder,
   request: BullBaseSettlementRequest,
@@ -250,15 +305,15 @@ export function verifyBaseBullSettlementSignature(
   journal: TerminalJournal,
   nowSeconds: number,
 ) {
-  check(isRecord(request));
-  const unsigned = decodeTx(request.unsigned_transaction);
-  const expected = prepareBaseBullSettlementRequest(order, request.kind, {
+  const safeRequest = snapshotSettlementRequest(request);
+  const unsigned = decodeTx(safeRequest.unsigned_transaction);
+  const expected = prepareBaseBullSettlementRequest(order, safeRequest.kind, {
     nonce: unsigned.nonce,
     gas_limit: unsigned.gasLimit.toString(),
     max_fee_per_gas_wei: unsigned.maxFeePerGas?.toString() ?? "",
     max_priority_fee_per_gas_wei: unsigned.maxPriorityFeePerGas?.toString() ?? "",
-  }, request.additional_fee_bound_wei, journal, nowSeconds);
-  check(hash(request) === hash(expected));
+  }, safeRequest.additional_fee_bound_wei, journal, nowSeconds);
+  check(hash(safeRequest) === hash(expected));
   check(typeof raw === "string" && raw.length <= 4098 && /^0x02(?:[0-9a-fA-F]{2})+$/.test(raw));
   try {
     const tx = Transaction.from(raw);
