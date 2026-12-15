@@ -326,7 +326,13 @@ export function noSecrets(s: string): boolean {
     // xwfp workflow, and the xoxe/xoxe.xoxb rotating forms) name the
     // credential class, so a long hyphenated value under one is refused
     // like the shapes above; short suffixes and prose still pass.
-    !/\b(?:xox[baprcs]|xapp|xwfp|xoxe(?:\.xox[bap])?)-[A-Za-z0-9](?:[A-Za-z0-9-]{8,}[A-Za-z0-9])/.test(s)
+    !/\b(?:xox[baprcs]|xapp|xwfp|xoxe(?:\.xox[bap])?)-[A-Za-z0-9](?:[A-Za-z0-9-]{8,}[A-Za-z0-9])/.test(s) &&
+    // A Google API key pasted on its own has no secret label either: the
+    // documented shape is the case-sensitive AIza prefix plus 35
+    // URL-safe characters (39 total), the same fixed-shape refusal the
+    // AWS key-id clause above applies. A labeled api_key= value is
+    // already refused by the label clause; the bare key was not.
+    !/\bAIza[0-9A-Za-z_-]{35}/.test(s)
   );
 }
 

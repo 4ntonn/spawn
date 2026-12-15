@@ -249,6 +249,19 @@ describe("common.ts guards", () => {
     expect(noSecrets("xoxb-short and xapp-1 ids")).toBe(true);
     expect(noSecrets("ordinary text about Slack bot tokens")).toBe(true);
   });
+
+  it("noSecrets refuses an unlabeled Google API key, which has no secret label", () => {
+    // The documented Google API key shape is AIza plus 35 URL-safe
+    // characters; pasted bare into a plan or conversation it is the same
+    // credential the api_key label clause already refuses when labeled.
+    expect(noSecrets(`use AIza${"a1-_".repeat(8)}abc here`)).toBe(false);
+    expect(noSecrets(`"AIza${"b2".repeat(17)}c"`)).toBe(false);
+    expect(noSecrets(`key=AIza${"c3".repeat(17)}d`)).toBe(false);
+    // Short lookalikes, the lower-case spelling and prose still pass.
+    expect(noSecrets(`AIza${"a1".repeat(10)} short`)).toBe(true);
+    expect(noSecrets(`aiza${"a1".repeat(17)}b lower`)).toBe(true);
+    expect(noSecrets("ordinary text about AIza prefixes and Google keys")).toBe(true);
+  });
 });
 
 

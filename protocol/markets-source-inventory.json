@@ -164,7 +164,7 @@
     }
   ],
   "shared_common": {
-    "public_blob": "9847a0e00829aa1e1e6a9dacf7e4aa1ceae5e392",
+    "public_blob": "a12a359d00a1d5f36388bc480820bdf886625216",
     "native_blob": "50d60de17a7b7b8d3502191630246b71e0ee3e27",
     "note": "Public common.ts is retained at the recorded blob. Native canonical-hash parity is a separate review gate."
   },
