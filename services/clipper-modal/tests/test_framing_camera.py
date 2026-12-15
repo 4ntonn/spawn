@@ -154,6 +154,16 @@ class FaceSafeCameraTests(unittest.TestCase):
         camera.get_crop_box()
         self.assertEqual(camera._spawn_faces[-1], None)
 
+    def test_face_bound_is_not_truncated_below_the_padded_face_edge(self):
+        # Face 430.9..630.9, pad 70: keeping the padded face inside a
+        # 600px crop needs x1 >= 100.9. Truncating the clamped bound gave
+        # x1=100, clipping the padded edge the clamp had just satisfied.
+        camera = _face_safe_camera(_StubCamera)(crop_width=600, video_width=1920, center_x=300)
+        camera.update_target((430.9, 100, 200, 200))
+        x1, _y1, x2, _y2 = camera.get_crop_box()
+        self.assertEqual(x1, 101)
+        self.assertEqual(x2, x1 + 600)
+
 
 if __name__ == "__main__":
     unittest.main()

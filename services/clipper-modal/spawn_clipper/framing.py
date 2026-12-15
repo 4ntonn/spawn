@@ -107,7 +107,18 @@ def _face_safe_camera(base):
                 else:
                     x1 = fx + fw / 2 - self.crop_width / 2
                 max_x = max(0, self.video_width - self.crop_width)
-                x1 = int(min(max(0, x1), max_x))
+                # Truncating the clamped float can drop x1 back below the
+                # face bound it was just clamped to (a bound of 100.9 became
+                # 100, clipping the padded face edge). Pick the nearest
+                # integer inside the feasible interval when one exists.
+                bounded = min(max(0, x1), max_x)
+                if right - left <= self.crop_width:
+                    lo = max(0, math.ceil(right - self.crop_width))
+                    hi = min(math.floor(max_x), math.floor(left))
+                else:
+                    lo, hi = 0, math.floor(max_x)
+                x1 = min(max(round(bounded), lo), hi) if lo <= hi else round(bounded)
+                x1 = min(max(0, x1), math.floor(max_x))
                 x2 = x1 + self.crop_width
                 self.current_center_x = x1 + self.crop_width / 2
             self._spawn_faces.append(self._safe_face)
