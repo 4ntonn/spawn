@@ -94,6 +94,7 @@ function reviewFor(input:LaunchInput,parameters_hash:string,message_hash:string,
 /** Like verifyLaunchReceipt's clock read: a malformed injected clock is a LaunchError, not a TypeError.
  * Duck-typed rather than instanceof Date, since the browser bundle may get a Date from another realm. */
 function quoteTime(clock:Clock):{ ms: number; iso: string } {
+  try {
   requireCondition(isRecord(clock),'INVALID_QUOTE_CLOCK');
   const nowFn=clock.now;
   requireCondition(typeof nowFn === 'function','INVALID_QUOTE_CLOCK');
@@ -108,6 +109,12 @@ function quoteTime(clock:Clock):{ ms: number; iso: string } {
   const iso=toIsoFn.call(now);
   requireCondition(typeof iso === 'string' && iso === expectedIso,'INVALID_QUOTE_CLOCK');
   return { ms, iso: expectedIso };
+  } catch (error) {
+    // A clock whose now/getTime/toISOString (or their getters) throws is
+    // malformed in the same way: surface the typed refusal, not the raw throw.
+    if (error instanceof LaunchError) throw error;
+    throw new LaunchError('INVALID_QUOTE_CLOCK');
+  }
 }
 export async function prepareLaunch(input:LaunchInput,rpc:LaunchRpc,clock:Clock=SYSTEM_CLOCK):Promise<PreparedLaunch> {
   input=cloneStructured(input,'INVALID_LAUNCH_INPUT');

@@ -41,15 +41,22 @@ export function createWalletBridge(wallet:WalletAdapter,rpc:LaunchRpc,clock:Cloc
   async function freshness(launch:PreparedLaunch,signal?:AbortSignal):Promise<void> {
     abort(signal);
     // A malformed injected clock is a LaunchError, as in the frontend bridge; never a TypeError or a stale-quote verdict.
-    requireCondition(isRecord(clock), 'INVALID_QUOTE_CLOCK');
-    const nowFn = clock.now;
-    requireCondition(typeof nowFn === 'function', 'INVALID_QUOTE_CLOCK');
-    const reading: unknown = nowFn.call(clock);
-    requireCondition(isRecord(reading), 'INVALID_QUOTE_CLOCK');
-    const getTimeFn = reading.getTime;
-    requireCondition(typeof getTimeFn === 'function', 'INVALID_QUOTE_CLOCK');
-    const now: unknown = getTimeFn.call(reading);
-    requireCondition(typeof now === 'number' && Number.isFinite(now) && Math.abs(now) <= 8.64e15, 'INVALID_QUOTE_CLOCK');
+    let now: number;
+    try {
+      requireCondition(isRecord(clock), 'INVALID_QUOTE_CLOCK');
+      const nowFn = clock.now;
+      requireCondition(typeof nowFn === 'function', 'INVALID_QUOTE_CLOCK');
+      const reading: unknown = nowFn.call(clock);
+      requireCondition(isRecord(reading), 'INVALID_QUOTE_CLOCK');
+      const getTimeFn = reading.getTime;
+      requireCondition(typeof getTimeFn === 'function', 'INVALID_QUOTE_CLOCK');
+      const ms: unknown = getTimeFn.call(reading);
+      requireCondition(typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) <= 8.64e15, 'INVALID_QUOTE_CLOCK');
+      now = ms;
+    } catch (error) {
+      if (error instanceof LaunchError) throw error;
+      throw new LaunchError('INVALID_QUOTE_CLOCK');
+    }
     requireCondition(now >= Date.parse(launch.quote.quoted_at) && now<Date.parse(launch.expires_at),'EXPIRED_OR_STALE_QUOTE');
     requireCondition(isRecord(wallet) && wallet.public_key === launch.wallet_public_key,'CONNECTED_WALLET_CHANGED');
     const supportedNetworks = wallet.supported_networks;

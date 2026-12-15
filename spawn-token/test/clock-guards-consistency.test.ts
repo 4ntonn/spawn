@@ -179,6 +179,50 @@ describe('spawn-token clock guard consistency across frontend, wallet, and launc
     expect(events).toEqual(['review', 'mint', 'wallet', 'record', 'submit']);
   });
 
+  it('frontend & wallet: a clock whose now throws is INVALID_QUOTE_CLOCK, not the raw throw', async () => {
+    const { launch, envelope } = await makePrepared();
+    const badClock = { now: () => { throw new TypeError('clock exploded'); } };
+    const frontendEvents: string[] = [];
+    await expect(
+      createFrontendWalletBridge(makeFrontendOptions(launch, badClock, frontendEvents)).reviewAndSubmit(envelope),
+    ).rejects.toMatchObject({ name: 'LaunchError', code: 'INVALID_QUOTE_CLOCK' });
+    expect(frontendEvents).toEqual([]);
+
+    const walletEvents: string[] = [];
+    const walletBridge = createWalletBridge(
+      {
+        public_key: launch.wallet_public_key,
+        supported_networks: ['devnet'],
+        signTransaction: async (tx) => {
+          walletEvents.push('wallet');
+          tx.partialSign(walletKey);
+          return tx;
+        },
+      },
+      rpc(),
+      badClock as unknown as Clock,
+    );
+    await expect(
+      walletBridge.executeReviewedLaunch({
+        launch,
+        approval: { intent_id: launch.intent_id, message_hash: launch.message_hash, user_approved: true },
+        mint_signer: {
+          public_key: launch.mint_address,
+          partialSign: async (tx) => {
+            walletEvents.push('mint');
+            tx.partialSign(mintKey);
+            return tx;
+          },
+        },
+        recordSigned: async () => {
+          walletEvents.push('record');
+        },
+        submitSigned: async (s) => s.signature,
+      }),
+    ).rejects.toMatchObject({ name: 'LaunchError', code: 'INVALID_QUOTE_CLOCK' });
+    expect(walletEvents).toEqual([]);
+  });
+
   it('prepareLaunch: rejects array-backed clock and reading with INVALID_QUOTE_CLOCK before any RPC read', async () => {
     const validMs = Date.parse(now);
     const badClocks: unknown[] = [
