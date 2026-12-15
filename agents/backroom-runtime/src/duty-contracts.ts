@@ -88,7 +88,8 @@ export const backroomSkillSchema = v.strictObject({
 });
 export type BackroomSkill = v.InferOutput<typeof backroomSkillSchema>;
 
-export const backroomManifestSchema = v.strictObject({
+export const backroomManifestSchema = v.pipe(
+  v.strictObject({
   schema_version: v.literal(DUTY_MANIFEST_VERSION),
   room_id: v.pipe(v.string(), v.regex(/^(The Backrooms|[A-Z0-9]+-[0-9]{2})$/)),
   site: v.pipe(v.string(), v.regex(/^F01-(0[1-9]|1[01])-(0[1-9]|1[0-4])$/)),
@@ -113,7 +114,14 @@ export const backroomManifestSchema = v.strictObject({
   declared_capabilities: v.pipe(v.array(capabilitySchema), v.minLength(1)),
   manifest_sha256: sha256Hex,
   source_manifest_sha256: sha256Hex,
-});
+  }),
+  v.check(
+    (manifest) =>
+      manifest.campus_id === 'C' + manifest.site.slice(4, 6) &&
+      (!manifest.video_tool || manifest.archetype === 'video'),
+    'Manifest campus must match its site and video_tool requires a video archetype',
+  ),
+);
 export type BackroomManifest = v.InferOutput<typeof backroomManifestSchema>;
 
 export const backroomCatalogueSchema = v.strictObject({
