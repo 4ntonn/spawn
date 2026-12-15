@@ -196,4 +196,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert b'@@ ' in diff and b'-<html>x</html>' in diff and b'+<html>x</html>' in diff
         if not before.endswith('\n') or not after.endswith('\n'):assert b'\\ No newline at end of file' in diff
         if '\r\n' in before:assert b'-<html>x</html>\r\n' in diff
+    # The 1 MiB input cap must bound the read itself, not just stat(): a
+    # symlink to /dev/zero stats as 0 bytes, so a stat-then-read_text
+    # load_json would stream it into memory without limit instead of
+    # refusing the supplied export.
+    zero_link=tmp/'zero-receipt.json';zero_link.symlink_to('/dev/zero')
+    try:builder.load_json(zero_link)
+    except ValueError:pass
+    else:raise AssertionError('unbounded /dev/zero export accepted by load_json')
+    try:builder.post_qa_evidence(zero_link,fix_path,source)
+    except ValueError:pass
+    else:raise AssertionError('unbounded /dev/zero reviewed source accepted')
 print('PASS exact final-source and explicit post-QA-fix packages, canonical ZIP, source hashes, retained two receipts, local final-byte tests and expanded provenance/argument rejection cases; no authenticity assertion')

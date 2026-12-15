@@ -12,18 +12,24 @@ def compact(value): return json.dumps(value, ensure_ascii=False, separators=(','
 def canonical(value): return json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True, allow_nan=False)
 def require(value, message):
     if not value: raise ValueError(message)
+def read_bounded(path, cap, message):
+    # Bound the read itself, not just stat(): a FIFO or a symlink to
+    # /dev/zero stats as 0 bytes, so stat-then-read would stream the
+    # supplied export into memory without limit despite the cap.
+    with path.open('rb') as handle: data = handle.read(cap+1)
+    require(len(data) <= cap, message)
+    return data
 def load_json(path):
-    require(path.stat().st_size <= 1024*1024, 'input export exceeds 1 MiB')
     def pairs(items):
         result = {}
         for key,value in items:
             require(key not in result, 'duplicate JSON field')
             result[key] = value
         return result
-    return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=pairs,
+    return json.loads(read_bounded(path, 1024*1024, 'input export exceeds 1 MiB').decode('utf-8'), object_pairs_hook=pairs,
                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid JSON number')))
 def load_art(path):
-    data = load_json(path); source = path.read_bytes().decode('utf-8')
+    data = load_json(path); source = read_bounded(path, 1024*1024, 'input export exceeds 1 MiB').decode('utf-8')
     require(len(json.dumps(source, ensure_ascii=False).encode()) <= 65536, 'art exceeds contract byte bound')
     require(isinstance(data,dict) and set(data) == {'schema_version','palette','frames'} and data['schema_version'] == 'spawn.pixel-grid.v1', 'invalid art envelope')
     palette, frames = data['palette'], data['frames']
@@ -96,10 +102,8 @@ def validate_receipts(ar, qr, art_source, art, export):
             'verification':'Structural consistency only. Native authority must authenticate these exports before delivery.'}
 
 def post_qa_evidence(source_path, report_path, export):
-    require(source_path.stat().st_size <= 16384, 'reviewed source export exceeds 16 KiB')
-    reviewed = source_path.read_bytes().decode('utf-8')
+    reviewed = read_bounded(source_path, 16384, 'reviewed source export exceeds 16 KiB').decode('utf-8')
     require(reviewed and reviewed != export, 'post-QA fixes require a different complete reviewed source export')
-    require(report_path.stat().st_size <= 8192, 'local fix report exceeds 8 KiB')
     report = load_json(report_path)
     require(isinstance(report,dict) and set(report) == {'schema_version','reviewed_source_sha256','delivered_source_sha256','fixes'} and
             report['schema_version'] == 'spawn.local-game-fixes.v1', 'invalid local fix report')
@@ -111,7 +115,7 @@ def post_qa_evidence(source_path, report_path, export):
     lines = difflib.unified_diff(reviewed.splitlines(keepends=True), export.splitlines(keepends=True),
                                 fromfile='qa/reviewed-source.html', tofile='index.html')
     diff = ''.join(line if line.endswith('\n') else line+'\n\\ No newline at end of file\n' for line in lines)
-    files = {'qa/reviewed-source.html':reviewed.encode(), 'qa/local-fixes.json':report_path.read_bytes(), 'qa/local-fixes.diff.txt':diff.encode()}
+    files = {'qa/reviewed-source.html':reviewed.encode(), 'qa/local-fixes.json':read_bounded(report_path, 8192, 'local fix report exceeds 8 KiB'), 'qa/local-fixes.diff.txt':diff.encode()}
     provenance = {'mode':'reviewed_source_with_local_fixes', 'reviewed_source_sha256':sha(reviewed.encode()),
                   'delivered_source_sha256':sha(export.encode()), 'independent_review_covers_delivered_source':False,
                   'fix_report_sha256':sha(files['qa/local-fixes.json']), 'diff_sha256':sha(files['qa/local-fixes.diff.txt'])}
@@ -161,7 +165,7 @@ def main():
     files={'index.html':export.encode(), 'source-export.html':export.encode(), **qa_files,
            **{'source/'+name:text.encode() for name,text in source_files.items()}}
     files['art.js']=('window.SIGNAL_ART='+compact(data)+';\n').encode()
-    files['art.json']=source.encode();files['art-receipt.json']=ar.read_bytes();files['qa-receipt.json']=qr.read_bytes()
+    files['art.json']=source.encode();files['art-receipt.json']=read_bounded(ar, 1024*1024, 'input export exceeds 1 MiB');files['qa-receipt.json']=read_bounded(qr, 1024*1024, 'input export exceeds 1 MiB')
     files['CONTROLS.txt']=(HERE/'CONTROLS.txt').read_bytes()
     qa_scope = ('Independent source QA covers qa/reviewed-source.html and separately pinned art. Local changes to the delivered executable are recorded in qa/local-fixes.diff.txt and qa/local-fixes.json; those changes are locally tested, not independently reviewed.' if a.qa_source else
                 'Complete executable index.html; art data is separately pinned. Readable source/ files are not separately reviewed.')
