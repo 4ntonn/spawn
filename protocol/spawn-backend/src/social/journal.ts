@@ -272,6 +272,27 @@ export class SocialJournal implements SocialJournalPort {
   }
   create(review: SocialReview): void {
     this.transaction(() => {
+      // A create that committed but whose response was lost is retried
+      // identically, as approve/link replays already allow: the stored
+      // review (including later approval/post link) stays authoritative,
+      // and only the same id carrying a different request conflicts.
+      const existing = rows<{ body: string }>(
+        this.sql,
+        "SELECT body FROM social_publish_reviews WHERE id=?",
+        review.id,
+      );
+      if (existing.length) {
+        const stored = storedReview(existing[0].body);
+        if (
+          stored.scope?.owner_id !== review.scope.owner_id ||
+          stored.scope?.project_id !== review.scope.project_id ||
+          stored.request_hash !== review.request_hash ||
+          stored.idempotency_key !== review.idempotency_key
+        )
+          throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
+        this.exports.attach(stored);
+        return;
+      }
       this.sql.exec(
         "INSERT INTO social_publish_reviews(id,owner_id,project_id,body) VALUES(?,?,?,?)",
         review.id,
