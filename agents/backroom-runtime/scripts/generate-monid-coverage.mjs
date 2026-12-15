@@ -159,6 +159,11 @@ function isCliEntry(entryArg) {
 }
 
 if (isCliEntry(process.argv[1])) {
+  // The generator takes no arguments and writes the tracked coverage doc, so
+  // an argument such as --help or a mistyped flag must refuse instead of
+  // silently regenerating (and possibly clobbering edits to) that doc.
+  if (process.argv.length > 2)
+    throw new Error('Usage: node scripts/generate-monid-coverage.mjs');
   const atlas = loadAtlas();
   writeFileSync(outputPath, renderCoverageMarkdown(atlas));
   const summary = coverageSummary(atlas);

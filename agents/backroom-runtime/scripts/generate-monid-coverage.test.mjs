@@ -79,3 +79,13 @@ test('importing the generator from an inline caller does not regenerate the cove
   assert.equal(imported.stderr, '');
   assert.equal(readFileSync(doc, 'utf8'), before);
 });
+
+test('an argument such as --help refuses instead of regenerating the coverage doc', (t) => {
+  const { script: isolated, output } = isolatedCopy(t);
+  for (const arg of ['--help', '--check']) {
+    const run = spawnSync(process.execPath, [isolated, arg], { encoding: 'utf8' });
+    assert.notEqual(run.status, 0, run.stdout);
+    assert.match(run.stderr, /Usage: node scripts\/generate-monid-coverage\.mjs/);
+    assert.throws(() => readFileSync(output, 'utf8'), /ENOENT/);
+  }
+});
