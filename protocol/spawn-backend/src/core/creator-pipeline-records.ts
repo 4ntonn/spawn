@@ -46,16 +46,29 @@ function serializeRecord(
     throw new DomainError("CREATOR_RECORD_INVALID", 422);
   }
   assert(typeof body === "string", "CREATOR_RECORD_INVALID", 422);
+  // A body past the canonical-JSON budget in common.ts (2_097_152) can
+  // never be hashed; reject it typed instead of letting hash() leak a
+  // raw TypeError, and before paying for the parse.
+  assert(body.length <= 2_097_152, "CREATOR_RECORD_INVALID", 422);
   const snapshot = JSON.parse(body) as unknown;
   assert(
     snapshot !== null && typeof snapshot === "object" && !Array.isArray(snapshot),
     "CREATOR_RECORD_INVALID",
     422,
   );
+  let bodyHash: string;
+  try {
+    bodyHash = hash(snapshot);
+  } catch (error) {
+    // Canonical escaping can overflow the budget even under the body cap.
+    if (error instanceof TypeError)
+      throw new DomainError("CREATOR_RECORD_INVALID", 422);
+    throw error;
+  }
   return {
     body,
     snapshot: snapshot as Record<string, unknown>,
-    bodyHash: hash(snapshot),
+    bodyHash,
   };
 }
 
