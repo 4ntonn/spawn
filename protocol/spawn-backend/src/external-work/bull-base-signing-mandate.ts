@@ -39,8 +39,19 @@ type Pin = z.infer<typeof pinSchema>;
 type Row = { grant_id: string; request_id: string; expires_at_ms: number; pin: string; pin_digest: string; revoked_at_ms: number | null };
 function check(ok: unknown, code = "BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED"): asserts ok { assert(ok, code, 409); }
 
+function parseGrantId(grantId: unknown): string {
+  check(typeof grantId === "string" && id.safeParse(grantId).success);
+  return grantId;
+}
+
 function snapshotRequest(raw: unknown): Request {
-  check(raw !== null && typeof raw === "object" && !Array.isArray(raw));
+  let isArray: boolean;
+  try {
+    isArray = Array.isArray(raw);
+  } catch {
+    throw new DomainError("BULL_WALLET_SIGN_ONLY_MANDATE_REQUIRED", 409);
+  }
+  check(raw !== null && typeof raw === "object" && !isArray);
   const snap: Record<string, unknown> = {};
   let keys: (string | symbol)[];
   try { keys = Reflect.ownKeys(raw); } catch {
@@ -172,16 +183,17 @@ export class BaseBullSigningMandates<Subject> {
     return ms;
   }
   private resolve(subject: Subject, grantId: string, request: Request): Pin {
+    const validGrantId = parseGrantId(grantId);
     const snap = snapshotRequest(request);
     const initial = this.orders.read(snap.order_id);
     check(initial);
     binding(initial, snap, this.nowMs());
-    const scope = scopeSchema.parse(this.authority.resolve(subject, grantId, Object.freeze({ ...snap })));
+    const scope = scopeSchema.parse(this.authority.resolve(subject, validGrantId, Object.freeze({ ...snap })));
     const order = this.orders.read(snap.order_id);
     check(order && hash(order) === hash(initial));
     const now = this.nowMs();
     const expected = binding(order, snap, now);
-    check(scope.grantId === grantId && scope.requestId === snap.request_id && scope.orderDigest === order.order_digest &&
+    check(scope.grantId === validGrantId && scope.requestId === snap.request_id && scope.orderDigest === order.order_digest &&
       scope.ownerId === expected.ownerId && scope.wallet === expected.wallet && scope.expiresAtMs > now &&
       (expected.installationId !== null ? scope.installationId === expected.installationId :
         scope.installationId !== order.terms.buyer_installation && scope.installationId !== order.terms.seller_installation));
@@ -226,11 +238,12 @@ export class BaseBullSigningMandates<Subject> {
    * Not a submission permit; never cache across awaits. */
   verifiedScope(subject: Subject, grantId: string, request: Readonly<Request>): Readonly<BaseBullSigningScope> | null {
     try {
-      const retained = this.read(grantId);
+      const validGrantId = parseGrantId(grantId);
+      const retained = this.read(validGrantId);
       if (!retained || retained.row.revoked_at_ms !== null || retained.row.expires_at_ms <= this.nowMs()) return null;
-      const current = this.resolve(subject, grantId, request);
+      const current = this.resolve(subject, validGrantId, request);
       return this.atomic(() => {
-        const latest = this.read(grantId);
+        const latest = this.read(validGrantId);
         return latest !== null && latest.row.revoked_at_ms === null && latest.row.expires_at_ms > this.nowMs() &&
           latest.row.pin_digest === retained.row.pin_digest && hash(current) === hash(latest.pin)
           ? Object.freeze({ ...latest.pin.scope }) : null;
@@ -238,8 +251,9 @@ export class BaseBullSigningMandates<Subject> {
     } catch { return null; }
   }
   revoke(subject: Subject, grantId: string) {
+    const validGrantId = parseGrantId(grantId);
     return this.atomic(() => {
-      const retained = this.read(grantId);
+      const retained = this.read(validGrantId);
       check(retained);
       let allowed = false;
       try {
@@ -251,9 +265,9 @@ export class BaseBullSigningMandates<Subject> {
       check(allowed);
       if (retained.row.revoked_at_ms === null) {
         const revokedAtMs = this.nowMs();
-        this.sql.exec("UPDATE bull_base_sign_only_mandates_v1 SET revoked_at_ms=? WHERE grant_id=?", revokedAtMs, grantId);
+        this.sql.exec("UPDATE bull_base_sign_only_mandates_v1 SET revoked_at_ms=? WHERE grant_id=?", revokedAtMs, validGrantId);
       }
-      return { grantId, requestId: retained.row.request_id, state: "revoked" as const };
+      return { grantId: validGrantId, requestId: retained.row.request_id, state: "revoked" as const };
     });
   }
 }
