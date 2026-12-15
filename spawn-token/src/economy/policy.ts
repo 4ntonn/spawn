@@ -225,6 +225,17 @@ export function evaluateEconomyProposal(binding:EconomyBinding,policy:EconomyPol
  }
  const reserved=auditSnapshot.filter(item=>item.status==='eligible_human_review'&&item.proposal.economy_id===bindingSnapshot.economy_id&&item.proposal.policy_version===normalizedPolicy.version&&item.proposal.proposal_id!==proposalSnapshot.proposal_id).reduce((sum,item)=>sum+lamports(item.proposal.requested_lamports),0n);
  if(!reason&&reserved+requested>lamports(normalizedPolicy.max_reserved_lamports))reason='RESERVED_BUDGET_EXCEEDED';
+ // An eligible verdict is meant to be recorded, and recordEconomyProposal
+ // validates agent_id before appending. The binding's agent_id is the one
+ // identity field nothing here has validated (economy_id/owner_id are bound
+ // to the normalized policy, action to allowed_actions, policy_version to
+ // the policy version), so a proposal copying an unvalidated binding
+ // agent_id (control character, lone surrogate, over 160 bytes) evaluated
+ // as eligible_human_review and recording then refused that verdict. Fail
+ // closed with the recording error instead, keeping the 'stored' zero-width
+ // rule record applies so an economy stored before #1048 still evaluates
+ // and records. A mismatched agent_id stays a blocked verdict, as pinned.
+ if(!reason)validateText(proposalSnapshot.agent_id,160,'INVALID_EVALUATED_PROPOSAL',{zeroWidth:'stored'});
  return frozen({proposal:proposalSnapshot,status:reason?'blocked':'eligible_human_review',reason:reason??'HUMAN_REVIEW_REQUIRED',can_sign:false,can_execute:false});
 }
 // Any item that is not a stored entry falls through to the checks below with the codes they give.
