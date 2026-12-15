@@ -44,6 +44,28 @@ describe('reconcileEconomyFee replay of one distribution under a shifted event_i
   expect(report.eligible_received_lamports).toBe('100');
   expect(report.platform_received_lamports).toBe('20');
  });
+ it('replays the same distribution re-verified under a later policy version at the same coordinate',()=>{
+  // receipt_id embeds network, signature and event_index only, so
+  // re-verification under policy v2 with the same inner-instruction layout
+  // returns the stored receipt_id and coordinate with policy_version 2.
+  // That is the same distribution, not a conflict: the shifted-coordinate
+  // replay above already ignores the version it was re-verified under.
+  const ledger=reconcileEconomyFee(createEconomyLedger(binding,policy),fee());
+  const replayed=reconcileEconomyFee(ledger,fee({policy_version:2}));
+  expect(replayed.receipts).toHaveLength(1);
+  const report=economyTreasuryReport(replayed,[]);
+  expect(report.receipt_count).toBe(1);
+  expect(report.eligible_received_lamports).toBe('100');
+  expect(report.platform_received_lamports).toBe('20');
+ });
+ it('still conflicts when a later-version claim at the stored receipt_id changes the amounts',()=>{
+  const ledger=reconcileEconomyFee(createEconomyLedger(binding,policy),fee());
+  expect(()=>reconcileEconomyFee(ledger,fee({
+   policy_version:2,
+   eligible_received_lamports:'200',platform_received_lamports:'40',
+   source_distributed_lamports:'200',
+  }))).toThrow('FEE_RECEIPT_CONFLICT');
+ });
  it('refuses a second, different distribution claim for the same signature',()=>{
   const ledger=reconcileEconomyFee(createEconomyLedger(binding,policy),fee());
   expect(()=>reconcileEconomyFee(ledger,fee({

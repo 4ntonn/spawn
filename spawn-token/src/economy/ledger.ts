@@ -98,11 +98,19 @@ export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeRec
  const snapshot=requireLedger(ledger);
  const candidateReceipt=cloneStructured(receipt,'UNKNOWN_FEE_RECEIPT_FIELD');
  requireReceiptRecord(candidateReceipt,snapshot.binding);
+ const distribution=(r:FinalizedFeeReceipt)=>{const {receipt_id:_id,event_index:_index,policy_version:_version,...rest}=r;return rest;};
  // A receipt already admitted under an earlier policy version replays
  // idempotently: only a new receipt is compared with the policy now in force.
+ // Re-verification stamps the policy version now in force (receipt_id embeds
+ // only network, signature and event_index), so the same distribution
+ // re-observed at the same coordinate under a later version differs from the
+ // stored receipt in policy_version alone. That is the replay the
+ // same-signature check below already accepts when the coordinate shifted;
+ // at the stored coordinate it must replay too, not conflict. Any other
+ // difference at the stored receipt_id stays the conflict it has always been.
  const previous=snapshot.receipts.find(item=>item.receipt_id===candidateReceipt.receipt_id);
  if(previous){
-  requireCondition(canonicalJson(previous)===canonicalJson(candidateReceipt),'FEE_RECEIPT_CONFLICT');
+  requireCondition(previous.event_index===candidateReceipt.event_index&&Number.isSafeInteger(candidateReceipt.policy_version)&&candidateReceipt.policy_version>0&&canonicalJson(distribution(previous))===canonicalJson(distribution(candidateReceipt)),'FEE_RECEIPT_CONFLICT');
   return alreadyNormalized?ledger:frozen({binding:snapshot.binding,policy:snapshot.storedPolicy,receipts:snapshot.receipts.map(item=>frozen(item))});
  }
  // verifyEconomyFeeReceipt admits exactly one distribution event per
@@ -118,7 +126,6 @@ export function reconcileEconomyFee(ledger:EconomyLedger,receipt:FinalizedFeeRec
  // stays readable instead of becoming invalid.
  const sameSignature=snapshot.receipts.find(item=>item.network===candidateReceipt.network&&item.transaction_signature===candidateReceipt.transaction_signature);
  if(sameSignature){
-  const distribution=(r:FinalizedFeeReceipt)=>{const {receipt_id:_id,event_index:_index,policy_version:_version,...rest}=r;return rest;};
   // At the stored coordinate a different receipt_id stays the conflict it
   // has always been; only a shifted coordinate can be the same distribution
   // re-observed, and only when every other field still matches.
