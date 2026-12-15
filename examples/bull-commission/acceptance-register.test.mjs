@@ -85,6 +85,19 @@ if(existsSync(location)){
   for(const filter of [{kind:'imaginary'},{capability:'imaginary'},{role:'imaginary'},{room:'imaginary'},{asset_path:'imaginary'}])
    assert.throws(()=>[...enumerateAcceptanceRows(r,filter)],/filter/,JSON.stringify(filter));
 });
+test('enumerated rows do not alias the register source_paths or required_evidence',()=>{
+  const r=build(),rows=[...enumerateAcceptanceRows(r,{network:'base',room:'BACKLABEL-84',capability:'arbiter_escrow'})];
+  assert.ok(rows.length>1);
+  const capability=r.capabilities.find(c=>c.network==='base'&&c.capability==='arbiter_escrow');
+  const paths=[...capability.source_paths],evidence={...capability.required_evidence},refs=[...capability.reference_evidence];
+  rows[0].source_paths.push('/injected');rows[0].required_evidence.positive='injected';rows[0].reference_evidence.push('injected');
+  assert.deepEqual(capability.source_paths,paths);
+  assert.deepEqual(capability.required_evidence,evidence);
+  assert.deepEqual(rows[1].source_paths,paths);
+  assert.deepEqual(rows[1].required_evidence,evidence);
+  assert.deepEqual(capability.reference_evidence,refs);
+  assert.deepEqual(rows[1].reference_evidence,refs);
+ });
 test('rows CLI rejects a repeated filter instead of silently keeping the last value',()=>{
 const result=spawnSync(process.execPath,[fileURLToPath(location),'--rows','network=base','network=solana'],{encoding:'utf8'});
 assert.notEqual(result.status,0);

@@ -340,12 +340,15 @@ export function* enumerateAcceptanceRows(register,filters={}){
    if(filters.room!==undefined&&filters.room!==context.room)continue;
    for(const role of c.roles){
     if(filters.role!==undefined&&filters.role!==role)continue;
+    // Copy the mutable fields: every row for one capability otherwise
+    // aliases the register's own source_paths/required_evidence/reference_evidence, so a
+    // consumer editing one row rewrites the register and later rows.
     yield {capability_key:c.key,context_key:context.key,network:c.network,kind:c.kind,capability:c.capability,
      destination:c.destination,asset_path:c.asset_path,provider:c.provider,scope:c.scope,
      context_kind:context.kind,room:context.room,definition_hash:context.definition_hash,stage:context.stage,
      contributor:context.contributor,evidence_kind:context.evidence_kind,target:context.target,role,
-     room_role_binding:'unassigned',disposition:c.disposition,reason:c.reason,source_paths:c.source_paths,
-     required_evidence:c.required_evidence,reference_evidence:c.reference_evidence,accepted:false,
+     room_role_binding:'unassigned',disposition:c.disposition,reason:c.reason,source_paths:[...c.source_paths],
+     required_evidence:{...c.required_evidence},reference_evidence:[...c.reference_evidence],accepted:false,
      authorized_to_spend:false,authorized_to_serve:false};
    }
   }
