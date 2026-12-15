@@ -13,6 +13,40 @@ const digest = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('h
 const hash = value => digest(typeof value === 'string' ? value : canonicalJson(value));
 const snapshot = value => JSON.parse(canonicalJson(value));
 const check = (ok, code) => { if (!ok) throw Error(code); };
+const isRecord = value => {
+  try {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+};
+const ownData = (record, key) => {
+  try {
+    if (!isRecord(record)) return { ok: false };
+    const desc = Object.getOwnPropertyDescriptor(record, key);
+    if (!desc || !desc.enumerable || !('value' in desc)) return { ok: false };
+    return { ok: true, value: desc.value };
+  } catch {
+    return { ok: false };
+  }
+};
+const safeSnapshot = (value, code) => {
+  try {
+    return snapshot(value);
+  } catch {
+    throw Error(code);
+  }
+};
+const snapshotWork = (work, keys) => {
+  check(isRecord(work), 'BULL_PROOF_ORIGINAL_MISMATCH');
+  const out = Object.create(null);
+  for (const key of keys) {
+    const field = ownData(work, key);
+    check(field.ok, 'BULL_PROOF_ORIGINAL_MISMATCH');
+    out[key] = field.value;
+  }
+  return out;
+};
 const validId = value => typeof value === 'string' && idPattern.test(value);
 const validDigest = value => typeof value === 'string' && digestPattern.test(value);
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
@@ -45,7 +79,8 @@ export function proofPolicy(profile) {
 // fields or generic payment/approval authority are introduced by this example.
 export function proofCriterion(request, profile) {
   const policy = proofPolicy(profile);
-  const peer = snapshot(request);
+  const peer = safeSnapshot(request, 'BULL_PROOF_INPUT_UNSUPPORTED');
+  check(isRecord(peer), 'BULL_PROOF_INPUT_UNSUPPORTED');
   // A selected_input_policy commits the exact input size (byte_length is
   // the selected input's length, valid up to 16 MiB in the peer schema),
   // while the proof path caps input at 4096 bytes. Minting a pin for a
@@ -71,7 +106,8 @@ export function proofCriterion(request, profile) {
 // Only retained host-authoritative original journal records and peer requests
 // are inputs here. A provider-supplied order, alias or envelope is not authority.
 function bindingFor(order, peer, criteria, receiverProfile) {
-  const terms = order?.terms, selected = order?.delivery;
+  check(isRecord(order) && isRecord(peer), 'BULL_PROOF_ORIGINAL_MISMATCH');
+  const terms = order.terms, selected = order.delivery;
   check(terms?.schema === 'spawn.bull-funded-order.v1' && terms.provider === 'bull' &&
     order.order_digest === hash(terms) && terms.peer_request_digest === hash(peer) &&
     terms.buyer_installation === peer.buyer?.installation_id &&
@@ -107,33 +143,43 @@ function bindingFor(order, peer, criteria, receiverProfile) {
 
 // A provider can prepare a candidate statement only after the exact delivery
 // is selected. The buyer independently reconstructs this commitment.
-export function bullProofStatement({ order, request, criteria, receiverProfile }) {
-  return hash(bindingFor(snapshot(order), snapshot(request), snapshot(criteria), receiverProfile));
+export function bullProofStatement(work) {
+  const fields = snapshotWork(work, ['order', 'request', 'criteria', 'receiverProfile']);
+  return hash(bindingFor(
+    safeSnapshot(fields.order, 'BULL_PROOF_ORIGINAL_MISMATCH'),
+    safeSnapshot(fields.request, 'BULL_PROOF_ORIGINAL_MISMATCH'),
+    safeSnapshot(fields.criteria, 'BULL_PROOF_CRITERIA_MISMATCH'),
+    fields.receiverProfile,
+  ));
 }
 
-async function inspect({ order, request, criteria, receiverProfile, delivery, input, artifact }) {
+async function inspect(work) {
   // Snapshot all selected records and bytes before the first asynchronous read.
-  const original = snapshot(order), peer = snapshot(request);
-  const binding = bindingFor(original, peer, snapshot(criteria), receiverProfile);
-  const selectedInput = snapshotBytes(input, 0, 4096, 'BULL_PROOF_BYTE_LIMIT');
-  const selectedArtifact = snapshotBytes(artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
+  const fields = snapshotWork(work, ['order', 'request', 'criteria', 'receiverProfile', 'delivery', 'input', 'artifact']);
+  const original = safeSnapshot(fields.order, 'BULL_PROOF_ORIGINAL_MISMATCH');
+  const peer = safeSnapshot(fields.request, 'BULL_PROOF_ORIGINAL_MISMATCH');
+  const criteria = safeSnapshot(fields.criteria, 'BULL_PROOF_CRITERIA_MISMATCH');
+  const binding = bindingFor(original, peer, criteria, fields.receiverProfile);
+  const selectedInput = snapshotBytes(fields.input, 0, 4096, 'BULL_PROOF_BYTE_LIMIT');
+  const selectedArtifact = snapshotBytes(fields.artifact, 4, 4, 'BULL_PROOF_BYTE_LIMIT');
   check(digest(selectedInput) === binding.input_sha256 &&
     digest(selectedArtifact) === binding.artifact_sha256, 'BULL_PROOF_BYTES_CHANGED');
-  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(snapshot(delivery), hash);
-  const candidate = envelope.payload.candidate;
+  const delivery = safeSnapshot(fields.delivery, 'BULL_PROOF_ENVELOPE_MISMATCH');
+  const { envelope, envelope_sha256 } = await verifyRetainedEnvelope(delivery, hash);
+  const candidate = envelope?.payload?.candidate;
   // This public example uses exact synthetic endpoint aliases. A real host must
   // resolve its own authenticated, privacy-scoped research alias mapping first.
-  check(['candidate', 'correction'].includes(envelope.payload.kind) &&
-    envelope.assignment.assignment_id === binding.order_id &&
-    envelope.source.project_ref === peer.provider.project_id && envelope.source.room_ref === peer.provider.room_id &&
-    envelope.target.project_ref === peer.buyer.project_id && envelope.target.room_ref === peer.buyer.room_id &&
-    envelope.actor.principal_ref === original.approvals.seller.owner_id &&
-    envelope.actor.installation_ref === peer.provider.installation_id &&
+  check(['candidate', 'correction'].includes(envelope?.payload?.kind) &&
+    envelope?.assignment?.assignment_id === binding.order_id &&
+    envelope?.source?.project_ref === peer.provider.project_id && envelope?.source?.room_ref === peer.provider.room_id &&
+    envelope?.target?.project_ref === peer.buyer.project_id && envelope?.target?.room_ref === peer.buyer.room_id &&
+    envelope?.actor?.principal_ref === original.approvals.seller.owner_id &&
+    envelope?.actor?.installation_ref === peer.provider.installation_id &&
     candidate?.statement_sha256 === hash(binding) &&
     candidate.revision === binding.artifact_revision &&
     candidate.checker_policy_sha256 === policyDigest &&
-    candidate.source.kind === 'file' && candidate.source.sha256 === binding.artifact_sha256 &&
-    candidate.source.size_bytes === 4, 'BULL_PROOF_ENVELOPE_MISMATCH');
+    candidate.source?.kind === 'file' && candidate.source?.sha256 === binding.artifact_sha256 &&
+    candidate.source?.size_bytes === 4, 'BULL_PROOF_ENVELOPE_MISMATCH');
   return { binding, envelope_sha256,
     args: { delivery: envelope, stage: binding.stage, input: selectedInput, artifact: selectedArtifact } };
 }
