@@ -94,7 +94,16 @@ export function isOutsideTemplate(
   // the template be copied into itself. Fold both sides before comparing;
   // on a case-sensitive filesystem this only refuses an output that differs
   // from a template ancestor by casing or normalization alone.
-  const fold = (path) => path.normalize("NFC").toLowerCase();
+  // toLowerCase() alone is not simple case folding: ς, µ and ſ lowercase to
+  // themselves while a case-insensitive filesystem equates them with Σ, Μ
+  // and S, so fold those three onto σ, μ and s explicitly.
+  const fold = (path) =>
+    path
+      .normalize("NFC")
+      .toLowerCase()
+      .replaceAll("\u03c2", "\u03c3")
+      .replaceAll("\u00b5", "\u03bc")
+      .replaceAll("\u017f", "s");
   const relation = pathOps.relative(fold(templateDir), fold(outputDir));
   return Boolean(
     relation &&

@@ -98,6 +98,13 @@ test("isOutsideTemplate honors both POSIX and Windows path separators", () => {
     isOutsideTemplate("/repo/caf\u00e9/spawn", "/repo/cafe\u0301/spawn/nested", posix),
     false,
   );
+  // toLowerCase() is not simple case folding: word-final sigma (ς), the
+  // micro sign (µ) and long s (ſ) keep their own lowercase forms, yet a
+  // case-insensitive filesystem uppercases them onto Σ, Μ and S, so these
+  // spellings name the template directory there too.
+  assert.equal(isOutsideTemplate("C:\\\u03a3\\repo\\spawn", "C:\\\u03c2\\repo\\spawn\\pkg", win32), false);
+  assert.equal(isOutsideTemplate("C:\\\u039c\\repo\\spawn", "C:\\\u00b5\\repo\\spawn\\pkg", win32), false);
+  assert.equal(isOutsideTemplate("C:\\S\\repo\\spawn", "C:\\\u017f\\repo\\spawn\\pkg", win32), false);
   // A genuinely different sibling still counts as outside.
   assert.equal(isOutsideTemplate("/repo/spawn", "/REPO/spawn2/pkg", posix), true);
 });
