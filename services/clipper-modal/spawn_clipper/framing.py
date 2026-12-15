@@ -119,6 +119,15 @@ def _face_safe_camera(base):
 def _smooth_analysis(analyze):
     """Wrap the pinned engine's offline analysis, never its provider routing."""
     def analysis(input_video, boundaries, strategies, fps, width, height, camera, tracker):
+        if len(boundaries) != len(strategies):
+            raise RuntimeError("Camera trajectory does not cover the complete clip")
+        expected_start = 0
+        for start, end in boundaries:
+            if type(start) is not int or type(end) is not int or start != expected_start or end <= start:
+                raise RuntimeError("Camera trajectory does not cover the complete clip")
+            expected_start = end
+        if expected_start <= 0:
+            raise RuntimeError("Camera trajectory does not cover the complete clip")
         camera._spawn_faces = []
         # The pinned loop only calls update_target when tracking (or the
         # person fallback) succeeds. Observe completed detector samples so
