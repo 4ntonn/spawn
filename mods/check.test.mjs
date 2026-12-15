@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Enclosed Alphanumeric Supplement gap U+1F1AE-U+1F1E5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f1ae}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Enclosed Alphanumeric Supplement gap U+1F1AE-U+1F1E5")));
+});
