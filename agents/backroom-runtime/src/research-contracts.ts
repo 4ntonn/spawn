@@ -53,16 +53,18 @@ export const researchBindingSchema = v.strictObject({
   // The instructions and message are the exact funded call: for new
   // dispatch each must render as text and have a UTF-8 encoding.
   // Blank-rendering means nothing remains once default-ignorable code
-  // points, white space, C0/C1 controls, U+2800, and the invisible format
+  // points, white space, C0/C1 controls, lone nonspacing/enclosing
+  // combining marks (Mn/Me, no base character to render on), U+2800, and
+  // the invisible format
   // controls outside Default_Ignorable (interlinear annotation anchors
   // U+FFF9-U+FFFB, Egyptian format controls U+13430-U+1343F) are removed;
   // a lone surrogate is not the hashed text once encoded.
   system_instructions: v.pipe(v.string(), v.minLength(1), v.maxLength(32768),
     v.check(value => value.isWellFormed() &&
-      value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '').length > 0)),
+      value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Mn}\p{Me}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '').length > 0)),
   message: v.pipe(v.string(), v.minLength(1), v.maxLength(131072),
     v.check(value => value.isWellFormed() &&
-      value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '').length > 0)),
+      value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\p{Cc}\p{Mn}\p{Me}\u2800\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, '').length > 0)),
   date_label: v.pipe(v.string(), v.check(isValidCalendarDateLabel)),
   wire_sha256: digest, max_output_tokens: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(2048)),
   deadline_ms: nonNegativeSafeInteger,

@@ -43,6 +43,9 @@ test('parseResearchBinding refuses blank-rendering system instructions or messag
     ['Use only supplied source.', '\u0000'],
     ['\uFFF9', 'Ledger A says 12 of 20.'],
     ['Use only supplied source.', '\u{13430}'],
+    ['\u0301', 'Ledger A says 12 of 20.'],
+    ['Use only supplied source.', '\u20d0'],
+    ['\u0301\u200b', 'Ledger A says 12 of 20.'],
   ] as const) {
     await assert.rejects(parseResearchBinding(await bindingWith(system, message)));
   }
@@ -55,12 +58,13 @@ test('parseResearchBinding refuses a lone surrogate in system instructions or me
 
 test('parseResearchBinding still accepts visible instructions and message', async () => {
   const binding = await parseResearchBinding(
-    await bindingWith('Use only supplied source.', 'Ledger A says 12 of 20.'));
+    await bindingWith('Use only supplied source cafe\u0301.', 'Ledger A says 12 of 20.'));
+  assert.equal(binding.system_instructions, 'Use only supplied source cafe\u0301.');
   assert.equal(binding.message, 'Ledger A says 12 of 20.');
 });
 
 test('an old admitted blank-rendering research binding stays readable and abortable, fresh dispatch is refused', async () => {
-  const old = await bindingWith('\u200b', '\u2060\ufeff');
+  const old = await bindingWith('\u0301', '\u20d0');
   const receipt = { submissionId: 'sub', uid: 'original', acceptedAt: '2026-12-01T00:00:00.000Z' };
   const calls = { prepare: 0, dispatch: 0, admitted: 0, stop: 0, abort: 0 };
   const authority = {
@@ -84,6 +88,6 @@ test('an old admitted blank-rendering research binding stays readable and aborta
   await bridge.abort(selector);
   assert.equal(calls.stop, 1);
   assert.equal(calls.abort, 1);
-  assert.equal(old.system_instructions, '\u200b');
-  assert.equal(old.message, '\u2060\ufeff');
+  assert.equal(old.system_instructions, '\u0301');
+  assert.equal(old.message, '\u20d0');
 });
