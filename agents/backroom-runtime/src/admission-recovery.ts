@@ -56,6 +56,9 @@ export async function recoverFlueAdmission(
   requireCondition(row.kind === 'dispatch', 'NATIVE_ADMISSION_RECOVERY_MISMATCH');
   // Flue has not issued a receipt before the original conversation is materialized.
   if (row.canonical_ready_at === null) return null;
+  requireCondition(Number.isSafeInteger(row.accepted_at) && row.accepted_at >= 0 &&
+    Number.isSafeInteger(row.canonical_ready_at) && row.canonical_ready_at >= row.accepted_at,
+    'NATIVE_ADMISSION_RECOVERY_MISMATCH');
   const input = JSON.parse(row.payload);
   requireCondition(input?.kind === 'dispatch' && input.submissionId === submissionId &&
     input.agent === agent && input.id === intent.conversation_id &&
