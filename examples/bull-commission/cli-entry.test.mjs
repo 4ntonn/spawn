@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,9 +17,10 @@ test('without import.meta.main the entry check follows argv[1] through links and
   const script = join(home, 'cli.mjs');
   writeFileSync(script, '');
   symlinkSync(script, join(home, 'link.mjs'));
+  linkSync(script, join(home, 'hardlink.mjs'));
   const meta = { url: pathToFileURL(script).href };
 
-  for (const entry of [script, join(home, 'alias', 'cli.mjs'), join(home, 'link.mjs')]) {
+  for (const entry of [script, join(home, 'alias', 'cli.mjs'), join(home, 'link.mjs'), join(home, 'hardlink.mjs')]) {
     assert.equal(isCliEntry(meta, entry, []), true, entry);
   }
   assert.equal(isCliEntry(meta, join(home, 'other.mjs'), []), false);
