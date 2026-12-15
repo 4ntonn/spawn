@@ -15,6 +15,15 @@ describe("circleUserJson path validation", () => {
       "/v1/w3s/%2e%2e/admin",
       "/v1/w3s/user/../../admin",
       "/v1/w3s/%2f..%2fadmin",
+      // Encoded control/space/DEL bytes: the URL parser keeps the segment
+      // intact, but a later layer that percent-decodes before routing
+      // sees a control or space inside it — the same encoded bytes the
+      // publisher and lifecycle route guards refuse.
+      "/v1/w3s/wallets%00",
+      "/v1/w3s/wallets%09",
+      "/v1/w3s/wallets%20",
+      "/v1/w3s/wallets%1f",
+      "/v1/w3s/wallets%7f",
     ]) {
       await expect(
         circleUserJson(host as never, { apiKey: "key" }, path, "GET", "trace", "CIRCLE_TEST"),

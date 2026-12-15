@@ -7,14 +7,17 @@ export type ObjectValue=Record<string,unknown>;
 // A plain prefix check let dot segments resolve outside /v1/w3s/ while
 // credentials stayed attached; require URL resolution to leave the
 // pathname unchanged and reject encoded separators a later layer
-// might decode into one.
+// might decode into one. Encoded control, space and DEL bytes are
+// refused too, as the publisher and lifecycle route guards refuse
+// them: the URL parser keeps such a segment intact, but a layer that
+// percent-decodes before routing sees the control or space inside it.
 function isSafeCirclePath(path:string):boolean {
   if (typeof path!=="string"||!path.startsWith("/v1/w3s/")||/[\\\x00-\x20\x7f#]/.test(path)) return false;
   let resolved:URL;
   try { resolved=new URL(ORIGIN+path); } catch { return false; }
   const pathname=path.split("?")[0]!;
   return resolved.origin===ORIGIN&&resolved.pathname===pathname&&
-    pathname.startsWith("/v1/w3s/")&&!/%(?:25|2f|5c|3f|23)/i.test(pathname);
+    pathname.startsWith("/v1/w3s/")&&!/%(?:25|2f|5c|3f|23|0[0-9a-f]|1[0-9a-f]|20|7f)/i.test(pathname);
 }
 export function object(v:unknown):ObjectValue|undefined {
   return v!==null&&typeof v==="object"&&!Array.isArray(v)?v as ObjectValue:undefined;
