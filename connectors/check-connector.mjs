@@ -84,7 +84,16 @@ function hasControlChars(s) {
     // tag characters U+E0001 and U+E0020-U+E007F: all default-ignorable
     // with no rendering role in a listing name. mods/check.mjs refuses
     // the same set in mod names.
+    // Private-use characters (U+E000-U+F8FF, U+F0000-U+FFFFD and
+    // U+100000-U+10FFFD) have no agreed glyph without a font mapping the
+    // listing does not carry: a name with one renders as a different,
+    // taken name or a box, and a name of only private-use characters
+    // displays nothing. mods/check.mjs already refuses them in mod
+    // display text.
     if (
+      (code >= 0xe000 && code <= 0xf8ff) ||
+      (code >= 0xf0000 && code <= 0xffffd) ||
+      (code >= 0x100000 && code <= 0x10fffd) ||
       code < 0x20 || (code >= 0x7f && code <= 0x9f) ||
       (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) ||
       code === 0x2028 || code === 0x2029 ||

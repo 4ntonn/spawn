@@ -1149,6 +1149,25 @@ test('rejects a display_name that renders blank but keeps joiners inside visible
   }
 });
 
+test('rejects private-use characters in display_name and verified_host_version', () => {
+  for (const display_name of ['Example\uE000Agent', 'Example\uF8FFAgent', '\u{F0000}', '\u{100000}']) {
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ display_name }), ALLOWED_SCOPES),
+      /display_name_invalid/,
+      JSON.stringify(display_name),
+    );
+  }
+  assert.throws(
+    () => validateConnectorManifest(
+      makeManifest({ status: 'verified', verified_host_version: '1.0\uE000' }), ALLOWED_SCOPES,
+    ),
+    /verified_host_version_invalid/,
+  );
+  assert.doesNotThrow(() =>
+    validateConnectorManifest(makeManifest({ display_name: 'Example Agent' }), ALLOWED_SCOPES),
+  );
+});
+
 test('setup_command and verified_host_version must contain visible text', () => {
   for (const blank of [' \u200d ', '\u00ad\u034f', '\u2800', '\u3164']) {
     assert.throws(
