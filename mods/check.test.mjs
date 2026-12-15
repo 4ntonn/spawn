@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Greek and Coptic gap U+0381", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{381}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek and Coptic gap U+0381")));
+});
