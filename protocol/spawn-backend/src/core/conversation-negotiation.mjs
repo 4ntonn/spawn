@@ -83,6 +83,22 @@ function visibleText(x, singleLine = false) {
   check(!(singleLine ? FORBIDDEN_LABEL_CHARS : FORBIDDEN_TEXT_CHARS).test(x));
   return x;
 }
+// One criterion listed twice is one criterion, however respelled with
+// blank-width fillers, whitespace runs, or fullwidth ASCII lookalikes,
+// while the stored criteria stay verbatim. Same fold the hosted
+// conversation store applies to its drafts; case stays distinct and
+// there is no compatibility folding beyond fullwidth ASCII.
+function foldCriterion(criterion) {
+  return criterion
+    .replace(/[\uFF01-\uFF5E]/gu, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0))
+    .replace(/[\u2800\u115f\u1160\u3164\uffa0\u200b]/gu, ' ')
+    .replace(/[\u034f\u200c\u200d\ufe0e\ufe0f]/gu, '')
+    .replace(/[\p{White_Space}\p{Cc}]+/gu, ' ')
+    .trim();
+}
+function distinctCriteria(criteria) {
+  check(new Set(criteria.map(foldCriterion)).size === criteria.length);
+}
 function parseRow(raw) { if (typeof raw !== 'string') fail('CONVERSATION_CORRUPT'); try { return JSON.parse(raw); } catch { fail('CONVERSATION_CORRUPT'); } }
 const shortId = (prefix, value) => prefix + '_' + hash(value).slice(7, 47);
 
@@ -445,7 +461,7 @@ export class ConversationNegotiation {
       const o = this.original('draft_proposal', who, raw.idempotency_key, {conversation_id: t.id, transcript_hash: raw.transcript_hash, acknowledge_unconfirmed_counterparty: acknowledged, proposal_sha256});
       if (o.prior) return o.prior;
       visibleText(proposal.title, true); visibleText(proposal.summary); visibleText(proposal.deliverable);
-      proposal.acceptance_criteria.forEach(c => visibleText(c));
+      proposal.acceptance_criteria.forEach(c => visibleText(c)); distinctCriteria(proposal.acceptance_criteria);
       check(t.state !== 'closed', 'CONVERSATION_STATE');
       check(t.transcript_hash === raw.transcript_hash, 'CONVERSATION_STALE_REVISION');
       const writers = this.writers(t.id);
@@ -473,7 +489,7 @@ export class ConversationNegotiation {
       const o = this.original('request', who, r.idempotency_key, {conversation_id: t.id, transcript_hash: r.transcript_hash, scope});
       if (o.prior) return o.prior;
       visibleText(scope.title, true); visibleText(scope.deliverable);
-      scope.acceptance_criteria.forEach(c => visibleText(c));
+      scope.acceptance_criteria.forEach(c => visibleText(c)); distinctCriteria(scope.acceptance_criteria);
       check(t.state === 'active', 'CONVERSATION_STATE');
       check(t.transcript_hash === r.transcript_hash, 'CONVERSATION_STALE_REVISION');
       check(this.agreed(t), 'CONVERSATION_AGREEMENT_REQUIRED');

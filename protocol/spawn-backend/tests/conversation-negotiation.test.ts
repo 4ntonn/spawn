@@ -383,6 +383,37 @@ describe("conversation negotiation conformance", () => {
     } finally { store.close(); }
   });
 
+  it("refuses one acceptance criterion listed twice in a draft or scope, however respelled", () => {
+    const { store, conv } = openHost();
+    try {
+      const id = activePair(conv);
+      conv.send({ conversation_id: id, idempotency_key: "m1", body: "hi" }, sa);
+      const m = conv.send({ conversation_id: id, idempotency_key: "m2", body: "agreed" }, sb);
+      conv.agree(id, m.transcript_hash, sa); conv.agree(id, m.transcript_hash, sb);
+      // The hosted conversation store already refuses a draft that lists
+      // one criterion twice; this surface binds the same draft/scope
+      // digests, so the same respellings must not enter here either.
+      const dupes = [
+        ["Tests pass", "Tests pass"],
+        ["Tests pass", "  Tests pass  "],
+        ["Tests pass", "Tests\u200bpass"],
+        ["Tests pass", "\uff34ests pass"],
+        ["Tests pass", "Tests\u200d pass"],
+        ["Tests pass", "Tests\u200c pass"],
+        ["Tests pass", "Tests\u034f pass"],
+        ["Tests pass", "Tests pass\ufe0f"],
+      ];
+      dupes.forEach((acceptance_criteria, i) => {
+        expect(errorOf(() => conv.draftProposal({ conversation_id: id, idempotency_key: `d-dup-${i}`, transcript_hash: m.transcript_hash, proposal: { title: "T", summary: "s", deliverable: "d", acceptance_criteria } }, sa))).toBe("CONVERSATION_INVALID");
+        expect(errorOf(() => conv.request({ conversation_id: id, idempotency_key: `r-dup-${i}`, transcript_hash: m.transcript_hash, scope: { ...scope, acceptance_criteria } }, sa))).toBe("CONVERSATION_INVALID");
+      });
+      // Distinct criteria (case stays distinct) still draft and request.
+      const proposal = { title: "T", summary: "s", deliverable: "d", acceptance_criteria: ["Tests pass", "tests pass"] };
+      expect(conv.draftProposal({ conversation_id: id, idempotency_key: "d-ok", transcript_hash: m.transcript_hash, proposal }, sa).state).toBe("draft");
+      expect(conv.request({ conversation_id: id, idempotency_key: "r-ok", transcript_hash: m.transcript_hash, scope: { ...scope, acceptance_criteria: ["Tests pass", "Docs updated"] } }, sa).request_id).toBeTruthy();
+    } finally { store.close(); }
+  });
+
   it("refuses blank, bidi or control text in message bodies and submitted results", () => {
     const { store, conv } = openHost();
     try {
