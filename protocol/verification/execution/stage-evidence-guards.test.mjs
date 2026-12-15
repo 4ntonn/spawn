@@ -169,4 +169,28 @@ test('ResearchStageEvidence snapshots host selection fields once and rejects rev
   } finally {
     ctx2.close();
   }
+
+  const arrHost = Object.assign([], { stage, fence: 'epoch-1', rule: RULE, input: inputBytes, artifact: artifactBytes });
+  const ctx3 = setup(() => arrHost);
+  try {
+    await assert.rejects(ctx3.evidence.evaluate(service, ctx3.lease, stage), /stage authority denied/);
+  } finally {
+    ctx3.close();
+  }
+});
+
+test('ResearchStageEvidence rejects malformed workspace and non-cloneable or revoked leases cleanly', async () => {
+  assert.throws(() => new ResearchStageEvidence(null, () => ({})), /stage workspace required/);
+  assert.throws(() => new ResearchStageEvidence([], () => ({})), /stage workspace required/);
+
+  const ctx = setup(() => ({ stage, fence: 'epoch-1', rule: RULE, input: inputBytes, artifact: artifactBytes }));
+  try {
+    const { proxy: revokedLease, revoke } = Proxy.revocable({}, {});
+    revoke();
+    await assert.rejects(ctx.evidence.evaluate(service, revokedLease, stage), /invalid stage lease/);
+    await assert.rejects(ctx.evidence.evaluate(service, { fn: () => {} }, stage), /invalid stage lease/);
+    await assert.rejects(ctx.evidence.evaluate(service, [], stage), /invalid stage lease/);
+  } finally {
+    ctx.close();
+  }
 });

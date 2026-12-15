@@ -33,6 +33,8 @@ function bytes(value, limit) {
 export class ResearchStageEvidence {
   constructor(workspace, resolveStage) {
     if (typeof resolveStage !== 'function') throw Error('stage authority required');
+    if (!workspace || typeof workspace !== 'object' || Array.isArray(workspace) ||
+        !workspace.store || !workspace.research) throw Error('stage workspace required');
     this.store = workspace.store;
     this.queue = workspace.research;
     this.resolveStage = resolveStage;
@@ -56,7 +58,7 @@ export class ResearchStageEvidence {
     const rawHost = this.resolveStage(action, subject, structuredClone(context));
     let hostStage, fence, hostRequirement, rule, hostProfile, verifier, hostInput, hostArtifact;
     try {
-      if (!rawHost || typeof rawHost !== 'object') throw Error();
+      if (!rawHost || typeof rawHost !== 'object' || Array.isArray(rawHost)) throw Error();
       ({
         stage: hostStage,
         fence,
@@ -139,7 +141,13 @@ export class ResearchStageEvidence {
   }
 
   async #admit(action, subject, originalLease, stage, receipt) {
-    const lease = structuredClone(originalLease);
+    let lease;
+    try {
+      if (!originalLease || typeof originalLease !== 'object' || Array.isArray(originalLease)) throw Error();
+      lease = structuredClone(originalLease);
+    } catch {
+      throw Error('invalid stage lease');
+    }
     const { context, selection } = this.store.atomic(() => this.#live(action, lease, subject, stage));
     const original = { ...selection, delivery: context.delivery, stage };
     const checkCurrent = () => {
