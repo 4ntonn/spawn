@@ -50,7 +50,7 @@ export const roomPrivacySchema = z.discriminatedUnion("state", [
   z.object({
     ...base,
     state: z.literal("needs_attention"),
-    phase: privateRoomPhaseSchema.nullable(),
+    phase: privateRoomPhaseSchema.exclude(["ready"]).nullable(),
     reason,
     retryable: z.boolean(),
     checkpoint: privateRoomCheckpointSchema.nullable(),
