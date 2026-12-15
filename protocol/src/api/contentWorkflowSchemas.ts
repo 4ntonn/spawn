@@ -640,10 +640,35 @@ export const contentWorkflowCatalog = z
                           if (/^https:[\\/]*[^\\/?#]*@/i.test(value))
                             return false;
                           const parsed = new URL(value);
+                          const host = parsed.hostname
+                            .toLowerCase()
+                            .replace(/\.$/, "");
+                          const privateSuffix = [
+                            "localhost",
+                            "local",
+                            "internal",
+                            "lan",
+                            "home",
+                            "corp",
+                            "intranet",
+                            "arpa",
+                            "test",
+                            "invalid",
+                            "example",
+                            "onion",
+                            "alt",
+                          ].some(
+                            (suffix) =>
+                              host === suffix || host.endsWith(`.${suffix}`),
+                          );
                           return (
                             parsed.protocol === "https:" &&
                             parsed.username === "" &&
-                            parsed.password === ""
+                            parsed.password === "" &&
+                            host.includes(".") &&
+                            !host.includes(":") &&
+                            !/^\d+\.\d+\.\d+\.\d+$/.test(host) &&
+                            !privateSuffix
                           );
                         },
                         {
