@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Znamenny Musical Notation gap U+1CF2E-U+1CF2F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cf2e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Znamenny Musical Notation gap U+1CF2E-U+1CF2F")));
+});
