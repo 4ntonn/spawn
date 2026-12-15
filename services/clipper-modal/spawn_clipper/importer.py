@@ -373,6 +373,12 @@ def _fetch_platform(url: str, extractors: tuple[str, ...], root: Path, max_durat
         "logger": _Quiet(),
         "cachedir": False,
         "cookiefile": None,
+        # README: no proxies. yt-dlp otherwise falls back to the
+        # HTTP(S)_PROXY / ALL_PROXY environment variables, and a proxied
+        # fetch resolves media hosts at the proxy, outside
+        # _public_dns_guard; "" is yt-dlp's documented direct mode,
+        # matching trust_env=False on the httpx paths.
+        "proxy": "",
         "external_downloader": {},
         "socket_timeout": 30,
         "retries": 2,
