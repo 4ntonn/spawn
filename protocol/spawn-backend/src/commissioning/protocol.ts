@@ -288,7 +288,8 @@ export function validateCommissionAcceptance(
       409,
     );
     assert(
-      approval.issued_at <= now &&
+      approval.issued_at >= checkedQuote.issued_at &&
+        approval.issued_at <= now &&
         now < approval.expires_at &&
         approval.expires_at <= checkedQuote.expires_at,
       "APPROVAL_EXPIRED",
