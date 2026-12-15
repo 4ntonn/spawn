@@ -362,12 +362,42 @@ export class BullPeerCommissions {
     }
   }
 
-  private decodeReceipt(body: string): PeerOutcome {
+  private decodeReceipt(body: string, link: Pick<Link, "child" | "digest">): PeerOutcome {
+    let parsed: unknown;
     try {
-      return JSON.parse(body) as PeerOutcome;
+      parsed = JSON.parse(body);
     } catch {
       throw new DomainError("BULL_PEER_RECEIPT_CORRUPT", 500);
     }
+    // The row's child/digest are the commission identity every lookup keys
+    // on, so a replayed receipt must be that row's outcome: a receipt
+    // swapped in from another child (or a shapeless/unknown outcome) must
+    // not be authorized and returned as this child's result. commitOutcome
+    // only ever writes outcomes built from this row's child and digest.
+    const receipt = parsed as Partial<PeerOutcome> & Record<string, unknown>;
+    const text = (value: unknown) =>
+      typeof value === "string" && value.length > 0;
+    const sound =
+      parsed !== null &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      receipt.child_order_id === link.child &&
+      receipt.order_digest === link.digest &&
+      text(receipt.settlement_tx) &&
+      (receipt.disposition_tx === undefined || text(receipt.disposition_tx)) &&
+      (receipt.outcome === "returned"
+        ? receipt.job_id === link.child &&
+          text(receipt.artifact_hash) &&
+          Number.isSafeInteger(receipt.artifact_revision) &&
+          (receipt.artifact_revision as number) > 0 &&
+          text(receipt.delivery_receipt_id) &&
+          text(receipt.review_receipt_id)
+        : (receipt.outcome === "refunded" ||
+            receipt.outcome === "released_unreviewed") &&
+          typeof receipt.principal_micro_usdc === "string" &&
+          /^[0-9]{1,19}$/.test(receipt.principal_micro_usdc));
+    if (!sound) throw new DomainError("BULL_PEER_RECEIPT_CORRUPT", 500);
+    return receipt as PeerOutcome;
   }
 
   private original(childOrderId: string) {
@@ -522,7 +552,7 @@ export class BullPeerCommissions {
       const current = this.original(link.child);
       if (current.receipt !== null) {
         assert(
-          hash(this.decodeReceipt(current.receipt)) === hash(result),
+          hash(this.decodeReceipt(current.receipt, current)) === hash(result),
           "BULL_PEER_ORIGINAL_REQUIRED",
           409,
         );
@@ -586,7 +616,7 @@ export class BullPeerCommissions {
     const link = this.original(childOrderId);
     const request = link.request;
     if (link.receipt !== null) {
-      const result: PeerOutcome = this.decodeReceipt(link.receipt);
+      const result: PeerOutcome = this.decodeReceipt(link.receipt, link);
       this.authorizeOutcome(request, result);
       return result;
     }
