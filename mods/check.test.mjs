@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Psalter Pahlavi gap U+10B92-U+10B98", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10b92}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Psalter Pahlavi gap U+10B92-U+10B98")));
+});
