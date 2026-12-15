@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { cp, lstat, mkdir, readFile, readlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, readdir, readlink, writeFile } from "node:fs/promises";
 import { dirname, join, parse, resolve, relative, isAbsolute, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -104,6 +104,25 @@ export function isOutsideTemplate(
   );
 }
 
+
+/**
+ * The template is copied with cp, which preserves symlinks as symlinks, and
+ * the packaged manifest is then rewritten in place. A symlinked template
+ * file would therefore be read from — and overwritten at — its target
+ * outside the package, breaking the "never overwrite user files" promise
+ * the output guards enforce. Refuse any symlink or non-regular entry in
+ * the template before copying.
+ */
+async function assertTemplateHasNoLinks(dir) {
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink())
+      throw new Error(`Template must not contain symlinks: ${join(dir, entry.name)}`);
+    if (entry.isDirectory()) await assertTemplateHasNoLinks(join(dir, entry.name));
+    else if (!entry.isFile())
+      throw new Error(`Template must contain only regular files: ${join(dir, entry.name)}`);
+  }
+}
+
 /** Package only: does not install, register, authenticate or change host settings. */
 export async function prepareRegistered(appId, outputDirectory) {
   const mapping = registeredAppMapping(appId);
@@ -118,6 +137,7 @@ export async function prepareRegistered(appId, outputDirectory) {
     !isOutsideTemplate(canonicalTemplate, canonicalPhysicalOutput)
   )
     throw new Error("Output must be outside the template");
+  await assertTemplateHasNoLinks(template);
   await mkdir(dirname(output), { recursive: true });
   await mkdir(output); // Fail if it already exists. Never overwrite user files.
   await cp(template, output, { recursive: true });

@@ -158,3 +158,31 @@ test(
     }
   },
 );
+
+test("refuses a symlinked template file instead of writing through it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-template-link-"));
+  try {
+    const copyRoot = join(dir, "openai");
+    await mkdir(copyRoot);
+    await cp(join(HERE, "prepare-registered.mjs"), join(copyRoot, "prepare-registered.mjs"));
+    await cp(TEMPLATE, join(copyRoot, "spawn"), { recursive: true });
+    // A template whose plugin.json is a symlink to a file outside the
+    // package: cp preserves the link, so the manifest rewrite would
+    // overwrite that outside file, breaking "never overwrite user files".
+    const victim = join(dir, "victim.json");
+    await writeFile(victim, '{"name":"keep-me"}\n');
+    const manifest = join(copyRoot, "spawn", ".codex-plugin", "plugin.json");
+    await rm(manifest);
+    await symlink(victim, manifest);
+    const { prepareRegistered: prepareCopy } = await import(
+      pathToFileURL(join(copyRoot, "prepare-registered.mjs")).href
+    );
+    await assert.rejects(
+      prepareCopy(BARE, join(dir, "pkg")),
+      /symlink/i,
+    );
+    assert.equal(await readFile(victim, "utf8"), '{"name":"keep-me"}\n');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
