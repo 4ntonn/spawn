@@ -12,6 +12,7 @@ import {
 import {
   executeBackroomDuty,
   requiresHumanEvidence,
+  resolveEffectiveStages,
   verifyManifestDigest,
   type DutyStageJournal,
 } from '../src/duty-runner.ts';
@@ -177,4 +178,15 @@ test('automatic work, caller supplied resume and missing journals fail before pr
     provider: f.provider, lifecycleFence: f.lifecycleFence,
   }), /DUTY_JOURNAL_REQUIRED/);
   assert.equal(f.counts().issued, 0);
+});
+
+test('resolving effective stages does not hand out the manifest stage list', () => {
+  const f = fixture('SIDECAR-08');
+  const originalLength = f.manifest.native_stages.length;
+  const originalId = f.manifest.native_stages[0].id;
+  const stages = resolveEffectiveStages(f.manifest);
+  stages[0].id = 'rewritten-stage';
+  stages.push({ ...stages[0], id: 'injected-stage' });
+  assert.equal(f.manifest.native_stages.length, originalLength);
+  assert.equal(f.manifest.native_stages[0].id, originalId);
 });

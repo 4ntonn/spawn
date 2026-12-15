@@ -96,7 +96,9 @@ export async function verifyManifestDigest(manifest: BackroomManifest): Promise<
 
 export function resolveEffectiveStages(manifest: BackroomManifest): DutyStage[] {
   if (manifest.native_stages.length > 0) {
-    return manifest.native_stages;
+    // A copy, not the manifest's own list: mutating the resolved stages
+    // must not rewrite the digest-checked manifest they came from.
+    return structuredClone(manifest.native_stages);
   }
   return [
     {
