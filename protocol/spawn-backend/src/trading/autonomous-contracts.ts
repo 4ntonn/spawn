@@ -142,7 +142,7 @@ export const autonomousMandateSchema = z
   );
 export type AutonomousMandate = z.infer<typeof autonomousMandateSchema>;
 export const DEFAULT_AUTONOMOUS_MANDATE: AutonomousMandate =
-  autonomousMandateSchema.parse({
+  Object.freeze(autonomousMandateSchema.parse({
     version: 1,
     decision_mode: "rules",
     target_weight_bps: 5000,
@@ -166,7 +166,7 @@ export const DEFAULT_AUTONOMOUS_MANDATE: AutonomousMandate =
     max_model_calls: 0,
     max_operating_cost_usdc_micros: "0",
     expires_after_ms: 3600000,
-  });
+  }));
 export const autonomousStartSchema = z
   .object({
     expected_room_revision: z.number().int().positive(),
