@@ -356,7 +356,7 @@ export class SocialJournal implements SocialJournalPort {
       if (!label(postId))
         throw new SocialJournalError("SOCIAL_POST_ID_INVALID", 422);
       const review = this.get(scope, id);
-      if (!review?.approved || (review.post_id && review.post_id !== postId))
+      if (review?.approved !== true || (review.post_id && review.post_id !== postId))
         throw new SocialJournalError("SOCIAL_REVIEW_CONFLICT", 409);
       // One review per publisher post, as one post per review above: post()
       // resolves a post ID to a single review.
@@ -449,7 +449,7 @@ export class SocialJournal implements SocialJournalPort {
   beginObservation(scope: SocialScope, reviewId: string): number {
     return this.transaction(() => {
       const review = this.get(scope, reviewId);
-      if (!review?.approved)
+      if (review?.approved !== true)
         throw new SocialJournalError("SOCIAL_REVIEW_NOT_FOUND", 404);
       const prior = this.observation(scope, reviewId);
       const revision = (prior?.revision ?? 0) + 1;
@@ -482,7 +482,7 @@ export class SocialJournal implements SocialJournalPort {
       const review = this.get(scope, reviewId),
         prior = this.observation(scope, reviewId);
       if (
-        !review?.approved ||
+        review?.approved !== true ||
         !prior ||
         prior.revision !== revision ||
         prior.request_hash !== review.request_hash
