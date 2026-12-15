@@ -116,7 +116,7 @@ function trust(value: unknown): (TrustedReleaseKeys & { source: Source }) | unde
 }
 
 function instant(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 /**

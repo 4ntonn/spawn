@@ -174,3 +174,28 @@ test('encodeOfflineReleaseReceipt and verifyOfflineKnowledgeRelease refuse empty
 
   expect(codecCalls).toBe(0);
 });
+
+test('verifyOfflineKnowledgeRelease refuses zero observedAtMs and checkedAtMs as invalid_policy', async () => {
+  let codecCalls = 0;
+  const codec: OfflineReleaseCodec = {
+    async verifyAttestedKnowledgeRelease() {
+      codecCalls += 1;
+      return { ok: true };
+    },
+  };
+
+  const zeroObservedPolicy = { ...structuredClone(policy), observedAtMs: 0 };
+  expect(await verifyOfflineKnowledgeRelease(codec, receipt, zeroObservedPolicy, 0)).toMatchObject({
+    ok: false,
+    reason: 'invalid_policy',
+  });
+  expect(await verifyOfflineKnowledgeRelease(codec, receipt, zeroObservedPolicy, policy.observedAtMs)).toMatchObject({
+    ok: false,
+    reason: 'invalid_policy',
+  });
+  expect(await verifyOfflineKnowledgeRelease(codec, receipt, policy, 0)).toMatchObject({
+    ok: false,
+    reason: 'invalid_policy',
+  });
+  expect(codecCalls).toBe(0);
+});
