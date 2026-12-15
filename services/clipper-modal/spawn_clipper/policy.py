@@ -532,17 +532,20 @@ def _split_long_segments(segments: list[dict], duration_ms: int):
         if not isinstance(segment, dict):
             yield segment
             continue
-        try:
-            seg_start = int(segment.get("start_ms"))
-            seg_end = int(segment.get("end_ms"))
-        except (TypeError, ValueError, OverflowError):
+        if (
+            type(segment.get("start_ms")) is not int
+            or type(segment.get("end_ms")) is not int
+            or not isinstance(segment.get("text"), str)
+        ):
             yield segment
             continue
+        seg_start = segment["start_ms"]
+        seg_end = segment["end_ms"]
         if (
             seg_end <= seg_start
             or seg_start < 0
             or seg_end > duration_ms
-            or not str(segment.get("text") or "").strip()
+            or not segment["text"].strip()
         ):
             continue
         if seg_end - seg_start <= MAX_CLIP_MS:
@@ -587,14 +590,15 @@ def windows_from_transcript(
         # Skip it instead of aborting planning with AttributeError.
         if not isinstance(segment, dict):
             continue
-        try:
-            seg_start = int(segment.get("start_ms"))
-            seg_end = int(segment.get("end_ms"))
-        except (TypeError, ValueError, OverflowError):
-            # Non-finite numeric values (Infinity/NaN) raise OverflowError or
-            # ValueError here; one malformed segment must not abort planning.
+        if (
+            type(segment.get("start_ms")) is not int
+            or type(segment.get("end_ms")) is not int
+            or not isinstance(segment.get("text"), str)
+        ):
             continue
-        text = str(segment.get("text") or "").strip()
+        seg_start = segment["start_ms"]
+        seg_end = segment["end_ms"]
+        text = segment["text"].strip()
         if seg_end <= seg_start or seg_start < 0 or seg_end > duration_ms or not text:
             continue
         if seg_end <= covered_until:
