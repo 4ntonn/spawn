@@ -13,7 +13,18 @@ import { commerceDefinitions } from "./definitions/commerce";
 
 export const discoveryDefinitionVersion = 1 as const;
 
-export const discoveryDistricts: readonly DiscoveryDistrict[] = [
+// The catalogue is shared, read-only data: `readonly` is compile-time only, so
+// freeze it deeply or one caller writing through a room/district (whose nested
+// arrays are shared with the definition modules) rewrites it for everyone.
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+export const discoveryDistricts: readonly DiscoveryDistrict[] = deepFreeze([
   {
     id: "visual",
     name: "Film & visual art",
@@ -115,7 +126,7 @@ export const discoveryDistricts: readonly DiscoveryDistrict[] = [
       { id: "finance", name: "Finance & decisions" },
     ],
   },
-];
+]);
 
 /** Stable public IDs for the native peers named by these proposals. Resolve each
  * against the directory visible to the visitor before offering navigation. */
@@ -143,7 +154,7 @@ const definitions: readonly DiscoveryDefinition[] = [
   ...commerceDefinitions,
 ];
 
-export const discoveryRooms: readonly DiscoveryRoom[] = definitions.map((definition) => ({
+export const discoveryRooms: readonly DiscoveryRoom[] = deepFreeze(definitions.map((definition) => ({
   ...definition,
   residents: definition.residents.map((resident) => ({
     ...resident,
@@ -153,12 +164,13 @@ export const discoveryRooms: readonly DiscoveryRoom[] = definitions.map((definit
       .map((step) => step.action)
       .join(" "),
   })),
-}));
+})));
 
-export const discoveryRoomById: ReadonlyMap<string, DiscoveryRoom> = new Map(
-  discoveryRooms.map((room) => [room.id, room]),
-);
+// A Map cannot be frozen against set/delete, so lookups use a private index
+// and the exported map is a copy a caller cannot use to rewrite the catalogue.
+const roomById = new Map(discoveryRooms.map((room) => [room.id, room]));
+export const discoveryRoomById: ReadonlyMap<string, DiscoveryRoom> = new Map(roomById);
 
 export function getDiscoveryRoom(id: string): DiscoveryRoom | undefined {
-  return discoveryRoomById.get(id);
+  return roomById.get(id);
 }
