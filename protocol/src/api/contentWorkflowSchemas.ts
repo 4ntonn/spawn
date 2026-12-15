@@ -302,7 +302,16 @@ const workflowEntry = (tags: typeof workflowTags | typeof storedWorkflowTags, na
       }
     }
   });
-export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100), isoDateTime, contentWorkflowSource);
+export const contentWorkflowEntry = workflowEntry(workflowTags, visibleText(100), isoDateTime, contentWorkflowSource).superRefine(
+  (entry, ctx) => {
+    if (Date.parse(entry.created_at) < Date.parse(entry.source.run_updated_at))
+      ctx.addIssue({
+        code: "custom",
+        path: ["created_at"],
+        message: "created_at must not precede source run_updated_at",
+      });
+  },
+);
 /** Reads an entry that is already stored. Entries saved before the
  * repeated-tag and visible-text rules may repeat a tag or have a
  * blank-rendering name; a new entry must not. Stored tags and names are
@@ -400,6 +409,12 @@ const contentWorkflowEvaluationBase = (
  * dimension to score at least 3, and notes must contain visible text. */
 export const contentWorkflowEvaluation =
   contentWorkflowEvaluationBase(visibleText(2_000)).superRefine((evaluation, issue) => {
+    if (Date.parse(evaluation.created_at) < Date.parse(evaluation.source.run_updated_at))
+      issue.addIssue({
+        code: "custom",
+        path: ["created_at"],
+        message: "created_at must not precede source run_updated_at",
+      });
     if (
       evaluation.result === "manual_pass" &&
       Object.values(evaluation.scores).some((score) => score < 3)
