@@ -257,7 +257,10 @@ export type ModelOptions = z.infer<typeof modelOptionsSchema>;
 /** UI labels only; canonical IDs and transport provenance remain untouched. */
 export function friendlyModelName(value: unknown): string {
   if (typeof value !== "string") return "Model name unavailable";
-  const shown = value.replace(/\bopenrouter\b\s*[:/|-]?\s*/gi, "").trim();
+  // Only a leading OpenRouter prefix is provider branding; the word inside
+  // a model name ("Claude via OpenRouter", "my-openrouter-model") is part
+  // of the name and stays.
+  const shown = value.trim().replace(/^openrouter\b\s*[:/|-]?\s*/i, "").trim();
   // A name of only joiners, zero-widths or blank/filler chars renders as
   // nothing wherever the model is listed, so it reads as the fallback.
   // The check runs on the shown copy only, so visible Persian shaping
