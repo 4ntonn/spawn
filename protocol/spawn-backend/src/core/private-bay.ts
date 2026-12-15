@@ -56,6 +56,9 @@ function snapshot(sql: SqlLike, scope: BayAuthority) {
       FROM private_bay_mounts WHERE owner=? AND project=?`, scope.owner_id, scope.project_id)
     : [];
   const bindings = new Map(records.map(record => [record.room_id, record]));
+  assert(bindings.size === records.length &&
+    records.every(record => Number.isSafeInteger(record.generation) && record.generation >= 0),
+    "PRIVATE_BAY_CORRUPT", 500);
   const current = new Map<string, string>();
   const stale: string[] = [];
   const rooms = new Map(scope.rooms.map(room => [room.room_id, room]));
@@ -69,6 +72,7 @@ function snapshot(sql: SqlLike, scope: BayAuthority) {
     } else stale.push(row.room_id);
   }
   const occupied = new Set(current.values());
+  assert(occupied.size === current.size, "PRIVATE_BAY_CORRUPT", 500);
   const available = (campus: string) => privateBaySlots(campus).find(slot => !occupied.has(slot));
   const generation = (id: string) => bindings.get(id)?.generation ?? 0;
   return { current, stale, available, generation };
