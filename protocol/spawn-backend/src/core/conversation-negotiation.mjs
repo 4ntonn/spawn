@@ -181,6 +181,11 @@ export class ConversationNegotiation {
     if (!row) return null;
     const t = parseRow(row.body);
     check(plain(t) && t.id === id && ['invited', 'active', 'closed'].includes(t.state) && isCount(t.seq) && isDigest(t.transcript_hash) && isDigest(t.terms_sha256) && Array.isArray(t.parties) && t.parties.length === 2 && principal(t.parties[0]) && principal(t.parties[1]) && principalKey(t.parties[0]) !== principalKey(t.parties[1]), 'CONVERSATION_CORRUPT');
+    try {
+      check(termsDigest(id, parseTerms(t.terms)) === t.terms_sha256, 'CONVERSATION_CORRUPT');
+    } catch {
+      fail('CONVERSATION_CORRUPT');
+    }
     return t;
   }
   member(conversationId, who) {
