@@ -15,8 +15,8 @@ import { pipeline } from "node:stream/promises";
 import { createInflate } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const KINDS = ["caption-style", "clip-recipe"];
-export const LICENSES = ["Apache-2.0", "MIT", "CC0-1.0", "CC-BY-4.0"];
+export const KINDS = Object.freeze(["caption-style", "clip-recipe"]);
+export const LICENSES = Object.freeze(["Apache-2.0", "MIT", "CC0-1.0", "CC-BY-4.0"]);
 const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const COLOR = /^#[0-9A-Fa-f]{6}$/;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
