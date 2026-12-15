@@ -262,4 +262,16 @@ describe("durable exact-original Base recovery accounting", () => {
     expect([...f.mounted.sql.exec("SELECT * FROM bull_base_revert_observations_v1")]).toHaveLength(1);
     expect(f.original("approve").transaction_hash).toBe(rpc.receipt.transactionHash);
   });
+  it("refuses an oversized retained witness body before parsing it", async () => {
+    const f = setup(); await f.buyerOriginal("approve");
+    const rpc = revertedOriginal(f.raw("approve"));
+    await f.mounted.recovery.observe(id, "approve", rpc.sources());
+    // The writer only stores JSON.stringify(witness), whose schema-bounded
+    // fields fit in a few kilobytes. A padded legacy/damaged row must fail
+    // closed as corrupt instead of being materialized and parsed in full
+    // on every recovery read.
+    f.mounted.sql.exec(
+      "UPDATE bull_base_revert_observations_v1 SET body=body || printf('%.*c',1000000,' ')");
+    expect(() => f.mounted.recovery.read(id)).toThrow("BULL_RECOVERY_EVIDENCE_CORRUPT");
+  });
 });
