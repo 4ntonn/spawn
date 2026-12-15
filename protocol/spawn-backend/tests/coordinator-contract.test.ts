@@ -66,6 +66,19 @@ describe("plan output", () => {
   ])("rejects %s", (_name, value) => {
     expect(() => coordinatorPlanOutput(JSON.stringify(value), research())).toThrow();
   });
+  it("constrains depends_on entries to the step-id pattern in the advertised schema", () => {
+    type StepProps = { step_id: { pattern: string }; depends_on: { items: { pattern?: string } } };
+    const planSteps = (coordinatorPlanJsonSchema(research()) as unknown as {
+      properties: { steps: { items: { properties: StepProps } } };
+    }).properties.steps.items.properties;
+    expect(planSteps.depends_on.items.pattern).toBe(planSteps.step_id.pattern);
+    const decisionSteps = (coordinatorWorkDecisionJsonSchema(
+      coordinatorWorkDecisionContract("research", "1000", "100"),
+    ) as unknown as {
+      properties: { plan: { anyOf: [{ properties: { steps: { items: { properties: StepProps } } } }] } };
+    }).properties.plan.anyOf[0].properties.steps.items.properties;
+    expect(decisionSteps.depends_on.items.pattern).toBe(decisionSteps.step_id.pattern);
+  });
   it("accepts a step brief that cites a real lower-case hostname", () => {
     const cited = { ...plan, steps: [{ ...plan.steps[0], brief: "Cite S1 (https://asianamericanstudies.cornell.edu/about-us)." }, plan.steps[1]] };
     expect(coordinatorPlanOutput(JSON.stringify(cited), research())).toEqual(cited);

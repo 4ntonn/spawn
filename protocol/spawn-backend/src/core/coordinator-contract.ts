@@ -462,7 +462,7 @@ export function coordinatorPlanJsonSchema(
             depends_on: {
               type: "array",
               maxItems: contract.max_steps - 1,
-              items: { type: "string" },
+              items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,80}$" },
             },
           },
         },
