@@ -100,3 +100,23 @@ test('a capture with duplicate JSON keys cannot obtain an engineering delivery',
     () => reportBytes(duplicate, { ...draft, proposal: proposalFor(duplicate) }),
     /invalid_json/);
 });
+
+test('a BOM-prefixed capture or draft cannot obtain an engineering delivery', t => {
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const bomCapture = Buffer.concat([bom, capture]);
+  // The pinned checker (connectors/check-catalog.mjs) decodes with
+  // ignoreBOM: true and rejects these exact bytes as invalid_json, so a
+  // report bound to them could not be reproduced with the pinned program.
+  assert.throws(
+    () => reportBytes(bomCapture, { ...draft, proposal: proposalFor(bomCapture) }),
+    /invalid_json/);
+  const dir = mkdtempSync(join(tmpdir(), 'spawn-commission-bom-'));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const capturePath = join(dir, 'capture.json');
+  const draftPath = join(dir, 'draft.json');
+  writeFileSync(capturePath, capture);
+  writeFileSync(draftPath, Buffer.concat([bom, Buffer.from(JSON.stringify(draft))]));
+  const delivery = run('deliver', capturePath, draftPath);
+  assert.equal(delivery.status, 1);
+  assert.match(delivery.stderr, /invalid_json/);
+});

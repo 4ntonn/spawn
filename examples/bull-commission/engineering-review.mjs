@@ -31,7 +31,10 @@ const listing = {
 
 function parseJson(bytes) {
   try {
-    return parseManifestJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    // ignoreBOM: true matches the pinned checker CLI: a BOM is preserved and
+    // rejected as invalid_json instead of being silently stripped, so every
+    // accepted capture/draft can be reproduced with the pinned program.
+    return parseManifestJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
   } catch {
     throw new Error('invalid_json');
   }
