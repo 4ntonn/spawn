@@ -61,7 +61,11 @@ export const bridgePins = Object.freeze(Object.keys(chainPins).flatMap((a, i, al
 // Match the reviewed descriptor, not a substring such as 'ETH' or 'stable only'.
 // A text change is a review trigger, never a grant to execute a route.
 export function bridgeDescriptor(pair) {
-  const keys = pair.split(':');
+  // A bridge pair is unordered: 'robinhood:base' is the same route as
+  // 'base:robinhood', so canonicalize before the exact-pair checks below
+  // instead of describing the reversed spelling as a generic stable route.
+  const keys = pair.split(':').sort();
+  pair = keys.join(':');
   if (pair === 'base:robinhood') return 'USDC <-> USDG, ETH <-> ETH, mixed ETH <-> stable (Relay swap)';
   if (keys.includes('near')) return 'USDC <-> USDC/USDG, stablecoin only (NEAR Intents, a third-party bridge); no native-coin or swap routes';
   if (keys.includes('solana')) return 'stable only (USDC / USDG); no native-coin or swap routes in the planner';

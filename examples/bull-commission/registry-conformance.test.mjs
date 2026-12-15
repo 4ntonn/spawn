@@ -52,6 +52,15 @@ test('inventory is exhaustive for 24 blocks, 15 recipes, 13 bridge pairs and 90 
   assert.equal(result.local_funded_lifecycle, 'not_tested_by_this_check');
 });
 
+test('a bridge pair names the same descriptor in either order', () => {
+  for (const pair of bridgePins) {
+    const [a, b] = pair.split(':');
+    assert.equal(bridgeDescriptor(b + ':' + a), bridgeDescriptor(pair), pair);
+  }
+  assert.match(bridgeDescriptor('robinhood:base'), /mixed ETH/);
+  assert.match(bridgeDescriptor('elysium:arc'), /USDC and HYPE/);
+});
+
 test('a new registered token is not an executable token-family payment', () => {
   const f = fixture(); f.project.tokens.push({ symbol: 'FIXTURE' });
   assert.equal(checkRegistry(f).project_token_execution, 'not_qualified');
