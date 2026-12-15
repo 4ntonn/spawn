@@ -164,3 +164,39 @@ it("snapshots connection and result fields once and fails closed on mutating get
     qualifyCircleBullBaseBuyerSignature(recheckJournal, "order-1", "fund", revokeProxyOnReadConn, midFlightProxy.proxy, dummyRpc),
   ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
 });
+
+it("rejects Array-backed connection/authority/result and malformed journal/orderId/step/rpc with typed 409 DomainError", async () => {
+  const okAuthority: BullBaseBuyerAuthority = { allows: () => true };
+  const arrConn = Object.assign([], connectionWith()) as unknown as CircleBullBuyerConnection;
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", arrConn, okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE" && e.status === 409);
+
+  const arrAuth = Object.assign([], okAuthority) as unknown as BullBaseBuyerAuthority;
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", connectionWith(), arrAuth, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_WALLET_MANDATE_REQUIRED" && e.status === 409);
+
+  const arrResultConn = connectionWith({
+    readOriginal: async (requestId) =>
+      Object.assign([], { requestId, signedTransaction: "0x02deadbeef" }) as unknown as {
+        requestId: string;
+        signedTransaction: string;
+      },
+  });
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", arrResultConn, okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_ORIGINAL_SIGNATURE_PENDING" && e.status === 409);
+
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(null as never, "order-1", "fund", connectionWith(), okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED" && e.status === 409);
+
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", {} as never, connectionWith(), okAuthority, dummyRpc),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED" && e.status === 409);
+
+  await expect(
+    qualifyCircleBullBaseBuyerSignature(dummyJournal, "order-1", "fund", connectionWith(), okAuthority, null as never),
+  ).rejects.toSatisfy((e: unknown) => e instanceof DomainError && e.code === "BULL_CIRCLE_UNEXPECTED_RPC" && e.status === 409);
+});

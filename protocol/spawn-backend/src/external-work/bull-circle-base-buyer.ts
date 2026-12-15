@@ -5,6 +5,7 @@ import type {
 } from "./bull-base-buyer-wallet";
 import type { BullBaseRpc } from "./bull-base-funding";
 import type { BullBuyerStep } from "./bull-base-signed";
+import { idSchema } from "./contracts";
 
 /** A trusted host's enrolled wallet and credential, never a buyer-supplied capability claim. */
 export type CircleBullBuyerConnection =
@@ -30,6 +31,15 @@ export type CircleBullBuyerSignatureResult = {
   transactionHash: string;
   source: "verified_circle_result" | "existing_journal";
 };
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function ownData(obj: object, key: string, code: string): unknown {
   let desc: PropertyDescriptor | undefined;
   try {
@@ -62,7 +72,12 @@ export async function qualifyCircleBullBaseBuyerSignature(
   authority: BullBaseBuyerAuthority,
   rpc: BullBaseRpc,
 ): Promise<CircleBullBuyerSignatureResult> {
-  assert(connection !== null && typeof connection === "object", "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE", 409);
+  assert(isPlainRecord(journal), "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED", 409);
+  const journalSign = readMethod(journal, "sign", "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
+  assert(typeof orderId === "string" && idSchema.safeParse(orderId).success, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED", 409);
+  assert(step === "approve" || step === "fund", "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED", 409);
+  assert(typeof rpc === "function", "BULL_CIRCLE_UNEXPECTED_RPC", 409);
+  assert(isPlainRecord(connection), "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE", 409);
   assert(
     ownData(connection, "product", "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE") === "user-controlled",
     "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE",
@@ -87,7 +102,7 @@ export async function qualifyCircleBullBaseBuyerSignature(
     "readOriginal",
     "BULL_CIRCLE_RAW_SIGNING_UNAVAILABLE",
   );
-  assert(authority !== null && typeof authority === "object", "BULL_WALLET_MANDATE_REQUIRED", 409);
+  assert(isPlainRecord(authority), "BULL_WALLET_MANDATE_REQUIRED", 409);
   readMethod(authority, "allows", "BULL_WALLET_MANDATE_REQUIRED");
   const payer = rawAddress.toLowerCase();
   let readOriginal: Extract<CircleBullBuyerConnection, { product: "user-controlled" }>["readOriginal"];
@@ -109,7 +124,7 @@ export async function qualifyCircleBullBaseBuyerSignature(
   };
 
   let verifiedCircleResult = false;
-  const transactionHash = await journal.sign(orderId, step, {
+  const transactionHash = await journalSign.call(journal, orderId, step, {
     allows,
     async signOnly(request) {
       assert(allows(request), "BULL_WALLET_MANDATE_REQUIRED", 409);
@@ -118,7 +133,7 @@ export async function qualifyCircleBullBaseBuyerSignature(
         walletAddress: payer,
         rawTransaction: request.unsigned_transaction,
       }));
-      assert(result !== null && typeof result === "object", "BULL_CIRCLE_ORIGINAL_SIGNATURE_PENDING", 409);
+      assert(isPlainRecord(result), "BULL_CIRCLE_ORIGINAL_SIGNATURE_PENDING", 409);
       const resultRequestId = ownData(result, "requestId", "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED");
       assert(resultRequestId === request.request_id, "BULL_ORIGINAL_WALLET_REQUEST_REQUIRED", 409);
       const signedTransaction = ownData(result, "signedTransaction", "BULL_CIRCLE_SIGNED_TRANSACTION_REQUIRED");
