@@ -161,12 +161,21 @@ function table(sql: SqlLike, name: string) {
 }
 function policy(sql: SqlLike, roomId: string, scope: string) {
   if (!table(sql, "capability_admission")) return;
-  return rows<{ generation: number; pin: string | null }>(
+  const row = rows<{ generation: number; pin: string | null }>(
     sql,
     "SELECT generation,pin FROM capability_admission WHERE room=? AND scope=?",
     roomId,
     scope,
   )[0];
+  if (!row) return undefined;
+  assert(
+    Number.isSafeInteger(row.generation) &&
+      row.generation >= 1 &&
+      (row.pin === null || digest.safeParse(row.pin).success),
+    "CAPABILITY_ADMISSION_CORRUPT",
+    500,
+  );
+  return row;
 }
 function admitted(sql: SqlLike, target: ReceiverPin) {
   const row = policy(sql, target.room_id, target.scope);
