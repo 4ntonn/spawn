@@ -13,14 +13,18 @@ import { nativeWorkRequirementAnalysis, workDecisionCapabilities } from "./nativ
  * Published as part of SPAWN's open agent code.
  */
 // The existing RoomStore roles, with no workflow-specific role enum.
-export const rolesByKind: Record<RoomKind, readonly RoomRoleName[]> = {
-  trading: [],
-  coding: ["builder", "reviewer"],
-  research: ["researcher", "synthesizer"],
-  art: ["artist"],
-  video: ["director", "editor"],
-  live_avatar: ["presenter"],
-};
+// Frozen: allowedRoles hands these arrays to callers (including as a JSON
+// schema enum), so a caller mutating one must not rewrite which roles every
+// later room of that kind may use.
+export const rolesByKind: Record<RoomKind, readonly RoomRoleName[]> =
+  Object.freeze({
+    trading: Object.freeze([]),
+    coding: Object.freeze(["builder", "reviewer"] as const),
+    research: Object.freeze(["researcher", "synthesizer"] as const),
+    art: Object.freeze(["artist"] as const),
+    video: Object.freeze(["director", "editor"] as const),
+    live_avatar: Object.freeze(["presenter"] as const),
+  });
 export const maxSteps = Math.min(
   3,
   Math.floor((LIMITS.calls - 1) / 2),

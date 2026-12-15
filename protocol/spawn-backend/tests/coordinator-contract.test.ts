@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowedRoles,
   coordinatorPlanJsonSchema,
   coordinatorPlanOutput,
   coordinatorPlanningContract,
@@ -29,6 +30,15 @@ const plan = {
     { step_id: "write", brief: "Synthesize.", specialist_key: "s", depends_on: ["find"] },
   ],
 };
+
+describe("allowed roles", () => {
+  it("cannot be rewritten through the returned array", () => {
+    const roles = allowedRoles("research");
+    expect(roles).toEqual(["researcher", "synthesizer"]);
+    expect(() => (roles as string[]).push("builder")).toThrow();
+    expect(allowedRoles("research")).toEqual(["researcher", "synthesizer"]);
+  });
+});
 
 describe("plan budget", () => {
   it("allows one planning call plus one execution and one review per step", () => {
