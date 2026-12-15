@@ -118,6 +118,10 @@ describe("Bull Solana archived principal movement candidates",()=>{
     };
     await expect(read(input,rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
   });
+  it.each(["abc","1.25","18446744073709551616"])("refuses a malformed or out-of-u64 amount_micro %s as a typed mismatch, not a raw BigInt SyntaxError",async(amount_micro)=>{
+    const a=fixture(),b=fixture();
+    await expect(read({...input,amount_micro},a.rpc,b.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});
+  });
   it("refuses one RPC function masquerading as two independent observations",async()=>{
     const a=fixture();
     await expect(read(input,a.rpc,a.rpc)).rejects.toMatchObject({code:"BULL_SOLANA_ARCHIVE_EVIDENCE_MISMATCH"});

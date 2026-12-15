@@ -223,8 +223,12 @@ export async function readBullSolanaHistoricalPair(
 // https://github.com/solana-program/token/blob/main/interface/src/instruction.rs
 const splToken="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const mint=bullHireChains.solana.token;
-const u64=z.string().regex(/^(0|[1-9][0-9]{0,19})$/)
-  .refine(v=>BigInt(v)<=(1n<<64n)-1n);
+const u64Text=/^(0|[1-9][0-9]{0,19})$/;
+// Zod runs this refine even after the regex failed; never hand BigInt
+// non-digits, or a malformed amount leaks a raw SyntaxError instead of
+// the typed archive-mismatch refusal.
+const u64=z.string().regex(u64Text)
+  .refine(v=>!u64Text.test(v)||BigInt(v)<=(1n<<64n)-1n);
 const principalInput=z.object({
   agreement_account:key,original_signature:sig,candidate_signature:sig,
   payer_token_account:key,payer_owner:key,
