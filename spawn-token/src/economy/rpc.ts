@@ -6,7 +6,15 @@ import type {EconomyReceiptRpc,InstructionDto} from './types.js';
 const CONFIRMATION_STATUSES=new Set(['processed','confirmed','finalized']);
 function safe(value:number):Lamports{requireCondition(Number.isSafeInteger(value)&&value>=0,'UNSAFE_RPC_LAMPORT_AMOUNT');return String(value) as Lamports;}
 function safeSlot(value:unknown,code:string):number{requireCondition(typeof value==='number'&&Number.isSafeInteger(value)&&value>=0,code);return value;}
-function decodeInnerData(value:unknown):string{requireCondition(typeof value==='string','MALFORMED_INNER_INSTRUCTION_DATA');try{return Buffer.from(bs58.decode(value)).toString('base64');}catch{throw new LaunchError('MALFORMED_INNER_INSTRUCTION_DATA');}}
+// bs58 decoding is quadratic in input length, so cap before decoding like
+// the signature readers do: a 60,000-character inner-data string took ~36s
+// to decode locally before being refused. Inner data in a fee-distribution
+// transaction is a transfer or a pump event (a few hundred bytes; a whole
+// Solana transaction is at most 1,232 wire bytes, under 1,700 base58
+// characters), so 4,096 characters leaves wide headroom while bounding the
+// decode a hostile or corrupted RPC response can force.
+const MAX_INNER_DATA_BASE58_LENGTH=4096;
+function decodeInnerData(value:unknown):string{requireCondition(typeof value==='string'&&value.length<=MAX_INNER_DATA_BASE58_LENGTH,'MALFORMED_INNER_INSTRUCTION_DATA');try{return Buffer.from(bs58.decode(value)).toString('base64');}catch{throw new LaunchError('MALFORMED_INNER_INSTRUCTION_DATA');}}
 // instanceof Uint8Array fails for a Uint8Array from another realm, and
 // Uint8Array.from() invokes user-defined [Symbol.iterator] on subclasses;
 // snapshot through %TypedArray% intrinsic slots inside try/catch so revoked
