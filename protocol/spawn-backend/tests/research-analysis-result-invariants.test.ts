@@ -120,4 +120,28 @@ describe("researchExperimentRecord analysis result invariants (schema alone)", (
       "RESEARCH_UNCERTAINTY_INTERVAL",
     );
   });
+
+  it("rejects a reversed uncertainty interval with the same typed code", () => {
+    const record = fixture();
+    record.analyses[0]!.estimate = 0.3;
+    record.analyses[0]!.uncertainty = {
+      kind: "interval",
+      lower: 0.5,
+      upper: 0.1,
+      level: 0.95,
+    };
+
+    const parsed = researchExperimentRecord.safeParse(record);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues).toContainEqual(
+        expect.objectContaining({
+          params: { researchDomainCode: "RESEARCH_UNCERTAINTY_INTERVAL" },
+        }),
+      );
+    }
+    expect(() => validateResearchExperimentRecord(record)).toThrow(
+      "RESEARCH_UNCERTAINTY_INTERVAL",
+    );
+  });
 });

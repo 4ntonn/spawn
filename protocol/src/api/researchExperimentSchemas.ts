@@ -597,6 +597,7 @@ const analysis = z.object({
       .refine((u) => u.lower <= u.upper, {
         message: "Uncertainty interval lower bound must not exceed upper bound",
         path: ["lower"],
+        params: { researchDomainCode: "RESEARCH_UNCERTAINTY_INTERVAL" },
       }),
     z.object({ kind: z.literal("not_estimated"), reason: text }).strict(),
   ]),
