@@ -5,7 +5,9 @@ import { boundedBytes, isJsonMediaType } from "./request-body";
 
 const origin = "https://www.bull.family";
 const key = z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/);
-const label = z.string().regex(/^[A-Za-z0-9 ._-]{1,64}$/);
+const label = z
+  .string()
+  .regex(/^(?=.{1,64}$)[A-Za-z0-9 ._-]*[A-Za-z0-9][A-Za-z0-9 ._-]*$/);
 // A cross-chain assets description of only blank rendering names no
 // asset a bridge pair carries, and trim() alone lets it through.
 const BLANK_RENDERING =
