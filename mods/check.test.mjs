@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Kaithi gap U+110CE-U+110CF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{110ce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kaithi gap U+110CE-U+110CF")));
+});
