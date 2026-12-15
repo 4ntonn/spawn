@@ -39,7 +39,7 @@ function store() {
     try { const result = fn(); db.exec("COMMIT"); return result; }
     catch (error) { db.exec("ROLLBACK"); throw error; }
   };
-  return { atomic, knowledge: new ContentWorkflowRecords(sql, scope) };
+  return { atomic, db, knowledge: new ContentWorkflowRecords(sql, scope) };
 }
 // The same synthetic workflow and evaluation as content-continuation-local.test.ts.
 function library(workflowId = "procedure") {
@@ -80,6 +80,19 @@ describe("ContentWorkflowRecords replay of an existing ID", () => {
     expect(local.knowledge.get(room, "procedure")).toEqual(entry);
     expect(local.knowledge.evaluations(room, "procedure")).toEqual([passing]);
     expect(local.knowledge.evaluations(room, "other-procedure")).toEqual([]);
+  });
+
+  it("refuses a replay whose stored body no longer hashes to its body_hash", () => {
+    const corrupt = expect.objectContaining({ code: "CONTENT_WORKFLOW_RECORD_CORRUPT", status: 500 });
+    const workflowStore = store(), { entry } = library();
+    workflowStore.atomic(() => workflowStore.knowledge.add(entry));
+    workflowStore.db.exec("UPDATE content_workflow_records SET body='{}' WHERE kind='workflow'");
+    expect(() => workflowStore.atomic(() => workflowStore.knowledge.add(structuredClone(entry)))).toThrowError(corrupt);
+
+    const evaluationStore = store(), { entry: entry2, evaluation } = library(), passing = evaluation();
+    evaluationStore.atomic(() => { evaluationStore.knowledge.add(entry2); evaluationStore.knowledge.addEvaluation(passing); });
+    evaluationStore.db.exec("UPDATE content_workflow_records SET body='{}' WHERE kind='evaluation'");
+    expect(() => evaluationStore.atomic(() => evaluationStore.knowledge.addEvaluation(structuredClone(passing)))).toThrowError(corrupt);
   });
 
   it("answers an identical replay even when the library is full", () => {

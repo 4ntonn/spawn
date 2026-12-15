@@ -250,6 +250,22 @@ export class ContentWorkflowRecords {
       "CONTENT_WORKFLOW_RECORD_CONFLICT",
       409,
     );
+    // A replay is only the stored record if its body still hashes to the
+    // claimed body_hash, the same integrity decode() enforces on reads.
+    // Trusting the column alone would answer success for a corrupted row
+    // that get/list then refuse as corrupt.
+    assert(
+      typeof stored.body === "string" &&
+        bytes(stored.body) <= CONTENT_WORKFLOW_LIMITS.recordBytes,
+      ...CORRUPT,
+    );
+    let storedValue: unknown;
+    try {
+      storedValue = JSON.parse(stored.body);
+    } catch {
+      assert(false, ...CORRUPT);
+    }
+    assert(hash(storedValue) === bodyHash, ...CORRUPT);
     return true;
   }
 
