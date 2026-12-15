@@ -47,6 +47,40 @@ function ownResolutionField(obj:object,key:"scope"|"observedBlock"):unknown {
   check(desc&&desc.enumerable&&"value" in desc);
   return desc.value;
 }
+function isPlainObject(value:unknown):value is Record<string,unknown> {
+  try {return value!==null&&typeof value==="object"&&!Array.isArray(value);}
+  catch {return false;}
+}
+function parseOrderSlot(orderId:unknown,slot:unknown):{orderId:string;slot:BaseValiditySlot} {
+  let parsedOrder:ReturnType<typeof idSchema.safeParse>;
+  let parsedSlot:ReturnType<typeof slots.safeParse>;
+  try {
+    parsedOrder=idSchema.safeParse(orderId);
+    parsedSlot=slots.safeParse(slot);
+  } catch {throw new DomainError("BULL_BASE_ORIGINAL_VALIDITY_REQUIRED",409);}
+  check(parsedOrder.success&&parsedSlot.success,"BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+  return {orderId:parsedOrder.data,slot:parsedSlot.data};
+}
+function snapshotWindow(window:unknown):Window {
+  check(isPlainObject(window),"BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+  let firstDesc:PropertyDescriptor|undefined,lastDesc:PropertyDescriptor|undefined;
+  try {
+    firstDesc=Object.getOwnPropertyDescriptor(window,"firstBlock");
+    lastDesc=Object.getOwnPropertyDescriptor(window,"lastBlock");
+  } catch {throw new DomainError("BULL_BASE_ORIGINAL_VALIDITY_REQUIRED",409);}
+  check(firstDesc&&firstDesc.enumerable&&"value" in firstDesc&&
+    lastDesc&&lastDesc.enumerable&&"value" in lastDesc&&
+    typeof firstDesc.value==="number"&&Number.isSafeInteger(firstDesc.value)&&firstDesc.value>=0&&
+    typeof lastDesc.value==="number"&&Number.isSafeInteger(lastDesc.value)&&lastDesc.value>=0,
+    "BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+  return {firstBlock:firstDesc.value,lastBlock:lastDesc.value};
+}
+function snapshotPool(pool:unknown):BaseBullPoolGuardObservation|null {
+  if(pool===undefined)return null;
+  check(isPlainObject(pool),"BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+  try {return JSON.parse(JSON.stringify(pool)) as BaseBullPoolGuardObservation;}
+  catch {throw new DomainError("BULL_BASE_ORIGINAL_VALIDITY_REQUIRED",409);}
+}
 function normalizeSignature(candidate:Candidate,raw:string) {
   verifyBaseValidityAuthorization(candidate.transaction_hash,candidate.sender,candidate.predicates,raw);
   return Signature.from(raw).serialized;
@@ -92,7 +126,8 @@ export class BaseBullValidityJournal<Subject> {
     return {entry:original.entry,candidate:prepareBaseBullValidityCandidate(original.entry,original.raw,window,pool??undefined)};
   }
   private read(orderId:string,slot:BaseValiditySlot) {
-    const row=rows<Row>(this.sql,"SELECT * FROM bull_base_validity_journal_v1 WHERE order_id=? AND slot=?",orderId,slot)[0];
+    const key=parseOrderSlot(orderId,slot);
+    const row=rows<Row>(this.sql,"SELECT * FROM bull_base_validity_journal_v1 WHERE order_id=? AND slot=?",key.orderId,key.slot)[0];
     if(!row)return null;
     try {
       const pin=JSON.parse(row.pin) as Pin;
@@ -201,6 +236,10 @@ export class BaseBullValidityJournal<Subject> {
       this.ownerMatches(auth.scope,order,slot),"BULL_BASE_VALIDITY_STALE");
   }
   private summary(saved:{row:Row;pin:Pin},observedBlock?:number) {
+    if(observedBlock!==undefined) {
+      check(typeof observedBlock==="number"&&Number.isSafeInteger(observedBlock)&&observedBlock>=0,
+        "BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+    }
     const {row,pin}=saved,c=pin.candidate;
     const expired=pin.scope.expiresAtMs<=this.nowMs()||(observedBlock!==undefined&&observedBlock>pin.window.lastBlock);
     return {requestId:c.request_id,transactionHash:c.transaction_hash,candidateDigest:c.candidate_digest,
@@ -212,8 +251,9 @@ export class BaseBullValidityJournal<Subject> {
   /** Only a trusted verified pool observation may be supplied; never accept
    * caller-defined storage, predicate, window, grant or candidate bodies. */
   reserve(subject:Subject,orderId:string,slot:BaseValiditySlot,window:Window,pool?:BaseBullPoolGuardObservation) {
-    const fixedWindow={...window},fixedPool=pool?JSON.parse(JSON.stringify(pool)) as BaseBullPoolGuardObservation:null;
-    const auth=this.authorize(subject,orderId,slot,fixedWindow,fixedPool);
+    const key=parseOrderSlot(orderId,slot);
+    const fixedWindow=snapshotWindow(window),fixedPool=snapshotPool(pool);
+    const auth=this.authorize(subject,key.orderId,key.slot,fixedWindow,fixedPool);
     return this.atomic(()=>{
       this.fresh(orderId,slot,fixedWindow,fixedPool,auth);
       const old=this.read(orderId,slot);
@@ -273,6 +313,10 @@ export class BaseBullValidityJournal<Subject> {
    * No authorization material or raw signed bytes is returned. Never use
    * status to infer no-effect or that the current grant is still active. */
   status(orderId:string,slot:BaseValiditySlot,observedBlock?:number) {
+    if(observedBlock!==undefined) {
+      check(typeof observedBlock==="number"&&Number.isSafeInteger(observedBlock)&&observedBlock>=0,
+        "BULL_BASE_ORIGINAL_VALIDITY_REQUIRED");
+    }
     const saved=this.read(orderId,slot);
     return saved?this.summary(saved,observedBlock):null;
   }
