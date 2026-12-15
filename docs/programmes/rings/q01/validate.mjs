@@ -130,6 +130,12 @@ export function validateProjection(data, { requireReconciled = false } = {}) {
       unique(pr.files, `${repository.repository}#${pr.number} changed files`);
     }
   }
+  // Each tracker names its own repository's issue, like a unit's canonical
+  // issue URL below: the schema pattern allows either repository and an
+  // issues/pull/blob path, so the core and rings trackers could swap
+  // repositories, or point at a blob or pull request, and still validate.
+  check(/^https:\/\/github\.com\/Spawn-Backrooms\/spawn\/issues\/[1-9]\d*$/.test(data.trackers.core), 'trackers.core: canonical tracker repository mismatch');
+  check(/^https:\/\/github\.com\/Spawn-Backrooms\/backroom-rings\/issues\/[1-9]\d*$/.test(data.trackers.rings), 'trackers.rings: canonical tracker repository mismatch');
   unique(data.source_refs.map((source) => source.id), 'source references');
   check(data.source_refs.some((source) => source.id === data.room_kinds.source_ref), 'room kinds: unknown source reference');
   unique(data.room_kinds.declared, 'room kinds');

@@ -59,6 +59,21 @@ test('cross-repository substitution rejects the canonical target', () => {
   rejects(data, /canonical issue repository mismatch/);
 });
 
+test('the core and rings trackers cannot swap repositories or point at a non-issue', () => {
+  const swapped = copy();
+  [swapped.trackers.core, swapped.trackers.rings] = [swapped.trackers.rings, swapped.trackers.core];
+  rejects(swapped, /trackers\.core: canonical tracker repository mismatch/);
+  rejects(swapped, /trackers\.rings: canonical tracker repository mismatch/);
+
+  const blob = copy();
+  blob.trackers.core = 'https://github.com/Spawn-Backrooms/spawn/blob/main/README.md';
+  rejects(blob, /trackers\.core: canonical tracker repository mismatch/);
+
+  const pull = copy();
+  pull.trackers.rings = 'https://github.com/Spawn-Backrooms/backroom-rings/pull/5';
+  rejects(pull, /trackers\.rings: canonical tracker repository mismatch/);
+});
+
 test('a qualification gate cannot become a circular implementation prerequisite', () => {
   const data = copy(); data.units.find((unit) => unit.id === 'Q01').depends_on.push('O07');
   rejects(data, /dependency cycle/);
