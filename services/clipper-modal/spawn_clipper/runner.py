@@ -359,7 +359,7 @@ def _transcript(raw: object, duration_ms: int) -> dict:
     # otherwise blank-rendering) label displays as nothing in the v1
     # suggestion document, so it takes the same "unknown" fallback as
     # an empty label, matching the v2 language guard in transcript.py.
-    language = str(payload.get("language") or "unknown").strip()[:32]
+    language = truncate_caption_text(str(payload.get("language") or "unknown").strip(), 32)
     if not language or not has_visible_text(language) or _refused_language_label(language):
         language = "unknown"
     return {"language": language, "segments": segments[:512]}
