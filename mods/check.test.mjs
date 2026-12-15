@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Garay gap U+10D66-U+10D68", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10d66}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Garay gap U+10D66-U+10D68")));
+});
