@@ -359,7 +359,7 @@ describe("conversation negotiation conformance", () => {
     const { store, conv } = openHost();
     try {
       // Labels are single-line display strings shown to the counterparty.
-      for (const label of [" ", "‌", "Room A‮", "AB", "A​B"]) {
+      for (const label of [" ", "‌", "Room A‮", "AB", "A​B", "A\u2028B", "A\u2029B"]) {
         expect(errorOf(() => conv.registerTarget({ target_ref: "room-x", visibility: "public", label }, sa))).toBe("CONVERSATION_INVALID");
       }
       // A joiner inside visible text is ordinary script shaping, not spoofing.
