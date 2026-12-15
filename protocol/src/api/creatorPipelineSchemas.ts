@@ -186,7 +186,20 @@ export const creatorGenerationNode = z
     // Optional for historical v1 definitions. Never default this into stored hashes.
     input_mode: z.enum(["text", "first_frame"]).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((node, ctx) => {
+    if (
+      node.input_mode !== undefined &&
+      (node.input_mode === "first_frame") !==
+        (node.reference_artifact_id !== null)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["input_mode"],
+        message:
+          "input_mode must be first_frame exactly when a reference artifact is set",
+      });
+  });
 export type CreatorGenerationNode = z.infer<typeof creatorGenerationNode>;
 /** Derive legacy display behavior without mutating its immutable definition. */
 export function creatorGenerationInputMode(node: CreatorGenerationNode) {
