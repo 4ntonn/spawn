@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Zanabazar Square tail", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{11a48}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Zanabazar Square tail")));
+});
