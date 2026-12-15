@@ -1,7 +1,7 @@
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
-import { assert } from "../common";
+import { assert, DomainError } from "../common";
 
 /**
  * Empirical Base bull-agreement v2 prepare commitment, reproduced on
@@ -24,7 +24,13 @@ const fields=z.object({
 /** Match only the observed profile; the amount, payer, asset, arbiter,
  * chain, expiry and dispute bounds must be checked by the lock observer. */
 export function bullX402ObservedCommitment(input:unknown):string {
-  const parsed=fields.safeParse(input);
+  let parsed: ReturnType<typeof fields.safeParse>;
+  try {
+    parsed=fields.safeParse(input);
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    throw new DomainError("BULL_X402_COMMITMENT_INPUT_INVALID",422);
+  }
   assert(parsed.success,"BULL_X402_COMMITMENT_INPUT_INVALID",422);
   const {payTo,nonce,resource}=parsed.data;
   return "0x"+bytesToHex(keccak_256(
