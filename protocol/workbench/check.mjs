@@ -17,6 +17,10 @@ if (seen.has('--direct') && seen.has('--all')) throw Error(usage);
 if (seen.has('--verify-upstream')) {
   const pins=JSON.parse(readFileSync(new URL('./upstream-pins.json',import.meta.url),'utf8'));
   const selected=seen.has('--all')?{...pins.files,...pins.fullFiles}:pins.files;
+  // The documented profiles pin exactly 7 (--direct/default) or 19 (--all)
+  // blobs, and bundle.mjs refuses any other inventory size. Verifying only
+  // the entries that happen to remain would silently downgrade the check.
+  if(Object.keys(selected).length!==(seen.has('--all')?19:7))throw Error('Incomplete upstream inventory');
   for(const [path,expected] of Object.entries(selected)){
     const target=resolve(root,path);
     const actualPath=realpathSync(target);
