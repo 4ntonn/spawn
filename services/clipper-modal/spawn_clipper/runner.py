@@ -482,6 +482,7 @@ def _from_shorts(shorts: list, transcript: dict, job: dict, frame: dict | None) 
                 for candidate in (short.get("title"), short.get("hook"))
                 if isinstance(candidate, str)
                 and has_visible_text(candidate.strip()[:120])
+                and not _refused_transcript_text(candidate.strip()[:120])
             ),
             None,
         )
