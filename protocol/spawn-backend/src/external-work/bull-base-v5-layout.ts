@@ -36,22 +36,90 @@ const evidence = {
  * submission qualification. Do not substitute another deployment. */
 export function baseBullV5LayoutEvidence() { return structuredClone(evidence); }
 export const BULL_BASE_V5_LAYOUT_REF = hash(evidence);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function snapshotPlain(value: unknown): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const desc = Object.getOwnPropertyDescriptor(value, i);
+      if (!desc || !("value" in desc)) throw new Error("INVALID_ARRAY_ELEMENT");
+      out.push(snapshotPlain(desc.value));
+    }
+    return out;
+  }
+  if (!isRecord(value)) throw new Error("INVALID_VALUE");
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc || desc.enumerable !== true || !("value" in desc)) {
+      throw new Error("INVALID_DESCRIPTOR");
+    }
+    out[key] = snapshotPlain(desc.value);
+  }
+  return out;
+}
+
 export function baseBullV5PoolLayoutAuthority(): BaseBullPoolLayoutAuthority {
   return {
     verify(order, request) {
-      const t=order.terms,credit=order.deferred_credit;
-      const {request_id,...body}=request;
-      if(t.chain!=="base"||t.chain_id!==8453||t.contract!==evidence.address||t.token!==bullHireChains.base.token||
-        order.order_digest!==hash(t)||hash(body)!==request_id||request.order_id!==t.order_id||
-        request.order_digest!==order.order_digest||request.schema!=="spawn.bull-base-credit-wallet-request.v1"||
-        !credit||hash(credit)!==request.credit_digest||credit.receipt.contract!==t.contract||
-        request.sender!==credit.receipt.recipient||request.destination!==request.sender||
-        request.token!==t.token||request.amount_micro!==t.amount_micro||
-        request.settlement_transaction_hash!==credit.receipt.transaction_hash||request.funding_transaction_hash!==order.funding_tx||
-        request.agreement_id!==order.lock?.agreement_id||order.status!=="settlement_intent"||
-        order.settlement_check!=="credit_unclaimed"||order.terminal)return null;
-      return {contract:evidence.address,runtimeCodeHash:evidence.runtimeCodeHash,owedMappingRoot:evidence.owedRoot,
-        layoutRef:BULL_BASE_V5_LAYOUT_REF,assetThenBeneficiary:true,onlyBeneficiaryCanDecrease:true,immutableCode:true};
+      try {
+        const snapOrder = snapshotPlain(order);
+        const snapRequest = snapshotPlain(request);
+        if (!isRecord(snapOrder) || !isRecord(snapRequest)) return null;
+        const t = snapOrder.terms;
+        const credit = snapOrder.deferred_credit;
+        if (!isRecord(t) || !isRecord(credit) || !isRecord(credit.receipt)) return null;
+        const lock = isRecord(snapOrder.lock) ? snapOrder.lock : null;
+        const { request_id, ...body } = snapRequest;
+        if (
+          t.chain !== "base" ||
+          t.chain_id !== 8453 ||
+          t.contract !== evidence.address ||
+          t.token !== bullHireChains.base.token ||
+          snapOrder.order_digest !== hash(t) ||
+          hash(body) !== request_id ||
+          body.order_id !== t.order_id ||
+          body.order_digest !== snapOrder.order_digest ||
+          body.schema !== "spawn.bull-base-credit-wallet-request.v1" ||
+          hash(credit) !== body.credit_digest ||
+          credit.receipt.contract !== t.contract ||
+          body.sender !== credit.receipt.recipient ||
+          body.destination !== body.sender ||
+          body.token !== t.token ||
+          body.amount_micro !== t.amount_micro ||
+          body.settlement_transaction_hash !== credit.receipt.transaction_hash ||
+          body.funding_transaction_hash !== snapOrder.funding_tx ||
+          body.agreement_id !== lock?.agreement_id ||
+          snapOrder.status !== "settlement_intent" ||
+          snapOrder.settlement_check !== "credit_unclaimed" ||
+          Boolean(snapOrder.terminal)
+        ) {
+          return null;
+        }
+        return {
+          contract: evidence.address,
+          runtimeCodeHash: evidence.runtimeCodeHash,
+          owedMappingRoot: evidence.owedRoot,
+          layoutRef: BULL_BASE_V5_LAYOUT_REF,
+          assetThenBeneficiary: true,
+          onlyBeneficiaryCanDecrease: true,
+          immutableCode: true,
+        };
+      } catch {
+        return null;
+      }
     },
   };
 }
