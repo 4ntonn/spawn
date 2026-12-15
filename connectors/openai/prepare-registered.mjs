@@ -163,11 +163,24 @@ function isCliEntry(entryArg = process.argv[1]) {
   if (typeof import.meta.main === "boolean" && import.meta.main) return true;
   if (!entryArg || process.execArgv.some((arg) => /^(?:-[ep]+|--eval|--print)(?:=|$)/.test(arg))) return false;
   // A --entry-url entry arrives as a file: URL, not a filesystem path.
+  // fileURLToPath drops the query/hash, but a suffixed instance
+  // (prepare-registered.mjs?v=2) is a different module from the plain entry
+  // instance, so compare suffixes too or both instances run the CLI body
+  // and the second fails with EEXIST after the first packaged successfully.
+  // Node drops empty delimiters, so a bare "?" or "#" still matches the
+  // plain module. Mirrors isCliEntry in connectors/check-connector.mjs.
+  const moduleUrl = new URL(import.meta.url);
   let entryPath = entryArg;
+  let entrySuffix = "";
   if (entryPath.startsWith("file:")) {
-    try { entryPath = fileURLToPath(entryPath); } catch { return false; }
+    try {
+      const url = new URL(entryPath);
+      entrySuffix = url.search + url.hash;
+      entryPath = fileURLToPath(url);
+    } catch { return false; }
   }
-  const self = fileURLToPath(import.meta.url);
+  if (moduleUrl.search + moduleUrl.hash !== entrySuffix) return false;
+  const self = fileURLToPath(moduleUrl);
   const entry = resolve(entryPath);
   try {
     return realpathSync(self) === realpathSync(entry);

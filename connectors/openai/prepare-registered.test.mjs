@@ -194,3 +194,31 @@ test("CLI does not run when imported by an inline caller, but still runs preload
   // --entry-url prints an ExperimentalWarning to stderr before the usage.
   assert.match(entryUrl.stderr, /(^|\n)Usage: node connectors\/openai\/prepare-registered\.mjs /);
 });
+
+test("CLI runs once when a suffixed instance is preloaded alongside the plain entry", async () => {
+  // A suffixed instance (prepare-registered.mjs?v=2) is a different module
+  // from the plain entry instance; without a suffix comparison both ran the
+  // CLI body, so the second run failed EEXIST and the process exited 1
+  // even though packaging had succeeded.
+  const script = join(HERE, "prepare-registered.mjs");
+  const dir = await mkdtemp(join(tmpdir(), "spawn-prepare-suffixed-"));
+  try {
+    const out = join(dir, "packaged");
+    const result = spawnSync(
+      process.execPath,
+      ["--import", `${pathToFileURL(script).href}?v=2`, script, DISPLAYED, out],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.deepEqual(JSON.parse(result.stdout), {
+      status: "packaged_not_installed",
+      format: "codex-compatibility",
+      installed: false,
+    });
+    const mapping = JSON.parse(await readFile(join(out, ".app.json"), "utf8"));
+    assert.deepEqual(mapping, { apps: { spawn: { id: BARE } } });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
