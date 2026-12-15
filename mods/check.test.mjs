@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Mende Kikakui tail", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1e8d7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mende Kikakui tail")));
+});
