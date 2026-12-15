@@ -2336,3 +2336,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned post-Yezidi gap U+10EC8-U+10ECF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10ec8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned post-Yezidi gap U+10EC8-U+10ECF")));
+});
