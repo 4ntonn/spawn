@@ -638,6 +638,8 @@ def truncate_caption_text(text: str, limit: int = MAX_CAPTION_TEXT) -> str:
     the character that would cross the limit, so a surrogate pair is
     never split.
     """
+    while text and not has_visible_text(text[0]):
+        text = text[1:]
     units = 0
     for index, char in enumerate(text):
         units += 2 if ord(char) > 0xFFFF else 1
