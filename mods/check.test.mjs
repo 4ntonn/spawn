@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Chess Symbols gap U+1FA58-U+1FA5F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fa58}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Chess Symbols gap U+1FA58-U+1FA5F")));
+});
