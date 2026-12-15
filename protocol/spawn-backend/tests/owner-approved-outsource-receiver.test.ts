@@ -103,3 +103,14 @@ it("matches receiver pin to the native quote and preserves lease differences acr
   expect(next.receiver.lease_generation).toBe(2);
   expect(next.receiver).not.toEqual(receipt.receiver);
 });
+
+it("snapshots the selected route capabilities instead of aliasing the candidate row", () => {
+  const rows = [
+    { ...current.routes[0], capabilities: [...current.routes[0].capabilities] },
+  ];
+  const got = buildOutsourceReceiver(query, rows, [registration], executor, 1);
+  rows[0].capabilities.push("art.pixel_grid" as never);
+  expect(got.routes[0].capabilities).toEqual([request.capability]);
+  got.routes[0].capabilities.push("video.render" as never);
+  expect(rows[0].capabilities).toEqual([request.capability, "art.pixel_grid"]);
+});

@@ -85,7 +85,10 @@ export function buildOutsourceReceiver(
       accepts_requests: true,
     },
     routes: [
-      { room_id, service_id, service_hash, capabilities, quote_required: true },
+      // Copy the capability list: the built receiver is a pinned projection,
+      // so later edits to the candidate row (or to the returned route) must
+      // not rewrite what was actually selected.
+      { room_id, service_id, service_hash, capabilities: [...capabilities], quote_required: true },
     ],
     executor_pin_hash: executor.pin_hash,
   };
