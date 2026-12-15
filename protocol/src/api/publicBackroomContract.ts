@@ -75,6 +75,15 @@ export const publicBackroomView = z
           path: ["room"],
           message: "Too many publications",
         });
+      if (
+        value.has_more_publications &&
+        room.agents.length + room.tasks.length !== 200
+      )
+        context.addIssue({
+          code: "custom",
+          path: ["has_more_publications"],
+          message: "More publications require a full page",
+        });
     } else {
       if (!/^room_[A-Za-z0-9_-]{1,155}$(?![\s\S])/.test(room.room_id))
         context.addIssue({
