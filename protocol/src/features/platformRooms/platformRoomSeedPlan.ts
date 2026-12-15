@@ -90,13 +90,37 @@ function canonical(value: unknown): string {
   }
   return JSON.stringify(value);
 }
+/** Templates are a set of seed identities, not an ordered list: the same
+ * edited catalogue supplied in a different order is the same manifest and
+ * must produce the same digest, draft and plan. Normalise to catalogue
+ * order (unknown identities keep their relative order at the end, where
+ * packet preparation refuses them) instead of letting caller ordering mint
+ * a second manifest identity for identical content. */
+function inCatalogueOrder(
+  templates: PlatformRoomTemplate[],
+): PlatformRoomTemplate[] {
+  const order = new Map(
+    platformRoomSeedsV1.templates.map((template, index) => [
+      template.seed_id,
+      index,
+    ]),
+  );
+  return [...templates].sort(
+    (a, b) =>
+      (order.get(a.seed_id) ?? Number.MAX_SAFE_INTEGER) -
+      (order.get(b.seed_id) ?? Number.MAX_SAFE_INTEGER),
+  );
+}
 export function platformSeedManifestDigest(
   templates = platformRoomSeedsV1.templates,
 ): string {
   return bytesToHex(
     sha256(
       new TextEncoder().encode(
-        canonical({ ...platformRoomSeedsV1, templates }),
+        canonical({
+          ...platformRoomSeedsV1,
+          templates: inCatalogueOrder(templates),
+        }),
       ),
     ),
   );
@@ -117,8 +141,8 @@ export function buildPlatformRoomSeedPacket(input: {
   model_route_ids: Record<string, string>;
   templates?: PlatformRoomTemplate[];
 }): PlatformSeedPacket {
-  const templates = structuredClone(
-    input.templates ?? platformRoomSeedsV1.templates,
+  const templates = inCatalogueOrder(
+    structuredClone(input.templates ?? platformRoomSeedsV1.templates),
   );
   requireValue(
     templates.length === platformRoomSeedsV1.templates.length,
