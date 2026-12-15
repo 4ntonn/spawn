@@ -2300,3 +2300,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Enclosed Ideographic Supplement gap U+1F252-U+1F25F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f252}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Enclosed Ideographic Supplement gap U+1F252-U+1F25F")));
+});
