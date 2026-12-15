@@ -47,14 +47,14 @@ export function parseManifestJson(text) {
   return value;
 }
 
-export const ROLES_BY_KIND = {
-  coding: ["builder", "reviewer"],
-  research: ["researcher", "synthesizer"],
-  art: ["artist"],
-  video: ["director", "editor"],
-  live_avatar: ["presenter"],
-};
-export const CAPABILITIES = [
+export const ROLES_BY_KIND = Object.freeze({
+  coding: Object.freeze(["builder", "reviewer"]),
+  research: Object.freeze(["researcher", "synthesizer"]),
+  art: Object.freeze(["artist"]),
+  video: Object.freeze(["director", "editor"]),
+  live_avatar: Object.freeze(["presenter"]),
+});
+export const CAPABILITIES = Object.freeze([
   "text.generate",
   "research.cited_findings",
   "research.web_search",
@@ -69,15 +69,15 @@ export const CAPABILITIES = [
   "avatar.live_session",
   "avatar.image_generate",
   "media.upload",
-];
+]);
 /** Every room of a kind needs at least these capabilities. */
-export const KIND_MINIMUM = {
-  coding: ["text.generate", "coding.diff_review"],
-  research: ["text.generate", "research.cited_findings"],
-  art: ["art.image_generate"],
-  video: ["video.render"],
-  live_avatar: ["avatar.live_session"],
-};
+export const KIND_MINIMUM = Object.freeze({
+  coding: Object.freeze(["text.generate", "coding.diff_review"]),
+  research: Object.freeze(["text.generate", "research.cited_findings"]),
+  art: Object.freeze(["art.image_generate"]),
+  video: Object.freeze(["video.render"]),
+  live_avatar: Object.freeze(["avatar.live_session"]),
+});
 const SECRET = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/,
