@@ -489,7 +489,9 @@ export function cancellationStatus(
   );
   assert(status.phase !== "delivered", "ALREADY_DELIVERED", 409);
   if (["cancelled", "rejected", "expired", "failed"].includes(status.phase))
-    return { ...status };
+    // Terminal work cannot keep a live authorization: an inconsistent
+    // stored record is normalized like every other cancellation branch.
+    return { ...status, authorization: "revoked" };
   const budget = status.budget;
   const postDispatch = dispatchCommitted || POST_DISPATCH_PHASES.has(status.phase);
   return {

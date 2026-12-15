@@ -157,4 +157,21 @@ describe("commissioning protocol guards", () => {
       cancellationStatus({ phase: "quoted", budget: "reserved", authorization: "active" } as never, false),
     ).toMatchObject({ phase: "cancelled", budget: "release_pending" });
   });
+
+  it("cancellationStatus revokes a still-active authorization on terminal phases", () => {
+    // A stored terminal status can be inconsistent: the phase says the
+    // commission already ended, yet authorization is still active.
+    // Cancellation normalizes every other branch to revoked; returning
+    // the terminal record unchanged would preserve a live authorization
+    // for work that can no longer run.
+    for (const phase of ["cancelled", "rejected", "expired", "failed"] as const) {
+      const result = cancellationStatus(
+        { phase, budget: "held", authorization: "active", transport: "delivered", review: "approved" } as never,
+        false,
+      );
+      expect(result.phase).toBe(phase);
+      expect(result.authorization).toBe("revoked");
+      expect(result.budget).toBe("held");
+    }
+  });
 });
