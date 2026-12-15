@@ -30,13 +30,21 @@ describe("offline markets authority boundary", () => {
       '(0,eval)("1");','(fetch)("https://example.invalid");',
       'fetch.call(null,"https://example.invalid");','eval.apply(null,["1"]);',
       'sendTransaction.call(null,{});',"process['env'].LIVE_KEY;",
-      'Function.call(null,"return 1")();','require.call(null,"node:net");']) {
+      'Function.call(null,"return 1")();','require.call(null,"node:net");',
+      // Constructors that open a network channel or run other code, and
+      // sendBeacon's fire-and-forget POST, are the same transport/code
+      // authority as fetch/eval under quieter names.
+      'new EventSource("https://example.invalid");','new Worker("https://example.invalid/x.js");',
+      'new SharedWorker("https://example.invalid/x.js");','new/*c*/EventSource/*c*/("https://example.invalid");',
+      'navigator.sendBeacon("https://example.invalid",data);','globalThis["EventSource"]("https://example.invalid");',
+      'navigator["sendBeacon"]("https://example.invalid",data);']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).toThrow();
     }
   });
   it("allows longer identifiers that merely contain a banned name", () => {
     for (const injected of ['myfetch("x");','fetch2("x");','fetch\\u0032("x");',
-      'obj["fetchCount"]();','process.environment.LIVE_KEY;','const x = ["fetch"];']) {
+      'obj["fetchCount"]();','process.environment.LIVE_KEY;','const x = ["fetch"];',
+      'new EventSourceFactory("x");','const worker = makeWorker("x");','obj.sendBeaconCount("x");']) {
       expect(() => checkMarketsBoundary({...sources,"trading/paper.ts":sources["trading/paper.ts"]+"\n"+injected})).not.toThrow();
     }
   });
