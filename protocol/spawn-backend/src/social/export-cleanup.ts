@@ -296,11 +296,18 @@ export class SocialExportLedger {
       BATCH,
     );
     for (const row of page) {
+      let review: SocialReview;
+      let key: string | null;
       try {
-        const review = JSON.parse(row.body) as SocialReview;
-        const key = await socialExportKey(review.preview?.url, origin);
+        review = JSON.parse(row.body) as SocialReview;
+        key = await socialExportKey(review.preview?.url, origin);
         if (!key || !validReview(review, scope) || !identity(review.id))
           continue;
+      } catch {
+        // Malformed/unknown old data confers no deletion authority.
+        continue;
+      }
+      try {
         this.transaction(() => {
           this.register({
             key,
@@ -314,8 +321,19 @@ export class SocialExportLedger {
           // This is an old persisted review, not an in-flight new export write.
           this.confirm(key, scope);
         });
-      } catch {
-        // Malformed/unknown old data confers no deletion authority.
+      } catch (error) {
+        // A receipt conflict/invalid receipt is permanent for this row, so
+        // skip it like malformed data. Any other failure is infrastructure
+        // (e.g. a locked/full database): rethrow without advancing the
+        // cursor so the page is retried instead of leaking the export.
+        // Rows already registered in this page re-register idempotently.
+        if (
+          error instanceof Error &&
+          (error.message === "SOCIAL_EXPORT_RECEIPT_CONFLICT" ||
+            error.message === "SOCIAL_EXPORT_RECEIPT_INVALID")
+        )
+          continue;
+        throw error;
       }
     }
     if (page.length)

@@ -103,6 +103,49 @@ describe("social export cleanup origin parity with the media exporter", () => {
     ]);
   });
 
+  it("retries a legacy review after a transient backfill transaction failure", async () => {
+    const { sql, tx } = makeSqlite();
+    const nowMs = 1_700_000_000_000;
+    let failNextTransaction = false;
+    const flakyTx = <T>(fn: () => T): T => {
+      if (failNextTransaction) {
+        failNextTransaction = false;
+        throw new Error("database is locked");
+      }
+      return tx(fn);
+    };
+    const journal = new SocialJournal(sql, flakyTx, () => nowMs);
+    journal.create({
+      id: "rev-legacy",
+      scope: SCOPE,
+      body: { targets: [{ account_id: "acct-1" }], media: [{ url: ISSUED }] },
+      request_hash: `sha256:${SHA64}`,
+      idempotency_key: "idem-legacy",
+      expires_at_ms: nowMs + 60_000,
+      export_expires_at_ms: nowMs + 120_000,
+      approved: false,
+      preview: { url: ISSUED, content_sha256: SHA64 },
+      artifact: { artifact_id: "art-1", content_sha256: SHA64 },
+      targets: [{ account_id: "acct-1" }],
+    });
+    sql.exec("DELETE FROM social_export_receipts");
+
+    failNextTransaction = true;
+    await expect(journal.exports.backfill(SCOPE, CANONICAL)).rejects.toThrow(
+      "database is locked",
+    );
+    await journal.exports.backfill(SCOPE, CANONICAL);
+
+    const registered = Array.from(
+      sql.exec<{ key: string; review_id: string | null }>(
+        "SELECT key, review_id FROM social_export_receipts",
+      ),
+    );
+    expect(registered).toEqual([
+      { key: await socialExportKey(ISSUED, CANONICAL), review_id: "rev-legacy" },
+    ]);
+  });
+
   it("still refuses origins the exporter refuses", async () => {
     for (const origin of [
       "http://app.example",
