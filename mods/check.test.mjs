@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Chakma gap U+11135", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{11135}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Chakma gap U+11135")));
+});
