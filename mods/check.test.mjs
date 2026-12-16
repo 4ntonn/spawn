@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Hebrew gap U+0590", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{590}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hebrew gap U+0590")));
+});
