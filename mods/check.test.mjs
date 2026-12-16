@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Telugu gap U+0C5E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0c5e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Telugu gap U+0C5E")));
+});
