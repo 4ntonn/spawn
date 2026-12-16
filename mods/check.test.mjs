@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Thaana gap U+07BF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{7bf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Thaana gap U+07BF")));
+});
