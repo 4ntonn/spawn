@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Syriac Supplement gap U+086F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{86f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Syriac Supplement gap U+086F")));
+});
