@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Gurmukhi gap U+0A3D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a3d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Gurmukhi gap U+0A3D")));
+});
