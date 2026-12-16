@@ -2369,3 +2369,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Kannada gap U+0CF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0cf8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kannada gap U+0CF8")));
+});
