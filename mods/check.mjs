@@ -59,6 +59,16 @@ function text(errors, at, value, max, { allowWordBreak = false } = {}) {
   // Private-use characters need a separately agreed font mapping, which
   // the portable catalogue does not carry.
   if (/\p{Co}/u.test(value)) errors.push(`${at}: no private-use characters`);
+  // Unassigned code points (\p{Cn}) have no glyph of their own in any
+  // block: the reserved holes in Tamil (U+0B80), Cherokee (U+13F6) and
+  // every other block render as the same box or nothing, so names or
+  // descriptions differing only by one collapse to one displayed listing.
+  // One category check covers every block instead of a range list per
+  // block, and follows the runtime's Unicode version as blocks fill in.
+  // Assigned characters keep their existing treatment below: a description
+  // still keeps soft hyphens and mathematical operators, which are not Cn.
+  // Noncharacters are Cn too; they keep their specific error below.
+  if (/\p{Cn}/u.test(value)) errors.push(`${at}: no unassigned code points`);
   // Name and description are catalogue display text, not prose: a control
   // character (NUL, BEL, a newline) has no place in them and can corrupt
   // or spoof the listing they are rendered into. The bidi embedding,

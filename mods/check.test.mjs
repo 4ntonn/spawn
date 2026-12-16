@@ -252,6 +252,35 @@ test("rejects Specials characters embedded in the name", () => {
   }
 });
 
+test("rejects unassigned code points in name and description", () => {
+  // One \p{Cn} check replaces a range list per block: reserved holes in
+  // unrelated blocks (Tamil, Sinhala, Cham, Cherokee, Lao, Thai, Greek)
+  // have no glyph of their own, so embedded in visible text they collapse
+  // distinct listings onto one display.
+  const holes = ["\u0b80", "\u0d97", "\uaa37", "\u13f6", "\u0e80", "\u0e5c", "\u0378"];
+  for (const field of ["name", "description"]) {
+    for (const hole of holes) {
+      const m = structuredClone(validStyle);
+      m[field] = field === "name" ? `Neon${hole}Karaoke` : `Lyrics${hole}first`;
+      const errors = checkManifest(m);
+      assert.ok(
+        errors.some((e) => e.includes(`.${field}:`) && e.includes("no unassigned code points")),
+        `expected an unassigned-code-point error for ${field} ${JSON.stringify(hole)}, got: ${JSON.stringify(errors)}`,
+      );
+    }
+  }
+  // Assigned letters from the same blocks, and other scripts, stay valid.
+  const m = structuredClone(validStyle);
+  m.name = "Neon \u0b85\u0d85\uaa00\u13a0 Karaoke";
+  m.description = "Greek \u03b1, Cyrillic \u0436, CJK \u4e2d, Hangul \ud55c, Hebrew \u05d0, Arabic \u0627.";
+  assert.deepEqual(checkManifest(m), []);
+  // The prose exceptions are assigned characters, not Cn: a description
+  // keeps its soft hyphen and mathematical operators.
+  const prose = structuredClone(validStyle);
+  prose.description = "Co\u00adoperate on f\u2061(x) captions.";
+  assert.deepEqual(checkManifest(prose), []);
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],
