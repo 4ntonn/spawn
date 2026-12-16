@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Oriya gap U+0B5E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{b5e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Oriya gap U+0B5E")));
+});
