@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Gujarati gap U+0A84", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a84}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Gujarati gap U+0A84")));
+});
