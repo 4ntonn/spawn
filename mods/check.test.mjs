@@ -2369,3 +2369,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Malayalam gap U+0D0D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0d0d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Malayalam gap U+0D0D")));
+});
