@@ -2340,3 +2340,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tamil gap U+0BD5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0bd5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tamil gap U+0BD5")));
+});
