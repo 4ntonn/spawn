@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { verifyMessage } from "ethers/hash";
-import { assert, DomainError, hash, rows, type SqlLike } from "../common";
+import { assert, DomainError, hash, hasVisibleLabel, rows, type SqlLike } from "../common";
 import { idSchema } from "./contracts";
 import { bullHireChains } from "./bull-hire";
 import type { BullFundedTerms } from "./bull-funded-order";
@@ -45,8 +45,6 @@ const previewSchema = z.object({
 // human would sign a blank message for a blank deliverable. Enforced only
 // when a new pin is claimed in create(), so an exact replay of a pin stored
 // before this rule still returns its original summary instead of stranding.
-const BLANK_RENDERING = /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) => value.replace(BLANK_RENDERING, "").trim().length > 0;
 const nativeSchema = z.object({
   ownerId: idSchema, projectId: idSchema, epoch: z.number().int().nonnegative().safe(), approval: previewSchema,
 }).strict();
@@ -287,7 +285,7 @@ export class CircleHumanBullOrderConsent<Subject> {
         if (!saved) {
           check(
             [initial.approval.message, initial.approval.deliverable, ...initial.approval.acceptance_criteria]
-              .every(hasVisibleText),
+              .every(hasVisibleLabel),
             "NATIVE_BINDING_MISMATCH",
           );
           const pin: Pin = { ...initial, schema: "spawn.bull-circle-order-consent.v1", input, enrollment: e, traceId: crypto.randomUUID() };

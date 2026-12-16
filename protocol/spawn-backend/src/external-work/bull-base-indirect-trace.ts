@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, hash } from "../common";
+import { assert, hash, hasVisibleLabel } from "../common";
 // Narrow Geth/OP-Geth callTracer withLog:true format. Log position is relative
 // to direct subcalls (go-ethereum eth/tracers/native/call.go). No cryptographic
 // execution proof or financial authority is implied by RPC provenance.
@@ -11,15 +11,7 @@ const position = z.union([
   z.number().int().min(0).max(256),
   z.string().regex(/^0x(?:0|[1-9a-fA-F][0-9a-fA-F]{0,2})$/).transform(v => Number(v)),
 ]).refine(n => n <= 256);
-// A frame error or revert reason must contain visible characters: a
-// value of only blank rendering (zero-width, Braille blank, NEL, control
-// or format controls) passes min(1) while naming no failure, yet still
-// marks the frame reverted in the evidence below.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText = (value: string) =>
-  value.replace(BLANK_RENDERING, "").trim().length > 0;
-const visibleText = z.string().max(4096).refine(hasVisibleText, "Must contain visible text");
+const visibleText = z.string().max(4096).refine(hasVisibleLabel, "Must contain visible text");
 const traceLog = z.object({ address, topics: z.array(digest).max(4), data: bytes, position });
 const frame = z.object({
   type: z.enum(["CALL", "DELEGATECALL", "STATICCALL"]),

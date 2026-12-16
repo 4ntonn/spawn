@@ -1809,3 +1809,25 @@ test('question keys retain mathematical operators while normalizing filler split
   const template = researchTemplate(['Cafe\u2800\u0301?', 'Café?']);
   assert.ok(checkTemplate(template, 'test', 'proposed').some(error => error.includes('without duplicates')));
 });
+
+test('refuses consolidated provider secret patterns without false positives on prose', () => {
+  const secrets = [
+    `-----BEGIN PGP PRIVATE KEY BLOCK-----`,
+    `whsec_${'a1B2'.repeat(5)}`,
+    `hooks.slack.com/services/T00000001/B00000002/${'aB3c'.repeat(6)}`,
+    `discord.com/api/webhooks/123456789012345678/${'xy9Z_'.repeat(11)}`,
+    `hf_${'aB1c'.repeat(9)}`,
+    `gsk_${'aB1c'.repeat(13)}`,
+    `glpat-${'aB1c-'.repeat(4)}z9`,
+    `npm_${'aB1c'.repeat(9)}`,
+    `xai-${'aB1c'.repeat(12)}`,
+    `pplx-${'aB1c'.repeat(12)}`,
+    `client_secret="not_redacted_1234"`,
+  ];
+  for (const s of secrets) {
+    const template = researchTemplate([`Check ${s}.`, 'Control check.']);
+    assert.ok(checkTemplate(template, 'test', 'proposed').length > 0, `expected secret error for ${s}`);
+  }
+  const benign = researchTemplate(['Use client_secret=placeholder and Hugging Face.', 'Second question?']);
+  assert.deepEqual(checkTemplate(benign, 'test', 'proposed'), []);
+});

@@ -1,19 +1,12 @@
 import { z } from "zod";
-import { hasVisibleText } from "./visibleText";
+import { hasVisibleLabel as hasVisibleText } from "./visibleText";
 import { creatorDefinition } from "./creatorPipelineSchemas";
 
-// A summary may be omitted (empty after trimming stays allowed), but a
-// non-empty summary made only of blank-rendering fillers (zero-width,
-// Braille blank, NEL, control, interlinear-annotation or Egyptian-format
-// characters) renders as no summary at all while storing a value
-// distinct from the empty one.
-const summaryHasVisibleCharacters = (value: string): boolean =>
-  value.replace(/[\p{Default_Ignorable_Code_Point}\p{White_Space}\u2800\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu, "").trim().length > 0;
 const refuseBlankSummary = (
   summary: string,
   ctx: { addIssue: (issue: { code: "custom"; path: string[]; message: string }) => void },
 ): void => {
-  if (summary.length > 0 && !summaryHasVisibleCharacters(summary)) {
+  if (summary.length > 0 && !hasVisibleText(summary)) {
     ctx.addIssue({
       code: "custom",
       path: ["summary"],

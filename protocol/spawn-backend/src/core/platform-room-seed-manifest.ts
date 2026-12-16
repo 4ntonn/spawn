@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { hash } from "../common.ts";
+import { hash, hasVisibleLabel } from "../common.ts";
 
-const text = z.string().min(1).regex(/\S/);
+const text = z.string().min(1).regex(/\S/).refine(hasVisibleLabel);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const identifier = z.string().regex(/^[a-z0-9][a-z0-9._-]*$/);
 export const campusIdSchema = z.string().regex(/^C(0[1-9]|1[01])$/);

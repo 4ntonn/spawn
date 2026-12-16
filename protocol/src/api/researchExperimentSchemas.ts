@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleLabel } from "./visibleText";
 import { workflowTagKey } from "./contentWorkflowSchemas";
 
 export const RESEARCH_EXPERIMENT_LIMITS = {
@@ -37,8 +38,6 @@ const id = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/);
 // visible text. Same rule the affiliate/creator visible-text guards
 // apply; the stored value keeps its existing trim, so joiners inside
 // visible text still pass.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
@@ -46,7 +45,7 @@ const visibleText = (max: number) =>
     .min(1)
     .max(max)
     .refine(
-      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      hasVisibleLabel,
       "Must contain visible text",
     );
 const text = visibleText(2_000);

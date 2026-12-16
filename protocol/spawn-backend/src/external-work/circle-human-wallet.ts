@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert,DomainError,hash,rows,type SqlLike } from "../common";
+import { assert,DomainError,hash,hasVisibleLabel,rows,type SqlLike } from "../common";
 import {idSchema} from "./contracts";
 import {circleUserJson,credential,object,type ObjectValue,type CircleUserHttpHost} from "./circle-user-http";
 
@@ -13,11 +13,8 @@ const digest=z.string().regex(/^sha256:[0-9a-f]{64}$/);
 // resolved for: a value of only blank rendering (zero-width, Braille
 // blank, NEL, control or format controls) passes min(1) while naming
 // no session, unlike the strict id rules beside it.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleText=(value:string)=>value.replace(BLANK_RENDERING,"").trim().length>0;
 const scopeSchema=z.object({ownerId:idSchema,projectId:idSchema,providerAccountRef:idSchema,
-  sessionRef:z.string().min(1).max(256).refine(hasVisibleText,"Must contain visible text"),
+  sessionRef:z.string().min(1).max(256).refine(hasVisibleLabel,"Must contain visible text"),
   setupApproved:z.boolean()}).strict();
 export type CircleHumanScope=z.infer<typeof scopeSchema>;
 type Action="status"|"setup"|"present"|"reconcile";

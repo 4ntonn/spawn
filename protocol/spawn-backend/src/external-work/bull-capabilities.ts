@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DomainError, parseCommissioningJson } from "../common";
+import { DomainError, hasVisibleLabel, parseCommissioningJson } from "../common";
 import { workerOutboundInit } from "../worker-fetch";
 import { boundedBytes, isJsonMediaType } from "./request-body";
 
@@ -22,17 +22,13 @@ const label = z
       value === value.replace(/ +/g, " "),
     "Must contain a letter or digit with no surrounding or repeated padding",
   );
-// A cross-chain assets description of only blank rendering names no
-// asset a bridge pair carries, and trim() alone lets it through.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
     .min(1)
     .max(max)
     .refine(
-      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      hasVisibleLabel,
       "Must contain visible text",
     );
 const registrySchema = z.object({
@@ -224,11 +220,8 @@ async function loadCatalog(read: typeof fetch) {
         // not publish streams: true for this chain.
         streams:
           agreements &&
-          Boolean(
-            chain.contracts.stream
-              ?.replace(BLANK_RENDERING, "")
-              .trim(),
-          ),
+          typeof chain.contracts.stream === "string" &&
+          hasVisibleLabel(chain.contracts.stream),
         rfq_market: surface.rfqMarket,
         identity: surface.agentIdentity,
         bridge: surface.bridge,

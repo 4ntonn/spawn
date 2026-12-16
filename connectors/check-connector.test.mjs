@@ -1666,3 +1666,20 @@ test('host_id refuses trailing or doubled hyphens like the other id validators',
     assert.equal(validateConnectorManifest(manifest, ALLOWED_SCOPES).host_id, host_id);
   }
 });
+
+test('consolidated secret patterns block bare provider tokens in setup_command', () => {
+  for (const tok of [
+    `whsec_${'a1B2'.repeat(5)}`,
+    `hf_${'aB1c'.repeat(9)}`,
+    `gsk_${'aB1c'.repeat(13)}`,
+    `glpat-${'aB1c-'.repeat(4)}z9`,
+    `npm_${'aB1c'.repeat(9)}`,
+    `AIza${'a1-_'.repeat(8)}abc`,
+  ]) {
+    const setup_command = `example-agent mcp add spawn --header ${tok}`;
+    assert.throws(
+      () => validateConnectorManifest(makeManifest({ setup_command }), ALLOWED_SCOPES),
+      /setup_command_contains_secret/,
+    );
+  }
+});

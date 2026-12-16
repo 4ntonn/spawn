@@ -1,6 +1,6 @@
 /** Autonomous paper v2. Asset/market metadata and synthetic observations never prove live admission. */
 import { z } from "zod";
-import { hash } from "../common";
+import { hash, hasVisibleLabel } from "../common";
 import {
   stockPublicKeySchema,
   stockRawAmountSchema,
@@ -16,17 +16,13 @@ export const autonomousTime = z
   .nonnegative()
   .max(Number.MAX_SAFE_INTEGER);
 export const autonomousRaw = stockRawAmountSchema;
-// An asset symbol or name of only blank rendering identifies nothing in
-// a listing, and trim() alone lets it through.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleText = (max: number) =>
   z
     .string()
     .min(1)
     .max(max)
     .refine(
-      (value) => value.replace(BLANK_RENDERING, "").trim().length > 0,
+      hasVisibleLabel,
       "Must contain visible text",
     );
 const amount = z.string().regex(/^(0|[1-9][0-9]{0,77})$/);
@@ -51,6 +47,7 @@ export const autonomousAssetSchema = z
   .refine(
     (v) =>
       v.asset_id === `${v.chain}:${v.mint}` &&
+      v.mint !== v.token_program &&
       (v.kind === "stock_backed") === (v.issuer !== null),
   );
 export type AutonomousAsset = z.infer<typeof autonomousAssetSchema>;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasVisibleText } from "./visibleText";
+import { hasVisibleLabel as hasVisibleText } from "./visibleText";
 import { roomMods } from "./modRefSchemas";
 import { task } from "./schemas";
 import { retainedMemeLookCatalogue } from "./memeLookSchemas";
@@ -430,12 +430,9 @@ const attempt = z.enum([
 // run schema already refuses blank-rendering run identifiers, and a link
 // carrying one could never match the run it claims to link. workflow_id
 // stays nullable for links with no workflow.
-const TASK_LINK_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const taskLinkId = (field: string) =>
   s.refine(
-    (value) =>
-      value.replace(TASK_LINK_BLANK_RENDERING, "").trim().length > 0,
+    hasVisibleText,
     { message: `taskLink.${field} must contain visible text` },
   );
 export const taskLink = z.object({
@@ -994,26 +991,15 @@ const metaVersion = z.union([z.literal(1), z.literal(2)]);
 // it clean -- including a blank source identity whose export_snapshot
 // copy matched it exactly. Same blank-rendering set used elsewhere in
 // the protocol schemas.
-const META_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
 const visibleIdentity = s.refine(
-  (value) => value.replace(META_BLANK_RENDERING, "").trim().length > 0,
+  hasVisibleText,
   { message: "Must contain visible text" },
 );
 const metaProfile = z.enum(["dbc-spl-metaplex-owner-v1", "dbc-spl-metaplex-dfs-v2"]);
 const matchingMetaProfile = (value: {template_version: number; launch_profile: string}) =>
   value.template_version === 1 ? value.launch_profile === "dbc-spl-metaplex-owner-v1" :
     value.template_version === 2 && value.launch_profile === "dbc-spl-metaplex-dfs-v2";
-// Every text field of the immutable public META-00 export must render:
-// a template name, capability, source identity, description, brief, role
-// instruction or example made only of blank rendering (zero-widths,
-// braille blank, controls, interlinear/Egyptian format controls) names
-// and describes nothing, yet the plain z.string() fields below parsed it
-// clean. Same blank-rendering set used elsewhere in the protocol schemas.
-const PUBLISHED_META_BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115f\u1160\u3164\uffa0\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const publishedMetaHasVisibleText = (value: string) =>
-  value.replace(PUBLISHED_META_BLANK_RENDERING, "").trim().length > 0;
+const publishedMetaHasVisibleText = hasVisibleText;
 export const publishedMetaTemplate = z.object({
   template_id: z.literal("meta-00"), template_version: metaVersion, name: z.string(),
   launch_profile: metaProfile,

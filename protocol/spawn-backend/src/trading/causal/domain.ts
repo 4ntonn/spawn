@@ -37,7 +37,8 @@ export const assetSchema = z
     decimals: z.number().int().min(0).max(18),
     issuer: z.object({ issuer_id: id, instrument_id: id }).strict().nullable(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.mint !== v.token_program, "Asset mint must differ from token_program");
 export type Asset = z.infer<typeof assetSchema>;
 const ratio = z
   .object({

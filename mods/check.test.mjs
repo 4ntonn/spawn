@@ -281,6 +281,33 @@ test("rejects unassigned code points in name and description", () => {
   assert.deepEqual(checkManifest(prose), []);
 });
 
+test("rejects consolidated provider secret patterns without false positives on prose", () => {
+  const secrets = [
+    `-----BEGIN PGP PRIVATE KEY BLOCK-----`,
+    `whsec_${"a1B2".repeat(5)}`,
+    `hooks.slack.com/services/T00000001/B00000002/${"aB3c".repeat(6)}`,
+    `discord.com/api/webhooks/123456789012345678/${"xy9Z_".repeat(11)}`,
+    `SG.${"a1B2c3D4e5F6g7H8i9J0kL"}.${"m1N2o3P4q5R6s7T8u9V0wX1yZ2a3B4c5D6e7F8g9H0i"}`,
+    `hf_${"aB1c".repeat(9)}`,
+    `gsk_${"aB1c".repeat(13)}`,
+    `glpat-${"aB1c-".repeat(4)}z9`,
+    `npm_${"aB1c".repeat(9)}`,
+    `pypi-${"aB1c_".repeat(11)}`,
+    `dop_v1_${"0123456789abcdef".repeat(4)}`,
+    `AIza${"a1-_".repeat(8)}abc`,
+    `xoxb-123456-${"abcd".repeat(3)}`,
+  ];
+  for (const s of secrets) {
+    const m = structuredClone(validStyle);
+    m.description = `Use ${s} here`;
+    const errors = checkManifest(m);
+    assert.ok(errors.length > 0, `expected secret rejection for ${s}`);
+  }
+  const safe = structuredClone(validStyle);
+  safe.description = "Supports Slack, Discord, SendGrid, Hugging Face, Groq, GitLab, and npm.";
+  assert.deepEqual(checkManifest(safe), []);
+});
+
 test("rejects blank-rendering-only name and description", () => {
   for (const [field, value] of [
     ["name", "\u200d"],

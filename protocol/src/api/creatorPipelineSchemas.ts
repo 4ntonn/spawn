@@ -3,7 +3,7 @@ import {
   affiliateUsage,
 } from "./affiliateExecutionSchemas";
 import { z } from "zod";
-import { hasVisibleText } from "./visibleText";
+import { hasVisibleLabel as hasVisibleText } from "./visibleText";
 import { characterRequest } from "./characterMediaSchemas";
 
 export const CREATOR_LIMITS = {
@@ -51,13 +51,7 @@ export const creatorLocalSource = z
       .string()
       .max(240)
       .refine(
-        (value) =>
-          value
-            .replace(
-              /[\p{Default_Ignorable_Code_Point}\u2800\p{White_Space}\p{Cc}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu,
-              "",
-            )
-            .trim().length > 0,
+        hasVisibleText,
         { message: "creatorLocalSource.name must contain visible text" },
       ),
     fingerprint: z

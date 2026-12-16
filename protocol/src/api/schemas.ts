@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasVisibleText } from "./visibleText";
+import { hasVisibleLabel as hasVisibleText } from "./visibleText";
 const str = z.string(),
   id = str.min(1),
   visibility = z.enum(["private", "public"]),

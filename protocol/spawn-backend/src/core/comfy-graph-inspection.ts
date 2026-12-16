@@ -2,7 +2,7 @@ import {
   CONTENT_WORKFLOW_LIMITS,
   type ComfyGraphInspection,
 } from "../../../src/api/contentWorkflowSchemas";
-import { hasVisibleText } from "../../../src/api/visibleText";
+import { hasVisibleLabel as hasVisibleText } from "../../../src/api/visibleText";
 
 /** Offline reference only. No runtime discovery, dependency loading or execution.
  * https://github.com/Comfy-Org/ComfyUI/blob/4d64a8bc072b81c9b47321789b4d83fb7348ae2a/nodes.py

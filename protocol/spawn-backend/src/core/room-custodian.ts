@@ -1,7 +1,7 @@
 import { z } from "zod";
 import catalogue from "../../../catalogue/backroom-manifests.v1.json";
 import { discoveryDefinitionVersion } from "../../../src/features/backrooms/discovery/catalog";
-import { assert, canonical, hash, rows, type SqlLike } from "../common";
+import { assert, canonical, hash, hasVisibleLabel, rows, type SqlLike } from "../common";
 import type { Principal } from "../contracts";
 import { jsonBody } from "./bounded-json-body";
 import { readPublicBackroomDirectory } from "../public-backroom-reader";
@@ -376,7 +376,7 @@ export async function custodianPublication(
 }
 
 export const custodianQuestionSchema = z.strictObject({
-  question: z.string().trim().min(1).max(1024),
+  question: z.string().trim().min(1).max(1024).refine(hasVisibleLabel, "Question must contain visible text"),
   service_id: backroomManifestSchema.shape.services.element.shape.service_id
     .max(160)
     .optional(),

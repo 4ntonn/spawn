@@ -1,4 +1,4 @@
-import { assert, bytes, DomainError, hash, rows, type SqlLike } from "../common";
+import { assert, bytes, DomainError, hash, hasVisibleLabel, rows, type SqlLike } from "../common";
 
 export const CREATOR_RETENTION = {
   activeRuns: 100,
@@ -9,13 +9,7 @@ export const CREATOR_RETENTION = {
   historyPageMax: 50,
 } as const;
 
-// Same blank-rendering set as providerDisplaySchema's hasVisibleContent:
-// trim() removes none of U+2800/U+200B/U+115F/U+0085, so a pipeline_id of
-// only those characters names no pipeline a reader can see.
-const BLANK_RENDERING =
-  /[\p{Default_Ignorable_Code_Point}\u2800\u115F\p{White_Space}\p{Cc}\p{Cf}\p{Mn}\p{Me}\uFFF9-\uFFFB\u{13430}-\u{1343F}]/gu;
-const hasVisibleContent = (value: string): boolean =>
-  value.replace(BLANK_RENDERING, "").trim().length > 0;
+const hasVisibleContent = hasVisibleLabel;
 
 type Scope = { owner_id: string; project_id: string };
 type RecordRow = { body: string; body_hash: string };

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assert, bytes, hash } from "../common";
+import { assert, bytes, hash, hasVisibleLabel } from "../common";
 export const childResultContractSchema = z.enum(["text_v1","pixel_grid_v1"]);
 
 /** A text generation result, not an image-provider claim. New services must
@@ -62,7 +62,7 @@ export function parsePixelGridResult(source: string, maximumSerializedBytes = 65
 /** Prompt text is part of a newly pinned service contract; never appended to an
  * already accepted quote. The existing OpenRouter funding boundary executes it. */
 export function pixelGridProductionBrief(brief: string, maximumSerializedBytes: number) {
-  assert(typeof brief === "string" && brief.trim().length > 0 && bytes(brief) <= 16384,
+  assert(typeof brief === "string" && hasVisibleLabel(brief) && bytes(brief) <= 16384,
     "PIXEL_GRID_BRIEF_INVALID",422);
   assert(Number.isSafeInteger(maximumSerializedBytes) && maximumSerializedBytes >= 2 && maximumSerializedBytes <= 65536,
     "PIXEL_GRID_BOUND_INVALID",422);
