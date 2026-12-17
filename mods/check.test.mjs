@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6A")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6B")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6C")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6D")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6E")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E6F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e6f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E6F")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E70", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e70}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E70")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E71", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e71}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E71")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E72", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e72}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E72")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E73", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e73}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E73")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E74", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e74}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E74")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E75", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e75}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E75")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E76", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e76}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E76")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E77", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e77}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E77")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E78", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e78}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E78")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E79", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e79}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E79")));
+});
