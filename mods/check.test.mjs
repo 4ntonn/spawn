@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2efd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFD")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2efe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFE")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2eff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFF")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FD6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fd6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FD6")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FD7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fd7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FD7")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FD8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fd8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FD8")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FD9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fd9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FD9")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fda}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDA")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fdb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDB")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fdc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDC")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fdd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDD")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fde}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDE")));
+});
+
+test("catalogue names with the unassigned Kangxi Radicals gap U+2FDF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fdf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Kangxi Radicals gap U+2FDF")));
+});
+
+test("catalogue names with the unassigned post-Kangxi Radicals gap U+2FE0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fe0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned post-Kangxi Radicals gap U+2FE0")));
+});
+
+test("catalogue names with the unassigned post-Kangxi Radicals gap U+2FE1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fe1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned post-Kangxi Radicals gap U+2FE1")));
+});
+
+test("catalogue names with the unassigned post-Kangxi Radicals gap U+2FE2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2fe2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned post-Kangxi Radicals gap U+2FE2")));
+});
