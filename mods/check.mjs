@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2b74}-\u{2b74}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Miscellaneous Symbols and Arrows gap U+2B74`);
+  if (typeof m.name === "string" && /[\u{245f}-\u{245f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245F`);
+  if (typeof m.name === "string" && /[\u{245e}-\u{245e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245E`);
+  if (typeof m.name === "string" && /[\u{245d}-\u{245d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245D`);
+  if (typeof m.name === "string" && /[\u{245c}-\u{245c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245C`);
+  if (typeof m.name === "string" && /[\u{245b}-\u{245b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245B`);
+  if (typeof m.name === "string" && /[\u{245a}-\u{245a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+245A`);
+  if (typeof m.name === "string" && /[\u{2459}-\u{2459}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2459`);
+  if (typeof m.name === "string" && /[\u{2458}-\u{2458}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2458`);
+  if (typeof m.name === "string" && /[\u{2457}-\u{2457}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2457`);
+  if (typeof m.name === "string" && /[\u{2456}-\u{2456}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2456`);
+  if (typeof m.name === "string" && /[\u{2455}-\u{2455}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2455`);
+  if (typeof m.name === "string" && /[\u{2454}-\u{2454}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2454`);
+  if (typeof m.name === "string" && /[\u{2453}-\u{2453}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2453`);
+  if (typeof m.name === "string" && /[\u{2452}-\u{2452}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2452`);
+  if (typeof m.name === "string" && /[\u{2451}-\u{2451}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2451`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
