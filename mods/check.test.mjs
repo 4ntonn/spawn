@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18fc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FC")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18fd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FD")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18fe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FE")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18ff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FF")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+191F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{191f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+191F")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+192C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{192c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+192C")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+192D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{192d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+192D")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+192E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{192e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+192E")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+192F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{192f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+192F")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+193C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{193c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+193C")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+193D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{193d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+193D")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+193E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{193e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+193E")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+193F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{193f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+193F")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+1941", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1941}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+1941")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+1942", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1942}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+1942")));
+});
+
+test("catalogue names with the unassigned Limbu gap U+1943", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1943}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Limbu gap U+1943")));
+});
