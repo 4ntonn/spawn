@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2e69}-\u{2e69}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E69`);
+  if (typeof m.name === "string" && /[\u{2e68}-\u{2e68}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E68`);
+  if (typeof m.name === "string" && /[\u{2e67}-\u{2e67}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E67`);
+  if (typeof m.name === "string" && /[\u{2e66}-\u{2e66}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E66`);
+  if (typeof m.name === "string" && /[\u{2e65}-\u{2e65}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E65`);
+  if (typeof m.name === "string" && /[\u{2e64}-\u{2e64}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E64`);
+  if (typeof m.name === "string" && /[\u{2e63}-\u{2e63}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E63`);
+  if (typeof m.name === "string" && /[\u{2e62}-\u{2e62}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E62`);
+  if (typeof m.name === "string" && /[\u{2e61}-\u{2e61}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E61`);
+  if (typeof m.name === "string" && /[\u{2e60}-\u{2e60}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E60`);
+  if (typeof m.name === "string" && /[\u{2e5f}-\u{2e5f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E5F`);
+  if (typeof m.name === "string" && /[\u{2e5e}-\u{2e5e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E5E`);
+  if (typeof m.name === "string" && /[\u{2ddf}-\u{2ddf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended gap U+2DDF`);
+  if (typeof m.name === "string" && /[\u{2dd7}-\u{2dd7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended gap U+2DD7`);
+  if (typeof m.name === "string" && /[\u{2dcf}-\u{2dcf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended gap U+2DCF`);
+  if (typeof m.name === "string" && /[\u{2dc7}-\u{2dc7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended gap U+2DC7`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
