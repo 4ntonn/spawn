@@ -250,6 +250,22 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{10cf}-\u{10cf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10CF`);
+  if (typeof m.name === "string" && /[\u{10ce}-\u{10ce}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10CE`);
+  if (typeof m.name === "string" && /[\u{10cc}-\u{10cc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10CC`);
+  if (typeof m.name === "string" && /[\u{10cb}-\u{10cb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10CB`);
+  if (typeof m.name === "string" && /[\u{10ca}-\u{10ca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10CA`);
+  if (typeof m.name === "string" && /[\u{10c9}-\u{10c9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10C9`);
+  if (typeof m.name === "string" && /[\u{10c8}-\u{10c8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10C8`);
+  if (typeof m.name === "string" && /[\u{10c6}-\u{10c6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian gap U+10C6`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
