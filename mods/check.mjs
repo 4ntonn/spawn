@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{12c6}-\u{12c6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12C6`);
+  if (typeof m.name === "string" && /[\u{12c1}-\u{12c1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12C1`);
+  if (typeof m.name === "string" && /[\u{12bf}-\u{12bf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12BF`);
+  if (typeof m.name === "string" && /[\u{12b7}-\u{12b7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12B7`);
+  if (typeof m.name === "string" && /[\u{12b6}-\u{12b6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12B6`);
+  if (typeof m.name === "string" && /[\u{12b1}-\u{12b1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+12B1`);
+  if (typeof m.name === "string" && /[\u{128f}-\u{128f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+128F`);
+  if (typeof m.name === "string" && /[\u{128e}-\u{128e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+128E`);
+  if (typeof m.name === "string" && /[\u{1289}-\u{1289}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+1289`);
+  if (typeof m.name === "string" && /[\u{125f}-\u{125f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+125F`);
+  if (typeof m.name === "string" && /[\u{125e}-\u{125e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+125E`);
+  if (typeof m.name === "string" && /[\u{1259}-\u{1259}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+1259`);
+  if (typeof m.name === "string" && /[\u{1257}-\u{1257}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+1257`);
+  if (typeof m.name === "string" && /[\u{124f}-\u{124f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+124F`);
+  if (typeof m.name === "string" && /[\u{124e}-\u{124e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+124E`);
+  if (typeof m.name === "string" && /[\u{1249}-\u{1249}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic gap U+1249`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
