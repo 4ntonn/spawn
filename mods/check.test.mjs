@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+209D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{209d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+209D")));
+});
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+209E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{209e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+209E")));
+});
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+209F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{209f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+209F")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C2")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C3")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C4")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C5")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C6")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C7")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C8")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20C9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20c9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20C9")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20ca}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CA")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20cb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CB")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20cc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CC")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20cd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CD")));
+});
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20ce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CE")));
+});
