@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2450}-\u{2450}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+2450`);
+  if (typeof m.name === "string" && /[\u{244f}-\u{244f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+244F`);
+  if (typeof m.name === "string" && /[\u{244e}-\u{244e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+244E`);
+  if (typeof m.name === "string" && /[\u{244d}-\u{244d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+244D`);
+  if (typeof m.name === "string" && /[\u{244c}-\u{244c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+244C`);
+  if (typeof m.name === "string" && /[\u{244b}-\u{244b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Optical Character Recognition gap U+244B`);
+  if (typeof m.name === "string" && /[\u{243f}-\u{243f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243F`);
+  if (typeof m.name === "string" && /[\u{243e}-\u{243e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243E`);
+  if (typeof m.name === "string" && /[\u{243d}-\u{243d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243D`);
+  if (typeof m.name === "string" && /[\u{243c}-\u{243c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243C`);
+  if (typeof m.name === "string" && /[\u{243b}-\u{243b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243B`);
+  if (typeof m.name === "string" && /[\u{243a}-\u{243a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+243A`);
+  if (typeof m.name === "string" && /[\u{2439}-\u{2439}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+2439`);
+  if (typeof m.name === "string" && /[\u{2438}-\u{2438}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+2438`);
+  if (typeof m.name === "string" && /[\u{2437}-\u{2437}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+2437`);
+  if (typeof m.name === "string" && /[\u{2436}-\u{2436}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Control Pictures gap U+2436`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
