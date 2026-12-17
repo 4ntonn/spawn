@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2fe2}-\u{2fe2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned post-Kangxi Radicals gap U+2FE2`);
+  if (typeof m.name === "string" && /[\u{2fe1}-\u{2fe1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned post-Kangxi Radicals gap U+2FE1`);
+  if (typeof m.name === "string" && /[\u{2fe0}-\u{2fe0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned post-Kangxi Radicals gap U+2FE0`);
+  if (typeof m.name === "string" && /[\u{2fdf}-\u{2fdf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDF`);
+  if (typeof m.name === "string" && /[\u{2fde}-\u{2fde}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDE`);
+  if (typeof m.name === "string" && /[\u{2fdd}-\u{2fdd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDD`);
+  if (typeof m.name === "string" && /[\u{2fdc}-\u{2fdc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDC`);
+  if (typeof m.name === "string" && /[\u{2fdb}-\u{2fdb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDB`);
+  if (typeof m.name === "string" && /[\u{2fda}-\u{2fda}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FDA`);
+  if (typeof m.name === "string" && /[\u{2fd9}-\u{2fd9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FD9`);
+  if (typeof m.name === "string" && /[\u{2fd8}-\u{2fd8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FD8`);
+  if (typeof m.name === "string" && /[\u{2fd7}-\u{2fd7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FD7`);
+  if (typeof m.name === "string" && /[\u{2fd6}-\u{2fd6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Kangxi Radicals gap U+2FD6`);
+  if (typeof m.name === "string" && /[\u{2eff}-\u{2eff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFF`);
+  if (typeof m.name === "string" && /[\u{2efe}-\u{2efe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFE`);
+  if (typeof m.name === "string" && /[\u{2efd}-\u{2efd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFD`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
