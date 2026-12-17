@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1943}-\u{1943}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+1943`);
+  if (typeof m.name === "string" && /[\u{1942}-\u{1942}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+1942`);
+  if (typeof m.name === "string" && /[\u{1941}-\u{1941}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+1941`);
+  if (typeof m.name === "string" && /[\u{193f}-\u{193f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+193F`);
+  if (typeof m.name === "string" && /[\u{193e}-\u{193e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+193E`);
+  if (typeof m.name === "string" && /[\u{193d}-\u{193d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+193D`);
+  if (typeof m.name === "string" && /[\u{193c}-\u{193c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+193C`);
+  if (typeof m.name === "string" && /[\u{192f}-\u{192f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+192F`);
+  if (typeof m.name === "string" && /[\u{192e}-\u{192e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+192E`);
+  if (typeof m.name === "string" && /[\u{192d}-\u{192d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+192D`);
+  if (typeof m.name === "string" && /[\u{192c}-\u{192c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+192C`);
+  if (typeof m.name === "string" && /[\u{191f}-\u{191f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Limbu gap U+191F`);
+  if (typeof m.name === "string" && /[\u{18ff}-\u{18ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FF`);
+  if (typeof m.name === "string" && /[\u{18fe}-\u{18fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FE`);
+  if (typeof m.name === "string" && /[\u{18fd}-\u{18fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FD`);
+  if (typeof m.name === "string" && /[\u{18fc}-\u{18fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FC`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
