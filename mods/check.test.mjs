@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Miscellaneous Symbols and Arrows gap U+2B75", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2b75}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Miscellaneous Symbols and Arrows gap U+2B75")));
+});
+
+test("catalogue names with the unassigned Coptic gap U+2CF4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2cf4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Coptic gap U+2CF4")));
+});
+
+test("catalogue names with the unassigned Coptic gap U+2CF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2cf5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Coptic gap U+2CF5")));
+});
+
+test("catalogue names with the unassigned Coptic gap U+2CF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2cf6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Coptic gap U+2CF6")));
+});
+
+test("catalogue names with the unassigned Coptic gap U+2CF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2cf7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Coptic gap U+2CF7")));
+});
+
+test("catalogue names with the unassigned Coptic gap U+2CF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2cf8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Coptic gap U+2CF8")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D26", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d26}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D26")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D28", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d28}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D28")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D29", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d29}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D29")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D2A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d2a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D2A")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D2B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d2b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D2B")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D2C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d2c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D2C")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D2E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d2e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D2E")));
+});
+
+test("catalogue names with the unassigned Georgian Supplement gap U+2D2F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d2f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Supplement gap U+2D2F")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D68", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d68}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D68")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D69", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d69}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D69")));
+});
