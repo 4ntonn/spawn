@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2451", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2451}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2451")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2452", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2452}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2452")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2453", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2453}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2453")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2454", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2454}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2454")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2455", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2455}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2455")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2456", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2456}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2456")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2457", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2457}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2457")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2458", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2458}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2458")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+2459", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2459}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+2459")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245A")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245B")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245C")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245D")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245E")));
+});
+
+test("catalogue names with the unassigned Optical Character Recognition gap U+245F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{245f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Optical Character Recognition gap U+245F")));
+});
+
+test("catalogue names with the unassigned Miscellaneous Symbols and Arrows gap U+2B74", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2b74}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Miscellaneous Symbols and Arrows gap U+2B74")));
+});
