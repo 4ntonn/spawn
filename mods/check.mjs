@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1afd}-\u{1afd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFD`);
+  if (typeof m.name === "string" && /[\u{1afc}-\u{1afc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFC`);
+  if (typeof m.name === "string" && /[\u{1afb}-\u{1afb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFB`);
+  if (typeof m.name === "string" && /[\u{1afa}-\u{1afa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFA`);
+  if (typeof m.name === "string" && /[\u{1af9}-\u{1af9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF9`);
+  if (typeof m.name === "string" && /[\u{1af8}-\u{1af8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF8`);
+  if (typeof m.name === "string" && /[\u{1af7}-\u{1af7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF7`);
+  if (typeof m.name === "string" && /[\u{1af6}-\u{1af6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF6`);
+  if (typeof m.name === "string" && /[\u{1af5}-\u{1af5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF5`);
+  if (typeof m.name === "string" && /[\u{1af4}-\u{1af4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF4`);
+  if (typeof m.name === "string" && /[\u{1af3}-\u{1af3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF3`);
+  if (typeof m.name === "string" && /[\u{1af2}-\u{1af2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF2`);
+  if (typeof m.name === "string" && /[\u{1af1}-\u{1af1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF1`);
+  if (typeof m.name === "string" && /[\u{1af0}-\u{1af0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AF0`);
+  if (typeof m.name === "string" && /[\u{1aef}-\u{1aef}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AEF`);
+  if (typeof m.name === "string" && /[\u{1aee}-\u{1aee}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AEE`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
