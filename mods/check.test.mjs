@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tagalog gap U+1718", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1718}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+1718")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+1719", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1719}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+1719")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+171A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{171a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+171A")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+171B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{171b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+171B")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+171C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{171c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+171C")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+171D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{171d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+171D")));
+});
+
+test("catalogue names with the unassigned Tagalog gap U+171E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{171e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagalog gap U+171E")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+1737", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1737}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+1737")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+1738", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1738}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+1738")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+1739", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1739}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+1739")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173A")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173B")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173C")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173D")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173E")));
+});
+
+test("catalogue names with the unassigned Hanunoo gap U+173F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{173f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hanunoo gap U+173F")));
+});
