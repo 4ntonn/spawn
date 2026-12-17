@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1ccf}-\u{1ccf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCF`);
+  if (typeof m.name === "string" && /[\u{1cce}-\u{1cce}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCE`);
+  if (typeof m.name === "string" && /[\u{1ccd}-\u{1ccd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCD`);
+  if (typeof m.name === "string" && /[\u{1ccc}-\u{1ccc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCC`);
+  if (typeof m.name === "string" && /[\u{1ccb}-\u{1ccb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCB`);
+  if (typeof m.name === "string" && /[\u{1cca}-\u{1cca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CCA`);
+  if (typeof m.name === "string" && /[\u{1cc9}-\u{1cc9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CC9`);
+  if (typeof m.name === "string" && /[\u{1cc8}-\u{1cc8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Sundanese Supplement gap U+1CC8`);
+  if (typeof m.name === "string" && /[\u{1cbc}-\u{1cbc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Extended gap U+1CBC`);
+  if (typeof m.name === "string" && /[\u{1cbb}-\u{1cbb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Extended gap U+1CBB`);
+  if (typeof m.name === "string" && /[\u{1c8f}-\u{1c8f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cyrillic Extended-C gap U+1C8F`);
+  if (typeof m.name === "string" && /[\u{1c8e}-\u{1c8e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cyrillic Extended-C gap U+1C8E`);
+  if (typeof m.name === "string" && /[\u{1c8d}-\u{1c8d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cyrillic Extended-C gap U+1C8D`);
+  if (typeof m.name === "string" && /[\u{1c8c}-\u{1c8c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cyrillic Extended-C gap U+1C8C`);
+  if (typeof m.name === "string" && /[\u{1c8b}-\u{1c8b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cyrillic Extended-C gap U+1C8B`);
+  if (typeof m.name === "string" && /[\u{1c4c}-\u{1c4c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C4C`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
