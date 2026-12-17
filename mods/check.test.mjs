@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7A")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7B")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7C")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7D")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7E")));
+});
+
+test("catalogue names with the unassigned Supplemental Punctuation gap U+2E7F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e7f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Supplemental Punctuation gap U+2E7F")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2E9A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2e9a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2E9A")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF4")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF5")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF6")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF7")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF8")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2ef9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EF9")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2efa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFA")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2efb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFB")));
+});
+
+test("catalogue names with the unassigned CJK Radicals Supplement gap U+2EFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2efc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Radicals Supplement gap U+2EFC")));
+});
