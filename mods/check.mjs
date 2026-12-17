@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1c4b}-\u{1c4b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C4B`);
+  if (typeof m.name === "string" && /[\u{1c4a}-\u{1c4a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C4A`);
+  if (typeof m.name === "string" && /[\u{1c3a}-\u{1c3a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C3A`);
+  if (typeof m.name === "string" && /[\u{1c39}-\u{1c39}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C39`);
+  if (typeof m.name === "string" && /[\u{1c38}-\u{1c38}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lepcha gap U+1C38`);
+  if (typeof m.name === "string" && /[\u{1bfb}-\u{1bfb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BFB`);
+  if (typeof m.name === "string" && /[\u{1bfa}-\u{1bfa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BFA`);
+  if (typeof m.name === "string" && /[\u{1bf9}-\u{1bf9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF9`);
+  if (typeof m.name === "string" && /[\u{1bf8}-\u{1bf8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF8`);
+  if (typeof m.name === "string" && /[\u{1bf7}-\u{1bf7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF7`);
+  if (typeof m.name === "string" && /[\u{1bf6}-\u{1bf6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF6`);
+  if (typeof m.name === "string" && /[\u{1bf5}-\u{1bf5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF5`);
+  if (typeof m.name === "string" && /[\u{1bf4}-\u{1bf4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Batak gap U+1BF4`);
+  if (typeof m.name === "string" && /[\u{1b4d}-\u{1b4d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Balinese gap U+1B4D`);
+  if (typeof m.name === "string" && /[\u{1aff}-\u{1aff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFF`);
+  if (typeof m.name === "string" && /[\u{1afe}-\u{1afe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks Extended gap U+1AFE`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
