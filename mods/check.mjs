@@ -250,6 +250,22 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{0efd}-\u{0efd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EFD`);
+  if (typeof m.name === "string" && /[\u{0efc}-\u{0efc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EFC`);
+  if (typeof m.name === "string" && /[\u{0efb}-\u{0efb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EFB`);
+  if (typeof m.name === "string" && /[\u{0efa}-\u{0efa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EFA`);
+  if (typeof m.name === "string" && /[\u{0ef9}-\u{0ef9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EF9`);
+  if (typeof m.name === "string" && /[\u{0ef8}-\u{0ef8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EF8`);
+  if (typeof m.name === "string" && /[\u{0ef7}-\u{0ef7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EF7`);
+  if (typeof m.name === "string" && /[\u{0ef6}-\u{0ef6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Lao gap U+0EF6`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
