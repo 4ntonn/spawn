@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tai Le gap U+196E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{196e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+196E")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+196F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{196f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+196F")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+1975", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1975}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+1975")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+1976", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1976}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+1976")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+1977", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1977}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+1977")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+1978", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1978}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+1978")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+1979", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1979}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+1979")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197A")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197B")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197C")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197D")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197E")));
+});
+
+test("catalogue names with the unassigned Tai Le gap U+197F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{197f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Le gap U+197F")));
+});
+
+test("catalogue names with the unassigned New Tai Lue gap U+19AC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{19ac}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned New Tai Lue gap U+19AC")));
+});
+
+test("catalogue names with the unassigned New Tai Lue gap U+19AD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{19ad}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned New Tai Lue gap U+19AD")));
+});
+
+test("catalogue names with the unassigned New Tai Lue gap U+19AE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{19ae}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned New Tai Lue gap U+19AE")));
+});
