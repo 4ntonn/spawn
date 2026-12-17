@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Bopomofo gap U+3100", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3100}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bopomofo gap U+3100")));
+});
+
+test("catalogue names with the unassigned Bopomofo gap U+3101", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3101}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bopomofo gap U+3101")));
+});
+
+test("catalogue names with the unassigned Bopomofo gap U+3102", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3102}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bopomofo gap U+3102")));
+});
+
+test("catalogue names with the unassigned Bopomofo gap U+3103", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3103}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bopomofo gap U+3103")));
+});
+
+test("catalogue names with the unassigned Bopomofo gap U+3104", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3104}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bopomofo gap U+3104")));
+});
+
+test("catalogue names with the unassigned Hangul Compatibility Jamo gap U+3130", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{3130}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Compatibility Jamo gap U+3130")));
+});
+
+test("catalogue names with the unassigned Hangul Compatibility Jamo gap U+318F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{318f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Compatibility Jamo gap U+318F")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31E6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31e6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31E6")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31E7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31e7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31E7")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31E8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31e8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31E8")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31E9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31e9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31E9")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31EA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31ea}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31EA")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31EB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31eb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31EB")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31EC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31ec}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31EC")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31ED", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31ed}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31ED")));
+});
+
+test("catalogue names with the unassigned CJK Strokes gap U+31EE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{31ee}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Strokes gap U+31EE")));
+});
