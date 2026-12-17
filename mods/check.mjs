@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{20ce}-\u{20ce}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CE`);
+  if (typeof m.name === "string" && /[\u{20cd}-\u{20cd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CD`);
+  if (typeof m.name === "string" && /[\u{20cc}-\u{20cc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CC`);
+  if (typeof m.name === "string" && /[\u{20cb}-\u{20cb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CB`);
+  if (typeof m.name === "string" && /[\u{20ca}-\u{20ca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CA`);
+  if (typeof m.name === "string" && /[\u{20c9}-\u{20c9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C9`);
+  if (typeof m.name === "string" && /[\u{20c8}-\u{20c8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C8`);
+  if (typeof m.name === "string" && /[\u{20c7}-\u{20c7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C7`);
+  if (typeof m.name === "string" && /[\u{20c6}-\u{20c6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C6`);
+  if (typeof m.name === "string" && /[\u{20c5}-\u{20c5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C5`);
+  if (typeof m.name === "string" && /[\u{20c4}-\u{20c4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C4`);
+  if (typeof m.name === "string" && /[\u{20c3}-\u{20c3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C3`);
+  if (typeof m.name === "string" && /[\u{20c2}-\u{20c2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20C2`);
+  if (typeof m.name === "string" && /[\u{209f}-\u{209f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+209F`);
+  if (typeof m.name === "string" && /[\u{209e}-\u{209e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+209E`);
+  if (typeof m.name === "string" && /[\u{209d}-\u{209d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+209D`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
