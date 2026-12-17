@@ -250,6 +250,22 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{0fdf}-\u{0fdf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FDF`);
+  if (typeof m.name === "string" && /[\u{0fde}-\u{0fde}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FDE`);
+  if (typeof m.name === "string" && /[\u{0fdd}-\u{0fdd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FDD`);
+  if (typeof m.name === "string" && /[\u{0fdc}-\u{0fdc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FDC`);
+  if (typeof m.name === "string" && /[\u{0fdb}-\u{0fdb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FDB`);
+  if (typeof m.name === "string" && /[\u{0fcd}-\u{0fcd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FCD`);
+  if (typeof m.name === "string" && /[\u{0fbd}-\u{0fbd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0FBD`);
+  if (typeof m.name === "string" && /[\u{0f98}-\u{0f98}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tibetan gap U+0F98`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
