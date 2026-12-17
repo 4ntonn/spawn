@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1a8a}-\u{1a8a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Tham gap U+1A8A`);
+  if (typeof m.name === "string" && /[\u{1a7e}-\u{1a7e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Tham gap U+1A7E`);
+  if (typeof m.name === "string" && /[\u{1a7d}-\u{1a7d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Tham gap U+1A7D`);
+  if (typeof m.name === "string" && /[\u{1a5f}-\u{1a5f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Tham gap U+1A5F`);
+  if (typeof m.name === "string" && /[\u{1a1d}-\u{1a1d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Buginese gap U+1A1D`);
+  if (typeof m.name === "string" && /[\u{1a1c}-\u{1a1c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Buginese gap U+1A1C`);
+  if (typeof m.name === "string" && /[\u{19dd}-\u{19dd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19DD`);
+  if (typeof m.name === "string" && /[\u{19dc}-\u{19dc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19DC`);
+  if (typeof m.name === "string" && /[\u{19db}-\u{19db}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19DB`);
+  if (typeof m.name === "string" && /[\u{19cf}-\u{19cf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CF`);
+  if (typeof m.name === "string" && /[\u{19ce}-\u{19ce}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CE`);
+  if (typeof m.name === "string" && /[\u{19cd}-\u{19cd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CD`);
+  if (typeof m.name === "string" && /[\u{19cc}-\u{19cc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CC`);
+  if (typeof m.name === "string" && /[\u{19cb}-\u{19cb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CB`);
+  if (typeof m.name === "string" && /[\u{19ca}-\u{19ca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19CA`);
+  if (typeof m.name === "string" && /[\u{19af}-\u{19af}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned New Tai Lue gap U+19AF`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
