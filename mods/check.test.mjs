@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Greek Extended gap U+1F5E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f5e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1F5E")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1F7E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f7e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1F7E")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1F7F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1f7f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1F7F")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FB5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fb5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FB5")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FC5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fc5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FC5")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FD4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fd4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FD4")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FD5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fd5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FD5")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FDC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fdc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FDC")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FF0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ff0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FF0")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FF1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ff1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FF1")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ff5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FF5")));
+});
+
+test("catalogue names with the unassigned Greek Extended gap U+1FFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1fff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Greek Extended gap U+1FFF")));
+});
+
+test("catalogue names with the unassigned General Punctuation gap U+2065", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2065}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned General Punctuation gap U+2065")));
+});
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+2072", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2072}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+2072")));
+});
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+2073", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2073}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+2073")));
+});
+
+test("catalogue names with the unassigned Superscripts and Subscripts gap U+208F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{208f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Superscripts and Subscripts gap U+208F")));
+});
