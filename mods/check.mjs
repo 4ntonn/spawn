@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{187a}-\u{187a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187A`);
+  if (typeof m.name === "string" && /[\u{1879}-\u{1879}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+1879`);
+  if (typeof m.name === "string" && /[\u{181f}-\u{181f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181F`);
+  if (typeof m.name === "string" && /[\u{181e}-\u{181e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181E`);
+  if (typeof m.name === "string" && /[\u{181d}-\u{181d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181D`);
+  if (typeof m.name === "string" && /[\u{181c}-\u{181c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181C`);
+  if (typeof m.name === "string" && /[\u{181b}-\u{181b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181B`);
+  if (typeof m.name === "string" && /[\u{181a}-\u{181a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+181A`);
+  if (typeof m.name === "string" && /[\u{17ff}-\u{17ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FF`);
+  if (typeof m.name === "string" && /[\u{17fe}-\u{17fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FE`);
+  if (typeof m.name === "string" && /[\u{17fd}-\u{17fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FD`);
+  if (typeof m.name === "string" && /[\u{17fc}-\u{17fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FC`);
+  if (typeof m.name === "string" && /[\u{17fb}-\u{17fb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FB`);
+  if (typeof m.name === "string" && /[\u{17fa}-\u{17fa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17FA`);
+  if (typeof m.name === "string" && /[\u{17ef}-\u{17ef}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17EF`);
+  if (typeof m.name === "string" && /[\u{17ee}-\u{17ee}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17EE`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
