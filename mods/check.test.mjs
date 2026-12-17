@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Buhid gap U+1754", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1754}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1754")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+1755", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1755}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1755")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+1756", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1756}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1756")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+1757", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1757}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1757")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+1758", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1758}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1758")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+1759", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1759}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+1759")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175A")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175B")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175C")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175D")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175E")));
+});
+
+test("catalogue names with the unassigned Buhid gap U+175F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{175f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Buhid gap U+175F")));
+});
+
+test("catalogue names with the unassigned Tagbanwa gap U+176D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{176d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagbanwa gap U+176D")));
+});
+
+test("catalogue names with the unassigned Tagbanwa gap U+1771", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1771}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagbanwa gap U+1771")));
+});
+
+test("catalogue names with the unassigned Tagbanwa gap U+1774", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1774}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagbanwa gap U+1774")));
+});
+
+test("catalogue names with the unassigned Tagbanwa gap U+1775", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1775}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tagbanwa gap U+1775")));
+});
