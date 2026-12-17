@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Lepcha gap U+1C4C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c4c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C4C")));
+});
+
+test("catalogue names with the unassigned Cyrillic Extended-C gap U+1C8B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c8b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cyrillic Extended-C gap U+1C8B")));
+});
+
+test("catalogue names with the unassigned Cyrillic Extended-C gap U+1C8C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c8c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cyrillic Extended-C gap U+1C8C")));
+});
+
+test("catalogue names with the unassigned Cyrillic Extended-C gap U+1C8D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c8d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cyrillic Extended-C gap U+1C8D")));
+});
+
+test("catalogue names with the unassigned Cyrillic Extended-C gap U+1C8E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c8e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cyrillic Extended-C gap U+1C8E")));
+});
+
+test("catalogue names with the unassigned Cyrillic Extended-C gap U+1C8F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c8f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cyrillic Extended-C gap U+1C8F")));
+});
+
+test("catalogue names with the unassigned Georgian Extended gap U+1CBB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cbb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Extended gap U+1CBB")));
+});
+
+test("catalogue names with the unassigned Georgian Extended gap U+1CBC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cbc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian Extended gap U+1CBC")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CC8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cc8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CC8")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CC9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cc9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CC9")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cca}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCA")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ccb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCB")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ccc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCC")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ccd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCD")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1cce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCE")));
+});
+
+test("catalogue names with the unassigned Sundanese Supplement gap U+1CCF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1ccf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Sundanese Supplement gap U+1CCF")));
+});
