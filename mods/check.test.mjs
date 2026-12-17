@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AEE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1aee}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AEE")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AEF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1aef}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AEF")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF0")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF1")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF2")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF3")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF4")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF5")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF6")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF7")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF8")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1af9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AF9")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1afa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFA")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1afb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFB")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1afc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFC")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1afd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFD")));
+});
