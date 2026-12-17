@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Currency Symbols gap U+20CF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20cf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Currency Symbols gap U+20CF")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F1")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F2")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F3")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F4")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F5")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F6")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F7")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F8")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20F9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20f9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20F9")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20fa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FA")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20fb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FB")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20fc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FC")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20fd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FD")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20fe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FE")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks for Symbols gap U+20FF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{20ff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks for Symbols gap U+20FF")));
+});
