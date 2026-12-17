@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Ethiopic gap U+12C7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{12c7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+12C7")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+12D7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{12d7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+12D7")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+1311", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1311}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+1311")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+1316", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1316}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+1316")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+1317", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1317}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+1317")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+135B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{135b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+135B")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+135C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{135c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+135C")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+137D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{137d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+137D")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+137E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{137e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+137E")));
+});
+
+test("catalogue names with the unassigned Ethiopic gap U+137F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{137f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic gap U+137F")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139A")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139B")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139C")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139D")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139E")));
+});
+
+test("catalogue names with the unassigned Ethiopic Supplement gap U+139F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{139f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Supplement gap U+139F")));
+});
