@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{173f}-\u{173f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173F`);
+  if (typeof m.name === "string" && /[\u{173e}-\u{173e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173E`);
+  if (typeof m.name === "string" && /[\u{173d}-\u{173d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173D`);
+  if (typeof m.name === "string" && /[\u{173c}-\u{173c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173C`);
+  if (typeof m.name === "string" && /[\u{173b}-\u{173b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173B`);
+  if (typeof m.name === "string" && /[\u{173a}-\u{173a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+173A`);
+  if (typeof m.name === "string" && /[\u{1739}-\u{1739}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+1739`);
+  if (typeof m.name === "string" && /[\u{1738}-\u{1738}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+1738`);
+  if (typeof m.name === "string" && /[\u{1737}-\u{1737}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hanunoo gap U+1737`);
+  if (typeof m.name === "string" && /[\u{171e}-\u{171e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+171E`);
+  if (typeof m.name === "string" && /[\u{171d}-\u{171d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+171D`);
+  if (typeof m.name === "string" && /[\u{171c}-\u{171c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+171C`);
+  if (typeof m.name === "string" && /[\u{171b}-\u{171b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+171B`);
+  if (typeof m.name === "string" && /[\u{171a}-\u{171a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+171A`);
+  if (typeof m.name === "string" && /[\u{1719}-\u{1719}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+1719`);
+  if (typeof m.name === "string" && /[\u{1718}-\u{1718}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+1718`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
