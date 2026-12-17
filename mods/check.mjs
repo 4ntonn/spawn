@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1717}-\u{1717}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+1717`);
+  if (typeof m.name === "string" && /[\u{1716}-\u{1716}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagalog gap U+1716`);
+  if (typeof m.name === "string" && /[\u{16ff}-\u{16ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FF`);
+  if (typeof m.name === "string" && /[\u{16fe}-\u{16fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FE`);
+  if (typeof m.name === "string" && /[\u{16fd}-\u{16fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FD`);
+  if (typeof m.name === "string" && /[\u{16fc}-\u{16fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FC`);
+  if (typeof m.name === "string" && /[\u{16fb}-\u{16fb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FB`);
+  if (typeof m.name === "string" && /[\u{16fa}-\u{16fa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16FA`);
+  if (typeof m.name === "string" && /[\u{16f9}-\u{16f9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Runic gap U+16F9`);
+  if (typeof m.name === "string" && /[\u{169f}-\u{169f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ogham gap U+169F`);
+  if (typeof m.name === "string" && /[\u{169e}-\u{169e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ogham gap U+169E`);
+  if (typeof m.name === "string" && /[\u{169d}-\u{169d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ogham gap U+169D`);
+  if (typeof m.name === "string" && /[\u{13ff}-\u{13ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cherokee gap U+13FF`);
+  if (typeof m.name === "string" && /[\u{13fe}-\u{13fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cherokee gap U+13FE`);
+  if (typeof m.name === "string" && /[\u{13f7}-\u{13f7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cherokee gap U+13F7`);
+  if (typeof m.name === "string" && /[\u{13f6}-\u{13f6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cherokee gap U+13F6`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
