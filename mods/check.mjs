@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{17ed}-\u{17ed}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17ED`);
+  if (typeof m.name === "string" && /[\u{17ec}-\u{17ec}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17EC`);
+  if (typeof m.name === "string" && /[\u{17eb}-\u{17eb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17EB`);
+  if (typeof m.name === "string" && /[\u{17ea}-\u{17ea}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17EA`);
+  if (typeof m.name === "string" && /[\u{17df}-\u{17df}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17DF`);
+  if (typeof m.name === "string" && /[\u{17de}-\u{17de}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Khmer gap U+17DE`);
+  if (typeof m.name === "string" && /[\u{177f}-\u{177f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177F`);
+  if (typeof m.name === "string" && /[\u{177e}-\u{177e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177E`);
+  if (typeof m.name === "string" && /[\u{177d}-\u{177d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177D`);
+  if (typeof m.name === "string" && /[\u{177c}-\u{177c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177C`);
+  if (typeof m.name === "string" && /[\u{177b}-\u{177b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177B`);
+  if (typeof m.name === "string" && /[\u{177a}-\u{177a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+177A`);
+  if (typeof m.name === "string" && /[\u{1779}-\u{1779}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+1779`);
+  if (typeof m.name === "string" && /[\u{1778}-\u{1778}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+1778`);
+  if (typeof m.name === "string" && /[\u{1777}-\u{1777}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+1777`);
+  if (typeof m.name === "string" && /[\u{1776}-\u{1776}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tagbanwa gap U+1776`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
