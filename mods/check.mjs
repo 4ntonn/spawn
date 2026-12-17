@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{18fb}-\u{18fb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FB`);
+  if (typeof m.name === "string" && /[\u{18fa}-\u{18fa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FA`);
+  if (typeof m.name === "string" && /[\u{18f9}-\u{18f9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F9`);
+  if (typeof m.name === "string" && /[\u{18f8}-\u{18f8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F8`);
+  if (typeof m.name === "string" && /[\u{18f7}-\u{18f7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F7`);
+  if (typeof m.name === "string" && /[\u{18f6}-\u{18f6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F6`);
+  if (typeof m.name === "string" && /[\u{18af}-\u{18af}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+18AF`);
+  if (typeof m.name === "string" && /[\u{18ae}-\u{18ae}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+18AE`);
+  if (typeof m.name === "string" && /[\u{18ad}-\u{18ad}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+18AD`);
+  if (typeof m.name === "string" && /[\u{18ac}-\u{18ac}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+18AC`);
+  if (typeof m.name === "string" && /[\u{18ab}-\u{18ab}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+18AB`);
+  if (typeof m.name === "string" && /[\u{187f}-\u{187f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187F`);
+  if (typeof m.name === "string" && /[\u{187e}-\u{187e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187E`);
+  if (typeof m.name === "string" && /[\u{187d}-\u{187d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187D`);
+  if (typeof m.name === "string" && /[\u{187c}-\u{187c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187C`);
+  if (typeof m.name === "string" && /[\u{187b}-\u{187b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Mongolian gap U+187B`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
