@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2efc}-\u{2efc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFC`);
+  if (typeof m.name === "string" && /[\u{2efb}-\u{2efb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFB`);
+  if (typeof m.name === "string" && /[\u{2efa}-\u{2efa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EFA`);
+  if (typeof m.name === "string" && /[\u{2ef9}-\u{2ef9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF9`);
+  if (typeof m.name === "string" && /[\u{2ef8}-\u{2ef8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF8`);
+  if (typeof m.name === "string" && /[\u{2ef7}-\u{2ef7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF7`);
+  if (typeof m.name === "string" && /[\u{2ef6}-\u{2ef6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF6`);
+  if (typeof m.name === "string" && /[\u{2ef5}-\u{2ef5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF5`);
+  if (typeof m.name === "string" && /[\u{2ef4}-\u{2ef4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2EF4`);
+  if (typeof m.name === "string" && /[\u{2e9a}-\u{2e9a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Radicals Supplement gap U+2E9A`);
+  if (typeof m.name === "string" && /[\u{2e7f}-\u{2e7f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7F`);
+  if (typeof m.name === "string" && /[\u{2e7e}-\u{2e7e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7E`);
+  if (typeof m.name === "string" && /[\u{2e7d}-\u{2e7d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7D`);
+  if (typeof m.name === "string" && /[\u{2e7c}-\u{2e7c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7C`);
+  if (typeof m.name === "string" && /[\u{2e7b}-\u{2e7b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7B`);
+  if (typeof m.name === "string" && /[\u{2e7a}-\u{2e7a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Supplemental Punctuation gap U+2E7A`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
