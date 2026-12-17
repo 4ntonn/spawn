@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2d69}-\u{2d69}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D69`);
+  if (typeof m.name === "string" && /[\u{2d68}-\u{2d68}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D68`);
+  if (typeof m.name === "string" && /[\u{2d2f}-\u{2d2f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D2F`);
+  if (typeof m.name === "string" && /[\u{2d2e}-\u{2d2e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D2E`);
+  if (typeof m.name === "string" && /[\u{2d2c}-\u{2d2c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D2C`);
+  if (typeof m.name === "string" && /[\u{2d2b}-\u{2d2b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D2B`);
+  if (typeof m.name === "string" && /[\u{2d2a}-\u{2d2a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D2A`);
+  if (typeof m.name === "string" && /[\u{2d29}-\u{2d29}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D29`);
+  if (typeof m.name === "string" && /[\u{2d28}-\u{2d28}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D28`);
+  if (typeof m.name === "string" && /[\u{2d26}-\u{2d26}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Georgian Supplement gap U+2D26`);
+  if (typeof m.name === "string" && /[\u{2cf8}-\u{2cf8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Coptic gap U+2CF8`);
+  if (typeof m.name === "string" && /[\u{2cf7}-\u{2cf7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Coptic gap U+2CF7`);
+  if (typeof m.name === "string" && /[\u{2cf6}-\u{2cf6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Coptic gap U+2CF6`);
+  if (typeof m.name === "string" && /[\u{2cf5}-\u{2cf5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Coptic gap U+2CF5`);
+  if (typeof m.name === "string" && /[\u{2cf4}-\u{2cf4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Coptic gap U+2CF4`);
+  if (typeof m.name === "string" && /[\u{2b75}-\u{2b75}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Miscellaneous Symbols and Arrows gap U+2B75`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
