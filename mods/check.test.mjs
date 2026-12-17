@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Mongolian gap U+187B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{187b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+187B")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+187C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{187c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+187C")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+187D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{187d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+187D")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+187E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{187e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+187E")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+187F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{187f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+187F")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+18AB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18ab}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+18AB")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+18AC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18ac}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+18AC")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+18AD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18ad}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+18AD")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+18AE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18ae}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+18AE")));
+});
+
+test("catalogue names with the unassigned Mongolian gap U+18AF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18af}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Mongolian gap U+18AF")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18f6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F6")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18f7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F7")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18f8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F8")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18f9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18F9")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18fa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FA")));
+});
+
+test("catalogue names with the unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{18fb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Unified Canadian Aboriginal Syllabics Extended gap U+18FB")));
+});
