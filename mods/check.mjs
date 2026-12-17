@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{20ff}-\u{20ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FF`);
+  if (typeof m.name === "string" && /[\u{20fe}-\u{20fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FE`);
+  if (typeof m.name === "string" && /[\u{20fd}-\u{20fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FD`);
+  if (typeof m.name === "string" && /[\u{20fc}-\u{20fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FC`);
+  if (typeof m.name === "string" && /[\u{20fb}-\u{20fb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FB`);
+  if (typeof m.name === "string" && /[\u{20fa}-\u{20fa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20FA`);
+  if (typeof m.name === "string" && /[\u{20f9}-\u{20f9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F9`);
+  if (typeof m.name === "string" && /[\u{20f8}-\u{20f8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F8`);
+  if (typeof m.name === "string" && /[\u{20f7}-\u{20f7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F7`);
+  if (typeof m.name === "string" && /[\u{20f6}-\u{20f6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F6`);
+  if (typeof m.name === "string" && /[\u{20f5}-\u{20f5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F5`);
+  if (typeof m.name === "string" && /[\u{20f4}-\u{20f4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F4`);
+  if (typeof m.name === "string" && /[\u{20f3}-\u{20f3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F3`);
+  if (typeof m.name === "string" && /[\u{20f2}-\u{20f2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F2`);
+  if (typeof m.name === "string" && /[\u{20f1}-\u{20f1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Combining Diacritical Marks for Symbols gap U+20F1`);
+  if (typeof m.name === "string" && /[\u{20cf}-\u{20cf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Currency Symbols gap U+20CF`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
