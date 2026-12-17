@@ -2396,3 +2396,51 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Lao gap U+0EF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ef6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EF6")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ef7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EF7")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ef8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EF8")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ef9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EF9")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0efa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EFA")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0efb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EFB")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0efc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EFC")));
+});
+
+test("catalogue names with the unassigned Lao gap U+0EFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0efd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lao gap U+0EFD")));
+});
