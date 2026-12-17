@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1afe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFE")));
+});
+
+test("catalogue names with the unassigned Combining Diacritical Marks Extended gap U+1AFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1aff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Combining Diacritical Marks Extended gap U+1AFF")));
+});
+
+test("catalogue names with the unassigned Balinese gap U+1B4D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1b4d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Balinese gap U+1B4D")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF4")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF5")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF6")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF7")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF8")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bf9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BF9")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bfa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BFA")));
+});
+
+test("catalogue names with the unassigned Batak gap U+1BFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1bfb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Batak gap U+1BFB")));
+});
+
+test("catalogue names with the unassigned Lepcha gap U+1C38", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c38}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C38")));
+});
+
+test("catalogue names with the unassigned Lepcha gap U+1C39", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c39}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C39")));
+});
+
+test("catalogue names with the unassigned Lepcha gap U+1C3A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c3a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C3A")));
+});
+
+test("catalogue names with the unassigned Lepcha gap U+1C4A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c4a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C4A")));
+});
+
+test("catalogue names with the unassigned Lepcha gap U+1C4B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{1c4b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Lepcha gap U+1C4B")));
+});
