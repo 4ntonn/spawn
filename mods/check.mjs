@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{31ee}-\u{31ee}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31EE`);
+  if (typeof m.name === "string" && /[\u{31ed}-\u{31ed}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31ED`);
+  if (typeof m.name === "string" && /[\u{31ec}-\u{31ec}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31EC`);
+  if (typeof m.name === "string" && /[\u{31eb}-\u{31eb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31EB`);
+  if (typeof m.name === "string" && /[\u{31ea}-\u{31ea}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31EA`);
+  if (typeof m.name === "string" && /[\u{31e9}-\u{31e9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31E9`);
+  if (typeof m.name === "string" && /[\u{31e8}-\u{31e8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31E8`);
+  if (typeof m.name === "string" && /[\u{31e7}-\u{31e7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31E7`);
+  if (typeof m.name === "string" && /[\u{31e6}-\u{31e6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Strokes gap U+31E6`);
+  if (typeof m.name === "string" && /[\u{318f}-\u{318f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Compatibility Jamo gap U+318F`);
+  if (typeof m.name === "string" && /[\u{3130}-\u{3130}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Compatibility Jamo gap U+3130`);
+  if (typeof m.name === "string" && /[\u{3104}-\u{3104}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bopomofo gap U+3104`);
+  if (typeof m.name === "string" && /[\u{3103}-\u{3103}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bopomofo gap U+3103`);
+  if (typeof m.name === "string" && /[\u{3102}-\u{3102}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bopomofo gap U+3102`);
+  if (typeof m.name === "string" && /[\u{3101}-\u{3101}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bopomofo gap U+3101`);
+  if (typeof m.name === "string" && /[\u{3100}-\u{3100}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bopomofo gap U+3100`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
