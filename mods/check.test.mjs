@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tibetan gap U+0FF0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF0")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF1")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF2")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF3")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF4")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF5")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF6")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF7")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF8")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ff9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FF9")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ffa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFA")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ffb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFB")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ffc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFC")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ffd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFD")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0ffe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFE")));
+});
+
+test("catalogue names with the unassigned Tibetan gap U+0FFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0fff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tibetan gap U+0FFF")));
+});
