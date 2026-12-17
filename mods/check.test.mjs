@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tifinagh gap U+2D7C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d7c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D7C")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D7D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d7d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D7D")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D7E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d7e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D7E")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D97", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d97}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D97")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D98", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d98}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D98")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D99", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d99}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D99")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9A")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9B")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9C")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9D")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9E")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2D9F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d9f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2D9F")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2DA7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2da7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2DA7")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2DAF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2daf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2DAF")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2DB7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2db7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2DB7")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended gap U+2DBF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2dbf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended gap U+2DBF")));
+});
