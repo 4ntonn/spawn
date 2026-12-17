@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Enclosed CJK gap U+321F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{321f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Enclosed CJK gap U+321F")));
+});
+
+test("catalogue names with the unassigned Yi Syllables gap U+A48D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a48d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Syllables gap U+A48D")));
+});
+
+test("catalogue names with the unassigned Yi Syllables gap U+A48E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a48e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Syllables gap U+A48E")));
+});
+
+test("catalogue names with the unassigned Yi Syllables gap U+A48F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a48f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Syllables gap U+A48F")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4C7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4c7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4C7")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4C8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4c8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4C8")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4C9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4c9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4C9")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4ca}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CA")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4cb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CB")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4cc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CC")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4cd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CD")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4ce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CE")));
+});
+
+test("catalogue names with the unassigned Yi Radicals gap U+A4CF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a4cf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Yi Radicals gap U+A4CF")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A62C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a62c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A62C")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A62D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a62d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A62D")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A62E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a62e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A62E")));
+});
