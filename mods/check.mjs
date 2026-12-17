@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{1f5c}-\u{1f5c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F5C`);
+  if (typeof m.name === "string" && /[\u{1f5a}-\u{1f5a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F5A`);
+  if (typeof m.name === "string" && /[\u{1f58}-\u{1f58}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F58`);
+  if (typeof m.name === "string" && /[\u{1f4f}-\u{1f4f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F4F`);
+  if (typeof m.name === "string" && /[\u{1f4e}-\u{1f4e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F4E`);
+  if (typeof m.name === "string" && /[\u{1f47}-\u{1f47}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F47`);
+  if (typeof m.name === "string" && /[\u{1f46}-\u{1f46}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F46`);
+  if (typeof m.name === "string" && /[\u{1f1f}-\u{1f1f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F1F`);
+  if (typeof m.name === "string" && /[\u{1f1e}-\u{1f1e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F1E`);
+  if (typeof m.name === "string" && /[\u{1f17}-\u{1f17}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F17`);
+  if (typeof m.name === "string" && /[\u{1f16}-\u{1f16}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F16`);
+  if (typeof m.name === "string" && /[\u{1cff}-\u{1cff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vedic Extensions gap U+1CFF`);
+  if (typeof m.name === "string" && /[\u{1cfe}-\u{1cfe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vedic Extensions gap U+1CFE`);
+  if (typeof m.name === "string" && /[\u{1cfd}-\u{1cfd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vedic Extensions gap U+1CFD`);
+  if (typeof m.name === "string" && /[\u{1cfc}-\u{1cfc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vedic Extensions gap U+1CFC`);
+  if (typeof m.name === "string" && /[\u{1cfb}-\u{1cfb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vedic Extensions gap U+1CFB`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
