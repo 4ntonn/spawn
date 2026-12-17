@@ -2396,3 +2396,51 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Georgian gap U+10C6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10c6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10C6")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10C8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10c8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10C8")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10C9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10c9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10C9")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10CA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10ca}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10CA")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10CB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10cb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10CB")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10CC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10cc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10CC")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10CE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10ce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10CE")));
+});
+
+test("catalogue names with the unassigned Georgian gap U+10CF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{10cf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Georgian gap U+10CF")));
+});
