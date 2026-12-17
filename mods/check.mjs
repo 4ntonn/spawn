@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{2d7b}-\u{2d7b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D7B`);
+  if (typeof m.name === "string" && /[\u{2d7a}-\u{2d7a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D7A`);
+  if (typeof m.name === "string" && /[\u{2d79}-\u{2d79}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D79`);
+  if (typeof m.name === "string" && /[\u{2d78}-\u{2d78}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D78`);
+  if (typeof m.name === "string" && /[\u{2d77}-\u{2d77}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D77`);
+  if (typeof m.name === "string" && /[\u{2d76}-\u{2d76}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D76`);
+  if (typeof m.name === "string" && /[\u{2d75}-\u{2d75}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D75`);
+  if (typeof m.name === "string" && /[\u{2d74}-\u{2d74}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D74`);
+  if (typeof m.name === "string" && /[\u{2d73}-\u{2d73}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D73`);
+  if (typeof m.name === "string" && /[\u{2d72}-\u{2d72}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D72`);
+  if (typeof m.name === "string" && /[\u{2d71}-\u{2d71}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D71`);
+  if (typeof m.name === "string" && /[\u{2d6e}-\u{2d6e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D6E`);
+  if (typeof m.name === "string" && /[\u{2d6d}-\u{2d6d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D6D`);
+  if (typeof m.name === "string" && /[\u{2d6c}-\u{2d6c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D6C`);
+  if (typeof m.name === "string" && /[\u{2d6b}-\u{2d6b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D6B`);
+  if (typeof m.name === "string" && /[\u{2d6a}-\u{2d6a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tifinagh gap U+2D6A`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
