@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tifinagh gap U+2D6A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d6a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D6A")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D6B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d6b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D6B")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D6C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d6c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D6C")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D6D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d6d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D6D")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D6E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d6e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D6E")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D71", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d71}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D71")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D72", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d72}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D72")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D73", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d73}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D73")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D74", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d74}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D74")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D75", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d75}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D75")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D76", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d76}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D76")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D77", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d77}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D77")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D78", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d78}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D78")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D79", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d79}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D79")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D7A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d7a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D7A")));
+});
+
+test("catalogue names with the unassigned Tifinagh gap U+2D7B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{2d7b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tifinagh gap U+2D7B")));
+});
