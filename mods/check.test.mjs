@@ -2396,3 +2396,9 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Thai gap U+0E69", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{0e69}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Thai gap U+0E69")));
+});
