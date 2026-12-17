@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{208f}-\u{208f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+208F`);
+  if (typeof m.name === "string" && /[\u{2073}-\u{2073}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+2073`);
+  if (typeof m.name === "string" && /[\u{2072}-\u{2072}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Superscripts and Subscripts gap U+2072`);
+  if (typeof m.name === "string" && /[\u{2065}-\u{2065}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned General Punctuation gap U+2065`);
+  if (typeof m.name === "string" && /[\u{1fff}-\u{1fff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FFF`);
+  if (typeof m.name === "string" && /[\u{1ff5}-\u{1ff5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FF5`);
+  if (typeof m.name === "string" && /[\u{1ff1}-\u{1ff1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FF1`);
+  if (typeof m.name === "string" && /[\u{1ff0}-\u{1ff0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FF0`);
+  if (typeof m.name === "string" && /[\u{1fdc}-\u{1fdc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FDC`);
+  if (typeof m.name === "string" && /[\u{1fd5}-\u{1fd5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FD5`);
+  if (typeof m.name === "string" && /[\u{1fd4}-\u{1fd4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FD4`);
+  if (typeof m.name === "string" && /[\u{1fc5}-\u{1fc5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FC5`);
+  if (typeof m.name === "string" && /[\u{1fb5}-\u{1fb5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1FB5`);
+  if (typeof m.name === "string" && /[\u{1f7f}-\u{1f7f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F7F`);
+  if (typeof m.name === "string" && /[\u{1f7e}-\u{1f7e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F7E`);
+  if (typeof m.name === "string" && /[\u{1f5e}-\u{1f5e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Greek Extended gap U+1F5E`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
