@@ -2396,3 +2396,100 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+
+test("catalogue names with the unassigned Latin Extended-E gap U+AB6E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{ab6e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-E gap U+AB6E")));
+});
+
+test("catalogue names with the unassigned Latin Extended-E gap U+AB6F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{ab6f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-E gap U+AB6F")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABEE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abee}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABEE")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABEF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abef}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABEF")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abfa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFA")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abfb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFB")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abfc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFC")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abfd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFD")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abfe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFE")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek gap U+ABFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{abff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek gap U+ABFF")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A4")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A5")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A6")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A7")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A8")));
+});
+
+test("catalogue names with the unassigned Hangul Syllables gap U+D7A9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{d7a9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Syllables gap U+D7A9")));
+});
