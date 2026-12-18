@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC6")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC7")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC8")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC9")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aaca}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACA")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aacb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACB")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aacc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACC")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aacd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACD")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aace}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACE")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AACF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aacf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AACF")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD0")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD1")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD2")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD3")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD4")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD5")));
+});
