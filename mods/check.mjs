@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{ab07}-\u{ab07}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended-A gap U+AB07`);
+  if (typeof m.name === "string" && /[\u{ab00}-\u{ab00}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Ethiopic Extended-A gap U+AB00`);
+  if (typeof m.name === "string" && /[\u{aaff}-\u{aaff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFF`);
+  if (typeof m.name === "string" && /[\u{aafe}-\u{aafe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFE`);
+  if (typeof m.name === "string" && /[\u{aafd}-\u{aafd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFD`);
+  if (typeof m.name === "string" && /[\u{aafc}-\u{aafc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFC`);
+  if (typeof m.name === "string" && /[\u{aafb}-\u{aafb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFB`);
+  if (typeof m.name === "string" && /[\u{aafa}-\u{aafa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAFA`);
+  if (typeof m.name === "string" && /[\u{aaf9}-\u{aaf9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAF9`);
+  if (typeof m.name === "string" && /[\u{aaf8}-\u{aaf8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAF8`);
+  if (typeof m.name === "string" && /[\u{aaf7}-\u{aaf7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek Extensions gap U+AAF7`);
+  if (typeof m.name === "string" && /[\u{aada}-\u{aada}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AADA`);
+  if (typeof m.name === "string" && /[\u{aad9}-\u{aad9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAD9`);
+  if (typeof m.name === "string" && /[\u{aad8}-\u{aad8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAD8`);
+  if (typeof m.name === "string" && /[\u{aad7}-\u{aad7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAD7`);
+  if (typeof m.name === "string" && /[\u{aad6}-\u{aad6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAD6`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
