@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Cham gap U+AA37", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa37}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA37")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA38", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa38}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA38")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA39", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa39}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA39")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3A")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3B")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3C")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3D")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3E")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA3F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa3f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA3F")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA4E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa4e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA4E")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA4F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa4f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA4F")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA5A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa5a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA5A")));
+});
+
+test("catalogue names with the unassigned Cham gap U+AA5B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aa5b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Cham gap U+AA5B")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC3")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC4")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAC5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aac5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAC5")));
+});
