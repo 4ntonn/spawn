@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a63e}-\u{a63e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63E`);
+  if (typeof m.name === "string" && /[\u{a63d}-\u{a63d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63D`);
+  if (typeof m.name === "string" && /[\u{a63c}-\u{a63c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63C`);
+  if (typeof m.name === "string" && /[\u{a63b}-\u{a63b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63B`);
+  if (typeof m.name === "string" && /[\u{a63a}-\u{a63a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63A`);
+  if (typeof m.name === "string" && /[\u{a639}-\u{a639}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A639`);
+  if (typeof m.name === "string" && /[\u{a638}-\u{a638}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A638`);
+  if (typeof m.name === "string" && /[\u{a637}-\u{a637}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A637`);
+  if (typeof m.name === "string" && /[\u{a636}-\u{a636}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A636`);
+  if (typeof m.name === "string" && /[\u{a635}-\u{a635}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A635`);
+  if (typeof m.name === "string" && /[\u{a634}-\u{a634}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A634`);
+  if (typeof m.name === "string" && /[\u{a633}-\u{a633}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A633`);
+  if (typeof m.name === "string" && /[\u{a632}-\u{a632}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A632`);
+  if (typeof m.name === "string" && /[\u{a631}-\u{a631}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A631`);
+  if (typeof m.name === "string" && /[\u{a630}-\u{a630}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A630`);
+  if (typeof m.name === "string" && /[\u{a62f}-\u{a62f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A62F`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
