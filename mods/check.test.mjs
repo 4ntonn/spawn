@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Vai gap U+A62F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a62f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A62F")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A630", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a630}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A630")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A631", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a631}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A631")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A632", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a632}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A632")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A633", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a633}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A633")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A634", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a634}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A634")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A635", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a635}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A635")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A636", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a636}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A636")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A637", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a637}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A637")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A638", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a638}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A638")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A639", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a639}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A639")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A63A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63A")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A63B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63B")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A63C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63C")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A63D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63D")));
+});
+
+test("catalogue names with the unassigned Vai gap U+A63E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63E")));
+});
