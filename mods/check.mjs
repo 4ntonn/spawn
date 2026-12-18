@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a8c7}-\u{a8c7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8C7`);
+  if (typeof m.name === "string" && /[\u{a8c6}-\u{a8c6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8C6`);
+  if (typeof m.name === "string" && /[\u{a87f}-\u{a87f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87F`);
+  if (typeof m.name === "string" && /[\u{a87e}-\u{a87e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87E`);
+  if (typeof m.name === "string" && /[\u{a87d}-\u{a87d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87D`);
+  if (typeof m.name === "string" && /[\u{a87c}-\u{a87c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87C`);
+  if (typeof m.name === "string" && /[\u{a87b}-\u{a87b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87B`);
+  if (typeof m.name === "string" && /[\u{a87a}-\u{a87a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A87A`);
+  if (typeof m.name === "string" && /[\u{a879}-\u{a879}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A879`);
+  if (typeof m.name === "string" && /[\u{a878}-\u{a878}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Phags-pa gap U+A878`);
+  if (typeof m.name === "string" && /[\u{a83f}-\u{a83f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83F`);
+  if (typeof m.name === "string" && /[\u{a83e}-\u{a83e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83E`);
+  if (typeof m.name === "string" && /[\u{a83d}-\u{a83d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83D`);
+  if (typeof m.name === "string" && /[\u{a83c}-\u{a83c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83C`);
+  if (typeof m.name === "string" && /[\u{a83b}-\u{a83b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83B`);
+  if (typeof m.name === "string" && /[\u{a83a}-\u{a83a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned North Indic Number Forms gap U+A83A`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
