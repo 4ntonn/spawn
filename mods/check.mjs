@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a957}-\u{a957}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A957`);
+  if (typeof m.name === "string" && /[\u{a956}-\u{a956}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A956`);
+  if (typeof m.name === "string" && /[\u{a955}-\u{a955}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A955`);
+  if (typeof m.name === "string" && /[\u{a954}-\u{a954}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A954`);
+  if (typeof m.name === "string" && /[\u{a8df}-\u{a8df}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DF`);
+  if (typeof m.name === "string" && /[\u{a8de}-\u{a8de}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DE`);
+  if (typeof m.name === "string" && /[\u{a8dd}-\u{a8dd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DD`);
+  if (typeof m.name === "string" && /[\u{a8dc}-\u{a8dc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DC`);
+  if (typeof m.name === "string" && /[\u{a8db}-\u{a8db}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DB`);
+  if (typeof m.name === "string" && /[\u{a8da}-\u{a8da}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8DA`);
+  if (typeof m.name === "string" && /[\u{a8cd}-\u{a8cd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8CD`);
+  if (typeof m.name === "string" && /[\u{a8cc}-\u{a8cc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8CC`);
+  if (typeof m.name === "string" && /[\u{a8cb}-\u{a8cb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8CB`);
+  if (typeof m.name === "string" && /[\u{a8ca}-\u{a8ca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8CA`);
+  if (typeof m.name === "string" && /[\u{a8c9}-\u{a8c9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8C9`);
+  if (typeof m.name === "string" && /[\u{a8c8}-\u{a8c8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Saurashtra gap U+A8C8`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
