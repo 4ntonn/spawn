@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{d7a9}-\u{d7a9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A9`);
+  if (typeof m.name === "string" && /[\u{d7a8}-\u{d7a8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A8`);
+  if (typeof m.name === "string" && /[\u{d7a7}-\u{d7a7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A7`);
+  if (typeof m.name === "string" && /[\u{d7a6}-\u{d7a6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A6`);
+  if (typeof m.name === "string" && /[\u{d7a5}-\u{d7a5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A5`);
+  if (typeof m.name === "string" && /[\u{d7a4}-\u{d7a4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7A4`);
+  if (typeof m.name === "string" && /[\u{abff}-\u{abff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFF`);
+  if (typeof m.name === "string" && /[\u{abfe}-\u{abfe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFE`);
+  if (typeof m.name === "string" && /[\u{abfd}-\u{abfd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFD`);
+  if (typeof m.name === "string" && /[\u{abfc}-\u{abfc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFC`);
+  if (typeof m.name === "string" && /[\u{abfb}-\u{abfb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFB`);
+  if (typeof m.name === "string" && /[\u{abfa}-\u{abfa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABFA`);
+  if (typeof m.name === "string" && /[\u{abef}-\u{abef}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABEF`);
+  if (typeof m.name === "string" && /[\u{abee}-\u{abee}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Meetei Mayek gap U+ABEE`);
+  if (typeof m.name === "string" && /[\u{ab6f}-\u{ab6f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-E gap U+AB6F`);
+  if (typeof m.name === "string" && /[\u{ab6e}-\u{ab6e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-E gap U+AB6E`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
