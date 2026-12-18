@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Rejang gap U+A958", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a958}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A958")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A959", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a959}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A959")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A95A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a95a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A95A")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A95B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a95b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A95B")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A95C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a95c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A95C")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A95D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a95d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A95D")));
+});
+
+test("catalogue names with the unassigned Rejang gap U+A95E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a95e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Rejang gap U+A95E")));
+});
+
+test("catalogue names with the unassigned Hangul Jamo Extended-A gap U+A97D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a97d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Jamo Extended-A gap U+A97D")));
+});
+
+test("catalogue names with the unassigned Hangul Jamo Extended-A gap U+A97E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a97e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Jamo Extended-A gap U+A97E")));
+});
+
+test("catalogue names with the unassigned Hangul Jamo Extended-A gap U+A97F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a97f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Hangul Jamo Extended-A gap U+A97F")));
+});
+
+test("catalogue names with the unassigned Javanese gap U+A9CE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9ce}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Javanese gap U+A9CE")));
+});
+
+test("catalogue names with the unassigned Javanese gap U+A9DA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9da}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Javanese gap U+A9DA")));
+});
+
+test("catalogue names with the unassigned Javanese gap U+A9DB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9db}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Javanese gap U+A9DB")));
+});
+
+test("catalogue names with the unassigned Javanese gap U+A9DC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9dc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Javanese gap U+A9DC")));
+});
+
+test("catalogue names with the unassigned Javanese gap U+A9DD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9dd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Javanese gap U+A9DD")));
+});
+
+test("catalogue names with the unassigned Myanmar Extended-A gap U+A9FF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a9ff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Myanmar Extended-A gap U+A9FF")));
+});
