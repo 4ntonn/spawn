@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a7e3}-\u{a7e3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E3`);
+  if (typeof m.name === "string" && /[\u{a7e2}-\u{a7e2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E2`);
+  if (typeof m.name === "string" && /[\u{a7e1}-\u{a7e1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E1`);
+  if (typeof m.name === "string" && /[\u{a7e0}-\u{a7e0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E0`);
+  if (typeof m.name === "string" && /[\u{a7df}-\u{a7df}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7DF`);
+  if (typeof m.name === "string" && /[\u{a7de}-\u{a7de}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7DE`);
+  if (typeof m.name === "string" && /[\u{a7dd}-\u{a7dd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7DD`);
+  if (typeof m.name === "string" && /[\u{a6ff}-\u{a6ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FF`);
+  if (typeof m.name === "string" && /[\u{a6fe}-\u{a6fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FE`);
+  if (typeof m.name === "string" && /[\u{a6fd}-\u{a6fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FD`);
+  if (typeof m.name === "string" && /[\u{a6fc}-\u{a6fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FC`);
+  if (typeof m.name === "string" && /[\u{a6fb}-\u{a6fb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FB`);
+  if (typeof m.name === "string" && /[\u{a6fa}-\u{a6fa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6FA`);
+  if (typeof m.name === "string" && /[\u{a6f9}-\u{a6f9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6F9`);
+  if (typeof m.name === "string" && /[\u{a6f8}-\u{a6f8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Bamum gap U+A6F8`);
+  if (typeof m.name === "string" && /[\u{a63f}-\u{a63f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Vai gap U+A63F`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
