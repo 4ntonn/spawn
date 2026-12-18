@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Vai gap U+A63F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a63f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Vai gap U+A63F")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6F8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6f8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6F8")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6F9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6f9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6F9")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6fa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FA")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6fb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FB")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6fc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FC")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6fd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FD")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6fe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FE")));
+});
+
+test("catalogue names with the unassigned Bamum gap U+A6FF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a6ff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Bamum gap U+A6FF")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7DD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7dd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7DD")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7DE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7de}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7DE")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7DF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7df}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7DF")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E0")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E1")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E2")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E3")));
+});
