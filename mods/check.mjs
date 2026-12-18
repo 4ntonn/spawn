@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a9ff}-\u{a9ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Myanmar Extended-A gap U+A9FF`);
+  if (typeof m.name === "string" && /[\u{a9dd}-\u{a9dd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Javanese gap U+A9DD`);
+  if (typeof m.name === "string" && /[\u{a9dc}-\u{a9dc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Javanese gap U+A9DC`);
+  if (typeof m.name === "string" && /[\u{a9db}-\u{a9db}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Javanese gap U+A9DB`);
+  if (typeof m.name === "string" && /[\u{a9da}-\u{a9da}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Javanese gap U+A9DA`);
+  if (typeof m.name === "string" && /[\u{a9ce}-\u{a9ce}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Javanese gap U+A9CE`);
+  if (typeof m.name === "string" && /[\u{a97f}-\u{a97f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-A gap U+A97F`);
+  if (typeof m.name === "string" && /[\u{a97e}-\u{a97e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-A gap U+A97E`);
+  if (typeof m.name === "string" && /[\u{a97d}-\u{a97d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-A gap U+A97D`);
+  if (typeof m.name === "string" && /[\u{a95e}-\u{a95e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A95E`);
+  if (typeof m.name === "string" && /[\u{a95d}-\u{a95d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A95D`);
+  if (typeof m.name === "string" && /[\u{a95c}-\u{a95c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A95C`);
+  if (typeof m.name === "string" && /[\u{a95b}-\u{a95b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A95B`);
+  if (typeof m.name === "string" && /[\u{a95a}-\u{a95a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A95A`);
+  if (typeof m.name === "string" && /[\u{a959}-\u{a959}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A959`);
+  if (typeof m.name === "string" && /[\u{a958}-\u{a958}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Rejang gap U+A958`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
