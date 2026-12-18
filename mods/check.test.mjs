@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83A")));
+});
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83B")));
+});
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83C")));
+});
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83D")));
+});
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83E")));
+});
+
+test("catalogue names with the unassigned North Indic Number Forms gap U+A83F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a83f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned North Indic Number Forms gap U+A83F")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A878", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a878}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A878")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A879", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a879}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A879")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87A", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87a}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87A")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87B", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87b}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87B")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87C", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87c}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87C")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87D")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87E")));
+});
+
+test("catalogue names with the unassigned Phags-pa gap U+A87F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a87f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Phags-pa gap U+A87F")));
+});
+
+test("catalogue names with the unassigned Saurashtra gap U+A8C6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a8c6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Saurashtra gap U+A8C6")));
+});
+
+test("catalogue names with the unassigned Saurashtra gap U+A8C7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a8c7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Saurashtra gap U+A8C7")));
+});
