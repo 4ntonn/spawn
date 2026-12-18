@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E4")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E5")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E6")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E7")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E8")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7E9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7e9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7E9")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7EA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7ea}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7EA")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7EB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7eb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7EB")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7EC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7ec}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7EC")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7ED", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7ed}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7ED")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7EE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7ee}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7EE")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7EF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7ef}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7EF")));
+});
+
+test("catalogue names with the unassigned Latin Extended-D gap U+A7F0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a7f0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Latin Extended-D gap U+A7F0")));
+});
+
+test("catalogue names with the unassigned Syloti Nagri gap U+A82D", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a82d}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Syloti Nagri gap U+A82D")));
+});
+
+test("catalogue names with the unassigned Syloti Nagri gap U+A82E", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a82e}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Syloti Nagri gap U+A82E")));
+});
+
+test("catalogue names with the unassigned Syloti Nagri gap U+A82F", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{a82f}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Syloti Nagri gap U+A82F")));
+});
