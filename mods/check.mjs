@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{aac5}-\u{aac5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAC5`);
+  if (typeof m.name === "string" && /[\u{aac4}-\u{aac4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAC4`);
+  if (typeof m.name === "string" && /[\u{aac3}-\u{aac3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Tai Viet gap U+AAC3`);
+  if (typeof m.name === "string" && /[\u{aa5b}-\u{aa5b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA5B`);
+  if (typeof m.name === "string" && /[\u{aa5a}-\u{aa5a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA5A`);
+  if (typeof m.name === "string" && /[\u{aa4f}-\u{aa4f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA4F`);
+  if (typeof m.name === "string" && /[\u{aa4e}-\u{aa4e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA4E`);
+  if (typeof m.name === "string" && /[\u{aa3f}-\u{aa3f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3F`);
+  if (typeof m.name === "string" && /[\u{aa3e}-\u{aa3e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3E`);
+  if (typeof m.name === "string" && /[\u{aa3d}-\u{aa3d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3D`);
+  if (typeof m.name === "string" && /[\u{aa3c}-\u{aa3c}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3C`);
+  if (typeof m.name === "string" && /[\u{aa3b}-\u{aa3b}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3B`);
+  if (typeof m.name === "string" && /[\u{aa3a}-\u{aa3a}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA3A`);
+  if (typeof m.name === "string" && /[\u{aa39}-\u{aa39}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA39`);
+  if (typeof m.name === "string" && /[\u{aa38}-\u{aa38}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA38`);
+  if (typeof m.name === "string" && /[\u{aa37}-\u{aa37}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Cham gap U+AA37`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
