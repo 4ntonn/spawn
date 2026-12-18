@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{a82f}-\u{a82f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Syloti Nagri gap U+A82F`);
+  if (typeof m.name === "string" && /[\u{a82e}-\u{a82e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Syloti Nagri gap U+A82E`);
+  if (typeof m.name === "string" && /[\u{a82d}-\u{a82d}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Syloti Nagri gap U+A82D`);
+  if (typeof m.name === "string" && /[\u{a7f0}-\u{a7f0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7F0`);
+  if (typeof m.name === "string" && /[\u{a7ef}-\u{a7ef}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7EF`);
+  if (typeof m.name === "string" && /[\u{a7ee}-\u{a7ee}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7EE`);
+  if (typeof m.name === "string" && /[\u{a7ed}-\u{a7ed}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7ED`);
+  if (typeof m.name === "string" && /[\u{a7ec}-\u{a7ec}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7EC`);
+  if (typeof m.name === "string" && /[\u{a7eb}-\u{a7eb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7EB`);
+  if (typeof m.name === "string" && /[\u{a7ea}-\u{a7ea}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7EA`);
+  if (typeof m.name === "string" && /[\u{a7e9}-\u{a7e9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E9`);
+  if (typeof m.name === "string" && /[\u{a7e8}-\u{a7e8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E8`);
+  if (typeof m.name === "string" && /[\u{a7e7}-\u{a7e7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E7`);
+  if (typeof m.name === "string" && /[\u{a7e6}-\u{a7e6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E6`);
+  if (typeof m.name === "string" && /[\u{a7e5}-\u{a7e5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E5`);
+  if (typeof m.name === "string" && /[\u{a7e4}-\u{a7e4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Latin Extended-D gap U+A7E4`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
