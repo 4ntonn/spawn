@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD6")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD7")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD8")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AAD9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aad9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AAD9")));
+});
+
+test("catalogue names with the unassigned Tai Viet gap U+AADA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aada}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Tai Viet gap U+AADA")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAF7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aaf7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAF7")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAF8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aaf8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAF8")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAF9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aaf9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAF9")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aafa}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFA")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aafb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFB")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aafc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFC")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aafd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFD")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aafe}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFE")));
+});
+
+test("catalogue names with the unassigned Meetei Mayek Extensions gap U+AAFF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{aaff}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Meetei Mayek Extensions gap U+AAFF")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended-A gap U+AB00", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{ab00}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended-A gap U+AB00")));
+});
+
+test("catalogue names with the unassigned Ethiopic Extended-A gap U+AB07", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{ab07}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned Ethiopic Extended-A gap U+AB07")));
+});
