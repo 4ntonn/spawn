@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{fa6f}-\u{fa6f}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FA6F`);
+  if (typeof m.name === "string" && /[\u{fa6e}-\u{fa6e}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FA6E`);
+  if (typeof m.name === "string" && /[\u{d7ff}-\u{d7ff}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7FF`);
+  if (typeof m.name === "string" && /[\u{d7fe}-\u{d7fe}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7FE`);
+  if (typeof m.name === "string" && /[\u{d7fd}-\u{d7fd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7FD`);
+  if (typeof m.name === "string" && /[\u{d7fc}-\u{d7fc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7FC`);
+  if (typeof m.name === "string" && /[\u{d7ca}-\u{d7ca}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7CA`);
+  if (typeof m.name === "string" && /[\u{d7c9}-\u{d7c9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7C9`);
+  if (typeof m.name === "string" && /[\u{d7c8}-\u{d7c8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7C8`);
+  if (typeof m.name === "string" && /[\u{d7c7}-\u{d7c7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Jamo Extended-B gap U+D7C7`);
+  if (typeof m.name === "string" && /[\u{d7af}-\u{d7af}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AF`);
+  if (typeof m.name === "string" && /[\u{d7ae}-\u{d7ae}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AE`);
+  if (typeof m.name === "string" && /[\u{d7ad}-\u{d7ad}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AD`);
+  if (typeof m.name === "string" && /[\u{d7ac}-\u{d7ac}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AC`);
+  if (typeof m.name === "string" && /[\u{d7ab}-\u{d7ab}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AB`);
+  if (typeof m.name === "string" && /[\u{d7aa}-\u{d7aa}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned Hangul Syllables gap U+D7AA`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
