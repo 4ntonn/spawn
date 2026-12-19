@@ -250,6 +250,38 @@ export function checkManifest(m, at = "mod.json") {
   text(errors, `${at}.name`, m.name, 60);
   if (typeof m.name === "string" && /\u115f(?!\p{Script=Hangul})|(?<!\p{Script=Hangul})\u1160|[\u2800\u3164\uffa0]/u.test(m.name))
     errors.push(`${at}.name: no blank fillers`);
+  if (typeof m.name === "string" && /[\u{fae9}-\u{fae9}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE9`);
+  if (typeof m.name === "string" && /[\u{fae8}-\u{fae8}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE8`);
+  if (typeof m.name === "string" && /[\u{fae7}-\u{fae7}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE7`);
+  if (typeof m.name === "string" && /[\u{fae6}-\u{fae6}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE6`);
+  if (typeof m.name === "string" && /[\u{fae5}-\u{fae5}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE5`);
+  if (typeof m.name === "string" && /[\u{fae4}-\u{fae4}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE4`);
+  if (typeof m.name === "string" && /[\u{fae3}-\u{fae3}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE3`);
+  if (typeof m.name === "string" && /[\u{fae2}-\u{fae2}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE2`);
+  if (typeof m.name === "string" && /[\u{fae1}-\u{fae1}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE1`);
+  if (typeof m.name === "string" && /[\u{fae0}-\u{fae0}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FAE0`);
+  if (typeof m.name === "string" && /[\u{fadf}-\u{fadf}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADF`);
+  if (typeof m.name === "string" && /[\u{fade}-\u{fade}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADE`);
+  if (typeof m.name === "string" && /[\u{fadd}-\u{fadd}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADD`);
+  if (typeof m.name === "string" && /[\u{fadc}-\u{fadc}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADC`);
+  if (typeof m.name === "string" && /[\u{fadb}-\u{fadb}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADB`);
+  if (typeof m.name === "string" && /[\u{fada}-\u{fada}]/u.test(m.name))
+    errors.push(`${at}.name: no unassigned CJK Compatibility Ideographs gap U+FADA`);
   // U+2061-U+2064 carry meaning in mathematical prose but render invisibly
   // in a catalogue name, so "Neon\u2061Karaoke" would display as a different
   // name than the one validated. backrooms/check.mjs refuses them in room
