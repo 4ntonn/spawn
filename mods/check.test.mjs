@@ -2396,3 +2396,99 @@ test("WebP repair validates every frame, canvas and metadata while retaining leg
   );
   checkEncodedPreviews(cases,"webp");
 });
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADA", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fada}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADA")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADB", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fadb}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADB")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADC", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fadc}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADC")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADD", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fadd}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADD")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADE", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fade}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADE")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FADF", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fadf}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FADF")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE0", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae0}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE0")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE1", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae1}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE1")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE2", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae2}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE2")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE3", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae3}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE3")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE4", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae4}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE4")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE5", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae5}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE5")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE6", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae6}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE6")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE7", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae7}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE7")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE8", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae8}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE8")));
+});
+
+test("catalogue names with the unassigned CJK Compatibility Ideographs gap U+FAE9", () => {
+  const m = structuredClone(validStyle);
+  m.name = "Neon\u{fae9}Karaoke";
+  assert.ok(checkManifest(m).some((e) => e.includes(".name:") && e.includes("no unassigned CJK Compatibility Ideographs gap U+FAE9")));
+});
